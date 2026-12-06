@@ -23,6 +23,13 @@ object ReclassifyTimeLimit {
     /** 동의를 봐야 하는 끝. 5분이 지났으면 5분이 되는 시각, 아니면 null(지금까지)이다. */
     fun consentUntil(requestedAt: Instant, now: Instant): Instant? =
         if (isOver(requestedAt, now)) requestedAt.plus(LIMIT) else null
+
+    /**
+     * 끝난 재분류가 철회 뒤에 끝났는가. 요청부터 [endedAt](5분을 넘었으면 5분)까지 철회 기록이 있으면 그렇다. 실행 중에 철회하고 다른 오류로
+     * 실패한 작업도 결과 없이 끝난 것으로 본다. 끝난 뒤의 철회는 보지 않는다. [member] 가 없으면 그렇다.
+     */
+    fun withdrewBefore(member: Member?, requestedAt: Instant, endedAt: Instant): Boolean =
+        member?.keptAiTransferConsent(requestedAt, minOf(endedAt, requestedAt.plus(LIMIT))) != true
 }
 
 /**
@@ -31,7 +38,7 @@ object ReclassifyTimeLimit {
  *
  * - 진행 중인 작업: 요청부터 끝날 때까지 철회했으면([ReclassifyTimeLimit.endsByWithdrawal]) 결과 없이 끝날 작업이라 재분류 중도
  *   결과도 아니다. 철회를 먼저 본다. 그다음 요청하고 5분이 지났으면 분류 중 오류다. 5분이 지난 뒤의 철회는 오류를 바꾸지 않는다
- * - 실패한 작업: 동의 철회로 끝났으면 결과가 없고, 그 밖은 분류 중 오류다
+ * - 실패한 작업: 동의 철회로 끝났거나 끝나기 전에 철회했으면([ReclassifyTimeLimit.withdrewBefore]) 결과가 없고, 그 밖은 분류 중 오류다
  * - 끝난 작업: 아직 미분류라 못 찾음이다
  *
  * [member] 는 저장물 주인이다. 없으면 보낼 수 없는 회원으로 본다.
@@ -52,7 +59,13 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                     else -> ReclassifyProgress(inProgress = true, result = null)
                 }
                 JobStatus.FAILED ->
-                    if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN) {
+                    if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN ||
+                        ReclassifyTimeLimit.withdrewBefore(
+                            member,
+                            latestJob.createdAt,
+                            latestJob.completedAt ?: latestJob.statusChangedAt,
+                        )
+                    ) {
                         NONE
                     } else {
                         NONE.copy(result = LastReclassifyResult.ERROR)

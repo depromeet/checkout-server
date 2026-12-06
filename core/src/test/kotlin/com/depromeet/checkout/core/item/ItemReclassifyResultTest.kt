@@ -153,6 +153,28 @@ class ItemReclassifyResultTest {
     }
 
     @Test
+    fun `실행 중에 철회한 뒤 다른 오류로 실패한 재분류는 결과가 없다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofSeconds(10))
+        withdraw()
+        clock.advance(Duration.ofSeconds(10))
+        jobs.failUnfinished(reclassifyJobId(itemId), "LLM_LIMIT_EXCEEDED", null, clock.instant())
+
+        assertNull(service.detail(memberId, itemId).reclassifyResult)
+    }
+
+    @Test
+    fun `오류로 실패한 뒤 철회해도 분류 중 오류 그대로다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofSeconds(10))
+        jobs.failUnfinished(reclassifyJobId(itemId), "LLM_LIMIT_EXCEEDED", null, clock.instant())
+        clock.advance(Duration.ofSeconds(10))
+        withdraw()
+
+        assertEquals(LastReclassifyResult.ERROR, service.detail(memberId, itemId).reclassifyResult)
+    }
+
+    @Test
     fun `철회한 회원의 재분류 중 저장물은 정리 상태 카드도 재분류 중이 아니다`() {
         reclassified()
         withdraw()
