@@ -349,16 +349,15 @@ class ItemService(
 
     /**
      * 정리 상태 카드. 재분류 중인지와 정리를 마지막으로 요청한 시각, 정리 한도로 실패한 날은 카드들의 처리 작업을 한 번에 읽어 정한다.
-     * 카드는 모두 한 회원의 것이다. 오늘 다시 정리 횟수는 정리 실패 카드가 있을 때만 세고, 회원은 진행 중인 재분류 작업이 있을 때만 읽는다.
+     * 카드는 모두 한 회원의 것이다. 오늘 다시 정리 횟수는 정리 실패 카드가 있을 때만 센다. 회원은 한 번 읽어, 재분류 중([ReclassifyProgress])과
+     * 정리 상태 칩(외부 AI 로 보낼 수 있는지, [ImportCard.of])에 쓴다.
      */
     private fun importCards(items: List<SavedItem>): List<ImportCard> {
         val now = clock.instant()
         val ids = items.mapNotNull { it.id }
         // 재분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 요청하고 5분이 지난 재분류는 재분류 중이 아니다([ReclassifyProgress]).
         val activeReclassify = jobRepository.findActiveReclassify(ids).associateBy { it.savedItemId }
-        val member = items.firstOrNull()?.takeIf {
-            activeReclassify.isNotEmpty()
-        }?.let { memberRepository.findById(it.memberId) }
+        val member = items.firstOrNull()?.let { memberRepository.findById(it.memberId) }
         val reclassifying = items
             .filter { ReclassifyProgress.of(it, activeReclassify[it.id], member, now).inProgress }
             .mapNotNull { it.id }
@@ -368,6 +367,7 @@ class ItemService(
         val retryLimitReached = items.firstOrNull { it.failReason() != null }
             ?.let { retriedToday(it.memberId, now) >= limitSettings.retryDaily }
             ?: false
+        val canSendToExternalAi = member?.canSendToExternalAi() ?: false
         return items.map {
             ImportCard.of(
                 it,
@@ -376,6 +376,7 @@ class ItemService(
                 lastRequestedAt = lastRequestedAt[it.id],
                 retryFailedToday = it.id in failedToday,
                 retryLimitReached = retryLimitReached,
+                canSendToExternalAi = canSendToExternalAi,
             )
         }
     }
