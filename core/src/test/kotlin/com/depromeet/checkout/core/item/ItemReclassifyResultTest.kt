@@ -5,7 +5,6 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobStatus
-import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
@@ -204,23 +203,30 @@ class ItemReclassifyResultTest {
     }
 
     @Test
-    fun `남은 재분류 작업이 그사이 끝나 끝내지 못했으면 409 이고 새 작업을 넣지 않는다`() {
-        // 워커가 그사이 작업을 끝내(DONE) 실패로 바꿀 행이 없다.
-        val finishedMeanwhile = object : ProcessingJobRepository by jobs {
-            override fun failUnfinished(id: Long, errorCode: String, errorDetail: String?, now: Instant): Int {
-                val attempt = jobs.start(id, now, now)!!
-                jobs.complete(id, attempt, now)
-                return jobs.failUnfinished(id, errorCode, errorDetail, now)
-            }
-        }
-        val racing = ItemWriteService(members, items, finishedMeanwhile, SETTINGS)
+    fun `끝내려던 재분류 작업이 그사이 카테고리를 찾았으면 409 이고 새 작업을 넣지 않는다`() {
         val itemId = reclassified()
         clock.advance(Duration.ofMinutes(5))
+        jobs.beforeFailUnfinished = { id, _ ->
+            finish(itemId)
+            items.put(items.findById(itemId)!!.copy(category = Category.PLACE, categorySource = CategorySource.AI))
+        }
 
-        val error = assertFailsWith<AppException> { racing.reclassify(memberId, itemId, clock.instant()) }
+        val error = assertFailsWith<AppException> { service.reclassify(memberId, itemId) }
 
         assertEquals(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, error.errorCode)
         assertEquals(1, jobs.all().count { it.savedItemId == itemId })
+    }
+
+    @Test
+    fun `끝내려던 재분류 작업이 그사이 못 찾고 끝났으면 새 재분류를 받아들인다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofMinutes(5))
+        jobs.beforeFailUnfinished = { _, _ -> finish(itemId) }
+
+        service.reclassify(memberId, itemId)
+
+        assertEquals(2, jobs.all().count { it.savedItemId == itemId })
+        assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
     }
 
     @Test
@@ -281,6 +287,5 @@ class ItemReclassifyResultTest {
     companion object {
         private val NOW = Instant.parse("2026-12-12T03:00:00Z")
         private val SAVED_AT = Instant.parse("2026-12-01T00:00:00Z")
-        private val SETTINGS = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5)
     }
 }

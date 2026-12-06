@@ -92,12 +92,12 @@ class ItemWriteService(
                 ReclassifyTimeLimit.isOver(it.createdAt, now) -> AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT
                 else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
             }
-            // 0 이면 그사이 워커가 끝냈다. 앞에서 읽은 저장물이 낡았을 수 있어(카테고리를 찾음) 받지 않는다. 화면은 상세를 다시 부른다.
-            if (jobRepository.failUnfinished(it.id!!, errorCode, null, now) == 0) {
-                throw AppException(
-                    ItemError.ITEM_RECLASSIFY_NOT_ALLOWED,
-                    "itemId=$itemId reclassify finished meanwhile",
-                )
+            // 0 이면 그사이 워커가 끝냈다(갱신은 워커의 커밋을 기다린다). 앞에서 읽은 저장물이 낡았을 수 있어 다시 읽는다.
+            // 카테고리를 찾았으면 409, 못 찾았거나 실패로 끝났으면 그대로 받는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
+            if (jobRepository.failUnfinished(it.id!!, errorCode, null, now) == 0 &&
+                savedItemRepository.findById(itemId)?.canReclassify() != true
+            ) {
+                throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId classified meanwhile")
             }
         }
         val used = jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
