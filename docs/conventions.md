@@ -155,8 +155,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 | 기능 브랜치·`develop`에 푸시할 때: `CI` 워크플로 | 바뀐 모듈과 그 모듈에 의존하는 모듈의 테스트, 구조 테스트, 포맷 검사 ([ci.md](ci.md)), 문서 검사 | 머지를 막지 않는다. `develop`은 통과해야 이미지를 올리고 개발 서버에 반영한다 |
 | `main`에 푸시될 때(머지 후): `CI` 워크플로 | `./gradlew ktlintCheck build` (포맷 검사, 전체 테스트), 문서 검사 | 통과해야 이미지를 올린다 |
 | `main` 대상 PR을 올리거나 새 커밋을 푸시할 때: `CI` 워크플로 | `./gradlew ktlintCheck build` (포맷 검사, 전체 테스트), 문서 검사. 결과는 `ci-result` 검사 하나로 모인다 | 통과해야 머지할 수 있다 |
-| `main`·`develop` 대상 PR을 올리거나 새 커밋을 푸시할 때, `develop`에 푸시할 때: `Doc review` 워크플로 | Codex가 변경을 서버 문서(`CLAUDE.md`, `.claude/rules/`, `docs/`)와 spec 레포의 `PRD.md`, `be/*.md`에 대조한다. PR이면 PR 댓글로, `develop` 푸시면 실행 요약에 남긴다 ([ci.md](ci.md) 5장) | 머지를 막지 않는다 |
-| `main`·`develop` 대상 PR이 열리거나 ready가 될 때, PR에 `/claude-review` 댓글을 쓸 때: `Claude review` 워크플로 | Claude가 변경이 깨지는 경우를 찾아 반드시 수정 · 권장 · 확인 필요로 나눠 PR 댓글로 남긴다. 시작하면 "리뷰 중" 댓글을 달고 끝나면 결과로 고쳐 쓴다. 자동 리뷰는 PR마다 한 번이고, 다시 리뷰는 이전에 지적한 것을 빼고 새 문제만 남긴다 ([ci.md](ci.md) 6장) | 머지를 막지 않는다 |
+| `main`·`develop` 대상 PR을 올리거나 새 커밋을 푸시할 때, `develop`에 푸시할 때: `Doc review` 워크플로 | Codex가 변경을 서버 문서(`CLAUDE.md`, `.claude/rules/`, `docs/`)와 spec 레포의 `PRD.md`, `be/*.md`에 대조한다. PR이면 PR 댓글로, `develop` 푸시면 실행 요약에 남긴다 ([ci.md](ci.md) 5장) | 머지를 막지 않는다. PR에 `skip-ai-review` 라벨이 있으면 돌지 않는다 |
+| `main`·`develop` 대상 PR이 열리거나 ready가 될 때, PR에 `/claude-review` 댓글을 쓸 때: `Claude review` 워크플로 | Claude가 변경이 깨지는 경우를 찾아 반드시 수정 · 권장 · 확인 필요로 나눠 PR 댓글로 남긴다. 시작하면 "리뷰 중" 댓글을 달고 끝나면 결과로 고쳐 쓴다. 자동 리뷰는 PR마다 한 번이고, 다시 리뷰는 이전에 지적한 것을 빼고 새 문제만 남긴다 ([ci.md](ci.md) 6장) | 머지를 막지 않는다. PR을 만들 때 `skip-ai-review` 라벨을 붙이면 자동 리뷰를 건너뛴다 |
 | 머지할 때: 브랜치 규칙 | `main`은 PR과 두 검사 통과가 있어야 하고 squash 머지만 허용한다. 직접 푸시, 강제 푸시, 삭제는 막혀 있다 | 불가 |
 
 훅은 레포의 `scripts/git-hooks/`와 ktlint 플러그인이 제공하고, 로컬에서 `./gradlew`로 처음 빌드할 때 `.git/hooks`에 자동으로 설치된다. `Merge`, `Revert`, `fixup!`처럼 git이 만드는 메시지는 검사하지 않는다.

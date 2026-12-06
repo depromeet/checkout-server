@@ -6,6 +6,7 @@ name: Doc review
 #   - spec 레포를 받지 못하면 spec 쪽만 "검사 못 함"으로 남기고 서버 문서는 대조한다.
 #   - 인증은 Codex 구독 로그인 파일을 시크릿 CODEX_AUTH_JSON 에 둔다. 시크릿이 없거나 로그인이 만료되면 "검사 못 함"으로 통과한다.
 #   - 매일 한 번 시크릿 로그인이 6일 지났는지 본다. 지났으면 실패로 표시해 다시 로그인하게 한다.
+#   - PR 에 skip-ai-review 라벨이 있으면 그 PR 에서는 돌지 않는다. develop 푸시는 라벨과 상관없이 돈다.
 on:
   pull_request:
     branches: [main, develop]
@@ -30,10 +31,37 @@ env:
   CODEX_VERSION: "0.166.0"
 
 jobs:
-  # Codex 는 이 잡에서만 돈다. 레포 읽기 권한만 주고, 댓글은 다음 잡이 쓴다.
-  # 외부 포크 PR 에는 시크릿이 넘어오지 않으므로 같은 레포의 PR 과 develop 푸시에서만 돈다.
-  review:
+  # 검사할지 정한다. 외부 포크 PR 에는 시크릿이 넘어오지 않으므로 같은 레포의 PR 과 develop 푸시에서만 돈다.
+  # PR 의 skip-ai-review 라벨은 이벤트 내용이 아니라 실행할 때 API 로 읽는다. PR 을 만들면서 붙인 라벨은 opened 이벤트 내용에 빠질 수 있다.
+  gate:
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.label.outputs.skip }}
+    steps:
+      - id: label
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # 라벨을 읽지 못하면 검사한다. 건너뛰는 쪽으로 틀리면 검사 없이 지나간다.
+          if ! labels=$(gh api "repos/$REPO/pulls/$PR" --jq '.labels[].name'); then
+            echo "::warning::PR 라벨을 읽지 못해 검사한다"
+            labels=""
+          fi
+          if grep -qxF skip-ai-review <<< "$labels"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "검사하지 않음: PR 에 skip-ai-review 라벨이 있다" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Codex 는 이 잡에서만 돈다. 레포 읽기 권한만 주고, 댓글은 다음 잡이 쓴다.
+  review:
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

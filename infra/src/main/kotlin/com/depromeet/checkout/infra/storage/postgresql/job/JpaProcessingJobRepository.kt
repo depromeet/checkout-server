@@ -1,6 +1,8 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.llm.LlmError
@@ -68,6 +70,13 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
                 it.toDomain()
             }
         }
+
+    override fun findLatestReclassify(savedItemId: Long): ProcessingJob? =
+        jobJpaRepository.findFirstBySavedItemIdAndJobTypeAndReasonOrderByCreatedAtDescIdDesc(
+            savedItemId,
+            JobType.ANALYZE,
+            JobReason.CATEGORY_CHANGED,
+        )?.toDomain()
 
     override fun countReclassifySince(memberId: Long, since: Instant): Long =
         jobJpaRepository.countReclassifySince(memberId, since)

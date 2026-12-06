@@ -17,6 +17,9 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     /** 있으면 [create] 가 이 예외를 던진다. DB 장애를 흉내 낸다. */
     var createFailure: RuntimeException? = null
 
+    /** [failUnfinished] 가 갱신하기 직전에 부른다. 다른 쪽(워커)이 그사이 작업을 끝내는 경합을 흉내 낸다. */
+    var beforeFailUnfinished: ((id: Long, now: Instant) -> Unit)? = null
+
     @Synchronized
     override fun create(job: ProcessingJob): ProcessingJob? {
         createFailure?.let { throw it }
@@ -83,8 +86,9 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         }
 
     @Synchronized
-    override fun failUnfinished(id: Long, errorCode: String, errorDetail: String?, now: Instant): Int =
-        update(id, { it.status in ACTIVE }) {
+    override fun failUnfinished(id: Long, errorCode: String, errorDetail: String?, now: Instant): Int {
+        beforeFailUnfinished?.invoke(id, now)
+        return update(id, { it.status in ACTIVE }) {
             it.copy(
                 status = JobStatus.FAILED,
                 lastErrorCode = errorCode,
@@ -93,6 +97,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
                 completedAt = now,
             )
         }
+    }
 
     @Synchronized
     override fun findStale(queuedBefore: Instant, runningBefore: Instant, limit: Int): List<ProcessingJob> = jobs.values
@@ -116,6 +121,11 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         jobs.values.filter { it.savedItemId in savedItemIds && it.isReclassify() && it.status in ACTIVE }
+
+    @Synchronized
+    override fun findLatestReclassify(savedItemId: Long): ProcessingJob? = jobs.values.filter {
+        it.savedItemId == savedItemId && it.isReclassify()
+    }.maxWithOrNull(compareBy<ProcessingJob>({ it.createdAt }, { it.id }))
 
     @Synchronized
     override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {

@@ -19,6 +19,7 @@ import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.LastReclassifyResult
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.member.AuthError
@@ -163,6 +164,7 @@ class ItemControllerTest {
                 retry = ItemRetryState.AVAILABLE,
                 linkOnly = false,
                 reclassify = ItemReclassifyState.HIDDEN,
+                reclassifyResult = null,
             ),
         )
 
@@ -185,6 +187,19 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.retry").value("AVAILABLE"))
             .andExpect(jsonPath("$.data.linkOnly").value(false))
             .andExpect(jsonPath("$.data.reclassify").value("HIDDEN"))
+            .andExpect(jsonPath("$.data.reclassifyResult").value(null as Any?))
+    }
+
+    @Test
+    fun `S-3 재분류가 못 찾음으로 끝났으면 reclassifyResult 가 NOT_FOUND 다`() {
+        given(itemService.detail(42, 55)).willReturn(
+            detail(category = null).copy(reclassifyResult = LastReclassifyResult.NOT_FOUND),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.reclassify").value("AVAILABLE"))
+            .andExpect(jsonPath("$.data.reclassifyResult").value("NOT_FOUND"))
     }
 
     @Test
@@ -537,6 +552,7 @@ class ItemControllerTest {
         retry = ItemRetryState.HIDDEN,
         linkOnly = false,
         reclassify = ItemReclassifyState.AVAILABLE,
+        reclassifyResult = null,
     )
 
     private fun authorized(request: MockHttpServletRequestBuilder) =

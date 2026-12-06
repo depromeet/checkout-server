@@ -1,7 +1,7 @@
 name: Claude review
 
 # main·develop 대상 PR 을 Claude 가 적대적으로 리뷰해 PR 댓글로 남긴다. 머지를 막지 않는다. 규칙과 이유: docs/ci.md 6장
-#   - 자동 리뷰: PR 당 한 번. Claude review trigger 워크플로(PR 열림, draft → ready)가 끝나면 돈다. 이미 리뷰 댓글이 있으면 건너뛴다.
+#   - 자동 리뷰: PR 당 한 번. Claude review trigger 워크플로(PR 열림, draft → ready)가 끝나면 돈다. 이미 리뷰 댓글이 있거나 skip-ai-review 라벨이 있으면 건너뛴다.
 #   - 다시 리뷰: 쓰기 권한이 있는 사람이 PR 에 `/claude-review` 댓글을 쓰면 돈다. 이전 리뷰 댓글에서 지적한 것은 모두 빼고 새 문제만 찾는다.
 #   - 리뷰를 시작하면 "리뷰 중" 댓글을 달고, 끝나면 그 댓글을 결과로 고쳐 쓴다. 리뷰 한 번에 댓글 하나.
 # 잡: target(읽기) → start(댓글 쓰기) → review(읽기 + OIDC 토큰) → comment(댓글 쓰기). Claude 토큰을 받는 잡은 댓글을 쓰지 못한다.
@@ -86,6 +86,8 @@ jobs:
             > "$RUNNER_TEMP/input/previous.md"
           if [[ "$mode" == "auto" ]]; then
             [[ $(jq -r .draft <<< "$pr") == "false" ]] || skip "#$number 는 draft 다"
+            # 라벨은 이벤트 내용이 아니라 지금 PR 에서 읽는다. 직접 요청(/claude-review)은 라벨과 상관없이 돈다.
+            ! jq -e '.labels | any(.name == "skip-ai-review")' <<< "$pr" > /dev/null || skip "#$number 에 skip-ai-review 라벨이 있다. 리뷰하려면 /claude-review 댓글로"
             [[ ! -s "$RUNNER_TEMP/input/previous.md" ]] || skip "#$number 는 이미 리뷰했다. 다시 리뷰는 /claude-review 댓글로"
           fi
           rereview=true

@@ -18,6 +18,7 @@ import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -163,15 +164,111 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `철회 상태에서 건너뛴 재분류 작업은 화면 상태를 바꾸지 않는다`() {
-        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE))
+    fun `철회 상태면 재분류 작업은 결과 없이 다시 시도하지 않는 실패로 끝나고 화면 상태를 바꾸지 않는다`() {
+        val item = items.put(
+            savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE, category = null),
+        )
         val job = jobFor(item, JobReason.CATEGORY_CHANGED)
-        val result = handler.handle(job)
-        completeJob(job)
 
-        assertNull(result.save())
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertFalse(failure.retryable)
+        assertTrue(fetcher.requests.isEmpty())
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
         assertEquals(1, jobs.all().size)
+    }
+
+    @Test
+    fun `재분류를 요청한 뒤 철회했다가 다시 동의했어도 재분류 작업은 결과 없이 끝난다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofSeconds(10))
+        withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(10))
+        reagree(MEMBER)
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertTrue(fetcher.requests.isEmpty())
+    }
+
+    @Test
+    fun `재분류 분석 중에 철회하면 결과를 저장하지 않고 결과 없이 끝난다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        val result = handler.handle(job)
+        withdraw(MEMBER)
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `철회한 뒤 5분이 지나 실행된 재분류 작업은 시간 초과가 아니라 결과 없이 끝난다`() {
+        val item = items.put(
+            savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE, category = null),
+        )
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(6))
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+    }
+
+    @Test
+    fun `요청하고 5분이 지난 뒤 철회했으면 재분류 작업은 시간 초과로 끝난다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(6))
+        withdraw(MEMBER)
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+    }
+
+    @Test
+    fun `요청하고 5분이 지난 재분류 작업은 수집 · 분석 없이 다시 시도하지 않는 실패로 끝난다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(5))
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertFalse(failure.retryable)
+        assertTrue(fetcher.requests.isEmpty())
+    }
+
+    @Test
+    fun `저장하기 전에 요청하고 5분이 지났으면 재분류 결과를 버리고 다시 시도하지 않는 실패로 끝난다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        val result = handler.handle(job)
+        clock.advance(Duration.ofMinutes(5))
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertFalse(failure.retryable)
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `요청하고 5분이 지나지 않은 재분류 작업은 분석한다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(5).minusSeconds(1))
+
+        handler.handle(job).save()
+
+        assertEquals(analyzer.analysis.category, items.findById(item.id!!)!!.category)
     }
 
     @Test
@@ -458,6 +555,17 @@ class AnalyzeJobHandlerTest {
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, reason, clock.instant()))!!
+
+    private fun withdraw(memberId: Long) {
+        val withdrawn =
+            TermsAgreement(
+                TermsType.AI_TRANSFER,
+                TermsType.AI_TRANSFER.currentVersion,
+                TermsAction.WITHDRAWN,
+                clock.instant(),
+            )
+        members.appendTermsAgreements(memberId, listOf(withdrawn), clock.instant())
+    }
 
     private fun reagree(memberId: Long) {
         val agreed =

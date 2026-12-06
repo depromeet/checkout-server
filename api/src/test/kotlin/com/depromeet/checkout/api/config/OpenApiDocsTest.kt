@@ -63,6 +63,15 @@ class OpenApiDocsTest {
     }
 
     @Test
+    fun `S-3 상세는 마지막 재분류 결과를 못 찾음 · 분류 중 오류로 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(
+                jsonPath("$.components.schemas.ItemDetailResponse.properties.reclassifyResult.enum")
+                    .value(contains("NOT_FOUND", "ERROR")),
+            )
+    }
+
+    @Test
     fun `S-7 카테고리 직접 고르기의 category 는 필수로 보인다`() {
         mockMvc.perform(get("/v3/api-docs"))
             .andExpect(jsonPath("$.components.schemas.ItemCategoryRequest.required", hasItem("category")))
