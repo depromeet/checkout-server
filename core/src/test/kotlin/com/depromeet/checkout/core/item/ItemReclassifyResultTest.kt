@@ -177,6 +177,21 @@ class ItemReclassifyResultTest {
     }
 
     @Test
+    fun `철회했다가 다시 동의한 뒤 재분류를 다시 요청하면 받아들이고 남은 작업은 결과 없이 끝낸다`() {
+        val itemId = reclassified()
+        val oldJobId = reclassifyJobId(itemId)
+        withdraw()
+        reagree()
+
+        service.reclassify(memberId, itemId)
+
+        val old = jobs.findById(oldJobId)!!
+        assertEquals(JobStatus.FAILED, old.status)
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, old.lastErrorCode)
+        assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
+    }
+
+    @Test
     fun `5분이 지난 재분류 저장물의 정리 상태 카드는 재분류 중이 아니다`() {
         reclassified()
         clock.advance(Duration.ofMinutes(5))

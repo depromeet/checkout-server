@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -63,13 +64,13 @@ class ItemWriteService(
     }
 
     /**
-     * S-9 재분류 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404) → 정리 완료 · 미분류(409) → 이미 재분류 중(409, 요청하고 5분 안)
+     * S-9 재분류 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404) → 정리 완료 · 미분류(409) → 이미 재분류 중(409, 상세의 재분류 중과 같은 기준)
      * → 하루 한도(429). 회원 행을 잠가 같은 회원의 재분류 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
      * 받아들인 요청을 센다. 카테고리를 찾았는지와 관계없다(spec `be/api-import.md` I-4).
      */
     @Transactional
     fun reclassify(memberId: Long, itemId: Long, now: Instant): ItemReclassifyOutcome {
-        requireTermsAgreed(memberId)
+        val member = requireTermsAgreed(memberId)
         val item = savedItemRepository.findById(itemId)
             ?.takeIf { it.memberId == memberId && it.deletedAt == null }
             ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
@@ -79,13 +80,15 @@ class ItemWriteService(
                 "itemId=$itemId processStatus=${item.processStatus} category=${item.category}",
             )
         }
-        // 요청하고 5분이 지난 재분류는 끝난 것이라 시간 초과로 끝내고 새 요청을 받는다.
-        // 늦게 나온 결과는 그 작업이 버린다([AnalyzeJobHandler]).
+        // 진행 중인 작업이 상세 · 카드에서 재분류 중이 아니면([ReclassifyProgress]) 끝내고 새 요청을 받는다. 요청한 뒤 철회한 적이 있으면
+        // 결과 없이, 5분이 지났으면 시간 초과로 끝낸다. 늦게 나온 결과는 그 작업이 버린다([AnalyzeJobHandler]).
         jobRepository.findActiveReclassify(listOf(itemId)).forEach {
-            if (!ReclassifyTimeLimit.isOver(it.createdAt, now)) {
-                throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
+            val errorCode = when {
+                !member.canSendToExternalAiSince(it.createdAt) -> AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN
+                ReclassifyTimeLimit.isOver(it.createdAt, now) -> AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT
+                else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
             }
-            jobRepository.failUnfinished(it.id!!, AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, null, now)
+            jobRepository.failUnfinished(it.id!!, errorCode, null, now)
         }
         val used = jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
         if (used >= settings.reclassifyDaily) {
@@ -141,13 +144,14 @@ class ItemWriteService(
     }
 
     /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.canSendToExternalAi`). */
-    private fun requireTermsAgreed(memberId: Long) {
+    private fun requireTermsAgreed(memberId: Long): Member {
         val member = memberRepository.lockById(memberId)
             ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
         val missing = member.missingRequiredTerms()
         if (!member.canSendToExternalAi()) {
             throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "memberId=$memberId missing=$missing")
         }
+        return member
     }
 
     /** 정리(ANALYZE) 작업을 만든다. 같은 저장물에 진행 중인 정리 작업이 있으면 null 이다. 발행은 [ItemService.enqueueAnalyze] 가 한다. */

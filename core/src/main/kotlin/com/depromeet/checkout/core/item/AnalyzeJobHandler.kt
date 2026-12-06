@@ -88,8 +88,9 @@ class AnalyzeJobHandler(
         return JobResult {
             val now = clock.instant()
             if (job.reason == JobReason.CATEGORY_CHANGED) {
-                // 분석하는 동안 철회했거나 5분이 지났으면 결과를 버린다. 동의 기록과 엇갈리지 않게 회원 행을 잠그고 본다.
-                checkReclassifyConsent(job, consentService.canSendToExternalAiSinceLocked(item.memberId, job.createdAt))
+                // 분석하는 동안 철회했거나 5분이 지났으면 결과를 버린다. 회원 행은 잠그지 않는다. 이 트랜잭션은 작업 행을 먼저 바꿨고
+                // S-9 는 회원 행을 잠근 뒤 작업 행을 바꿔, 잠그면 서로 기다릴 수 있다. 저장과 같은 순간 커밋된 철회는 놓칠 수 있다.
+                checkReclassifyConsent(job, consentService.canSendToExternalAiSince(item.memberId, job.createdAt))
                 checkReclassifyTimeLimit(job)
             }
             if (itemRepository.saveAnalysisResult(item.id!!, item.version, result, now) == 0) {

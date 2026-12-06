@@ -35,10 +35,6 @@ class MemberConsentService(private val memberRepository: MemberRepository) {
     fun canSendToExternalAiSince(memberId: Long, since: Instant): Boolean =
         memberRepository.findById(memberId)?.canSendToExternalAiSince(since) ?: false
 
-    /** [canSendToExternalAiSince] 와 같은 기준이지만 회원 행을 잠그고 읽는다([canSendToExternalAiLocked]). */
-    fun canSendToExternalAiSinceLocked(memberId: Long, since: Instant): Boolean =
-        memberRepository.lockById(memberId)?.canSendToExternalAiSince(since) ?: false
-
     /**
      * [canSendToExternalAi] 와 같은 기준이지만 회원 행을 잠그고(`for update`) 읽는다. 바깥 트랜잭션 안에서 부른다.
      * 약관 동의 기록(회원 행 UPDATE)은 이 트랜잭션이 끝날 때까지 기다리므로, 동의와 엇갈려도 둘 중 하나가 상대의 결과를 본다.
