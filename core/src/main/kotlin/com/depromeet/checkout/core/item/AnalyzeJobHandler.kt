@@ -49,8 +49,7 @@ class AnalyzeJobHandler(
             ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
 
         if (job.reason == JobReason.CATEGORY_CHANGED) {
-            checkReclassifyConsent(job, consentService.canSendToExternalAiSince(item.memberId, job.createdAt))
-            checkReclassifyTimeLimit(job)
+            checkReclassify(job, item.memberId)
         } else if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return pauseIfWithdrawn(job)
@@ -90,8 +89,7 @@ class AnalyzeJobHandler(
             if (job.reason == JobReason.CATEGORY_CHANGED) {
                 // 분석하는 동안 철회했거나 5분이 지났으면 결과를 버린다. 회원 행은 잠그지 않는다. 이 트랜잭션은 작업 행을 먼저 바꿨고
                 // S-9 는 회원 행을 잠근 뒤 작업 행을 바꿔, 잠그면 서로 기다릴 수 있다. 저장과 같은 순간 커밋된 철회는 놓칠 수 있다.
-                checkReclassifyConsent(job, consentService.canSendToExternalAiSince(item.memberId, job.createdAt))
-                checkReclassifyTimeLimit(job)
+                checkReclassify(job, item.memberId)
             }
             if (itemRepository.saveAnalysisResult(item.id!!, item.version, result, now) == 0) {
                 if (itemRepository.findById(item.id)?.deletedAt != null) {
@@ -154,20 +152,18 @@ class AnalyzeJobHandler(
     }
 
     /**
-     * 재분류는 요청한 뒤 한 번이라도 외부 AI 로 보낼 수 없게 됐으면([consented] 가 거짓) 결과 없이 끝나고, 다시 동의해도 이어 가지 않는다
-     * (spec `be/api-collection.md` S-9). 상세가 결과 없음으로 보도록 이 코드의 실패로 남긴다. 5분보다 먼저 본다.
+     * 재분류가 끝났는지 본다. 요청부터 끝날 때까지 철회했으면 결과 없이([ERROR_RECLASSIFY_WITHDRAWN], 다시 동의해도 이어 가지 않는다),
+     * 요청하고 5분이 지났으면 시간 초과([ERROR_RECLASSIFY_TIME_LIMIT])로 끝난다(spec `be/api-collection.md` S-9). 철회를 먼저 보고,
+     * 5분이 지난 뒤의 철회는 보지 않는다([ReclassifyTimeLimit.endsByWithdrawal]). 상세가 결과를 나누도록 실패 코드로 남긴다.
      */
-    private fun checkReclassifyConsent(job: ProcessingJob, consented: Boolean) {
-        if (consented) return
-        log.info("재분류를 요청한 뒤 외부 AI 로 보낼 수 없게 되어 결과 없이 끝낸다: jobId={}, savedItemId={}", job.id, job.savedItemId)
-        throw JobFailure(ERROR_RECLASSIFY_WITHDRAWN, retryable = false)
-    }
-
-    /** 요청하고 5분이 지난 재분류는 끝난 것이다. 분석하지 않고, 늦게 나온 결과는 버린다(spec `be/api-collection.md` S-9). */
-    private fun checkReclassifyTimeLimit(job: ProcessingJob) {
-        if (job.reason == JobReason.CATEGORY_CHANGED && ReclassifyTimeLimit.isOver(job.createdAt, clock.instant())) {
-            throw JobFailure(ERROR_RECLASSIFY_TIME_LIMIT, retryable = false)
+    private fun checkReclassify(job: ProcessingJob, memberId: Long) {
+        val now = clock.instant()
+        val until = ReclassifyTimeLimit.consentUntil(job.createdAt, now)
+        if (!consentService.keptAiTransferConsent(memberId, job.createdAt, until)) {
+            log.info("재분류를 요청한 뒤 철회해 결과 없이 끝낸다: jobId={}, savedItemId={}", job.id, job.savedItemId)
+            throw JobFailure(ERROR_RECLASSIFY_WITHDRAWN, retryable = false)
         }
+        if (until != null) throw JobFailure(ERROR_RECLASSIFY_TIME_LIMIT, retryable = false)
     }
 
     /** 처음 정리 · 다시 정리만 정리 전으로 두거나 다시 넣는다([pauseForExternalAiWithdrawal]). 메모 수정 정리 작업은 작업만 끝낸다. */

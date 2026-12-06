@@ -1,9 +1,11 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
@@ -192,6 +195,35 @@ class ItemReclassifyResultTest {
     }
 
     @Test
+    fun `5분이 지난 뒤 철회해도 분류 중 오류 그대로다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofMinutes(6))
+        withdraw()
+
+        assertEquals(LastReclassifyResult.ERROR, service.detail(memberId, itemId).reclassifyResult)
+    }
+
+    @Test
+    fun `남은 재분류 작업이 그사이 끝나 끝내지 못했으면 409 이고 새 작업을 넣지 않는다`() {
+        // 워커가 그사이 작업을 끝내(DONE) 실패로 바꿀 행이 없다.
+        val finishedMeanwhile = object : ProcessingJobRepository by jobs {
+            override fun failUnfinished(id: Long, errorCode: String, errorDetail: String?, now: Instant): Int {
+                val attempt = jobs.start(id, now, now)!!
+                jobs.complete(id, attempt, now)
+                return jobs.failUnfinished(id, errorCode, errorDetail, now)
+            }
+        }
+        val racing = ItemWriteService(members, items, finishedMeanwhile, SETTINGS)
+        val itemId = reclassified()
+        clock.advance(Duration.ofMinutes(5))
+
+        val error = assertFailsWith<AppException> { racing.reclassify(memberId, itemId, clock.instant()) }
+
+        assertEquals(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, error.errorCode)
+        assertEquals(1, jobs.all().count { it.savedItemId == itemId })
+    }
+
+    @Test
     fun `5분이 지난 재분류 저장물의 정리 상태 카드는 재분류 중이 아니다`() {
         reclassified()
         clock.advance(Duration.ofMinutes(5))
@@ -249,5 +281,6 @@ class ItemReclassifyResultTest {
     companion object {
         private val NOW = Instant.parse("2026-12-12T03:00:00Z")
         private val SAVED_AT = Instant.parse("2026-12-01T00:00:00Z")
+        private val SETTINGS = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5)
     }
 }

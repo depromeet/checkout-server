@@ -84,11 +84,21 @@ class ItemWriteService(
         // 결과 없이, 5분이 지났으면 시간 초과로 끝낸다. 늦게 나온 결과는 그 작업이 버린다([AnalyzeJobHandler]).
         jobRepository.findActiveReclassify(listOf(itemId)).forEach {
             val errorCode = when {
-                !member.canSendToExternalAiSince(it.createdAt) -> AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN
+                ReclassifyTimeLimit.endsByWithdrawal(
+                    member,
+                    it.createdAt,
+                    now,
+                ) -> AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN
                 ReclassifyTimeLimit.isOver(it.createdAt, now) -> AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT
                 else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
             }
-            jobRepository.failUnfinished(it.id!!, errorCode, null, now)
+            // 0 이면 그사이 워커가 끝냈다. 앞에서 읽은 저장물이 낡았을 수 있어(카테고리를 찾음) 받지 않는다. 화면은 상세를 다시 부른다.
+            if (jobRepository.failUnfinished(it.id!!, errorCode, null, now) == 0) {
+                throw AppException(
+                    ItemError.ITEM_RECLASSIFY_NOT_ALLOWED,
+                    "itemId=$itemId reclassify finished meanwhile",
+                )
+            }
         }
         val used = jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
         if (used >= settings.reclassifyDaily) {

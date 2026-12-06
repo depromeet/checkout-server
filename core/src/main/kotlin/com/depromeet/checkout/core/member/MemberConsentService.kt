@@ -31,9 +31,9 @@ class MemberConsentService(private val memberRepository: MemberRepository) {
     fun canSendToExternalAi(memberId: Long): Boolean =
         memberRepository.findById(memberId)?.canSendToExternalAi() ?: false
 
-    /** [since] 부터 줄곧 외부 AI 로 보내도 됐는지([Member.canSendToExternalAiSince]). 회원이 없으면 거짓이다. */
-    fun canSendToExternalAiSince(memberId: Long, since: Instant): Boolean =
-        memberRepository.findById(memberId)?.canSendToExternalAiSince(since) ?: false
+    /** [from] 부터 [until] 전까지(null 이면 지금까지) 외부 AI 전송 동의를 유지했는지([Member.keptAiTransferConsent]). 회원이 없으면 거짓이다. */
+    fun keptAiTransferConsent(memberId: Long, from: Instant, until: Instant?): Boolean =
+        memberRepository.findById(memberId)?.keptAiTransferConsent(from, until) ?: false
 
     /**
      * [canSendToExternalAi] 와 같은 기준이지만 회원 행을 잠그고(`for update`) 읽는다. 바깥 트랜잭션 안에서 부른다.

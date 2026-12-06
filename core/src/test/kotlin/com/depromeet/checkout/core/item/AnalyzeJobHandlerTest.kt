@@ -184,7 +184,9 @@ class AnalyzeJobHandlerTest {
     fun `재분류를 요청한 뒤 철회했다가 다시 동의했어도 재분류 작업은 결과 없이 끝난다`() {
         val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
         val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofSeconds(10))
         withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(10))
         reagree(MEMBER)
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
@@ -217,6 +219,18 @@ class AnalyzeJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
         assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+    }
+
+    @Test
+    fun `요청하고 5분이 지난 뒤 철회했으면 재분류 작업은 시간 초과로 끝난다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(6))
+        withdraw(MEMBER)
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
     }
 
     @Test
