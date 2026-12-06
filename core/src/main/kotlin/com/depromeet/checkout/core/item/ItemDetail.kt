@@ -22,16 +22,17 @@ data class ItemDetail(
     val retry: ItemRetryState,
     val linkOnly: Boolean,
     val reclassify: ItemReclassifyState,
+    val reclassifyResult: LastReclassifyResult?,
 ) {
     companion object {
         /**
-         * [reclassifying] 은 진행 중인 재분류 작업이 있는지, [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
+         * [reclassify] 는 재분류 진행 상태([ReclassifyProgress]), [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
          * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지다([ItemRetryState.of]).
          */
         fun of(
             item: SavedItem,
             domains: RegistrableDomains,
-            reclassifying: Boolean,
+            reclassify: ReclassifyProgress,
             reclassifyLimitReached: Boolean,
             retryFailedToday: Boolean,
             retryLimitReached: Boolean,
@@ -56,9 +57,10 @@ data class ItemDetail(
                 reclassify = ItemReclassifyState.of(
                     item.processStatus,
                     item.category,
-                    reclassifying,
+                    reclassify.inProgress,
                     reclassifyLimitReached,
                 ),
+                reclassifyResult = reclassify.result,
             )
         }
     }

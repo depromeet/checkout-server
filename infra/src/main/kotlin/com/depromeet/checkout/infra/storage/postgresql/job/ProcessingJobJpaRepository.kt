@@ -1,6 +1,8 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobType
 import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
@@ -137,6 +139,13 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         """,
     )
     fun existsActiveAnalyze(@Param("savedItemId") savedItemId: Long): Boolean
+
+    /** 저장물의 가장 최근에 만든 작업 하나. idx_processing_job_saved_item(saved_item_id, created_at desc) 을 탄다. */
+    fun findFirstBySavedItemIdAndJobTypeAndReasonOrderByCreatedAtDescIdDesc(
+        savedItemId: Long,
+        jobType: JobType,
+        reason: JobReason,
+    ): ProcessingJobJpaEntity?
 
     /** 진행 중인 재분류 작업. uk_processing_job_active_analyze 를 탄다. */
     @Query(

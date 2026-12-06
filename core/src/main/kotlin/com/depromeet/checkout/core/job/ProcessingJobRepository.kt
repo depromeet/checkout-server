@@ -62,6 +62,9 @@ interface ProcessingJobRepository {
     /** [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 재분류 작업. 저장물마다 많아야 하나다(진행 중인 ANALYZE 는 하나). */
     fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob>
 
+    /** 저장물의 가장 최근 재분류 작업. 끝난 작업도 본다. 재분류한 적이 없으면 null 이다. */
+    fun findLatestReclassify(savedItemId: Long): ProcessingJob?
+
     /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
     fun countReclassifySince(memberId: Long, since: Instant): Long
 

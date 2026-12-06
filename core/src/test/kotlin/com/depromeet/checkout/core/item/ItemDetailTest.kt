@@ -17,7 +17,7 @@ class ItemDetailTest {
     ) = ItemDetail.of(
         item,
         FakeRegistrableDomains(),
-        reclassifying,
+        ReclassifyProgress(inProgress = reclassifying, result = null),
         reclassifyLimitReached,
         retryFailedToday,
         retryLimitReached,
