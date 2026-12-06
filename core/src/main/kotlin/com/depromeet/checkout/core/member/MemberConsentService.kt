@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.common.error.AppException
 import org.springframework.stereotype.Service
+import java.time.Instant
 
 /**
  * 외부 AI 로 보내도 되는지 확인한다. 기준은 [Member.canSendToExternalAi] 하나다.
@@ -29,6 +30,14 @@ class MemberConsentService(private val memberRepository: MemberRepository) {
     /** 외부 AI 를 부르기 전(워커), 또는 정리 상태를 보여 주기 전에 확인한다. 회원이 없으면 거짓이다. */
     fun canSendToExternalAi(memberId: Long): Boolean =
         memberRepository.findById(memberId)?.canSendToExternalAi() ?: false
+
+    /** [since] 부터 줄곧 외부 AI 로 보내도 됐는지([Member.canSendToExternalAiSince]). 회원이 없으면 거짓이다. */
+    fun canSendToExternalAiSince(memberId: Long, since: Instant): Boolean =
+        memberRepository.findById(memberId)?.canSendToExternalAiSince(since) ?: false
+
+    /** [canSendToExternalAiSince] 와 같은 기준이지만 회원 행을 잠그고 읽는다([canSendToExternalAiLocked]). */
+    fun canSendToExternalAiSinceLocked(memberId: Long, since: Instant): Boolean =
+        memberRepository.lockById(memberId)?.canSendToExternalAiSince(since) ?: false
 
     /**
      * [canSendToExternalAi] 와 같은 기준이지만 회원 행을 잠그고(`for update`) 읽는다. 바깥 트랜잭션 안에서 부른다.

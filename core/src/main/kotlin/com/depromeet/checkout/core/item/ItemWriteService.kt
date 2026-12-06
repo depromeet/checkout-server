@@ -63,7 +63,7 @@ class ItemWriteService(
     }
 
     /**
-     * S-9 재분류 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404) → 정리 완료 · 미분류(409) → 이미 재분류 중(409)
+     * S-9 재분류 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404) → 정리 완료 · 미분류(409) → 이미 재분류 중(409, 요청하고 5분 안)
      * → 하루 한도(429). 회원 행을 잠가 같은 회원의 재분류 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
      * 받아들인 요청을 센다. 카테고리를 찾았는지와 관계없다(spec `be/api-import.md` I-4).
      */
@@ -79,8 +79,13 @@ class ItemWriteService(
                 "itemId=$itemId processStatus=${item.processStatus} category=${item.category}",
             )
         }
-        if (jobRepository.findActiveReclassify(listOf(itemId)).isNotEmpty()) {
-            throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
+        // 요청하고 5분이 지난 재분류는 끝난 것이라 시간 초과로 끝내고 새 요청을 받는다.
+        // 늦게 나온 결과는 그 작업이 버린다([AnalyzeJobHandler]).
+        jobRepository.findActiveReclassify(listOf(itemId)).forEach {
+            if (!ReclassifyTimeLimit.isOver(it.createdAt, now)) {
+                throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
+            }
+            jobRepository.failUnfinished(it.id!!, AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, null, now)
         }
         val used = jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
         if (used >= settings.reclassifyDaily) {

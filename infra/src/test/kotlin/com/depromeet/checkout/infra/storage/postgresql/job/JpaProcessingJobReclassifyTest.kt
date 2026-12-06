@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /** 재분류(S-9) 작업 조회: 재분류 중인 저장물, 오늘 재분류 요청 수. 재분류 작업은 `ANALYZE` · `CATEGORY_CHANGED` 다. */
 class JpaProcessingJobReclassifyTest : StorageTest() {
@@ -48,6 +50,41 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
     @Test
     fun `저장물을 하나도 주지 않으면 재분류 작업도 없다`() {
         assertEquals(emptyList(), jobRepository.findActiveReclassify(emptyList()))
+    }
+
+    @Test
+    fun `가장 최근 재분류 작업은 끝난 작업도 보고 다른 사유의 정리 작업은 보지 않는다`() {
+        val itemId = item()
+        create(itemId, at = NOW.minusSeconds(60)).id!!.let { jobRepository.failUnfinished(it, "TEST", null, NOW) }
+        val latest = create(itemId)
+        jobRepository.failUnfinished(latest.id!!, "LATEST", null, NOW)
+        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW.plusSeconds(1)))
+
+        val found = jobRepository.findLatestReclassify(itemId)
+
+        assertEquals(latest.id, found?.id)
+        assertEquals("LATEST", found?.lastErrorCode)
+    }
+
+    @Test
+    fun `진행 중인 재분류 작업을 실패로 끝내면 같은 저장물에 새 재분류 작업을 넣을 수 있다`() {
+        val itemId = item()
+        val stale = create(itemId, at = NOW.minusSeconds(600))
+        jobRepository.markQueued(stale.id!!, NOW)
+
+        jobRepository.failUnfinished(stale.id!!, "RECLASSIFY_TIME_LIMIT", null, NOW)
+        val next = jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.CATEGORY_CHANGED, NOW))
+
+        assertNotNull(next)
+        assertEquals(next.id, jobRepository.findLatestReclassify(itemId)?.id)
+    }
+
+    @Test
+    fun `재분류한 적이 없으면 가장 최근 재분류 작업이 없다`() {
+        val itemId = item()
+        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, NOW))
+
+        assertNull(jobRepository.findLatestReclassify(itemId))
     }
 
     @Test

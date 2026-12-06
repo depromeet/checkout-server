@@ -150,7 +150,12 @@ class ItemService(
         return ItemDetail.of(
             item,
             domains,
-            reclassifying = reclassifiable && jobRepository.findActiveReclassify(listOf(itemId)).isNotEmpty(),
+            reclassify = ReclassifyProgress.of(
+                item,
+                latestJob = if (reclassifiable) jobRepository.findLatestReclassify(itemId) else null,
+                member = if (reclassifiable) memberRepository.findById(memberId) else null,
+                now = now,
+            ),
             reclassifyLimitReached = reclassifiable &&
                 reclassifiedToday(memberId, now) >= limitSettings.reclassifyDaily,
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
@@ -344,12 +349,20 @@ class ItemService(
 
     /**
      * 정리 상태 카드. 재분류 중인지와 정리를 마지막으로 요청한 시각, 정리 한도로 실패한 날은 카드들의 처리 작업을 한 번에 읽어 정한다.
-     * 카드는 모두 한 회원의 것이다. 오늘 다시 정리 횟수는 정리 실패 카드가 있을 때만 센다.
+     * 카드는 모두 한 회원의 것이다. 오늘 다시 정리 횟수는 정리 실패 카드가 있을 때만 세고, 회원은 진행 중인 재분류 작업이 있을 때만 읽는다.
      */
     private fun importCards(items: List<SavedItem>): List<ImportCard> {
         val now = clock.instant()
         val ids = items.mapNotNull { it.id }
-        val reclassifying = jobRepository.findActiveReclassify(ids).map { it.savedItemId }.toSet()
+        // 재분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 요청하고 5분이 지난 재분류는 재분류 중이 아니다([ReclassifyProgress]).
+        val activeReclassify = jobRepository.findActiveReclassify(ids).associateBy { it.savedItemId }
+        val member = items.firstOrNull()?.takeIf {
+            activeReclassify.isNotEmpty()
+        }?.let { memberRepository.findById(it.memberId) }
+        val reclassifying = items
+            .filter { ReclassifyProgress.of(it, activeReclassify[it.id], member, now).inProgress }
+            .mapNotNull { it.id }
+            .toSet()
         val lastRequestedAt = jobRepository.findLatestAnalyzeCreatedAt(ids)
         val failedToday = retryFailedToday(items, now)
         val retryLimitReached = items.firstOrNull { it.failReason() != null }

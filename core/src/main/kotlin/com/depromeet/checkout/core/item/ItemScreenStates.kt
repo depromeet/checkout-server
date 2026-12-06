@@ -90,6 +90,15 @@ enum class ItemRetryState {
     }
 }
 
+/** S-3 마지막 재분류 결과(`reclassifyResult`). 결과가 없으면 null 이다. */
+enum class LastReclassifyResult {
+    /** 재분류가 끝났는데 카테고리를 찾지 못함 */
+    NOT_FOUND,
+
+    /** 재분류 작업이 실패했거나 요청하고 5분 안에 끝나지 않음 */
+    ERROR,
+}
+
 /** S-3 재분류 버튼 상태. 위에 있는 값이 먼저다. */
 enum class ItemReclassifyState {
     /** 버튼 없음: 카테고리를 직접 고름, AI 가 분류함, 정리 실패 */

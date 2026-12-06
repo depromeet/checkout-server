@@ -10,6 +10,7 @@ import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
+import com.depromeet.checkout.core.item.LastReclassifyResult
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -160,8 +161,13 @@ data class ItemDetailResponse(
             "메모가 있어도 참이다. 정리 실패 저장물은 거짓이다",
     )
     val linkOnly: Boolean,
-    @Schema(description = "재분류 버튼 상태. 동의를 철회해도 그대로다")
+    @Schema(description = "재분류 버튼 상태. 동의를 철회해도 그대로다. 재분류 중에 철회하면 IN_PROGRESS 가 아니다")
     val reclassify: ItemReclassifyState,
+    @Schema(
+        description = "마지막 재분류 결과. NOT_FOUND 못 찾음, ERROR 분류 중 오류(작업 실패, 요청하고 5분 안에 끝나지 않음). " +
+            "카테고리가 있거나, 재분류 중이거나, 재분류한 적이 없거나, 동의 철회로 결과 없이 끝났으면 null",
+    )
+    val reclassifyResult: LastReclassifyResult?,
 ) {
     companion object {
         fun from(detail: ItemDetail) = ItemDetailResponse(
@@ -181,6 +187,7 @@ data class ItemDetailResponse(
             retry = detail.retry,
             linkOnly = detail.linkOnly,
             reclassify = detail.reclassify,
+            reclassifyResult = detail.reclassifyResult,
         )
     }
 }

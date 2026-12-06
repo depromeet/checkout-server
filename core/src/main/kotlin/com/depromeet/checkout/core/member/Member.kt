@@ -43,6 +43,15 @@ data class Member(
         status == MemberStatus.ACTIVE && missingRequiredTerms().isEmpty() && aiTransferAgreed()
 
     /**
+     * [since] 부터 지금까지 줄곧 외부 AI 로 보내도 됐는지. 지금 보낼 수 있고 그사이 외부 AI 전송 동의를 철회한 적이 없어야 한다.
+     * 재분류는 요청한 뒤 한 번이라도 철회하면 다시 동의해도 이어 가지 않는다(spec `be/api-collection.md` S-9).
+     */
+    fun canSendToExternalAiSince(since: Instant): Boolean = canSendToExternalAi() &&
+        termsAgreements.none {
+            it.type == TermsType.AI_TRANSFER && it.action == TermsAction.WITHDRAWN && !it.at.isBefore(since)
+        }
+
+    /**
      * [type] 을 철회할 때 이력에 더할 기록. 이미 철회한 상태면 null 이다. 동의 기록이 없어도 철회 기록을 남긴다.
      * 철회할 수 없는 종류면 실패한다. 서비스가 먼저 걸러 400 으로 거절한다.
      */

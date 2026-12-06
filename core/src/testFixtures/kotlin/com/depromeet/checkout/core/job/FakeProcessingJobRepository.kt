@@ -118,6 +118,11 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         jobs.values.filter { it.savedItemId in savedItemIds && it.isReclassify() && it.status in ACTIVE }
 
     @Synchronized
+    override fun findLatestReclassify(savedItemId: Long): ProcessingJob? = jobs.values.filter {
+        it.savedItemId == savedItemId && it.isReclassify()
+    }.maxWithOrNull(compareBy<ProcessingJob>({ it.createdAt }, { it.id }))
+
+    @Synchronized
     override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {
         it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) == memberId
     }.toLong()
