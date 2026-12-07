@@ -20,13 +20,12 @@ APT::Periodic::Unattended-Upgrade "1";
 CONF
 
 # swap 2GB. 메모리가 모자랄 때 앱이 강제 종료되지 않게 받친다.
-if [ ! -f /swapfile ]; then
-  fallocate -l 2G /swapfile
-  chmod 600 /swapfile
-  mkswap /swapfile
-  swapon /swapfile
-  echo '/swapfile none swap sw 0 0' >>/etc/fstab
-fi
+# 단계마다 확인해 중간에 멈춘 뒤 다시 실행해도 끝까지 맞춘다.
+[ -f /swapfile ] || fallocate -l 2G /swapfile
+chmod 600 /swapfile
+blkid -t TYPE=swap /swapfile >/dev/null 2>&1 || mkswap /swapfile
+swapon --show=NAME --noheadings | grep -qx /swapfile || swapon /swapfile
+grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
 echo 'vm.swappiness=10' >/etc/sysctl.d/90-swappiness.conf
 sysctl --system
 

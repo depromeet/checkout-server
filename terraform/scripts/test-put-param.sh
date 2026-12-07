@@ -21,7 +21,7 @@ for arg in "$@"; do
     file=${arg#file://}
     cp "$file" "$FAKE_AWS_DIR/stdin"
     echo "$file" >"$FAKE_AWS_DIR/input-path"
-    stat -f '%Lp' "$file" >"$FAKE_AWS_DIR/input-mode" 2>/dev/null || stat -c '%a' "$file" >"$FAKE_AWS_DIR/input-mode"
+    stat -c '%a' "$file" >"$FAKE_AWS_DIR/input-mode" 2>/dev/null || stat -f '%Lp' "$file" >"$FAKE_AWS_DIR/input-mode"
   fi
   prev=$arg
 done

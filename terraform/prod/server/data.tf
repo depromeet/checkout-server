@@ -27,6 +27,15 @@ data "aws_iam_policy_document" "node_assume_role" {
 
 # 노드 역할: 앱 환경변수 읽기, 백업 올리기(지우기·읽기 없음), 로그·지표 쓰기.
 data "aws_iam_policy_document" "node" {
+  # AmazonSSMManagedInstanceCore 가 ssm:GetParameter(s) 를 리소스 * 로 허용한다.
+  # 허용은 정책끼리 합쳐지므로, 앱 경로 밖의 파라미터 읽기는 명시적으로 거부한다.
+  statement {
+    sid           = "DenyParamsOutsideAppEnv"
+    effect        = "Deny"
+    actions       = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "ssm:GetParameterHistory"]
+    not_resources = [local.env_path_arn, "${local.env_path_arn}/*"]
+  }
+
   statement {
     sid     = "ReadAppEnv"
     actions = ["ssm:GetParametersByPath", "ssm:GetParameters", "ssm:GetParameter"]

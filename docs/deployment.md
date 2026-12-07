@@ -46,14 +46,14 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | --- | --- | --- |
 | `local` | 각자 PC | 레포 루트의 `.env` |
 | `dev` | 개발 서버 | 서버의 `/srv/checkout/.env` (7절) |
-| `prod` | 운영 환경 | 미정 (운영 환경 구성을 정할 때 정한다) |
+| `prod` | 운영 서버 | 서버의 `/srv/checkout/.env`. 원본은 SSM Parameter Store `/checkout/prod/env/` (7절 "운영 인프라 (Terraform)") |
 
 - `SPRING_PROFILES_ACTIVE`를 주지 않으면 `local`로 뜬다. 서버에서는 반드시 지정한다.
 - 프로필별로 다른 설정이 생기면 `api/src/main/resources/application-{프로필}.yml`을 추가한다.
 
 ## 5. 환경변수
 
-값은 코드·설정 파일·문서에 넣지 않는다. 로컬은 레포 루트의 `.env`(커밋 금지), 서버는 `/srv/checkout/.env`(7절)에 둔다. 서버 값은 서버에서 직접 적고 서버 밖에 남기지 않는다. 이름은 `.env.example`에도 같은 목록을 둔다.
+값은 코드·설정 파일·문서에 넣지 않는다. 로컬은 레포 루트의 `.env`(커밋 금지), 서버는 `/srv/checkout/.env`(7절)에 둔다. 개발 서버 값은 서버에서 직접 적고 서버 밖에 남기지 않는다. 운영 서버 값의 원본은 SSM Parameter Store이고, 서버 `.env`는 거기서 만든다(7절 "운영 인프라 (Terraform)"). 이름은 `.env.example`에도 같은 목록을 둔다.
 
 "필요한 곳"은 그 값을 읽는 쪽이다. `앱`은 애플리케이션, `Compose`는 Compose 파일(로컬 `compose.yaml`, 서버 `deploy/compose.yaml`)이다. `서버`는 개발 서버 `.env`에 반드시 넣고, `로컬`은 로컬에서만 쓴다. `(선택)`은 기본값이 있어 비워도 된다.
 
@@ -159,7 +159,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | --- | --- | --- |
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
-| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), DB 덤프 버킷(보관 30일) | bootstrap 버킷 `prod/app/` |
+| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), DB 덤프 버킷(보관 30일, 덮어쓴 이전 버전도 30일) | bootstrap 버킷 `prod/app/` |
 | `terraform/prod/server` | Lightsail 인스턴스(`small_3_0`)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 로그 그룹(30일). `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
@@ -174,7 +174,8 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 - 공개 포트는 80, 443뿐이다. SSH(22)는 열지 않고, 접속과 서버 명령은 SSM으로 한다. 맥에는 Session Manager 플러그인(`brew install --cask session-manager-plugin`)이 필요하다.
   - 접속: `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID>`. 노드 ID(`mi-…`)는 `aws ssm describe-instance-information`으로 본다. `ssm-user`로 들어간다.
   - 명령만 보낼 때: `aws ssm send-command --document-name AWS-RunShellScript`. 명령은 `sh`로 실행된다.
-- 서버의 AWS CLI는 SSM 노드 역할(`checkout-prod-node`) 자격 증명을 쓴다. 앱 환경변수 읽기, 백업 버킷 `postgres/`에 올리기, 로그·지표 쓰기만 된다. 앱 SQS 키는 고정 IP에서만 쓸 수 있다.
+- 서버의 AWS CLI는 SSM 노드 역할(`checkout-prod-node`) 자격 증명을 쓴다. 이 자격 증명은 root에만 있어서 Run Command(root로 실행)에서는 바로 쓰이고, Session Manager 세션(`ssm-user`)에서는 `sudo`로 실행해야 한다.
+- 노드 역할로는 앱 환경변수(`/checkout/prod/env/`) 읽기, 백업 버킷 `postgres/`에 올리기, 로그·지표 쓰기만 된다. 다른 경로의 파라미터 읽기는 명시적으로 거부한다(SSM 에이전트용 AWS 관리 정책이 파라미터 읽기를 넓게 허용하기 때문). 앱 SQS 키는 고정 IP에서만 쓸 수 있다.
 - user_data는 Lightsail이 자기 스크립트를 앞에 붙여 `sh`로 실행한다. 그래서 `sh` 껍데기가 설치 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`, bash)를 써서 실행한다. 설치가 중간에 멈추면 고쳐서 이 파일을 다시 실행한다.
 
 새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):
@@ -184,10 +185,15 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
    `aws ssm create-activation --profile checkout-prod --region ap-northeast-2 --iam-role checkout-prod-node --registration-limit 1 --default-instance-name checkout-prod --expiration-date <1시간 뒤 UTC>`
 3. Lightsail 콘솔의 브라우저 SSH에서 `cloud-init status --long`이 `done`인지 보고 등록한다.
    `sudo snap stop amazon-ssm-agent` → `sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -code "<코드>" -id "<ID>" -region ap-northeast-2 -y` → `sudo snap start amazon-ssm-agent`
-4. `aws ssm describe-instance-information`에서 Online을 확인하고, 다 쓴 활성화를 지운다(`aws ssm delete-activation`).
+4. `aws ssm describe-instance-information`에서 Online을 확인하고, 다 쓴 활성화를 지운다(`aws ssm delete-activation`). 내 터미널에서 `aws ssm start-session`으로 실제로 들어가지는지 확인한다. 들어가지지 않으면 다음 단계로 가지 않는다(22번을 닫으면 다시 열어야 들어갈 수 있다).
 5. tfvars의 `browser_ssh_enabled`를 지우고 apply해 22번을 닫는다.
 
-앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 새로 만들면 옛 키를 지운다(`aws iam delete-access-key`).
+앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 사용자당 키는 두 개까지라 교체할 때는 새 키를 만든 뒤 아래 순서로 옛 키를 지운다.
+
+1. 아래 명령으로 새 키를 SSM에 넣는다.
+2. 서버 `.env`를 SSM에서 다시 만들고 앱 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`).
+3. 앱의 SQS 발행·받기가 되는지 확인한다.
+4. 옛 키를 지운다(`aws iam delete-access-key`). 앱이 옛 키로 떠 있는 동안 지우면 작업 처리가 멈춘다.
 
 ```bash
 umask 077; tmp=$(mktemp -d)

@@ -1,5 +1,5 @@
 # DB 덤프(pg_dump) 버킷. 서버는 올리기(PutObject)만 할 수 있다(prod/server 의 노드 역할).
-# 서버가 털려도 기존 백업을 지우지 못하고, 덮어써도 이전 버전이 남는다.
+# 서버가 털려도 기존 백업을 지우지 못하고, 덮어써도 이전 버전이 보관 기간 동안 남는다.
 resource "aws_s3_bucket" "backup" {
   bucket = local.backup_bucket_name
 
@@ -57,7 +57,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "backup" {
     }
 
     noncurrent_version_expiration {
-      noncurrent_days = 7
+      noncurrent_days = var.backup_retention_days
     }
 
     abort_incomplete_multipart_upload {

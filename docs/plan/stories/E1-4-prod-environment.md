@@ -17,7 +17,7 @@
   - [x] 파일은 자원 종류마다 하나, 정책은 `data.tf` (참고: DevopsArtFactory/terraform-provisioning 스타일을 줄임)
   - [x] `scripts/ci/select-tests.sh` 건너뛰기 목록에 `terraform/`, `docs/architecture.md`의 "인프라 코드화" 수정
 - [ ] 비용 (계정)
-  - [x] Budgets 월 $30, 실제 80%·100%, 예상 100% 메일 알림(Terraform, `prod/account`). IAM 사용자로 Budgets 조회됨(결제 정보 IAM 접근 따로 켤 필요 없어 보임)
+  - [x] Budgets 월 $25(tfvars, 코드 기본값 30), 실제 80%·100%, 예상 100% 메일 알림(Terraform, `prod/account`). IAM 사용자로 Budgets 조회됨(결제 정보 IAM 접근 따로 켤 필요 없어 보임)
   - [x] account apply
   - [ ] 보안 알림 메일 구독 확인(링크 누르기, 사람)
 - [ ] 계정 보안 (`prod/account`, 계정)
@@ -29,7 +29,7 @@
   - [x] account plan → 확인 → apply (174개 생성, 다시 plan 해 차이 없음 확인)
   - [ ] GuardDuty 무료 30일 끝나기 전 콘솔 사용량(예상 비용) 확인
 - [ ] 서버 (서버, `prod/server`)
-  - [x] Lightsail 2GB + 고정 IP + 공개 포트 80/443만(22 닫음, 접속은 SSM만) + 자동 스냅샷 add-on(18:00 UTC), `prevent_destroy`, `user_data`는 처음만 (`prod/server` 코드). SSM 등록 전에만 22번을 `lightsail-connect`(브라우저 SSH)에 연다
+  - [x] Lightsail 2GB + 고정 IP + 공개 포트 80/443만(접속은 SSM만, 22는 머지 뒤 apply로 닫음) + 자동 스냅샷 add-on(18:00 UTC), `prevent_destroy`, `user_data`는 처음만 (`prod/server` 코드). SSM 등록 전에만 22번을 `lightsail-connect`(브라우저 SSH)에 연다
   - [x] server plan → 확인 → apply (12개, 다시 plan 해 차이 없음, 인스턴스 running·포트 80/443 + 22는 lightsail-connect만·자동 스냅샷 확인)
   - [x] user_data: Docker(journald 드라이버, live-restore, no-new-privileges), swap 2GB, journald 1GB, 옛 이미지 정리 타이머, 보안 업데이트 자동 적용, SSM 에이전트, AWS CLI. Lightsail이 앞에 자기 스크립트를 붙여 sh(dash)로 돌려서 sh 껍데기 + bash 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`)로 바꿈
   - [x] 지금 서버는 처음 user_data가 `pipefail`에서 멈춰서, 고친 스크립트를 Run Command로 실행(성공). 설치 결과 확인
@@ -54,7 +54,9 @@
   - [x] SSM 하이브리드 노드 역할(Terraform): 환경변수 읽기, 백업 올리기만, 로그·지표 쓰기 (`prod/server` 코드)
   - [x] 활성화는 CLI, 브라우저 SSH로 등록(Online), 다 쓴 활성화 삭제
   - [x] 노드 역할 확인(Run Command): 환경변수 8개 읽기·복호화, 백업 `postgres/` 올리기만(지우기·읽기·다른 경로·SSM 쓰기 거부)
-  - [ ] Session Manager 접속 확인, 22번 닫기(`browser_ssh_enabled` 기본값 false, PR 머지 뒤 apply)
+  - [x] Session Manager 접속 확인(`ssm-user`)
+  - [ ] 22번 닫기(`browser_ssh_enabled` 기본값 false, PR 머지 뒤 apply)
+  - [ ] 리뷰 반영 apply(PR 머지 뒤): 노드 역할에 앱 경로 밖 파라미터 읽기 거부, 백업 이전 버전 보관 30일. apply 뒤 서버에서 다른 경로 `GetParameter` 거부 확인
   - [x] 로그 그룹 30일(Terraform: app, caddy, system)
   - [ ] CloudWatch 에이전트 설정(app·Caddy 로그, 루트 디스크·메모리), 컨테이너별 구분 확인
 - [ ] 연결 (연결)

@@ -21,7 +21,7 @@ variable "aws_region" {
 }
 
 variable "backup_retention_days" {
-  description = "DB 덤프 보관 기간(일)"
+  description = "DB 덤프 보관 기간(일). 덮어써 이전 버전이 된 덤프도 같은 기간 남긴다"
   type        = number
   default     = 30
 }
