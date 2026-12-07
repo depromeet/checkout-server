@@ -57,10 +57,18 @@ data "aws_iam_policy_document" "node" {
     }
   }
 
+  # 없는 이름으로만 올린다: If-None-Match 헤더가 없으면 거부, 같은 이름이 있으면 S3 가 412 로 막는다.
+  # 서버가 털려도 기존 덤프를 덮어쓸 수 없다. 덤프는 한 번에 올린다(put-object --if-none-match '*').
   statement {
-    sid       = "PutBackups"
+    sid       = "PutNewBackupsOnly"
     actions   = ["s3:PutObject"]
     resources = ["${local.app.backup_bucket_arn}/postgres/*"]
+
+    condition {
+      test     = "Null"
+      variable = "s3:if-none-match"
+      values   = ["false"]
+    }
   }
 
   statement {

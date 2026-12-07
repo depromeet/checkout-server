@@ -56,15 +56,15 @@
   - [x] 노드 역할 확인(Run Command): 환경변수 8개 읽기·복호화, 백업 `postgres/` 올리기만(지우기·읽기·다른 경로·SSM 쓰기 거부)
   - [x] Session Manager 접속 확인(`ssm-user`)
   - [ ] 22번 닫기(`browser_ssh_enabled` 기본값 false, PR 머지 뒤 apply)
-  - [ ] 리뷰 반영 apply(PR 머지 뒤): 노드 역할에 앱 경로 밖 파라미터 읽기 거부, 백업 이전 버전 보관 30일. apply 뒤 서버에서 다른 경로 `GetParameter` 거부 확인
+  - [ ] 리뷰 반영 apply(PR 머지 뒤): 노드 역할에 앱 경로 밖 파라미터 읽기 거부, 백업은 없는 이름으로만 올리기(If-None-Match 강제)·이전 버전 1일. apply 뒤 서버에서 다른 경로 `GetParameter` 거부, 백업 조건 없이 올리기 거부·같은 이름 다시 올리기 실패·새 이름 성공 확인
   - [x] 로그 그룹 30일(Terraform: app, caddy, system)
   - [ ] CloudWatch 에이전트 설정(app·Caddy 로그, 루트 디스크·메모리), 컨테이너별 구분 확인
 - [ ] 연결 (연결)
   - [ ] Porkbun `api` A 레코드 부탁(팀원, Terraform 밖), 인증서 발급 확인
   - [ ] Vercel `API_URL`(웹), 카카오 운영 콜백, Gemini 유료 키, Anthropic 운영 한도 (사람)
 - [ ] 백업 (백업, 복원 리허설)
-  - [x] 백업 버킷 + 수명 주기(이전 버전 7일)(Terraform `prod/app` 코드). 서버는 올리기만(노드 역할, `prod/server`)
-  - [ ] 백업 스크립트(`set -euo pipefail`, `pg_restore --list`·크기 하한 검증, 날짜 이름, 성공 지표) + systemd 타이머
+  - [x] 백업 버킷 + 수명 주기(보관 30일, 이전 버전 1일)(Terraform `prod/app` 코드). 서버는 없는 이름으로 올리기만(노드 역할, `prod/server`)
+  - [ ] 백업 스크립트(`set -euo pipefail`, `pg_restore --list`·크기 하한 검증, 날짜·시각 이름 `postgres/<UTC 시각>.dump`, `put-object --if-none-match '*'`, 성공 지표) + systemd 타이머
   - [ ] 수동 스냅샷 주 1회 절차
   - [ ] 복원 리허설: 새 인스턴스에서 덤프로 앱 기동
 - [ ] 문서 (문서)
@@ -84,7 +84,7 @@
 - Terraform으로 못 하는 것: 루트 MFA, SSM 활성화 코드(state에 남지 않게 CLI), 앱 SQS 액세스 키(같은 이유), 외부 키 값(카카오·LLM), Porkbun·Vercel·카카오 콘솔 설정.
 - 정할 것(이슈 본문): 백업 보관 기간, Anthropic 지출 한도.
 - 예산 금액: 첫 달 $25(12/7 승환), 한 달 실제 비용을 본 뒤 조정.
-- 백업 보관 30일(12/7 승환). 처리방침에 탈퇴 뒤 백업에 최대 30일 남는다는 문구 필요.
+- 백업 보관 30일(12/7 승환). 처리방침에 탈퇴 뒤 백업에 최대 30일 남는다는 문구 필요(실제 완전 삭제는 만료 뒤 하루 안).
 - 디스코드 알림: SNS → Lambda → 웹훅(웹훅 URL은 SSM SecureString). 채널 웹훅 권한이 있는 사람이 URL을 만들어야 함.
 - 보안 3종 월 예상(서울 단가는 AWS Price List API 확인, 사용량은 추정): CloudTrail 약 $0.15(S3 PUT), Access Analyzer $0, GuardDuty $0.05~0.25. 합계 $0.5 미만.
 - 실측: 컨테이너 없이 OS·Docker·SSM 에이전트·snapd만 떠 있을 때 used 509MB, available 1,396MB(전체 1,905MB). 디스크 4.8G/58G.
