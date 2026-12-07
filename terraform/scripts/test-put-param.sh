@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# put-param.sh 를 가짜 aws 로 검사한다. 값이 명령 인자·화면에 나오지 않는지, 임시 파일을 남기지 않는지, 허용한 이름만 받는지 본다.
+# 실행: terraform/scripts/test-put-param.sh
+set -euo pipefail
+
+script="$(cd "$(dirname "$0")" && pwd)/put-param.sh"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
+
+# 가짜 aws: 인자를 기록하고, --cli-input-json 으로 받은 파일의 내용·권한·경로를 남긴 뒤 버전을 출력한다.
+mkdir -p "$work/bin"
+cat >"$work/bin/aws" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$FAKE_AWS_DIR/args"
+prev=""
+for arg in "$@"; do
+  if [[ "$prev" == "--cli-input-json" ]]; then
+    file=${arg#file://}
+    cp "$file" "$FAKE_AWS_DIR/stdin"
+    echo "$file" >"$FAKE_AWS_DIR/input-path"
+    stat -f '%Lp' "$file" >"$FAKE_AWS_DIR/input-mode" 2>/dev/null || stat -c '%a' "$file" >"$FAKE_AWS_DIR/input-mode"
+  fi
+  prev=$arg
+done
+echo 3
+FAKE
+chmod +x "$work/bin/aws"
+
+# put-param.sh 를 실행한다. 인자: 이름, 값. 출력(표준 출력+오류)은 $work/out, 종료 코드는 $status.
+run() {
+  rm -f "$work/args" "$work/stdin" "$work/input-path" "$work/input-mode"
+  set +e
+  printf '%s\n' "$2" | PATH="$work/bin:$PATH" FAKE_AWS_DIR="$work" "$script" "$1" >"$work/out" 2>&1
+  status=$?
+  set -e
+}
+
+json_field() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$work/stdin" "$1"; }
+
+# 1. 비밀값: SecureString 으로, 값은 표준 입력(JSON)으로만 넘기고 인자·화면에는 없다.
+secret='sk-ant-test-Value"with\quote'
+run ANTHROPIC_API_KEY "$secret"
+[[ $status -eq 0 ]] || fail "비밀값 저장이 성공해야 하는데 종료 코드 $status: $(cat "$work/out")"
+[[ "$(json_field Name)" == "/checkout/prod/env/ANTHROPIC_API_KEY" ]] || fail "이름이 /checkout/prod/env/ANTHROPIC_API_KEY 여야 함"
+[[ "$(json_field Type)" == "SecureString" ]] || fail "비밀값은 SecureString 이어야 함"
+[[ "$(json_field Value)" == "$secret" ]] || fail "따옴표·역슬래시가 든 값도 그대로 저장돼야 함"
+[[ "$(json_field Overwrite)" == "True" ]] || fail "이미 있는 값을 덮어써야 함"
+grep -qF -- "$secret" "$work/args" && fail "값이 aws 명령 인자에 있으면 안 됨"
+grep -qF -- "sk-ant" "$work/out" && fail "값이 화면에 나오면 안 됨"
+grep -qx -- "--cli-input-json" "$work/args" || fail "aws 에 --cli-input-json 으로 넘겨야 함"
+[[ "$(cat "$work/input-mode")" == "600" ]] || fail "값을 담은 임시 파일은 본인만 읽을 수 있어야 함(600)"
+[[ -e "$(cat "$work/input-path")" ]] && fail "값을 담은 임시 파일은 끝나면 지워야 함"
+
+# 2. 비밀이 아닌 설정은 String.
+run KAKAO_ALLOWED_REDIRECT_URIS "https://example.com/callback"
+[[ $status -eq 0 ]] || fail "설정 저장이 성공해야 함"
+[[ "$(json_field Type)" == "String" ]] || fail "KAKAO_ALLOWED_REDIRECT_URIS 는 String 이어야 함"
+
+# 3. Terraform 이 관리하는 이름이나 모르는 이름은 받지 않고 aws 를 부르지 않는다.
+for name in JWT_SECRET DB_PASSWORD SQS_QUEUE_URL NOT_A_PARAM "../ANTHROPIC_API_KEY"; do
+  run "$name" "anything"
+  [[ $status -ne 0 ]] || fail "$name 은 거절해야 함"
+  [[ -e "$work/args" ]] && fail "$name 일 때 aws 를 부르면 안 됨"
+done
+
+# 4. 빈 값은 받지 않는다.
+run GEMINI_API_KEY ""
+[[ $status -ne 0 ]] || fail "빈 값은 거절해야 함"
+[[ -e "$work/args" ]] && fail "빈 값일 때 aws 를 부르면 안 됨"
+
+# 5. 인자가 없으면 사용법을 보이고 실패한다.
+set +e
+PATH="$work/bin:$PATH" FAKE_AWS_DIR="$work" "$script" </dev/null >"$work/out" 2>&1
+status=$?
+set -e
+[[ $status -ne 0 ]] || fail "인자가 없으면 실패해야 함"
+
+if ((failures > 0)); then
+  echo "$failures 개 실패" >&2
+  exit 1
+fi
+echo "put-param.sh 테스트 통과"

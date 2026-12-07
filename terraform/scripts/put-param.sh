@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# 사람이 정하는 운영 앱 환경변수를 SSM Parameter Store 에 넣는다. 서버는 배포 때 이 값으로 .env 를 만든다.
+#
+#   terraform/scripts/put-param.sh <이름>      # 값은 화면에 보이지 않게 입력한다
+#   pbpaste | terraform/scripts/put-param.sh <이름>   # 클립보드에서 넣을 때
+#
+# - 값은 명령 인자로 넘기지 않는다(ps·셸 기록에 남는다). AWS CLI 는 파이프로 JSON 을 읽지 못해서,
+#   본인만 읽을 수 있는 임시 파일(600)에 잠깐 쓰고 끝나면(실패·중단 포함) 지운다.
+# - 화면에는 이름과 버전만 출력한다.
+# - Terraform 이 만드는 이름(JWT_SECRET, DB_PASSWORD, SQS_QUEUE_URL 등)은 받지 않는다. 덮어쓰면 Terraform 과 어긋난다.
+# - AWS_PROFILE(기본 checkout-prod), AWS_REGION(기본 ap-northeast-2)을 쓴다.
+set -euo pipefail
+
+env_path="/checkout/prod/env"
+
+# 이름 → 종류. 비밀이 아닌 설정만 String 이다.
+type_of() {
+  case "$1" in
+    KAKAO_CLIENT_ID | KAKAO_CLIENT_SECRET | KAKAO_ADMIN_KEY) echo SecureString ;;
+    ANTHROPIC_API_KEY | GEMINI_API_KEY) echo SecureString ;;
+    AWS_ACCESS_KEY_ID | AWS_SECRET_ACCESS_KEY) echo SecureString ;;
+    KAKAO_ALLOWED_REDIRECT_URIS) echo String ;;
+    *) return 1 ;;
+  esac
+}
+
+usage() {
+  echo "사용: $0 <이름>" >&2
+  echo "이름: KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ADMIN_KEY KAKAO_ALLOWED_REDIRECT_URIS" >&2
+  echo "      ANTHROPIC_API_KEY GEMINI_API_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY" >&2
+  exit 2
+}
+
+[[ $# -eq 1 ]] || usage
+name=$1
+type=$(type_of "$name") || { echo "받지 않는 이름: $name" >&2; usage; }
+
+if [[ -t 0 ]]; then
+  printf '%s 값 (입력은 보이지 않음): ' "$name" >&2
+  IFS= read -rs value
+  printf '\n' >&2
+else
+  IFS= read -r value || true
+fi
+[[ -n "$value" ]] || { echo "값이 비어 있다" >&2; exit 1; }
+
+# 값은 printf(셸 내장, 프로세스 인자에 안 남음) → python(JSON 만들기) → 임시 파일 → aws 로만 흐른다.
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+printf '%s' "$value" |
+  python3 -I -c '
+import json, sys
+name, type_ = sys.argv[1], sys.argv[2]
+print(json.dumps({"Name": name, "Type": type_, "Value": sys.stdin.read(), "Overwrite": True}))
+' "$env_path/$name" "$type" >"$tmp/input.json"
+
+version=$(
+  aws ssm put-parameter \
+    --profile "${AWS_PROFILE:-checkout-prod}" \
+    --region "${AWS_REGION:-ap-northeast-2}" \
+    --cli-input-json "file://$tmp/input.json" \
+    --query Version --output text
+)
+rm -rf "$tmp"
+unset value
+
+echo "$env_path/$name ($type) 버전 $version 저장"

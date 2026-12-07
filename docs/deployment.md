@@ -1,6 +1,6 @@
 # 빌드·실행·배포 전제
 
-애플리케이션의 빌드·실행 전제와 개발 서버 구성을 정리한다. 서버 구성은 7절에 있다. 운영 환경 구성은 정하지 않았다.
+애플리케이션의 빌드·실행 전제와 개발·운영 서버 구성을 정리한다. 서버 구성은 7절에 있다.
 
 ## 1. 요구 사항
 
@@ -111,7 +111,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 경보 | DLQ에 메시지가 생기면 CloudWatch 경보. 아직 만들지 않았다 | 원래 오지 않는 경로다 |
 | 권한 | 앱 전용 IAM 사용자에 작업 큐의 발행·받기·삭제(`sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`)만 | 앱이 쓰는 SQS API는 이 셋뿐이다. DLQ는 사람이 콘솔에서 본다 |
 
-개발 환경에 만든 것은 아래와 같다. 리전은 `ap-southeast-2`다. 운영 환경 구성은 정하지 않았다(7절).
+개발 환경에 만든 것은 아래와 같다. 리전은 `ap-southeast-2`다. 운영 환경의 큐(`checkout-prod-jobs`, DLQ `checkout-prod-jobs-dlq`, 서울)와 앱 IAM 사용자는 Terraform으로 만들었다(7절 "운영 인프라 (Terraform)").
 
 | 항목 | 개발 |
 | --- | --- |
@@ -130,7 +130,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 ## 7. 서버 구성
 
-개발 서버 구성이다. 운영 환경 구성은 정하지 않았다. 개발 환경에서 테스트하며 정한다. AWS 리소스는 모두 시드니(`ap-southeast-2`)에 있다. 지금 계정(무료 플랜)은 이 리전에만 리소스를 만들 수 있다.
+아래 표는 개발 서버 구성이다. 개발 AWS 리소스는 모두 시드니(`ap-southeast-2`)에 있다. 개발 계정(무료 플랜)은 이 리전에만 리소스를 만들 수 있다. 운영은 별도 AWS 계정의 서울(`ap-northeast-2`)에 있고, 아래 "운영 인프라 (Terraform)"에 있다.
 
 | 항목 | 개발 |
 | --- | --- |
@@ -150,6 +150,80 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 - 공용 계정은 결제와 팀 관리에만 쓴다. 콘솔 작업은 각자 개인 Builder ID로 한다. 공용 계정의 AWS 설정 → 팀에서 초대받아 들어오고, 팀원은 모두 관리자 권한이다.
 - MFA는 공용 계정과 개인 Builder ID에 각각 건다. 각 계정 profile의 보안 메뉴에서 등록한다.
 - 앱은 콘솔 계정을 쓰지 않는다. 앱 자격 증명은 IAM 사용자(6절)의 액세스 키다.
+
+### 운영 인프라 (Terraform)
+
+운영 AWS 계정의 자원은 `terraform/`의 코드로 만든다. 개발 서버는 콘솔로 만들었고 Terraform으로 관리하지 않는다. 디렉터리마다 state가 따로 있어, 한 디렉터리를 잘못 apply해도 다른 디렉터리의 자원은 바뀌지 않는다.
+
+| 디렉터리 | 만드는 것 | state |
+| --- | --- | --- |
+| `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
+| `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
+| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), DB 덤프 버킷(보관 30일) | bootstrap 버킷 `prod/app/` |
+| `terraform/prod/server` | Lightsail 인스턴스(`small_3_0`)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 로그 그룹(30일). `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
+
+- 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
+- 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
+- 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
+- 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
+- state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`다(CI는 돌리지 않는다).
+
+**운영 서버 접속** (`prod/server`)
+
+- 공개 포트는 80, 443뿐이다. SSH(22)는 열지 않고, 접속과 서버 명령은 SSM으로 한다. 맥에는 Session Manager 플러그인(`brew install --cask session-manager-plugin`)이 필요하다.
+  - 접속: `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID>`. 노드 ID(`mi-…`)는 `aws ssm describe-instance-information`으로 본다. `ssm-user`로 들어간다.
+  - 명령만 보낼 때: `aws ssm send-command --document-name AWS-RunShellScript`. 명령은 `sh`로 실행된다.
+- 서버의 AWS CLI는 SSM 노드 역할(`checkout-prod-node`) 자격 증명을 쓴다. 앱 환경변수 읽기, 백업 버킷 `postgres/`에 올리기, 로그·지표 쓰기만 된다. 앱 SQS 키는 고정 IP에서만 쓸 수 있다.
+- user_data는 Lightsail이 자기 스크립트를 앞에 붙여 `sh`로 실행한다. 그래서 `sh` 껍데기가 설치 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`, bash)를 써서 실행한다. 설치가 중간에 멈추면 고쳐서 이 파일을 다시 실행한다.
+
+새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):
+
+1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고 apply한다. 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다.
+2. 내 터미널에서 활성화를 만든다. 코드는 1회용, 1시간 유효다. state에 남지 않게 Terraform이 아니라 CLI로 만든다.
+   `aws ssm create-activation --profile checkout-prod --region ap-northeast-2 --iam-role checkout-prod-node --registration-limit 1 --default-instance-name checkout-prod --expiration-date <1시간 뒤 UTC>`
+3. Lightsail 콘솔의 브라우저 SSH에서 `cloud-init status --long`이 `done`인지 보고 등록한다.
+   `sudo snap stop amazon-ssm-agent` → `sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -code "<코드>" -id "<ID>" -region ap-northeast-2 -y` → `sudo snap start amazon-ssm-agent`
+4. `aws ssm describe-instance-information`에서 Online을 확인하고, 다 쓴 활성화를 지운다(`aws ssm delete-activation`).
+5. tfvars의 `browser_ssh_enabled`를 지우고 apply해 22번을 닫는다.
+
+앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 새로 만들면 옛 키를 지운다(`aws iam delete-access-key`).
+
+```bash
+umask 077; tmp=$(mktemp -d)
+aws iam create-access-key --profile checkout-prod --user-name checkout-prod-app --output json >"$tmp/key.json"
+python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["AccessKey"]["AccessKeyId"])' "$tmp/key.json" | terraform/scripts/put-param.sh AWS_ACCESS_KEY_ID
+python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["AccessKey"]["SecretAccessKey"])' "$tmp/key.json" | terraform/scripts/put-param.sh AWS_SECRET_ACCESS_KEY
+rm -rf "$tmp"
+```
+
+**계정 보안** (`prod/account`)
+
+| 항목 | 설정 | 비용 (서울 단가, AWS Price List API) |
+| --- | --- | --- |
+| CloudTrail | 모든 리전 관리 이벤트, 로그 파일 무결성 검증. 로그 버킷은 Object Lock COMPLIANCE 90일(관리자도 지우지 못함), 365일 뒤 삭제 | 관리 이벤트 첫 사본 무료. 버킷 저장 GB당 월 $0.025, PUT 1,000건당 $0.0045 |
+| IAM Access Analyzer | 외부 접근 분석(`ACCOUNT`)만, 서울 | 무료. 미사용 권한(역할·사용자당 월 $0.20)과 내부 접근(자원당 월 $9)은 켜지 않는다 |
+| GuardDuty | 쓸 수 있는 모든 리전. 기본 탐지 + S3 보호. 런타임·EKS·RDS·Lambda·악성코드 검사는 끈다. Lightsail은 분석 대상이 아니다 | CloudTrail 이벤트 100만 건당 $4.60, S3 데이터 이벤트 100만 건당 $0.90. 리전마다 처음 30일 무료 |
+| 보안 알림 | GuardDuty 심각도 4 이상, Access Analyzer 새 외부 접근 → 서울 SNS 메일. 다른 리전 결과는 서울 이벤트 버스로 넘긴다 | 메일 1,000건까지 무료 |
+| 그 밖 | 계정 전체 S3 공개 차단, IAM 비밀번호 규칙, 서울 EBS 기본 암호화 | 무료 |
+
+- 메일 구독은 확인 메일의 링크를 눌러야 알림이 온다.
+- GuardDuty 무료 기간이 끝나기 전에 콘솔의 사용량(예상 비용)을 확인한다.
+
+```bash
+# 처음 한 번: state 버킷
+cd terraform/bootstrap
+cp terraform.tfvars.example terraform.tfvars          # 값 채우기
+terraform init && terraform plan -out=bootstrap.tfplan && terraform apply bootstrap.tfplan
+
+# 운영 스택 (account 등). backend.hcl 은 prod 아래 스택이 함께 쓴다
+cp ../prod/backend.hcl.example ../prod/backend.hcl    # bucket 은 bootstrap 의 output state_bucket
+cd ../prod/account
+cp terraform.tfvars.example terraform.tfvars          # 값 채우기
+terraform init -backend-config=../backend.hcl
+terraform plan -out=account.tfplan                    # 바뀌는 내용을 확인한 뒤
+terraform apply account.tfplan
+```
 
 ### 서버 폴더
 

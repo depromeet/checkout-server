@@ -54,6 +54,8 @@ is_ignored() {
     *.md | docs/* | .claude/* | .github/ISSUE_TEMPLATE/* | scripts/git-hooks/*) return 0 ;;
     compose.yaml | .env.example | Dockerfile | .dockerignore | .editorconfig | .gitignore | .gitattributes) return 0 ;;
     scripts/check-convention.sh | scripts/llm-eval/*) return 0 ;;
+    # 운영 인프라 정의. 로컬에서만 plan·apply 한다(docs/deployment.md).
+    terraform/*) return 0 ;;
   esac
   return 1
 }

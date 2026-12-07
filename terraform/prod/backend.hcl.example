@@ -1,0 +1,4 @@
+# backend.hcl 로 복사해 값을 채운다. backend.hcl 은 커밋하지 않는다. prod 아래 모든 스택이 함께 쓴다.
+# bucket 은 terraform/bootstrap 의 output state_bucket 값이다.
+bucket  = "checkout-prod-tfstate-000000000000"
+profile = "checkout-prod"
