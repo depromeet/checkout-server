@@ -12,13 +12,17 @@ enum class ImportChip {
     ;
 
     companion object {
-        /** 재분류 중이면 처리 상태가 정리 완료여도 [PROCESSING] 이다(spec `be/api-import.md` 2절 `chip`). */
-        fun of(status: ProcessStatus, reclassifying: Boolean): ImportChip? = when (status) {
-            ProcessStatus.PENDING -> PENDING
-            ProcessStatus.PROCESSING -> PROCESSING
-            ProcessStatus.FAILED -> FAILED
-            ProcessStatus.DONE -> if (reclassifying) PROCESSING else null
-        }
+        /**
+         * 재분류 중이면 처리 상태가 정리 완료여도 [PROCESSING] 이다(spec `be/api-import.md` 2절 `chip`).
+         * 외부 AI 로 보낼 수 없는 회원([canSendToExternalAi] 가 거짓)의 정리 중은 [PENDING] 이다. 정리가 멈춰 있기 때문이다(PRD COMMON-03).
+         */
+        fun of(status: ProcessStatus, reclassifying: Boolean, canSendToExternalAi: Boolean): ImportChip? =
+            when (status) {
+                ProcessStatus.PENDING -> PENDING
+                ProcessStatus.PROCESSING -> if (canSendToExternalAi) PROCESSING else PENDING
+                ProcessStatus.FAILED -> FAILED
+                ProcessStatus.DONE -> if (reclassifying) PROCESSING else null
+            }
     }
 }
 
@@ -46,6 +50,7 @@ data class ImportCard(
         /**
          * [reclassifyJobActive] 는 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
          * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다. [retryFailedToday] · [retryLimitReached] 는 [ItemRetryState.of] 에 넘긴다.
+         * [canSendToExternalAi] 는 저장물 주인이 외부 AI 로 보낼 수 있는지다. 보낼 수 없으면 정리 중을 정리 전으로 보인다.
          */
         fun of(
             item: SavedItem,
@@ -54,10 +59,11 @@ data class ImportCard(
             lastRequestedAt: Instant?,
             retryFailedToday: Boolean,
             retryLimitReached: Boolean,
+            canSendToExternalAi: Boolean,
         ): ImportCard {
             // 재분류 중에 카테고리를 직접 고르면 작업이 남아 있어도 재분류 중이 아니다. S-3 `reclassify` 가 HIDDEN 인 것과 맞춘다.
             val reclassifying = reclassifyJobActive && item.canReclassify()
-            val chip = ImportChip.of(item.processStatus, reclassifying)
+            val chip = ImportChip.of(item.processStatus, reclassifying, canSendToExternalAi)
             val failReason = item.failCode.takeIf { chip == ImportChip.FAILED }
             return ImportCard(
                 itemId = requireNotNull(item.id) { "저장한 저장물만 카드로 만든다" },
