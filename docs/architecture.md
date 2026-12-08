@@ -816,8 +816,7 @@ sequenceDiagram
 
 | 작업 | 시점 |
 | --- | --- |
-| 멈춘 처리 작업 재발행 | 수 분 간격 |
-| 임베딩이 없는 완료 저장물의 임베딩 작업 재생성 | 수 분 간격 |
+| 발행이 빠졌거나 메시지를 잃은 처리 작업, 멈춘 처리 작업 재발행 (`JobRepublishScheduler`) | `job.republish-interval` |
 | 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 
