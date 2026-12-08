@@ -38,15 +38,9 @@ variable "browser_ssh_enabled" {
 }
 
 variable "bundle_id" {
-  description = "Lightsail 요금제. small_3_0 = 2GB·2 vCPU·60GB, 월 $12. 바꾸면 인스턴스를 새로 만들어야 한다(런북: 스냅샷으로 옮기기)"
+  description = "Lightsail 요금제. medium_3_0 = 4GB·2 vCPU·80GB, 월 $24. 바꾸면 인스턴스를 새로 만들어야 한다(런북: 스냅샷으로 옮기기)"
   type        = string
-  default     = "small_3_0"
-}
-
-variable "log_retention_days" {
-  description = "CloudWatch 로그 보관 기간(일)"
-  type        = number
-  default     = 30
+  default     = "medium_3_0"
 }
 
 variable "snapshot_time" {
@@ -61,10 +55,4 @@ locals {
   app = data.terraform_remote_state.app.outputs
 
   env_path_arn = "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter${local.app.env_path}"
-
-  log_groups = {
-    app    = "/checkout/prod/app"
-    caddy  = "/checkout/prod/caddy"
-    system = "/checkout/prod/system"
-  }
 }

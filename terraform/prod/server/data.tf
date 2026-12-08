@@ -25,7 +25,7 @@ data "aws_iam_policy_document" "node_assume_role" {
   }
 }
 
-# 노드 역할: 앱 환경변수 읽기, 백업 올리기(지우기·읽기 없음), 로그·지표 쓰기.
+# 노드 역할: 앱 환경변수 읽기, DB 덤프·로그 원본 올리기(지우기·읽기·덮어쓰기 없음).
 data "aws_iam_policy_document" "node" {
   # AmazonSSMManagedInstanceCore 가 ssm:GetParameter(s) 를 리소스 * 로 허용한다.
   # 허용은 정책끼리 합쳐지므로, 앱 경로 밖의 파라미터 읽기는 명시적으로 거부한다.
@@ -58,40 +58,20 @@ data "aws_iam_policy_document" "node" {
   }
 
   # 없는 이름으로만 올린다: If-None-Match 헤더가 없으면 거부, 같은 이름이 있으면 S3 가 412 로 막는다.
-  # 서버가 털려도 기존 덤프를 덮어쓸 수 없다. 덤프는 한 번에 올린다(put-object --if-none-match '*').
+  # 서버가 털려도 이미 올린 DB 덤프(postgres/)와 로그 원본(logs/)을 덮어쓸 수 없다.
+  # 파일은 한 번에 올린다(put-object --if-none-match '*').
   statement {
-    sid       = "PutNewBackupsOnly"
-    actions   = ["s3:PutObject"]
-    resources = ["${local.app.backup_bucket_arn}/postgres/*"]
+    sid     = "PutNewBackupsOnly"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${local.app.backup_bucket_arn}/postgres/*",
+      "${local.app.backup_bucket_arn}/logs/*",
+    ]
 
     condition {
       test     = "Null"
       variable = "s3:if-none-match"
       values   = ["false"]
-    }
-  }
-
-  statement {
-    sid = "WriteLogs"
-    actions = [
-      "logs:CreateLogStream",
-      "logs:PutLogEvents",
-      "logs:DescribeLogStreams",
-    ]
-    resources = flatten([
-      for group in aws_cloudwatch_log_group.main : [group.arn, "${group.arn}:*"]
-    ])
-  }
-
-  statement {
-    sid       = "PutMetrics"
-    actions   = ["cloudwatch:PutMetricData"]
-    resources = ["*"]
-
-    condition {
-      test     = "StringEquals"
-      variable = "cloudwatch:namespace"
-      values   = ["CWAgent", "Checkout/Prod"]
     }
   }
 }
