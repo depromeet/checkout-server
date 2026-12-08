@@ -352,6 +352,7 @@ python3 embed_eval.py score               # 결과 표 출력, out/embedding-det
 | 수정 뒤 실행 | 관찰 2 문장을 뺀 프롬프트 + 응답 읽기 보강 | 13개 사례 × 1회, CT-12만 10회 |
 
 - 답변 원문은 레포에 두지 않는다. 다시 보려면 아래 명령으로 돌린다. 결과는 `infra/build/chat-eval/chat-writing-eval.md`에 쓰이고, 실행할 때마다 덮어쓴다. `CHAT_EVAL_RUNS`로 반복 횟수를, `CHAT_EVAL_CASES`로 돌릴 사례(쉼표로 구분, 사례 이름에 들어 있는 글자)를 정한다.
+- `CHAT_EVAL`, `CHAT_EVAL_RUNS`, `CHAT_EVAL_CASES`는 이 검증 테스트를 켜고 조절하는 값이다. 앱 환경변수가 아니라 `.env` · `.env.example`과 `docs/deployment.md` 5절 표에 두지 않고, 실행하는 셸에서 준다. LLM 키는 5절의 `ANTHROPIC_API_KEY`를 셸 환경변수로 읽는다.
 
 ```bash
 CHAT_EVAL=1 ./gradlew :infra:test --tests "*ChatAnswerWritingEvalTest" --rerun
