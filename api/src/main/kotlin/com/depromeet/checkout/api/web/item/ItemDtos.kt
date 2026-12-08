@@ -14,7 +14,6 @@ import com.depromeet.checkout.core.item.LastReclassifyResult
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.fasterxml.jackson.annotation.JsonProperty
-import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
@@ -73,7 +72,7 @@ data class ItemSummaryResponse(
             unconfirmed = ItemUnconfirmedSummaryResponse(
                 count = summary.unconfirmedCount,
                 lastSavedAt = summary.unconfirmedLastSavedAt,
-                thumbnailUrls = summary.unconfirmedThumbnailUrls,
+                thumbnailUrl = summary.unconfirmedThumbnailUrl,
             ),
             total = ItemCountResponse(summary.totalCount),
             bookmarked = ItemCountResponse(summary.bookmarkedCount),
@@ -86,14 +85,12 @@ data class ItemUnconfirmedSummaryResponse(
     val count: Long,
     @Schema(description = "미확인 저장물 중 가장 최근에 저장한 시각. 미확인이 없으면 null")
     val lastSavedAt: Instant?,
-    @ArraySchema(
-        arraySchema = Schema(
-            description = "가장 최근 미확인 저장물 2개의 썸네일, 최근 것부터. 이미지가 없는 저장물 자리는 null(대체 이미지). " +
-                "미확인이 2개보다 적으면 그 개수만",
-        ),
-        schema = Schema(types = ["string", "null"]),
+    @Schema(
+        description = "미확인 저장물 중 썸네일 주소가 있는 가장 최근 저장물의 썸네일. " +
+            "그런 저장물이 없으면(미확인 0개 포함) null(대체 그래픽)",
+        types = ["string", "null"],
     )
-    val thumbnailUrls: List<String?>,
+    val thumbnailUrl: String?,
 )
 
 data class ItemCountResponse(val count: Long)

@@ -250,6 +250,38 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
     ): Long
+
+    /** 미확인 저장물의 저장 시각, 최근 것부터. 현황(S-1)은 첫 값만 쓴다. */
+    @Query(
+        """
+        select e.createdAt from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status and e.confirmedAt is null
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findUnconfirmedSavedAt(
+        @Param("memberId") memberId: Long,
+        @Param("status") status: ProcessStatus,
+        limit: Limit,
+    ): List<Instant>
+
+    /**
+     * 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 미확인 저장물의 썸네일, 최근 것부터. 현황(S-1)은 첫 값만 쓴다.
+     * 최근순으로 읽다가 조건에 맞는 첫 행에서 멈춘다.
+     */
+    @Query(
+        """
+        select e.ogImageUrl from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status and e.confirmedAt is null
+          and e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findUnconfirmedThumbnailUrls(
+        @Param("memberId") memberId: Long,
+        @Param("status") status: ProcessStatus,
+        limit: Limit,
+    ): List<String>
 }
 
 interface SavedItemKeywordJpaRepository : JpaRepository<SavedItemKeywordJpaEntity, Long> {

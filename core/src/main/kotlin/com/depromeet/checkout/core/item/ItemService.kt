@@ -117,11 +117,8 @@ class ItemService(
 
     /** S-1 현황 카드. */
     fun summary(memberId: Long): ItemCollectionSummary {
-        val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE, UNCONFIRMED_THUMBNAIL_SIZE)
-        return summary.copy(
-            recent = summary.recent.map { it.withPlatformName(domains) },
-            latestUnconfirmed = summary.latestUnconfirmed.map { it.withPlatformName(domains) },
-        )
+        val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE)
+        return summary.copy(recent = summary.recent.map { it.withPlatformName(domains) })
     }
 
     /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. */
@@ -392,7 +389,6 @@ class ItemService(
 
     companion object {
         const val RECENT_SIZE = 4
-        const val UNCONFIRMED_THUMBNAIL_SIZE = 2
         const val PAGE_MAX = 50
         const val STATUS_IDS_MAX = 50
         private const val ENTRY_PATH = "entryPath"

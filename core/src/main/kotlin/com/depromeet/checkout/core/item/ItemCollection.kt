@@ -35,15 +35,11 @@ data class ItemCollectionSummary(
     val bookmarkedCount: Long,
     /** 최근 저장순. */
     val recent: List<ItemCard>,
-    /** 가장 최근에 저장한 미확인 저장물들, 최근 것부터. */
-    val latestUnconfirmed: List<ItemCard>,
-) {
-    /** 미확인 저장물 중 가장 최근에 저장한 시각. 미확인이 없으면 null. */
-    val unconfirmedLastSavedAt: Instant? get() = latestUnconfirmed.firstOrNull()?.savedAt
-
-    /** 최근 미확인 저장물의 썸네일. 이미지가 없는 자리는 null. */
-    val unconfirmedThumbnailUrls: List<String?> get() = latestUnconfirmed.map { it.thumbnailUrl }
-}
+    /** 미확인 저장물 중 가장 최근에 저장한 시각. 썸네일 여부와 상관없다. 미확인이 없으면 null. */
+    val unconfirmedLastSavedAt: Instant?,
+    /** 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 미확인 저장물 중 가장 최근에 저장한 것의 썸네일. 그런 저장물이 없으면 null. */
+    val unconfirmedThumbnailUrl: String?,
+)
 
 /** 목록 한 페이지(S-2). [count] 는 첫 페이지에만 있다. [nextCursor] 가 null 이면 끝이다. */
 data class ItemCardPage(val count: Long?, val items: List<ItemCard>, val nextCursor: ItemCursor?)

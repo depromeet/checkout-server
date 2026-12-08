@@ -60,8 +60,8 @@ interface SavedItemRepository {
 
     // 아래 컬렉션 조회는 정리가 끝났고(DONE) 지우지 않은 [memberId] 의 저장물만 본다. 순서는 저장한 시각, ID 내림차순이다.
 
-    /** 현황 카드(S-1). 개수 셋과 두 목록을 한 시점(같은 스냅샷)에서 읽는다. */
-    fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary
+    /** 현황 카드(S-1). 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일을 한 시점(같은 스냅샷)에서 읽는다. */
+    fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary
 
     /** [after] 보다 뒤(오래된 것)의 카드를 [limit] 개까지. [after] 가 null 이면 처음부터. */
     fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard>

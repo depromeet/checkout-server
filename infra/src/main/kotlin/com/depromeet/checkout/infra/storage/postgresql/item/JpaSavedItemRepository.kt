@@ -129,16 +129,20 @@ class JpaSavedItemRepository(
     override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> =
         embeddingJpaRepository.findSearchable(memberId).map { it.toDomain() }
 
-    /** 개수 셋과 두 목록을 REPEATABLE READ 한 트랜잭션에서 읽어 같은 스냅샷을 본다. */
+    /** 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일을 REPEATABLE READ 한 트랜잭션에서 읽어 같은 스냅샷을 본다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    override fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary =
-        ItemCollectionSummary(
-            totalCount = countCards(memberId, ItemFilter.ALL),
-            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
-            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
-            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
-            latestUnconfirmed = findCards(memberId, ItemFilter.UNCONFIRMED, after = null, limit = unconfirmedLimit),
-        )
+    override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary = ItemCollectionSummary(
+        totalCount = countCards(memberId, ItemFilter.ALL),
+        unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
+        bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
+        recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
+        unconfirmedLastSavedAt = collectionJpaRepository
+            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, Limit.of(1))
+            .firstOrNull(),
+        unconfirmedThumbnailUrl = collectionJpaRepository
+            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, Limit.of(1))
+            .firstOrNull(),
+    )
 
     override fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard> {
         val entities = if (after == null) {

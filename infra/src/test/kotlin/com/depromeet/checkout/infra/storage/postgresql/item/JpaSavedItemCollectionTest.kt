@@ -151,47 +151,124 @@ class JpaSavedItemCollectionTest : StorageTest() {
     }
 
     @Test
-    fun `현황은 컬렉션 기준의 개수와 최근 저장물과 최근 미확인 저장물을 준다`() {
+    fun `현황은 컬렉션 기준의 개수와 최근 저장물과 가장 최근 미확인 저장 시각을 준다`() {
         val confirmed = item(savedAt = NOW.plusSeconds(5), confirmed = true, bookmarkedAt = NOW)
         val ids = (0L..3).map { item(savedAt = NOW.plusSeconds(it)) }.reversed()
         item(savedAt = NOW.plusSeconds(10), status = ProcessStatus.PROCESSING)
         item(savedAt = NOW.plusSeconds(10), deleted = true)
 
-        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
 
         assertEquals(5, summary.totalCount)
         assertEquals(4, summary.unconfirmedCount)
         assertEquals(1, summary.bookmarkedCount)
         assertEquals(listOf(confirmed) + ids.subList(0, 3), summary.recent.ids())
-        assertEquals(ids.subList(0, 2), summary.latestUnconfirmed.ids())
+        assertEquals(NOW.plusSeconds(3), summary.unconfirmedLastSavedAt)
+    }
+
+    @Test
+    fun `미확인 썸네일은 최근 미확인 저장물에 썸네일이 없으면 그 앞의 썸네일 있는 저장물에서 고른다`() {
+        item(savedAt = NOW, ogImageUrl = "https://img.example.com/old.png")
+        item(savedAt = NOW.plusSeconds(1), ogImageUrl = "https://img.example.com/third.png")
+        item(savedAt = NOW.plusSeconds(2), ogImageUrl = null)
+        item(savedAt = NOW.plusSeconds(3), ogImageUrl = null)
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
+
+        assertEquals("https://img.example.com/third.png", summary.unconfirmedThumbnailUrl)
+    }
+
+    @Test
+    fun `미확인 썸네일은 ID 순서가 아니라 저장한 시각이 최근인 것에서 고른다`() {
+        item(savedAt = NOW.plusSeconds(1), ogImageUrl = "https://img.example.com/newer.png")
+        item(savedAt = NOW, ogImageUrl = "https://img.example.com/older.png")
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
+
+        assertEquals("https://img.example.com/newer.png", summary.unconfirmedThumbnailUrl)
+    }
+
+    @Test
+    fun `저장한 시각이 같으면 미확인 썸네일은 ID 가 큰 저장물에서 고른다`() {
+        item(savedAt = NOW, ogImageUrl = "https://img.example.com/first.png")
+        item(savedAt = NOW, ogImageUrl = "https://img.example.com/second.png")
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
+
+        assertEquals("https://img.example.com/second.png", summary.unconfirmedThumbnailUrl)
+    }
+
+    @Test
+    fun `미확인 저장 시각은 썸네일 여부와 상관없이 가장 최근 미확인 저장 시각이다`() {
+        item(savedAt = NOW, ogImageUrl = "https://img.example.com/1.png")
+        item(savedAt = NOW.plusSeconds(1), ogImageUrl = null)
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
+
+        assertEquals(NOW.plusSeconds(1), summary.unconfirmedLastSavedAt)
+    }
+
+    @Test
+    fun `미확인 썸네일은 빈 주소를 썸네일 없음으로 본다`() {
+        item(savedAt = NOW, ogImageUrl = "https://img.example.com/1.png")
+        item(savedAt = NOW.plusSeconds(1), ogImageUrl = "")
+        item(savedAt = NOW.plusSeconds(2), ogImageUrl = "  ")
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
+
+        assertEquals("https://img.example.com/1.png", summary.unconfirmedThumbnailUrl)
+    }
+
+    @Test
+    fun `썸네일 있는 미확인 저장물이 없으면 미확인 썸네일은 null 이다`() {
+        item(savedAt = NOW, ogImageUrl = null)
+        item(savedAt = NOW.plusSeconds(1), ogImageUrl = "https://img.example.com/confirmed.png", confirmed = true)
+        item(savedAt = NOW.plusSeconds(2), ogImageUrl = "https://img.example.com/deleted.png", deleted = true)
+        item(
+            savedAt = NOW.plusSeconds(3),
+            ogImageUrl = "https://img.example.com/pending.png",
+            status = ProcessStatus.PENDING,
+        )
+        item(savedAt = NOW.plusSeconds(4), ogImageUrl = "https://img.example.com/other.png", memberId = OTHER_MEMBER)
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
+
+        assertEquals(1, summary.unconfirmedCount)
+        assertNull(summary.unconfirmedThumbnailUrl)
     }
 
     @Test
     fun `컬렉션 저장물이 없으면 현황은 모두 0 이고 목록은 비어 있다`() {
         item(status = ProcessStatus.PENDING)
 
-        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
 
         assertEquals(0, summary.totalCount)
         assertEquals(0, summary.unconfirmedCount)
         assertEquals(0, summary.bookmarkedCount)
         assertEquals(emptyList(), summary.recent)
         assertNull(summary.unconfirmedLastSavedAt)
+        assertNull(summary.unconfirmedThumbnailUrl)
     }
 
     @Test
     fun `삭제한 저장물은 현황과 목록과 개수에서 빠진다`() {
-        val kept = item(bookmarkedAt = NOW)
-        val removed = item(savedAt = NOW.plusSeconds(1), bookmarkedAt = NOW)
+        val kept = item(bookmarkedAt = NOW, ogImageUrl = "https://img.example.com/kept.png")
+        val removed = item(
+            savedAt = NOW.plusSeconds(1),
+            bookmarkedAt = NOW,
+            ogImageUrl = "https://img.example.com/removed.png",
+        )
 
         savedItemRepository.delete(removed, NOW.plusSeconds(2))
 
-        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
         assertEquals(1, summary.totalCount)
         assertEquals(1, summary.unconfirmedCount)
         assertEquals(1, summary.bookmarkedCount)
         assertEquals(listOf(kept), summary.recent.ids())
-        assertEquals(listOf(kept), summary.latestUnconfirmed.ids())
+        assertEquals(NOW, summary.unconfirmedLastSavedAt)
+        assertEquals("https://img.example.com/kept.png", summary.unconfirmedThumbnailUrl)
         for (filter in ItemFilter.entries) {
             assertEquals(listOf(kept), savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50).ids())
             assertEquals(1, savedItemRepository.countCards(MEMBER, filter))
@@ -200,16 +277,21 @@ class JpaSavedItemCollectionTest : StorageTest() {
 
     @Test
     fun `카테고리를 직접 고른 정리 실패 저장물은 현황과 목록과 개수에 들어가지 않는다`() {
-        val done = item()
-        val chosen = item(savedAt = NOW.plusSeconds(1), status = ProcessStatus.FAILED)
+        val done = item(ogImageUrl = "https://img.example.com/done.png")
+        val chosen = item(
+            savedAt = NOW.plusSeconds(1),
+            status = ProcessStatus.FAILED,
+            ogImageUrl = "https://img.example.com/failed.png",
+        )
         savedItemRepository.changeCategory(chosen, Category.PLACE, NOW.plusSeconds(2))
 
-        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
 
         assertEquals(1, summary.totalCount)
         assertEquals(1, summary.unconfirmedCount)
         assertEquals(listOf(done), summary.recent.ids())
-        assertEquals(listOf(done), summary.latestUnconfirmed.ids())
+        assertEquals(NOW, summary.unconfirmedLastSavedAt)
+        assertEquals("https://img.example.com/done.png", summary.unconfirmedThumbnailUrl)
         assertEquals(
             listOf(done),
             savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50).ids(),
