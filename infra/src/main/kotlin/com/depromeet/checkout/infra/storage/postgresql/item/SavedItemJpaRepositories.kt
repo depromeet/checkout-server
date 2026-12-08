@@ -340,6 +340,19 @@ interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaE
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from SavedItemEmbeddingJpaEntity e where e.savedItemId = :savedItemId")
     fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int
+
+    /** 늦게 끝난 옛 버전 작업이 새 벡터를 지우지 않도록 버전 조건을 건다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        delete from SavedItemEmbeddingJpaEntity e
+        where e.savedItemId = :savedItemId and e.savedItemVersion <= :savedItemVersion
+        """,
+    )
+    fun deleteBySavedItemIdUpToVersion(
+        @Param("savedItemId") savedItemId: Long,
+        @Param("savedItemVersion") savedItemVersion: Long,
+    ): Int
 }
 
 /**

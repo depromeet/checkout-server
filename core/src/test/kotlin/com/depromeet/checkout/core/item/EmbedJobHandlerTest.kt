@@ -30,6 +30,7 @@ import java.time.Instant
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -134,6 +135,52 @@ class EmbedJobHandlerTest {
         assertTrue(embeddingClient.requests.isEmpty())
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
         assertEquals(1, jobs.all().size)
+    }
+
+    @Test
+    fun `철회 상태에서 메모를 지워 남는 내용이 없으면 외부 호출 없이 예전 벡터를 지운다`() {
+        val item = items.put(
+            savedItem(
+                memberId = WITHDRAWN_MEMBER,
+                processStatus = ProcessStatus.DONE,
+                summary = null,
+                memo = null,
+                version = 2,
+            ),
+        )
+        items.saveEmbedding(
+            SavedItemEmbedding(item.id!!, WITHDRAWN_MEMBER, floatArrayOf(1f, 0f), "embed-model", 1, clock.instant()),
+        )
+
+        val next = handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertNull(next)
+        assertNull(items.findEmbedding(item.id))
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(usages.all().isEmpty())
+        assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
+        assertEquals(1, jobs.all().size)
+    }
+
+    @Test
+    fun `철회 상태에서 내용이 남은 저장물의 벡터는 지우지 않는다`() {
+        val item = items.put(
+            savedItem(
+                memberId = WITHDRAWN_MEMBER,
+                processStatus = ProcessStatus.DONE,
+                summary = "요약",
+                memo = null,
+                version = 2,
+            ),
+        )
+        items.saveEmbedding(
+            SavedItemEmbedding(item.id!!, WITHDRAWN_MEMBER, floatArrayOf(1f, 0f), "embed-model", 1, clock.instant()),
+        )
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertEquals(1, assertNotNull(items.findEmbedding(item.id)).savedItemVersion)
+        assertTrue(embeddingClient.requests.isEmpty())
     }
 
     @Test

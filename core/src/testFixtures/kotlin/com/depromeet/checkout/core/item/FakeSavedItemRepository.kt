@@ -81,6 +81,13 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? = embeddings[savedItemId]
 
+    override fun deleteEmbeddingUpTo(savedItemId: Long, savedItemVersion: Long): Boolean {
+        val existing = embeddings[savedItemId] ?: return false
+        if (existing.savedItemVersion > savedItemVersion) return false
+        embeddings.remove(savedItemId)
+        return true
+    }
+
     override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> = embeddings.values.filter {
         it.memberId == memberId &&
             items[it.savedItemId]?.let { item -> item.memberId == memberId && item.deletedAt == null } == true

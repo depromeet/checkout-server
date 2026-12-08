@@ -126,6 +126,10 @@ class JpaSavedItemRepository(
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? =
         embeddingJpaRepository.findById(savedItemId).orElse(null)?.toDomain()
 
+    @Transactional
+    override fun deleteEmbeddingUpTo(savedItemId: Long, savedItemVersion: Long): Boolean =
+        embeddingJpaRepository.deleteBySavedItemIdUpToVersion(savedItemId, savedItemVersion) == 1
+
     override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> =
         embeddingJpaRepository.findSearchable(memberId).map { it.toDomain() }
 
