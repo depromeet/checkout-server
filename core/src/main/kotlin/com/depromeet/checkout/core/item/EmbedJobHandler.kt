@@ -54,16 +54,15 @@ class EmbedJobHandler(
             // 메모가 지워지고 그 벡터 작업이 먼저 끝나 지운 메모의 벡터가 뒤늦게 저장되는 일을 막는다.
             val current = itemRepository.findByIdLocked(item.id)?.takeIf { it.deletedAt == null }
                 ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
-            if (hasContent(current)) {
-                // 벡터를 만든 요약 · 메모가 그사이 바뀌었으면 저장하지 않는다. 그 변경이 만든 벡터 작업이 맡는다.
-                // 버전으로 비교하지 않는다. 카테고리 직접 고르기는 version 을 올리지만 벡터 작업을 만들지 않는다.
-                if (current.summary == item.summary && current.memo == item.memo) {
-                    embedding?.let { itemRepository.saveEmbedding(it) }
-                }
-            } else {
+            // 벡터를 만든 요약 · 메모가 그사이 바뀌었으면 저장도 정리 마무리도 하지 않는다. 그 변경이 만든 벡터 작업이 맡는다.
+            // 버전으로 비교하지 않는다. 카테고리 직접 고르기는 version 을 올리지만 벡터 작업을 만들지 않는다.
+            val stale = hasContent(current) && (current.summary != item.summary || current.memo != item.memo)
+            if (!hasContent(current)) {
                 itemRepository.deleteEmbeddingUpTo(item.id, current.version)
+            } else if (!stale) {
+                embedding?.let { itemRepository.saveEmbedding(it) }
             }
-            if (embedFinishesProcessing(job, current, jobRepository)) {
+            if (!stale && embedFinishesProcessing(job, current, jobRepository)) {
                 itemRepository.updateProcessStatus(item.id, ProcessStatus.DONE, null, now)
             }
             null

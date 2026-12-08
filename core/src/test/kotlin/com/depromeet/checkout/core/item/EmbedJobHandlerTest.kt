@@ -236,6 +236,19 @@ class EmbedJobHandlerTest {
     }
 
     @Test
+    fun `벡터를 만드는 동안 요약이 바뀌어 저장을 건너뛴 작업은 정리 중인 저장물을 정리 완료로 바꾸지 않는다`() {
+        val item = analyzedItem(summary = null, memo = "메모")
+        val result = handler.handle(jobFor(item, JobReason.MEMO_CHANGED))
+        // 결과를 저장하기 전에 다시 정리의 분석이 끝나 요약이 생겼다. 정리 마무리는 그 분석이 만든 벡터 작업이 맡는다.
+        items.put(item.copy(summary = "새 요약", version = item.version + 1))
+
+        result.save()
+
+        assertNull(items.findEmbedding(item.id!!))
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
     fun `결과를 저장할 때 저장물을 잠그고 읽는다`() {
         val item = analyzedItem(summary = "요약")
 
