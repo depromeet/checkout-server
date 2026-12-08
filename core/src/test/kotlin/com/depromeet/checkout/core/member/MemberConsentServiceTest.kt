@@ -39,6 +39,19 @@ class MemberConsentServiceTest {
     }
 
     @Test
+    fun `외부 AI 전송 동의 기록이 없는 회원은 보낼 수 없고 검사에서 403 으로 막는다`() {
+        val agreements = listOf(TermsType.SERVICE, TermsType.PRIVACY)
+            .map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, NOW) }
+        val memberId = members.save(Member.create("회원", null, NOW).copy(termsAgreements = agreements)).id!!
+
+        val error = assertFailsWith<AppException> { service.requireExternalAiAllowed(memberId) }
+
+        assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
+        assertFalse(service.canSendToExternalAi(memberId))
+        assertFalse(service.canSendToExternalAiLocked(memberId))
+    }
+
+    @Test
     fun `회원 행이 없으면 외부 AI 로 보낼 수 없고 검사는 로그인이 필요하다고 거절한다`() {
         val error = assertFailsWith<AppException> { service.requireExternalAiAllowed(999) }
 
