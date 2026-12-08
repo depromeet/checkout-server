@@ -333,6 +333,20 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `답변기가 답변에 쓴 저장물을 하나도 주지 않으면 정해진 문구만 저장하고 관련 저장물은 없다`() {
+        searchable(10)
+        answerer.draft = { ChatAnswerDraft("찾지 못했어요.", emptyList()) }
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.DONE, stored.status)
+        assertEquals("모아둔 정보에서는 찾지 못했어요. 다른 질문으로 다시 찾아볼까요?", stored.content)
+        assertEquals(emptyList(), messageRepository.findReferences(answer.id!!))
+    }
+
+    @Test
     fun `기준값을 넘는 저장물이 없으면 답변기를 부르지 않고 관련 저장물 없음으로 답한다`() {
         searchable(10, vector = floatArrayOf(0f, 1f))
         val answer = service.ask(memberId, "질문").answer.message
