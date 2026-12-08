@@ -38,7 +38,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
   docker compose pull app && docker compose up -d --no-deps app
   ```
 
-  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `…:${APP_IMAGE_TAG:-main}`처럼 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
+  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `.env`의 `APP_IMAGE_TAG=main`(`write-env.sh`가 채움)으로 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
 
 ## 4. 프로필
 
@@ -60,7 +60,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 이름 | 필요한 곳 | 용도 |
 | --- | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | 앱, 서버 | `dev` 또는 `prod`. 비우면 `local` |
-| `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`. 되돌릴 때는 이력 태그(3절) |
+| `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`, 운영 서버는 `main`. 되돌릴 때는 이력 태그(3절) |
 | `SITE_ADDRESS` | 서버 Compose | Caddy가 받는 호스트 이름. 이 이름으로 HTTPS 인증서를 받는다. 개발 서버는 `dev-api.check-out.dev`. 12/7까지는 고정 IP의 임시 sslip.io 주소(실제 값은 팀 디스코드에 공유)도 쉼표로 함께 적어 받고, 이후 뺀다 |
 | `DB_URL` | 앱, 로컬 | JDBC URL (예: `jdbc:postgresql://localhost:5432/DB이름`). 서버는 Compose가 `DB_NAME`으로 만들어 넘기므로 `.env`에 두지 않는다 |
 | `DB_USERNAME`, `DB_PASSWORD` | 앱, Compose | DB 계정. PostgreSQL 컨테이너가 처음 뜰 때 이 계정을 만든다 |
@@ -159,8 +159,8 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | --- | --- | --- |
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
-| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), DB 덤프 버킷(보관 30일, 만료 뒤 하루 안에 완전 삭제) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy`(4GB로 바꾸는 동안만 꺼 둠) | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
+| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/`, 로그 원본 `logs/`. 30일 뒤 만료, 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
 - 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
@@ -259,7 +259,7 @@ terraform apply account.tfplan
 - 나머지 약 640MB는 OS·Docker·Caddy 몫이고, 모자라면 swap 2GB를 쓴다.
 - 개발 서버를 막 띄운 직후(요청·작업 없음) 사용량은 app 355MB, postgres 48MB, caddy 21MB였다. 요청·작업이 늘면 다시 잰다.
 - 모든 서비스는 `restart: unless-stopped`이고, 로그는 json-file로 20MB × 5개까지 남긴다.
-- DB 덤프는 아직 없다([architecture.md](architecture.md) 11장).
+- 개발 서버는 DB를 백업하지 않는다. 운영 서버 백업은 아래 "운영 서버".
 
 ### 처음 띄우기
 
@@ -293,6 +293,78 @@ docker stats --no-stream                            # 메모리 확인
 | Variable | `DEPLOY_HOST`, `DEPLOY_USER` | 서버 고정 IP, `deploy` |
 | Variable | `DEPLOY_KNOWN_HOSTS` | 서버 호스트 키 한 줄(`ssh-keyscan -t ed25519 <고정 IP>`). 다른 키면 접속하지 않는다 |
 | Variable | `DEV_HEALTH_URL` | `https://dev-api.check-out.dev/actuator/health` |
+
+### 운영 서버
+
+운영 서버(`terraform/prod/server`)의 컨테이너 구성은 개발 서버와 같고, 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
+
+| 항목 | 운영 |
+| --- | --- |
+| 서버 | Lightsail `checkout-prod`, 서울, 4GB 메모리(쓸 수 있는 메모리 3,832MB)·2 vCPU·80GB |
+| 주소 | `api.check-out.dev`. Porkbun A 레코드가 고정 IP를 가리킨다(AAAA 레코드는 두지 않는다. 서버를 새로 만들면 IPv6 주소가 바뀐다) |
+| 접속·실행 | SSM으로만 접속한다(위 "운영 서버 접속"). 파일·스크립트·`docker compose`는 root로 실행한다 |
+| `.env` | `write-env.sh`가 SSM Parameter Store에서 만든다(root 600). 서버에서 손으로 고치지 않는다 |
+| 이미지 태그 | `main`. 되돌릴 때만 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾼다. `write-env.sh`는 이 값을 유지한다 |
+| 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
+| DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
+
+| 서비스 | 메모리 상한 | 비고 |
+| --- | --- | --- |
+| 호스트(OS·Docker·SSM 에이전트·스크립트) | 572MB | 4GB 서버를 막 띄운 뒤 실측 542MB |
+| `app` | 1,024MB | 힙 상한 55%(약 560MB) |
+| `postgres` | 640MB | `max_connections=30` |
+| `caddy` | 128MB | |
+| 관측 도구(Alloy·Loki·Prometheus·Grafana) | 768MB | 다음 단계에서 띄운다 |
+| 여유 | 700MB | |
+
+- 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. 부하 테스트 뒤 다시 나눈다.
+
+```text
+/srv/checkout/            root 750
+├── compose.yaml          deploy/prod/compose.yaml
+├── Caddyfile             deploy/prod/Caddyfile
+├── write-env.sh          SSM → .env
+├── backup.sh             DB 덤프 → S3 postgres/
+├── DEPLOYED_REF          파일을 받은 커밋
+├── .env                  write-env.sh 가 만듦 (root 600)
+└── postgres-data/
+/etc/systemd/system/checkout-backup.{service,timer}
+```
+
+**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). `.env`·`postgres-data/`는 건드리지 않고 컨테이너도 다시 띄우지 않는다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
+
+```bash
+# 내 터미널에서. <SHA> 는 main 의 커밋 40자
+aws ssm send-command --profile checkout-prod --region ap-northeast-2 --instance-ids <노드 ID> \
+  --document-name AWS-RunShellScript \
+  --parameters 'commands=["curl -fsSL https://raw.githubusercontent.com/depromeet/checkout-server/<SHA>/deploy/prod/install.sh | bash -s <SHA>"]'
+```
+
+**처음 띄우기·배포** (서버에서 root로, `cd /srv/checkout`)
+
+```bash
+./write-env.sh                                   # SSM 값으로 .env. 비밀값은 출력하지 않는다(이름과 APP_IMAGE_TAG만)
+docker compose pull && docker compose up -d
+curl -fsS https://api.check-out.dev/actuator/health
+journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
+```
+
+- 새 이미지 배포는 `docker compose pull app && docker compose up -d --no-deps app`이다. 운영 자동 배포는 E1-6에서 만든다.
+- 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾸고 같은 명령을 실행한다. 끝나면 `main`으로 돌려놓는다.
+- SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
+- `write-env.sh`는 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다.
+
+**DB 백업 확인**
+
+```bash
+systemctl list-timers checkout-backup.timer      # 다음 실행 시각
+journalctl -u checkout-backup -n 20              # 결과. 성공하면 "백업 완료: postgres/<UTC 시각>.dump"
+systemctl start checkout-backup                  # 손으로 한 번 실행
+```
+
+- 덤프가 하한(10KB)보다 작거나 `pg_restore`가 끝까지 읽지 못하면 올리지 않고 실패한다. 부팅 직후 실행되면 postgres가 준비될 때까지 5분까지 기다린다. 실패는 유닛이 failed가 될 뿐이라, 알림은 관측 단계의 Grafana 경보로 받는다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 덮어쓰거나 지울 수 없다.
+- 덤프 목록은 내 터미널에서 `aws s3 ls s3://checkout-prod-backup-<계정 ID>/postgres/ --profile checkout-prod`로 본다.
+- 스크립트 테스트는 `deploy/prod/test-scripts.sh`이고 CI `docs` 잡이 돌린다. 스크립트의 `CHECKOUT_DIR`, `CHECKOUT_UNIT_DIR`, `CHECKOUT_REPO`, `CHECKOUT_TARBALL`, `CHECKOUT_SKIP_SYSTEMCTL`, `CHECKOUT_ALLOW_NONROOT`는 테스트에서 경로와 실행 조건을 바꾸는 값이다. 앱 환경변수가 아니라 `.env`·`.env.example`에 두지 않고, 서버에서는 쓰지 않는다.
 
 ## 8. 로컬 실행
 

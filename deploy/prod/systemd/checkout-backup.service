@@ -1,0 +1,12 @@
+# 운영 DB 덤프를 S3 로 올린다(/srv/checkout/backup.sh). checkout-backup.timer 가 실행한다.
+# 결과는 journalctl -u checkout-backup 로 본다.
+[Unit]
+Description=checkout 운영 DB 백업
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# User= 가 없는 서비스에는 HOME 이 없다. 서버 AWS CLI(snap)가 설정 폴더를 찾게 둔다.
+Environment=HOME=/root
+ExecStart=/srv/checkout/backup.sh
