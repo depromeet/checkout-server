@@ -82,9 +82,10 @@ interface ProcessingJobRepository {
     fun countRetrySince(memberId: Long, since: Instant): Long
 
     /**
-     * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 작업 종류 · 사유는 보지 않는다.
+     * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 카테고리만 고르는
+     * 자동 분류 정리 작업(재분류 `CATEGORY_CHANGED` · 메모 자동 분류 `MEMO_CLASSIFY`)은 빼고, 그 밖의 작업 종류 · 사유는 보지 않는다.
      * 그런 작업이 없으면 빠진다. 정리 한도로 실패한 날을 정하는 데 쓴다. 정리를 마무리하는 작업이면 무엇이든(메모 변경 벡터 포함)
-     * 저장물을 정리 한도 실패로 만들 수 있기 때문이다.
+     * 저장물을 정리 한도 실패로 만들 수 있기 때문이다. 자동 분류 작업은 처리 상태 · 실패 원인을 바꾸지 않는다.
      */
     fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 }

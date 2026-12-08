@@ -113,8 +113,8 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                         )
                     ) {
                         NONE
-                    } else if (memoGone && !item.isAiEtc()) {
-                        // 메모를 지운 뒤 실패해 기타로 두지 않았다. AI 기타면 실패 처리가 기타로 둔 것일 수 있어 오류로 본다.
+                    } else if (memoGone) {
+                        // 메모를 지운 뒤 실패해 기타로 두지 않았다. 이미 있던 카테고리(AI 가 고른 기타 포함)는 그대로 두어 결과가 없다.
                         noMaterial(item)
                     } else {
                         NONE.copy(result = LastReclassifyResult.ERROR)
@@ -128,7 +128,5 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
         /** 재료가 없어 결과 없이 끝난 자동 분류. 미분류면 못 찾음이고, 카테고리가 있으면 그대로 두어 결과가 없다. */
         private fun noMaterial(item: SavedItem): ReclassifyProgress =
             if (item.category == null) NONE.copy(result = LastReclassifyResult.NOT_FOUND) else NONE
-
-        private fun SavedItem.isAiEtc() = category == Category.ETC && categorySource == CategorySource.AI
     }
 }

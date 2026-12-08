@@ -239,6 +239,30 @@ class ItemReclassifyResultTest {
     }
 
     @Test
+    fun `5분이 지난 재분류를 새 재분류 요청이 시간 초과로 끝내면 카테고리를 기타로 둔다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofMinutes(6))
+        service.writeMemo(memberId, itemId, "고친 메모")
+
+        service.reclassify(memberId, itemId)
+
+        val item = items.findById(itemId)!!
+        assertEquals(Category.ETC, item.category)
+        assertEquals(CategorySource.AI, item.categorySource)
+    }
+
+    @Test
+    fun `철회로 끝낸 남은 재분류는 카테고리를 기타로 두지 않는다`() {
+        val itemId = reclassified()
+        withdraw()
+        reagree()
+
+        service.reclassify(memberId, itemId)
+
+        assertNull(items.findById(itemId)!!.category)
+    }
+
+    @Test
     fun `철회했다가 다시 동의한 뒤 재분류를 다시 요청하면 받아들이고 남은 작업은 결과 없이 끝낸다`() {
         val itemId = reclassified()
         val oldJobId = reclassifyJobId(itemId)

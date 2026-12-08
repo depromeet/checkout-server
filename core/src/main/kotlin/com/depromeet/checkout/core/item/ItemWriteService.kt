@@ -99,10 +99,14 @@ class ItemWriteService(
             }
             // 0 이면 그사이 워커가 끝냈다(갱신은 워커의 커밋을 기다린다). 앞에서 읽은 저장물이 낡았을 수 있어 다시 읽는다.
             // 카테고리를 찾았으면 409, 못 찾았거나 실패로 끝났으면 그대로 받는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
-            if (jobRepository.failUnfinished(it.id!!, errorCode, null, now) == 0 &&
-                savedItemRepository.findById(itemId)?.canReclassify() != true
-            ) {
+            val ended = jobRepository.failUnfinished(it.id!!, errorCode, null, now)
+            if (ended == 0 && savedItemRepository.findById(itemId)?.canReclassify() != true) {
                 throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId classified meanwhile")
+            }
+            // 시간 초과로 끝낸 재분류는 분류 중 오류라 기타로 둔다(PRD PROCESS-02). 워커의 실패 처리를 거치지 않아 여기서 둔다.
+            // 직접 고른 카테고리는 덮지 않는다(조건부 UPDATE). 새 재분류가 결과를 다시 정한다.
+            if (ended > 0 && errorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT) {
+                savedItemRepository.fallBackToEtc(itemId, now)
             }
         }
         val used = jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()

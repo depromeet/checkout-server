@@ -67,6 +67,19 @@ class JpaProcessingJobRetryTest : StorageTest() {
     }
 
     @Test
+    fun `카테고리만 고르는 자동 분류 작업의 실패는 보지 않는다`() {
+        val memoClassified = item()
+        val reclassified = item()
+        failed(create(memoClassified, JobReason.INITIAL), EARLIER)
+        failed(create(memoClassified, JobReason.MEMO_CLASSIFY), NOW)
+        failed(create(reclassified, JobReason.CATEGORY_CHANGED), NOW)
+
+        val failedAt = jobRepository.findLatestLlmLimitFailedAt(listOf(memoClassified, reclassified))
+
+        assertEquals(mapOf(memoClassified to EARLIER), failedAt)
+    }
+
+    @Test
     fun `저장물을 하나도 주지 않으면 실패한 시각도 없다`() {
         assertEquals(emptyMap(), jobRepository.findLatestLlmLimitFailedAt(emptyList()))
     }

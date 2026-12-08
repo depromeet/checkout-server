@@ -258,6 +258,24 @@ class ItemMemoClassifyTest {
     }
 
     @Test
+    fun `AI 가 고른 기타가 있는데 메모를 지운 뒤 메모 자동 분류가 실패해도 기타를 그대로 두고 결과가 없다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.ETC)
+        service.writeMemo(memberId, itemId, "고친 메모")
+        service.writeMemo(memberId, itemId, null)
+        jobs.failUnfinished(
+            jobs.findLatestAnalyze(itemId)!!.id!!,
+            AnalyzeJobHandler.ERROR_VERSION_CONFLICT,
+            null,
+            clock.instant(),
+        )
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.ETC, detail.category)
+        assertNull(detail.reclassifyResult)
+    }
+
+    @Test
     fun `새 메모로 대신해 끝낸 메모 자동 분류가 마지막 작업이어도 오류로 보이지 않는다`() {
         val itemId = failed(memo = "메모")
         val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()))!!
