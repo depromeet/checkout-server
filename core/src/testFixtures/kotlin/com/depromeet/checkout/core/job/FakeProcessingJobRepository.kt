@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.job
 
+import com.depromeet.checkout.core.item.ReclassifyTimeLimit
 import com.depromeet.checkout.core.llm.LlmError
 import java.time.Instant
 
@@ -110,7 +111,9 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
 
     @Synchronized
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
-        .filter { it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE }
+        .filter {
+            it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY
+        }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
 
@@ -119,13 +122,17 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
 
     @Synchronized
-    override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
-        jobs.values.filter { it.savedItemId in savedItemIds && it.isReclassify() && it.status in ACTIVE }
+    override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> = jobs.values.filter {
+        it.savedItemId in savedItemIds &&
+            it.jobType == JobType.ANALYZE &&
+            (it.reason == JobReason.CATEGORY_CHANGED || it.reason == JobReason.MEMO_CLASSIFY) &&
+            it.status in ACTIVE
+    }
 
     @Synchronized
-    override fun findLatestReclassify(savedItemId: Long): ProcessingJob? = jobs.values.filter {
-        it.savedItemId == savedItemId && it.isReclassify()
-    }.maxWithOrNull(compareBy<ProcessingJob>({ it.createdAt }, { it.id }))
+    override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? = jobs.values.filter {
+        it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE
+    }.maxByOrNull { it.id!! }
 
     @Synchronized
     override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {
@@ -145,7 +152,8 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .filter {
             it.savedItemId in savedItemIds &&
                 it.status == JobStatus.FAILED &&
-                it.lastErrorCode == LlmError.LLM_LIMIT_EXCEEDED.name
+                it.lastErrorCode == LlmError.LLM_LIMIT_EXCEEDED.name &&
+                !(it.jobType == JobType.ANALYZE && it.reason in ReclassifyTimeLimit.CLASSIFY_REASONS)
         }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { checkNotNull(it.completedAt) { "실패한 작업은 끝난 시각이 있다" } } }

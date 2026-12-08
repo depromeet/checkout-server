@@ -57,8 +57,8 @@ class ItemMemoTest {
     }
 
     @Test
-    fun `정리 실패 저장물에 메모를 써도 임베딩 작업만 등록한다`() {
-        val id = put(status = ProcessStatus.FAILED, memo = null)
+    fun `직접 고른 카테고리가 있는 정리 실패 저장물에 메모를 쓰면 임베딩 작업만 등록한다`() {
+        val id = put(status = ProcessStatus.FAILED, memo = null, categorySource = CategorySource.USER)
 
         service.writeMemo(memberId, id, "직접 적은 설명")
 
@@ -198,9 +198,9 @@ class ItemMemoTest {
     fun `같은 메모를 동시에 보내 앞단 검사를 함께 지나도 두 번째는 version 을 올리지 않고 작업도 만들지 않는다`() {
         val id = put(memo = "새 메모")
 
-        val jobId = writeService.changeMemo(id, "새 메모", NOW)
+        val jobIds = writeService.changeMemo(id, "새 메모", NOW)
 
-        assertNull(jobId)
+        assertEquals(emptyList(), jobIds)
         assertEquals(0, items.findById(id)?.version)
         assertEquals(emptyList(), jobs.all())
     }
@@ -209,9 +209,9 @@ class ItemMemoTest {
     fun `메모 지우기를 동시에 보내 앞단 검사를 함께 지나도 두 번째는 version 을 올리지 않는다`() {
         val id = put(memo = null)
 
-        val jobId = writeService.changeMemo(id, null, NOW)
+        val jobIds = writeService.changeMemo(id, null, NOW)
 
-        assertNull(jobId)
+        assertEquals(emptyList(), jobIds)
         assertEquals(0, items.findById(id)?.version)
         assertEquals(emptyList(), jobs.all())
     }

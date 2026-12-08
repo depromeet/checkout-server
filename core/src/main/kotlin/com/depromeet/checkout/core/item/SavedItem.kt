@@ -17,6 +17,8 @@ data class SavedItem(
     val platform: Platform,
     val collectLevel: CollectLevel,
     val memo: String?,
+    /** 메모를 마지막으로 쓰거나 고친 시각. 지울 때는 바꾸지 않는다. 재분류를 켤지 정한다([memoWrittenAfter]). */
+    val memoWrittenAt: Instant?,
     val title: String?,
     val ogImageUrl: String?,
     val processStatus: ProcessStatus,
@@ -57,10 +59,45 @@ data class SavedItem(
     fun canChooseCategory(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 
     /**
-     * 재분류(S-9)를 요청할 수 있는지. 정리가 끝난 미분류 저장물만 된다('링크만' 포함, PRD PROCESS-02).
-     * 이미 재분류 중인지는 처리 작업으로 본다.
+     * 재분류 대상인지. 정리가 끝났고 미분류('링크만' 포함)이거나 AI 가 기타로 분류한 저장물이다(PRD PROCESS-02).
+     * 이미 재분류 중인지는 처리 작업으로, 마지막 분류 뒤 메모를 고쳤는지는 [canRequestReclassify] 로 본다.
      */
-    fun canReclassify(): Boolean = processStatus == ProcessStatus.DONE && category == null
+    fun canReclassify(): Boolean = processStatus == ProcessStatus.DONE && hasReclassifiableCategory()
+
+    /** 카테고리가 재분류로 바뀔 수 있는지. 미분류이거나 AI 가 고른 기타다. 직접 고른 카테고리는 무엇이든 바뀌지 않는다. */
+    fun hasReclassifiableCategory(): Boolean =
+        category == null || (category == Category.ETC && categorySource == CategorySource.AI)
+
+    /**
+     * 마지막 분류([lastClassifiedAt], 처음 정리 · 다시 정리 · 재분류 · 메모 자동 분류가 끝난 때) 뒤에 메모를 쓰거나 고쳤는지.
+     * 지금 메모가 없으면 아니다(메모를 지운 것은 고친 것으로 보지 않는다). 분류한 적이 없으면([lastClassifiedAt] 가 null) 메모가 있으면 그렇다.
+     */
+    fun memoWrittenAfter(lastClassifiedAt: Instant?): Boolean {
+        if (memo == null || memoWrittenAt == null) return false
+        return lastClassifiedAt == null || memoWrittenAt.isAfter(lastClassifiedAt)
+    }
+
+    /** 재분류(S-9)를 요청할 수 있는지. 재분류 대상이고 마지막 분류 뒤에 메모를 고쳤어야 한다(PRD PROCESS-02). */
+    fun canRequestReclassify(lastClassifiedAt: Instant?): Boolean =
+        canReclassify() && memoWrittenAfter(lastClassifiedAt)
+
+    /**
+     * 자동 분류(재분류 · 메모 자동 분류)의 대상인가. 정리가 끝났으면 재분류 대상 카테고리(미분류, AI 기타)이고, 정리 실패면 직접 고른
+     * 카테고리가 없는 것이다(메모 자동 분류, [startsMemoClassify]). 분류 중 · 마지막 결과를 보이고, 자동 분류가 오류로 끝나면 카테고리를
+     * AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류'). 직접 고른 카테고리는 그대로 둔다.
+     */
+    fun isAutoClassifyTarget(): Boolean = when (processStatus) {
+        ProcessStatus.DONE -> hasReclassifiableCategory()
+        ProcessStatus.FAILED -> categorySource != CategorySource.USER
+        ProcessStatus.PENDING, ProcessStatus.PROCESSING -> false
+    }
+
+    /**
+     * 메모를 [newMemo] 로 쓰거나 고칠 때 메모 자동 분류를 시작하는가(S-6, PRD PROCESS-02). 정리 실패 저장물이고 직접 고른 카테고리가 없으면
+     * 실패 원인 · AI 가 고른 카테고리와 관계없이 그렇다. 메모를 지우면 하지 않는다. 하루 재분류 횟수에 세지 않는다.
+     */
+    fun startsMemoClassify(newMemo: String?): Boolean =
+        newMemo != null && processStatus == ProcessStatus.FAILED && categorySource != CategorySource.USER
 
     /** 상세(S-3) · 다시 정리(I-3)가 보는 정리 실패 원인. 정리 실패가 아니면 null, 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다. */
     fun failReason(): ItemFailReason? =
@@ -70,12 +107,19 @@ data class SavedItem(
     fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 
     /**
+     * 컬렉션(S-1 · S-2)에 들어가는지. 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이다(spec `be/api-collection.md` 2절, INSIGHT-01).
+     * 정리 실패 저장물은 메모 자동 분류나 직접 고르기로 카테고리가 생기면 정리 실패인 채로 들어간다. 지웠는지 · 누구 것인지는 보지 않는다.
+     */
+    fun isInCollection(): Boolean =
+        processStatus == ProcessStatus.DONE || (processStatus == ProcessStatus.FAILED && category != null)
+
+    /**
      * 가져오기 정리 상태 목록(I-2)의 [filter] 에 들어가는지. 지웠는지 · 누구 것인지는 보지 않는다.
-     * 정리가 끝난 뒤 카테고리가 생기면(AI 분류 · 미분류에서 직접 고르기) 두 목록에서 빠진다.
-     * 정리 실패 저장물은 카테고리를 골라도 전체 목록에 남는다.
+     * 전체 목록은 컬렉션에 들어가지 않는 저장물과 정리가 끝난 미분류다. 카테고리가 생기면(AI 분류 · 메모 자동 분류 · 직접 고르기)
+     * 정리 실패 저장물도 두 목록에서 빠진다.
      */
     fun isInImportList(filter: ImportFilter): Boolean = when (filter) {
-        ImportFilter.ALL -> !(processStatus == ProcessStatus.DONE && category != null)
+        ImportFilter.ALL -> category == null || !isInCollection()
         ImportFilter.UNCLASSIFIED -> processStatus == ProcessStatus.DONE && category == null
     }
 
@@ -107,6 +151,7 @@ data class SavedItem(
             platform = platform,
             collectLevel = collectLevel,
             memo = memo,
+            memoWrittenAt = memo?.let { now },
             title = title,
             ogImageUrl = null,
             processStatus = ProcessStatus.PENDING,

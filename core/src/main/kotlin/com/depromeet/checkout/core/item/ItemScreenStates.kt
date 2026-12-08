@@ -10,7 +10,7 @@ enum class ItemFilter { ALL, UNCONFIRMED, BOOKMARKED }
 
 /** I-2 정리 상태 목록의 필터. 두 목록 모두 저장한 시각 순이다. */
 enum class ImportFilter {
-    /** 정리와 분류가 정상으로 끝나지 않은 저장물: 정리 전, 정리 중, 정리 실패, 정리가 끝난 미분류(재분류 중 포함). */
+    /** 정리와 분류가 정상으로 끝나지 않은 저장물: 정리 전, 정리 중, 카테고리가 없는 정리 실패(메모 자동 분류 중 포함), 정리가 끝난 미분류(재분류 중 포함). */
     ALL,
 
     /** 정리가 끝났고 카테고리가 없는 저장물(재분류 중 포함). */
@@ -99,38 +99,44 @@ enum class LastReclassifyResult {
     ERROR,
 }
 
-/** S-3 재분류 버튼 상태. 위에 있는 값이 먼저다. */
+/** S-3 재분류 버튼 상태(spec `be/api-collection.md` S-3 `reclassify`). */
 enum class ItemReclassifyState {
-    /** 버튼 없음: 카테고리를 직접 고름, AI 가 분류함, 정리 실패 */
+    /** 버튼 없음: 카테고리를 직접 고름, AI 가 기타가 아닌 카테고리로 분류함, 정리 실패 */
     HIDDEN,
 
     /** 비활성과 안내: 정리 전 · 정리 중 */
     NOT_READY,
 
-    /** 로딩 "분류 중", 비활성: 재분류 중 */
+    /** 로딩 "분류 중", 비활성: 재분류 중. 정리 실패 저장물이면 메모 자동 분류 중 */
     IN_PROGRESS,
+
+    /** 비활성과 안내 "메모를 수정하면 다시 분류할 수 있어요.": 마지막 분류 뒤에 메모를 쓰거나 고치지 않음. 메모가 없을 때도 같다 */
+    MEMO_NOT_CHANGED,
 
     /** 비활성과 이유: 오늘 재분류 5번을 다 씀 */
     LIMIT_REACHED,
 
-    /** 누를 수 있음: 정리가 끝난 미분류 저장물('링크만' 포함) */
+    /** 누를 수 있음: 정리가 끝난 미분류이거나 AI 가 기타로 분류한 저장물이고, 마지막 분류 뒤에 메모를 쓰거나 고침 */
     AVAILABLE,
     ;
 
     companion object {
         /**
-         * [reclassifying] 은 진행 중인 재분류 작업이 있는지, [limitReached] 는 오늘 재분류를 다 썼는지다.
-         * 재분류 중에 카테고리를 직접 고르면 고른 값을 따르므로 버튼이 없다.
+         * [reclassifying] 은 재분류 · 메모 자동 분류 중인지([ReclassifyProgress]), [lastClassifiedAt] 은 마지막 분류가 끝난 시각,
+         * [limitReached] 는 오늘 재분류를 다 썼는지다. 분류 중에 카테고리를 직접 고르면 고른 값을 따르므로 버튼이 없다.
+         * spec 표의 순서(분류 중 → 버튼 없음 → 준비 전 → 메모 → 한도 → 가능)를 따르되, 직접 고른 카테고리는 분류 중보다 먼저 본다.
          */
         fun of(
-            processStatus: ProcessStatus,
-            category: Category?,
+            item: SavedItem,
             reclassifying: Boolean,
+            lastClassifiedAt: Instant?,
             limitReached: Boolean,
         ): ItemReclassifyState = when {
-            processStatus == ProcessStatus.FAILED || category != null -> HIDDEN
-            processStatus == ProcessStatus.PENDING || processStatus == ProcessStatus.PROCESSING -> NOT_READY
+            !item.hasReclassifiableCategory() && !item.isAutoClassifyTarget() -> HIDDEN
             reclassifying -> IN_PROGRESS
+            item.processStatus == ProcessStatus.FAILED -> HIDDEN
+            item.processStatus == ProcessStatus.PENDING || item.processStatus == ProcessStatus.PROCESSING -> NOT_READY
+            !item.memoWrittenAfter(lastClassifiedAt) -> MEMO_NOT_CHANGED
             limitReached -> LIMIT_REACHED
             else -> AVAILABLE
         }

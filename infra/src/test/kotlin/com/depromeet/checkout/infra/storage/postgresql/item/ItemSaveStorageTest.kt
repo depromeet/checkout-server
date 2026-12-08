@@ -14,6 +14,7 @@ import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberRepository
@@ -22,13 +23,13 @@ import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.support.TransactionTemplate
-import java.util.Optional
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 /**
  * 링크 저장(I-1) · 메모(S-6) · 재분류(S-9) · 다시 정리(I-3)가 실제 DB 에서 동시 요청을 막는지. 저장소 테스트에는 core 서비스가 올라오지 않아
@@ -80,14 +81,66 @@ class ItemSaveStorageTest : StorageTest() {
     }
 
     @Test
+    fun `정리 실패 저장물에 다른 메모를 동시에 보내도 진행 중인 메모 자동 분류 작업은 하나다`() {
+        val memberId = agreedMember()
+        val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
+        savedItemRepository.updateProcessStatus(itemId, ProcessStatus.FAILED, ItemFailReason.ACCESS_DENIED, NOW)
+
+        concurrently(4) { i -> changeMemo(itemId, "메모 $i") }
+
+        val active = jdbcTemplate.queryForObject(
+            "select count(*) from processing_job where saved_item_id = ? and job_type = 'ANALYZE' " +
+                "and reason = 'MEMO_CLASSIFY' and status in ('PENDING', 'QUEUED', 'RUNNING')",
+            Long::class.java,
+            itemId,
+        )
+        assertEquals(1, active)
+    }
+
+    @Test
+    fun `메모 자동 분류 작업을 끝내는 워커와 메모 수정이 겹쳐도 교착되지 않는다`() {
+        val memberId = agreedMember()
+        val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
+        savedItemRepository.updateProcessStatus(itemId, ProcessStatus.FAILED, ItemFailReason.ACCESS_DENIED, NOW)
+        changeMemo(itemId, "처음 메모")
+        val classifyJobId = jobRepository.findLatestAnalyze(itemId)!!.id!!
+        val workerLocked = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+
+        try {
+            // 워커의 완료 트랜잭션: 작업 행을 먼저 바꾸고(JobCompletionService) 저장물 행을 바꾼다(결과 저장).
+            val worker = executor.submit {
+                transactionTemplate.executeWithoutResult {
+                    jdbcTemplate.update("update processing_job set status = 'DONE' where id = ?", classifyJobId)
+                    workerLocked.countDown()
+                    awaitLockWait()
+                    jdbcTemplate.update("update saved_item set version = version + 1 where id = ?", itemId)
+                }
+            }
+            workerLocked.await(5, TimeUnit.SECONDS)
+            val memo = executor.submit(Callable { changeMemo(itemId, "고친 메모") })
+
+            worker.get(10, TimeUnit.SECONDS)
+            memo.get(10, TimeUnit.SECONDS)
+
+            assertEquals("고친 메모", savedItemRepository.findById(itemId)!!.memo)
+            val latest = jobRepository.findLatestAnalyze(itemId)!!
+            assertNotEquals(classifyJobId, latest.id)
+            assertEquals(JobReason.MEMO_CLASSIFY, latest.reason)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `같은 메모를 동시에 보내도 version 은 한 번만 오르고 임베딩 작업은 하나다`() {
         val memberId = agreedMember()
         val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
         savedItemRepository.updateProcessStatus(itemId, ProcessStatus.DONE, null, NOW)
 
-        val jobIds = concurrently(4) { Optional.ofNullable(changeMemo(itemId, "새 메모")) }
+        val jobIds = concurrently(4) { changeMemo(itemId, "새 메모") }
 
-        assertEquals(1, jobIds.count { (it as Optional<*>).isPresent })
+        assertEquals(1, jobIds.count { (it as List<*>).isNotEmpty() })
         val item = savedItemRepository.findById(itemId)!!
         assertEquals("새 메모", item.memo)
         assertEquals(1, item.version)
@@ -206,7 +259,7 @@ class ItemSaveStorageTest : StorageTest() {
         e.errorCode
     }
 
-    /** 정리가 끝난 미분류 저장물. */
+    /** 정리가 끝난 미분류 저장물. 저장할 때 쓴 메모가 있고 분류한 적이 없어 재분류를 요청할 수 있다. */
     private fun unclassifiedItem(memberId: Long, number: Int): Long {
         val id = savedItemRepository.insert(
             SavedItem.create(
@@ -216,7 +269,7 @@ class ItemSaveStorageTest : StorageTest() {
                 normalizedUrlHash = number.toString(16).padStart(64, 'c'),
                 platform = Platform.OTHER,
                 collectLevel = CollectLevel.LINK_MEMO,
-                memo = null,
+                memo = "메모",
                 now = NOW,
             ),
         ).id
@@ -224,7 +277,7 @@ class ItemSaveStorageTest : StorageTest() {
         return id
     }
 
-    private fun changeMemo(itemId: Long, memo: String?): Long? =
+    private fun changeMemo(itemId: Long, memo: String?): List<Long> =
         transactionTemplate.execute { writeService.changeMemo(itemId, memo, NOW) }
 
     private fun newItem(memberId: Long) = SavedItem.create(
@@ -267,6 +320,19 @@ class ItemSaveStorageTest : StorageTest() {
             }
         } finally {
             executor.shutdownNow()
+        }
+    }
+
+    /** 다른 트랜잭션이 잠금을 기다릴 때까지 기다린다. 5초가 지나면 그대로 간다. */
+    private fun awaitLockWait() {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < until) {
+            val waiting = jdbcTemplate.queryForObject(
+                "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+                Long::class.java,
+            )!!
+            if (waiting > 0) return
+            Thread.sleep(20)
         }
     }
 

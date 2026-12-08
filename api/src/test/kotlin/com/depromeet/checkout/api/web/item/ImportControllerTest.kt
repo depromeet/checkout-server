@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.ImportCard
 import com.depromeet.checkout.core.item.ImportCardPage
 import com.depromeet.checkout.core.item.ImportChip
+import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportFilter
 import com.depromeet.checkout.core.item.ImportLimits
 import com.depromeet.checkout.core.item.ImportStatus
@@ -179,12 +180,20 @@ class ImportControllerTest {
     }
 
     @Test
-    fun `I-2 정리 상태 목록은 기본 전체 20개이고 카드와 다음 커서를 준다`() {
+    fun `I-2 정리 상태 목록은 기본 전체 20개이고 두 목록의 개수와 카드와 다음 커서를 준다`() {
         given(itemService.importList(42, ImportFilter.ALL, null, 20))
-            .willReturn(ImportCardPage(listOf(card()), ItemCursor(Instant.parse("2026-12-12T03:00:00Z"), 41)))
+            .willReturn(
+                ImportCardPage(
+                    ImportCounts(all = 7, unclassified = 5),
+                    listOf(card()),
+                    ItemCursor(Instant.parse("2026-12-12T03:00:00Z"), 41),
+                ),
+            )
 
         mockMvc.perform(authorized(get("/api/v1/import/items")))
             .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.counts.all").value(7))
+            .andExpect(jsonPath("$.data.counts.unclassified").value(5))
             .andExpect(jsonPath("$.data.items[0].itemId").value(41))
             .andExpect(jsonPath("$.data.items[0].chip").value("PENDING"))
             .andExpect(jsonPath("$.data.items[0].platformName").value("쿠팡"))
@@ -195,9 +204,9 @@ class ImportControllerTest {
     }
 
     @Test
-    fun `I-2 필터와 커서와 크기를 서비스에 넘기고 끝이면 다음 커서가 null 이다`() {
+    fun `I-2 필터와 커서와 크기를 서비스에 넘기고 이어 받는 페이지는 개수가 null 이고 끝이면 다음 커서가 null 이다`() {
         given(itemService.importList(42, ImportFilter.UNCLASSIFIED, "abc", 5))
-            .willReturn(ImportCardPage(emptyList(), null))
+            .willReturn(ImportCardPage(null, emptyList(), null))
 
         mockMvc.perform(
             authorized(get("/api/v1/import/items"))
@@ -220,12 +229,20 @@ class ImportControllerTest {
     }
 
     @Test
-    fun `I-5 정리 상태 확인은 남은 카드와 완료된 ID 를 준다`() {
+    fun `I-5 정리 상태 확인은 두 목록의 개수와 남은 카드와 완료된 ID 를 준다`() {
         given(itemService.importStatus(42, listOf(41L, 42L)))
-            .willReturn(ImportStatus(listOf(card(chip = ImportChip.PROCESSING)), listOf(42L)))
+            .willReturn(
+                ImportStatus(
+                    ImportCounts(all = 6, unclassified = 5),
+                    listOf(card(chip = ImportChip.PROCESSING)),
+                    listOf(42L),
+                ),
+            )
 
         mockMvc.perform(authorized(get("/api/v1/import/items/status")).param("ids", "41,42"))
             .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.counts.all").value(6))
+            .andExpect(jsonPath("$.data.counts.unclassified").value(5))
             .andExpect(jsonPath("$.data.items[0].itemId").value(41))
             .andExpect(jsonPath("$.data.items[0].chip").value("PROCESSING"))
             .andExpect(jsonPath("$.data.completedItemIds[0]").value(42))

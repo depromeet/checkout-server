@@ -89,7 +89,14 @@ class ItemImportWithdrawalTest {
     }
 
     private fun put(status: ProcessStatus, failCode: ItemFailReason? = null): Long = items.put(
-        savedItem(memberId = memberId, processStatus = status, failCode = failCode, category = null),
+        savedItem(
+            memberId = memberId,
+            processStatus = status,
+            failCode = failCode,
+            category = null,
+            memo = "메모",
+            memoWrittenAt = NOW,
+        ),
     ).id!!
 
     private fun withdraw() {

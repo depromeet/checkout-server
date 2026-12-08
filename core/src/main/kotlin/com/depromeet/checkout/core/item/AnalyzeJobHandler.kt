@@ -21,6 +21,9 @@ import java.time.Clock
  * 분석하지 않고 결과도 저장하지 않는다([ReclassifyTimeLimit]). 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝낸다
  * ([ERROR_RECLASSIFY_WITHDRAWN]). 둘 다 실행할 때와 결과를 저장하기 전에 보고, 철회를 먼저 본다.
  *
+ * 메모 자동 분류(MEMO_CLASSIFY)는 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다. 5분 제한 · 철회는 재분류와 같다.
+ * 실행할 때 저장물이 아직 메모 자동 분류 대상([SavedItem.startsMemoClassify])일 때만 분석한다(직접 골랐거나 메모를 지웠으면 결과 없이 끝난다).
+ *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
@@ -48,7 +51,12 @@ class AnalyzeJobHandler(
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
             ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
 
-        if (job.reason == JobReason.CATEGORY_CHANGED) {
+        // 메모를 지워 재료가 없으면 시간 초과 · 철회보다 먼저 미분류로 끝낸다(spec `be/api-collection.md` S-9 '분류하는 동안 메모를 지워').
+        if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) {
+            log.info("메모 자동 분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
+            return JobResult.NOTHING
+        }
+        if (job.classifies()) {
             checkReclassify(job, item.memberId)
         } else if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
@@ -65,6 +73,7 @@ class AnalyzeJobHandler(
             log.info("재분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult.NOTHING
         }
+        if (job.reason == JobReason.MEMO_CLASSIFY) return classifyByMemo(job, item)
 
         val fetched = fetch(item)
         val analysis = analyze(job, item, fetched)
@@ -86,7 +95,7 @@ class AnalyzeJobHandler(
 
         return JobResult {
             val now = clock.instant()
-            if (job.reason == JobReason.CATEGORY_CHANGED) {
+            if (job.classifies()) {
                 // 분석하는 동안 철회했거나 5분이 지났으면 결과를 버린다. 회원 행은 잠그지 않는다. 이 트랜잭션은 작업 행을 먼저 바꿨고
                 // S-9 는 회원 행을 잠근 뒤 작업 행을 바꿔, 잠그면 서로 기다릴 수 있다. 저장과 같은 순간 커밋된 철회는 놓칠 수 있다.
                 checkReclassify(job, item.memberId)
@@ -104,13 +113,62 @@ class AnalyzeJobHandler(
     }
 
     override fun onFailed(job: ProcessingJob, failure: JobFailure) {
-        if (!job.changesScreenStatus() || failure.errorCode == ERROR_ITEM_DELETED) return
+        if (failure.errorCode == ERROR_ITEM_DELETED) return
+        if (job.classifies()) {
+            fallBackToEtc(job, failure)
+            return
+        }
+        if (!job.changesScreenStatus()) return
         itemRepository.updateProcessStatus(
             job.savedItemId,
             ProcessStatus.FAILED,
             failReasonOf(failure),
             clock.instant(),
         )
+    }
+
+    /**
+     * 메모로만 카테고리를 고르고 카테고리만 저장한다. 제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로 둔다. 메모가 없으면 분석하지 않고 미분류로 끝난다.
+     * 메모가 바뀌면 새 작업이 이 작업을 끝내므로([ItemWriteService.changeMemo]) 저장할 때 version 이 어긋나면 다시 실행해 새로 읽는다.
+     */
+    private fun classifyByMemo(job: ProcessingJob, item: SavedItem): JobResult {
+        val request = AnalysisRequest(
+            memberId = item.memberId,
+            processingJobId = job.id!!,
+            url = item.originalUrl,
+            title = null,
+            author = null,
+            description = null,
+            body = null,
+            memo = item.memo,
+        )
+        val analysis = try {
+            analyzer.analyze(request)
+        } catch (e: AppException) {
+            val code = e.errorCode as? LlmError ?: throw e
+            throw JobFailure(code.name, retryable = code != LlmError.LLM_LIMIT_EXCEEDED, cause = e)
+        }
+        val result = AnalysisResult(
+            title = item.title,
+            ogImageUrl = item.ogImageUrl,
+            platform = item.platform,
+            collectLevel = item.collectLevel,
+            category = analysis.category,
+            categorySource = CategorySource.AI,
+            summary = item.summary,
+            categoryData = analysis.categoryData,
+            promptVersion = analysis.promptVersion,
+        )
+        return JobResult {
+            checkReclassify(job, item.memberId)
+            if (itemRepository.saveAnalysisResult(item.id!!, item.version, result, clock.instant()) == 0) {
+                if (itemRepository.findById(item.id)?.deletedAt != null) {
+                    throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
+                }
+                throw JobFailure(ERROR_VERSION_CONFLICT, retryable = true)
+            }
+            null
+        }
     }
 
     private fun fetch(item: SavedItem): FetchedLink {
@@ -180,7 +238,38 @@ class AnalyzeJobHandler(
         }
     }
 
+    /**
+     * 자동 분류가 오류로 끝나면(시도 3번 뒤 실패, 5분 제한) 카테고리를 AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류').
+     * 동의 철회로 결과 없이 끝났거나 새 메모로 다시 분류하려고 끝낸 작업이면 그대로 둔다. 그사이 카테고리를 직접 골랐으면 저장소 조건에서 걸러진다.
+     */
+    private fun fallBackToEtc(job: ProcessingJob, failure: JobFailure) {
+        if (failure.errorCode == ERROR_RECLASSIFY_WITHDRAWN ||
+            failure.errorCode == ERROR_MEMO_CLASSIFY_SUPERSEDED
+        ) {
+            return
+        }
+        val item = itemRepository.findById(job.savedItemId) ?: return
+        if (item.deletedAt != null || !item.isAutoClassifyTarget()) return
+        // 실패를 기록한 뒤 후처리 전에 새 분류 작업이 생겼으면 그 작업이 결과를 정한다. 앞 작업의 실패로 새 결과를 덮지 않는다.
+        if (jobRepository.findLatestAnalyze(item.id!!)?.id != job.id) return
+        // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다([ReclassifyProgress] 와 같은 기준).
+        val failedAt = minOf(clock.instant(), job.createdAt.plus(ReclassifyTimeLimit.LIMIT))
+        if (!consentService.keptAiTransferConsent(item.memberId, job.createdAt, failedAt)) return
+        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니라 미분류로 끝난 것이다([ReclassifyProgress] 의 못 찾음).
+        if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
+        itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
+        log.info(
+            "자동 분류가 오류로 끝나 기타로 둔다: jobId={}, savedItemId={}, errorCode={}",
+            job.id,
+            job.savedItemId,
+            failure.errorCode,
+        )
+    }
+
     private fun ProcessingJob.changesScreenStatus() = reason == JobReason.INITIAL || reason == JobReason.RETRY
+
+    /** 카테고리만 다시 고르는 자동 분류 작업(재분류 · 메모 자동 분류)인가. 오류로 끝나면 기타가 된다. */
+    private fun ProcessingJob.classifies() = reason in ReclassifyTimeLimit.CLASSIFY_REASONS
 
     private fun failReasonOf(failure: JobFailure): ItemFailReason = when (failure.errorCode) {
         LinkError.LINK_NOT_FOUND.name, LinkError.LINK_BLOCKED.name -> ItemFailReason.ACCESS_DENIED
@@ -197,7 +286,10 @@ class AnalyzeJobHandler(
         /** 외부 AI 로 보낼 수 없는 회원의 재분류 작업. 결과 없이 끝난다(spec `be/api-collection.md` S-9). */
         const val ERROR_RECLASSIFY_WITHDRAWN = "RECLASSIFY_WITHDRAWN"
 
-        /** 요청하고 [ReclassifyTimeLimit.LIMIT] 이 지난 재분류 작업. 분류 중 오류다. */
+        /** 메모를 다시 고쳤거나(S-6) 다시 정리를 받아(I-3) 끝낸 메모 자동 분류 작업. 결과 없이 끝난 것이고 오류가 아니다. */
+        const val ERROR_MEMO_CLASSIFY_SUPERSEDED = "MEMO_CLASSIFY_SUPERSEDED"
+
+        /** 요청하고 [ReclassifyTimeLimit.LIMIT] 이 지난 자동 분류 작업. 분류 중 오류다. */
         const val ERROR_RECLASSIFY_TIME_LIMIT = "RECLASSIFY_TIME_LIMIT"
 
         /** LLM 을 부르지 않은 결과의 프롬프트 버전. */

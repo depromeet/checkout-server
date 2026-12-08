@@ -192,14 +192,17 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-3 재분류가 못 찾음으로 끝났으면 reclassifyResult 가 NOT_FOUND 다`() {
+    fun `S-3 재분류가 못 찾음으로 끝났고 메모를 고치지 않았으면 MEMO_NOT_CHANGED 와 NOT_FOUND 다`() {
         given(itemService.detail(42, 55)).willReturn(
-            detail(category = null).copy(reclassifyResult = LastReclassifyResult.NOT_FOUND),
+            detail(category = null).copy(
+                reclassify = ItemReclassifyState.MEMO_NOT_CHANGED,
+                reclassifyResult = LastReclassifyResult.NOT_FOUND,
+            ),
         )
 
         mockMvc.perform(authorized(get("/api/v1/items/55")))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.data.reclassify").value("AVAILABLE"))
+            .andExpect(jsonPath("$.data.reclassify").value("MEMO_NOT_CHANGED"))
             .andExpect(jsonPath("$.data.reclassifyResult").value("NOT_FOUND"))
     }
 

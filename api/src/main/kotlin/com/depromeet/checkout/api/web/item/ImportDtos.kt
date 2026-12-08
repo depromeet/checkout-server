@@ -3,6 +3,7 @@ package com.depromeet.checkout.api.web.item
 import com.depromeet.checkout.core.item.ImportCard
 import com.depromeet.checkout.core.item.ImportCardPage
 import com.depromeet.checkout.core.item.ImportChip
+import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportLimits
 import com.depromeet.checkout.core.item.ImportStatus
 import com.depromeet.checkout.core.item.ItemDailyLimit
@@ -66,7 +67,8 @@ data class ImportCardResponse(
     )
     val memoNeeded: Boolean,
     @Schema(
-        description = "참이면 재분류 중이다. chip 은 PROCESSING 이고 처음 정리와는 이 값으로 나눈다. " +
+        description = "참이면 분류 중이다(재분류, 정리 실패 저장물의 메모 자동 분류). 재분류면 chip 은 PROCESSING 이고 " +
+            "처음 정리와는 이 값으로 나눈다. 메모 자동 분류면 chip 은 FAILED 그대로다. " +
             "S-3 reclassify 가 IN_PROGRESS 일 때와 같다. 재분류 문구가 메모 안내보다 먼저다",
     )
     val reclassifying: Boolean,
@@ -120,7 +122,20 @@ data class ItemSaveResponse(
     }
 }
 
+data class ImportCountsResponse(
+    @Schema(description = "전체 목록 개수", example = "7")
+    val all: Long,
+    @Schema(description = "미분류 목록 개수", example = "5")
+    val unclassified: Long,
+) {
+    companion object {
+        fun from(counts: ImportCounts) = ImportCountsResponse(all = counts.all, unclassified = counts.unclassified)
+    }
+}
+
 data class ImportCardPageResponse(
+    @Schema(description = "두 목록의 전체 개수. filter 와 상관없이 둘 다 준다. 첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다")
+    val counts: ImportCountsResponse?,
     @Schema(description = "최근 저장순")
     val items: List<ImportCardResponse>,
     @Schema(description = "다음 페이지 커서. null 이면 끝이다. 웹은 해석하지 않고 그대로 돌려보낸다")
@@ -128,6 +143,7 @@ data class ImportCardPageResponse(
 ) {
     companion object {
         fun from(page: ImportCardPage) = ImportCardPageResponse(
+            counts = page.counts?.let { ImportCountsResponse.from(it) },
             items = page.items.map { ImportCardResponse.from(it) },
             nextCursor = page.nextCursor?.encode(),
         )
@@ -166,13 +182,16 @@ data class ImportLimitsResponse(
 }
 
 data class ImportStatusResponse(
+    @Schema(description = "지금 두 목록의 전체 개수. I-2 의 counts 와 같다. 탭의 개수를 이 값으로 바꾼다")
+    val counts: ImportCountsResponse,
     @Schema(description = "아직 정리 상태 목록에 있는 저장물의 카드")
     val items: List<ImportCardResponse>,
-    @Schema(description = "정리가 끝난 뒤 카테고리가 생겨 목록에서 빠진 저장물(AI 분류, 미분류에서 직접 고르기). 정리 완료 토스트를 띄운다")
+    @Schema(description = "카테고리가 생겨 목록에서 빠진 저장물(AI 분류, 메모 자동 분류, 직접 고르기). 정리 완료 토스트를 띄운다")
     val completedItemIds: List<Long>,
 ) {
     companion object {
         fun from(status: ImportStatus) = ImportStatusResponse(
+            counts = ImportCountsResponse.from(status.counts),
             items = status.items.map { ImportCardResponse.from(it) },
             completedItemIds = status.completedItemIds,
         )

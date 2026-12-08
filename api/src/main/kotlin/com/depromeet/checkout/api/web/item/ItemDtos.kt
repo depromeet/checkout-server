@@ -158,7 +158,11 @@ data class ItemDetailResponse(
             "메모가 있어도 참이다. 정리 실패 저장물은 거짓이다",
     )
     val linkOnly: Boolean,
-    @Schema(description = "재분류 버튼 상태. 동의를 철회해도 그대로다. 재분류 중에 철회하면 IN_PROGRESS 가 아니다")
+    @Schema(
+        description = "재분류 버튼 상태. IN_PROGRESS 분류 중(정리 실패면 메모 자동 분류 중), HIDDEN 없음, NOT_READY 정리 전 · 중, " +
+            "MEMO_NOT_CHANGED 마지막 분류 뒤 메모를 고치지 않음(메모가 없을 때도), LIMIT_REACHED 오늘 5번을 다 씀, AVAILABLE 누를 수 있음. " +
+            "동의를 철회해도 그대로다. 재분류 중에 철회하면 IN_PROGRESS 가 아니다",
+    )
     val reclassify: ItemReclassifyState,
     @Schema(
         description = "마지막 재분류 결과. NOT_FOUND 못 찾음, ERROR 분류 중 오류(작업 실패, 요청하고 5분 안에 끝나지 않음). " +

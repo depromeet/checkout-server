@@ -1,6 +1,5 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import org.springframework.data.domain.Limit
@@ -121,11 +120,14 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         limit: Limit,
     ): List<ProcessingJobJpaEntity>
 
-    /** 저장물마다 가장 최근 정리 작업의 생성 시각. idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다. */
+    /**
+     * 저장물마다 가장 최근 정리 작업의 생성 시각. 메모 자동 분류 작업은 정리 요청이 아니라 세지 않는다.
+     * idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다.
+     */
     @Query(
         """
         select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE'
+        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE' and j.reason <> 'MEMO_CLASSIFY'
         group by j.savedItemId
         """,
     )
@@ -140,18 +142,17 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun existsActiveAnalyze(@Param("savedItemId") savedItemId: Long): Boolean
 
-    /** 저장물의 가장 최근에 만든 작업 하나. idx_processing_job_saved_item(saved_item_id, created_at desc) 을 탄다. */
-    fun findFirstBySavedItemIdAndJobTypeAndReasonOrderByCreatedAtDescIdDesc(
-        savedItemId: Long,
-        jobType: JobType,
-        reason: JobReason,
-    ): ProcessingJobJpaEntity?
+    /**
+     * 저장물의 가장 나중에 만든 작업 하나. 생성 시각은 요청을 받은 시각이라 먼저 받은 요청이 늦게 넣은 작업이 더 이를 수 있어 ID 로 고른다.
+     * idx_processing_job_saved_item(saved_item_id, created_at desc) 으로 저장물을 좁힌다.
+     */
+    fun findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId: Long, jobType: JobType): ProcessingJobJpaEntity?
 
-    /** 진행 중인 재분류 작업. uk_processing_job_active_analyze 를 탄다. */
+    /** 진행 중인 자동 분류 작업(재분류 · 메모 자동 분류). uk_processing_job_active_analyze 를 탄다. */
     @Query(
         """
         select j from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE' and j.reason = 'CATEGORY_CHANGED'
+        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE' and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY')
           and j.status in ('PENDING', 'QUEUED', 'RUNNING')
         """,
     )
@@ -184,11 +185,12 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun countRetrySince(@Param("memberId") memberId: Long, @Param("since") since: Instant): Long
 
-    /** 저장물마다 마지막으로 [errorCode] 로 실패한 작업이 끝난 시각. idx_processing_job_saved_item 을 탄다. */
+    /** 저장물마다 마지막으로 [errorCode] 로 실패한 작업이 끝난 시각. 자동 분류 정리 작업은 뺀다. idx_processing_job_saved_item 을 탄다. */
     @Query(
         """
         select j.savedItemId as savedItemId, max(j.completedAt) as completedAt from ProcessingJobJpaEntity j
         where j.savedItemId in :savedItemIds and j.status = 'FAILED' and j.lastErrorCode = :errorCode
+          and not (j.jobType = 'ANALYZE' and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY'))
         group by j.savedItemId
         """,
     )

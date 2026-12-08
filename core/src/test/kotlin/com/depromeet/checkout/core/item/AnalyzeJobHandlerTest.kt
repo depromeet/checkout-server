@@ -542,6 +542,242 @@ class AnalyzeJobHandlerTest {
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
     }
 
+    @Test
+    fun `재분류가 오류로 끝나면 카테고리를 AI 가 고른 기타로 두고 화면 상태는 그대로다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+
+        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.ETC, saved.category)
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertEquals(ProcessStatus.DONE, saved.processStatus)
+    }
+
+    @Test
+    fun `재분류가 5분 제한으로 끝나도 카테고리를 기타로 둔다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(5))
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertEquals(Category.ETC, items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `재분류 중에 카테고리를 직접 골랐으면 재분류가 오류로 끝나도 고른 값 그대로다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.DONE,
+                category = Category.PLACE,
+                categorySource = CategorySource.USER,
+            ),
+        )
+
+        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.PLACE, saved.category)
+        assertEquals(CategorySource.USER, saved.categorySource)
+    }
+
+    @Test
+    fun `동의 철회로 결과 없이 끝난 재분류는 카테고리를 기타로 두지 않는다`() {
+        val item = items.put(
+            savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE, category = null),
+        )
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `지운 저장물의 재분류가 끝나도 카테고리를 기타로 두지 않는다`() {
+        val item = items.put(
+            savedItem(processStatus = ProcessStatus.DONE, category = null, deletedAt = clock.instant()),
+        )
+
+        handler.onFailed(
+            jobFor(item, JobReason.CATEGORY_CHANGED),
+            JobFailure(AnalyzeJobHandler.ERROR_ITEM_DELETED, retryable = false),
+        )
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `처음 정리가 실패로 끝나면 카테고리를 기타로 두지 않는다`() {
+        val item = pendingItem()
+
+        handler.onFailed(jobFor(item), JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `메모 자동 분류는 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_CLASSIFY)
+
+        handler.handle(job).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertTrue(fetcher.requests.isEmpty())
+        assertEquals("주말에 갈 카페", analyzer.requests.single().memo)
+        assertNull(analyzer.requests.single().body)
+        assertEquals(Category.PLACE, saved.category)
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertEquals(item.title, saved.title)
+        assertEquals(item.summary, saved.summary)
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.ACCESS_DENIED, saved.failCode)
+        assertTrue(items.findKeywords(item.id).isEmpty())
+    }
+
+    @Test
+    fun `메모 자동 분류 중에 카테고리를 직접 고르면 결과를 버린다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_CLASSIFY)
+        items.changeCategory(item.id!!, Category.SHOPPING, clock.instant())
+
+        handler.handle(job).save()
+
+        assertEquals(Category.SHOPPING, items.findById(item.id)!!.category)
+        assertTrue(analyzer.requests.isEmpty())
+    }
+
+    @Test
+    fun `메모 자동 분류가 실행될 때 메모가 지워졌으면 분석하지 않고 미분류로 끝난다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_CLASSIFY)
+        items.updateMemo(item.id!!, null, clock.instant())
+
+        handler.handle(job).save()
+
+        assertNull(items.findById(item.id)!!.category)
+        assertTrue(analyzer.requests.isEmpty())
+    }
+
+    @Test
+    fun `메모 자동 분류를 요청하고 5분이 지나면 시간 초과로 끝나고 카테고리를 기타로 둔다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_CLASSIFY)
+        clock.advance(Duration.ofMinutes(5))
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(Category.ETC, items.findById(item.id!!)!!.category)
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `메모 자동 분류가 오류로 끝나도 처리 상태와 실패 원인은 그대로다`() {
+        val item = failedWithMemo()
+
+        handler.onFailed(jobFor(item, JobReason.MEMO_CLASSIFY), JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.ETC, saved.category)
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.ACCESS_DENIED, saved.failCode)
+    }
+
+    @Test
+    fun `새 메모로 대신한 메모 자동 분류 작업은 기타로 두지 않는다`() {
+        val item = failedWithMemo()
+
+        handler.onFailed(
+            jobFor(item, JobReason.MEMO_CLASSIFY),
+            JobFailure(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, retryable = false),
+        )
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리가 있는 정리 실패 저장물도 메모 자동 분류가 오류로 끝나면 기타로 둔다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.ACCESS_DENIED,
+                category = Category.PLACE,
+                categorySource = CategorySource.AI,
+                memo = "고친 메모",
+            ),
+        )
+
+        handler.onFailed(jobFor(item, JobReason.MEMO_CLASSIFY), JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        assertEquals(Category.ETC, items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `메모를 지운 뒤 5분이 지나 실행된 메모 자동 분류는 시간 초과가 아니라 미분류로 끝난다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_CLASSIFY)
+        items.updateMemo(item.id!!, null, clock.instant())
+        clock.advance(Duration.ofMinutes(6))
+
+        handler.handle(job).save()
+
+        assertNull(items.findById(item.id)!!.category)
+    }
+
+    @Test
+    fun `메모를 지운 저장물의 메모 자동 분류가 실패로 끝나도 기타로 두지 않는다`() {
+        val item = failedWithMemo()
+        items.updateMemo(item.id!!, null, clock.instant())
+
+        handler.onFailed(
+            jobFor(item, JobReason.MEMO_CLASSIFY),
+            JobFailure(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, retryable = true),
+        )
+
+        assertNull(items.findById(item.id)!!.category)
+    }
+
+    @Test
+    fun `자동 분류 중에 동의를 철회한 뒤 다른 오류로 실패하면 기타로 두지 않는다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(1))
+        withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(30))
+
+        handler.onFailed(job, JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `더 나중에 만든 정리 작업이 있으면 앞 자동 분류 작업의 실패는 기타로 두지 않는다`() {
+        val item = failedWithMemo()
+        val old = jobFor(item, JobReason.MEMO_CLASSIFY)
+        jobs.failUnfinished(old.id!!, "LLM_UNAVAILABLE", null, clock.instant())
+        clock.advance(Duration.ofSeconds(10))
+        jobFor(item, JobReason.MEMO_CLASSIFY)
+
+        handler.onFailed(old, JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    private fun failedWithMemo(): SavedItem = items.put(
+        savedItem(
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.ACCESS_DENIED,
+            category = null,
+            memo = "주말에 갈 카페",
+        ),
+    )
+
     private fun pendingItem(memo: String? = null, memberId: Long = MEMBER): SavedItem = items.put(
         savedItem(
             memberId = memberId,

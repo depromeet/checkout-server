@@ -40,6 +40,12 @@ interface SavedItemRepository {
     fun changeCategory(id: Long, category: Category, now: Instant): Int
 
     /**
+     * 자동 분류가 오류로 끝나 카테고리를 AI 가 고른 기타로 둔다([SavedItem.isAutoClassifyTarget]). 지우지 않았고 자동 분류 대상일 때만
+     * 바꾼다(정리 완료는 미분류 · AI 기타, 정리 실패는 직접 고르지 않은 것). 상세 정보는 비우고 version 을 올린다. 처리 상태는 그대로다. 갱신한 행 수를 돌려준다.
+     */
+    fun fallBackToEtc(id: Long, now: Instant): Int
+
+    /**
      * 화면 처리 상태를 바꾼다. version 은 올리지 않는다. 삭제된 저장물은 바꾸지 않는다. 갱신한 행 수를 돌려준다.
      * 지금 상태는 검사하지 않는다. 처리 작업 전이(3, 4, 6)가 성공한 뒤에만 부른다.
      */
@@ -70,7 +76,7 @@ interface SavedItemRepository {
      */
     fun findEmbeddings(memberId: Long): List<SavedItemEmbedding>
 
-    // 아래 컬렉션 조회는 정리가 끝났고(DONE) 지우지 않은 [memberId] 의 저장물만 본다. 순서는 저장한 시각, ID 내림차순이다.
+    // 아래 컬렉션 조회는 컬렉션에 들어가는([SavedItem.isInCollection]) 지우지 않은 [memberId] 의 저장물만 본다. 순서는 저장한 시각, ID 내림차순이다.
 
     /** 현황 카드(S-1). 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일을 한 시점(같은 스냅샷)에서 읽는다. */
     fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary
@@ -101,7 +107,8 @@ interface SavedItemRepository {
 
     /**
      * 사용자가 메모를 쓰고 고치고 지운다(S-6). 처리 상태가 DONE·FAILED 이고 삭제되지 않았고 지금 메모와 다를 때만 바꾼다.
-     * 메모와 수정 시각만 바꾸고 version 을 올린다. 카테고리는 건드리지 않는다. 갱신한 행 수를 돌려준다.
+     * 메모와 수정 시각만 바꾸고 version 을 올린다. 메모를 쓰거나 고치면 메모 시각([SavedItem.memoWrittenAt])도 채우고, 지우면 그대로 둔다.
+     * 카테고리는 건드리지 않는다. 갱신한 행 수를 돌려준다.
      * 같은 값을 조건에 넣은 것은 같은 메모가 동시에 와도 version 이 한 번만 오르게 하려는 것이다. 뒤에 온 UPDATE 는 앞의 커밋을
      * 기다린 뒤 새 행으로 조건을 다시 보고 0 을 받는다(PostgreSQL READ COMMITTED).
      */
@@ -114,6 +121,9 @@ interface SavedItemRepository {
      * [after] 보다 뒤(오래된 것)부터 [limit] 개까지. [after] 가 null 이면 처음부터.
      */
     fun findImportItems(memberId: Long, filter: ImportFilter, after: ItemCursor?, limit: Int): List<SavedItem>
+
+    /** 정리 상태 목록(I-2) 두 개의 개수. [findImportItems] 와 같은 기준이다. 두 개수는 한 시점(같은 스냅샷)에서 센다. */
+    fun countImportItems(memberId: Long): ImportCounts
 
     /** 지우지 않은 [memberId] 의 정리 전(PENDING) 저장물 ID. 순서는 정하지 않는다. */
     fun findPendingIds(memberId: Long): List<Long>
