@@ -9,9 +9,9 @@ set -euo pipefail
 umask 077
 
 dir=${CHECKOUT_DIR:-/srv/checkout}
-region=${CHECKOUT_REGION:-ap-northeast-2}
-# 스키마만 있는 빈 DB 덤프보다 작으면 덤프가 잘못된 것으로 본다.
-min_bytes=${BACKUP_MIN_BYTES:-10240}
+region=ap-northeast-2
+# 스키마만 있는 빈 DB 덤프(약 29KB)보다 작으면 덤프가 잘못된 것으로 본다.
+min_bytes=10240
 
 if [[ $EUID -ne 0 && -z ${CHECKOUT_ALLOW_NONROOT:-} ]]; then
   echo "root 로 실행하세요: sudo $0" >&2
@@ -20,7 +20,8 @@ fi
 
 cd "$dir"
 # 덤프(사용자 데이터)는 root 만 읽는 서버 폴더에 잠깐 둔다. 강제로 죽어 남은 이전 작업 폴더는 지운다.
-rm -rf "$dir"/.backup.*
+# 같은 때 도는 다른 실행(타이머와 손 실행)의 폴더는 지우지 않게, 2시간 넘은 것만 지운다.
+find "$dir" -maxdepth 1 -name '.backup.*' -mmin +120 -exec rm -rf {} +
 work=$(mktemp -d "$dir/.backup.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 

@@ -9,8 +9,8 @@ set -euo pipefail
 umask 077
 
 dir=${CHECKOUT_DIR:-/srv/checkout}
-param_path=${CHECKOUT_ENV_PATH:-/checkout/prod/env}
-region=${CHECKOUT_REGION:-ap-northeast-2}
+param_path=/checkout/prod/env
+region=ap-northeast-2
 env_file="$dir/.env"
 
 # Terraform 이 만드는 값과 SQS 키. 하나라도 없으면 .env 를 만들지 않는다.
@@ -65,7 +65,8 @@ fi
 
 tag=main
 if [[ -f $env_file ]]; then
-  previous=$(sed -n "s/^APP_IMAGE_TAG='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" "$env_file" | tail -1)
+  # 손으로 고친 값도 받는다: 따옴표 없음, 작은따옴표, 큰따옴표.
+  previous=$(sed -n "s/^APP_IMAGE_TAG=//p" "$env_file" | tail -1 | tr -d "'\"")
   [[ -n $previous ]] && tag=$previous
 fi
 if [[ ! $tag =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then

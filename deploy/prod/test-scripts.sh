@@ -101,6 +101,9 @@ mv "$work/params-base" "$work/params"
 sed -i.bak "s/^APP_IMAGE_TAG=.*/APP_IMAGE_TAG='main-20261208T0000Z-abc1234'/" "$env" && rm -f "$env.bak"
 run write-env.sh
 contains "$env" "APP_IMAGE_TAG='main-20261208T0000Z-abc1234'" "write-env: 이전 .env 의 APP_IMAGE_TAG 를 유지"
+sed -i.bak 's/^APP_IMAGE_TAG=.*/APP_IMAGE_TAG="main-rollback"/' "$env" && rm -f "$env.bak"
+run write-env.sh
+contains "$env" "APP_IMAGE_TAG='main-rollback'" "write-env: 큰따옴표로 고친 APP_IMAGE_TAG 도 유지"
 [[ $(grep -c '^APP_IMAGE_TAG=' "$env") -eq 1 ]] || fail "write-env: APP_IMAGE_TAG 는 한 줄"
 
 # 필수 값이 빠지면 실패하고 기존 .env 를 바꾸지 않는다.
@@ -142,6 +145,12 @@ run backup.sh
 rm -f "$work/restore-fail"
 grep -q "pg_restore -f /dev/null" "$work/docker-args" || fail "backup: 덤프를 끝까지 읽어 검사(--list 아님)"
 [[ -z $(find "$work/srv" -maxdepth 1 -name '.backup.*') ]] || fail "backup: 작업 폴더를 남기지 않음"
+# 다른 실행이 쓰는 중인(최근) 작업 폴더는 지우지 않는다.
+mkdir "$work/srv/.backup.running"
+head -c 20000 /dev/zero >"$work/dump"
+run backup.sh
+[[ -d $work/srv/.backup.running ]] || fail "backup: 최근 작업 폴더는 지우지 않음"
+rmdir "$work/srv/.backup.running"
 
 touch "$work/put-fail"
 run backup.sh
