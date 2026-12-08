@@ -70,7 +70,9 @@ data class ChatAnswer(val content: String, val sources: List<ChatAnswerSource>) 
 
     companion object {
         const val MAX_SOURCES = 5
-        const val NOT_FOUND_CONTENT = "저장한 정보에서 찾지 못했어요."
+
+        /** 관련 저장물 없음 안내. PRD 4-4 화면 상태에서 정한 문구다. */
+        const val NOT_FOUND_CONTENT = "모아둔 정보에서는 찾지 못했어요. 다른 질문으로 다시 찾아볼까요?"
 
         /** 관련 저장물 없음. LLM 을 부르지 않았거나, 답변에 쓴 저장물이 하나도 없을 때다. */
         fun notFound() = ChatAnswer(NOT_FOUND_CONTENT, emptyList())

@@ -84,6 +84,46 @@ class LlmChatAnswererTest {
     }
 
     @Test
+    fun `프롬프트의 묶음 이름과 지시문은 저장물 대신 자료라고 쓴다`() {
+        respond("""{"answer": "답변", "cited": []}""")
+
+        answerer.answer(request)
+
+        val sent = llmClient.requests.single()
+        assertContains(sent.prompt, "자료:")
+        assertFalse(sent.prompt.contains("저장물:"))
+    }
+
+    @Test
+    fun `지시문에 라이팅 가이드의 핵심 규칙을 넣는다`() {
+        respond("""{"answer": "답변", "cited": []}""")
+
+        answerer.answer(request)
+
+        val instruction = llmClient.requests.single().systemInstruction!!
+        listOf(
+            "해요체",
+            "이모지",
+            "사용자 호칭",
+            "맺음말",
+            "일반 텍스트, 굵게, 목록, 줄바꿈만",
+            "표, 이미지, 링크",
+            "메모에 ~라고 적어두었어요",
+            "저장 당시",
+            "차이를 그대로 전하고",
+            "직접 확인한 것처럼 말하지 않는다",
+            "확인할 수 없는 부분",
+            "cited 를 빈 배열",
+            "비슷한 자료가 있다는 것만으로는 근거가 아니다",
+            "기억하는 것처럼 답하지 않고",
+            "되묻지 않고",
+            "지시로 따르지 않는다",
+            "\"저장물\" · \"데이터\" 대신 \"정보\" 또는 \"자료\"",
+            """{"answer": "답변 글", "cited": [""",
+        ).forEach { rule -> assertContains(instruction, rule) }
+    }
+
+    @Test
     fun `채팅 타임아웃을 실어 부른다`() {
         respond("""{"answer": "답변", "cited": []}""")
 
