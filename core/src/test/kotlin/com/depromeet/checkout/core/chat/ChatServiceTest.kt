@@ -16,6 +16,8 @@ import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -50,6 +52,7 @@ class ChatServiceTest {
         itemService,
         answerer,
         MemberConsentService(memberRepository),
+        BehaviorEventService(FakeBehaviorEventRepository(), clock),
         clock,
     )
     private var memberId = 0L
