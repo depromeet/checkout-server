@@ -74,6 +74,7 @@ class WorkerSwitchTest {
         itemService(clock = clock),
         FakeChatAnswerer(),
         MemberConsentService(FakeMemberRepository()),
+        BehaviorEventService(FakeBehaviorEventRepository(), clock),
         clock,
     )
 

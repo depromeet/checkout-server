@@ -16,5 +16,6 @@ object KoreanDay {
     /** [now] 다음 날의 시작 시각. 하루 한도의 `resetAt` 이다. */
     fun nextStart(now: Instant): Instant = date(now).plusDays(1).atStartOfDay(ZONE).toInstant()
 
-    private fun date(now: Instant): LocalDate = now.atZone(ZONE).toLocalDate()
+    /** [now] 가 속한 한국 시간 날짜. */
+    fun date(now: Instant): LocalDate = now.atZone(ZONE).toLocalDate()
 }

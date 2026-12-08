@@ -5,7 +5,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * 회원의 하루 질문 한도. 하루는 한국 시간 자정에 시작한다(임시 가정, PRD OQ-26).
+ * 회원의 하루 질문 한도. 하루는 한국 시간 자정에 시작한다.
  * [used] 는 그날 만든 답변 중 DONE · GENERATING 인 것의 수다. 지운 대화도 센다.
  */
 data class ChatDailyLimit(val used: Int, val limit: Int, val resetAt: Instant) {

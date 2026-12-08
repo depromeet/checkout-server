@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.metric
 
+import com.depromeet.checkout.core.common.KoreanDay
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -15,6 +16,21 @@ class BehaviorEventService(private val repository: BehaviorEventRepository, priv
             repository.save(BehaviorEvent(eventName, memberId, properties, clock.instant()))
         } catch (e: Exception) {
             log.warn("행동 이벤트를 남기지 못했다 event={} memberId={}", eventName.code, memberId, e)
+        }
+    }
+
+    /**
+     * [memberId] 의 한국 시간 오늘 첫 [eventName] 이면 속성 없이 남긴다. 오늘 것이 있다고 확인됐으면(지금 남겼거나 이미 있음) 참,
+     * 남기지 못했으면 거짓이다. 거짓이면 부른 쪽이 다음에 다시 부른다.
+     */
+    fun recordFirstOfDay(eventName: BehaviorEventName, memberId: Long): Boolean {
+        val now = clock.instant()
+        return try {
+            repository.saveIfAbsentSince(BehaviorEvent(eventName, memberId, emptyMap(), now), KoreanDay.start(now))
+            true
+        } catch (e: Exception) {
+            log.warn("행동 이벤트를 남기지 못했다 event={} memberId={}", eventName.code, memberId, e)
+            false
         }
     }
 
