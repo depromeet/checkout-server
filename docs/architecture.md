@@ -617,7 +617,7 @@ stateDiagram-v2
 - 질문과 답변 두 행은 한 트랜잭션으로 넣는다(`ChatWriteService`). 그 트랜잭션에서 회원의 살아 있는 대화 행을 `for update`로 잠근다. 대화가 없으면 `insert … on conflict do nothing`으로 만든 뒤 잠가, 동시에 와도 대화는 하나만 생긴다. 새 대화 시작과 다시 묻기도 같은 행을 잠근다.
 - 답변을 만드는 동안에는 새 질문을 보내거나 새 대화를 시작할 수 없다(409). 새 대화 시작이 동시에 두 번 오면 뒤의 요청은 지울 대화가 없어 그대로 성공한다.
 - 답변은 커밋 뒤 같은 프로세스에서 비동기로 만든다(`ChatAnswerRunner`, 작업 큐를 거치지 않는다). 동시에 만드는 수는 `chat.answer-concurrency`를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다. 실행기는 `WORKER_ENABLED`와 상관없이 켠다(4장). 웹은 답변을 폴링한다.
-- 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 "찾지 못했어요"로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
+- 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 관련 저장물 없음 문구(`ChatAnswer.NOT_FOUND_CONTENT`, PRD 4-4 확정 문구)로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
 - 검색은 회원의 지우지 않은 저장물의 벡터만 읽고(`SavedItemRepository.findEmbeddings`, 저장물 행과 조인) 코사인 유사도를 앱에서 계산한다. 다른 회원의 저장물과 지운 저장물은 나오지 않는다.
 - LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)에 걸린 답변은 `LIMIT_EXCEEDED`, 그 밖의 실패는 `ERROR`로 끝낸다. 채팅 LLM 호출의 응답 타임아웃은 `llm.chat-timeout`(기본 25초)이다.
 - 답변을 저장할 때는 `chat_message`를 `status = 'GENERATING' and attempt = :받은 번호` 조건으로 먼저 갱신하고, 1건일 때만 같은 트랜잭션에서 관련 저장물을 넣는다. 0건이면 버려진 시도로 보고 결과를 버린다. 스스로 실패 처리할 때도 같은 조건을 쓴다.
@@ -627,7 +627,7 @@ stateDiagram-v2
 - 다시 묻기는 새 행을 만들지 않는다. 대화의 마지막 메시지가 `ERROR` 실패일 때만, 그 행을 `GENERATING`으로 되돌리고 `attempt`를 1 올리고 관련 저장물 행을 지운다. `LIMIT_EXCEEDED`에는 다시 묻기가 없다.
 - 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜는 답변 행을 만든 시각(`created_at`)으로 정하고, 경계는 앱에서 한국 시간 자정으로 계산해 넘긴다. 다시 묻기는 같은 행을 쓰므로, 어제 실패한 답변을 오늘 다시 물어 받으면 어제 몫으로 센다.
 - 버려진 시도의 LLM 호출도 `llm_usage`에 기록한다. 질문 벡터 호출(`EMBED`)에도 `chat_message_id`를 채운다.
-- 찾은 저장물 중 답변에 쓴 것이 하나도 없으면 "찾지 못했어요" 안내만 저장하고 관련 저장물 행은 넣지 않는다.
+- 찾은 저장물 중 답변에 쓴 것이 하나도 없으면 같은 관련 저장물 없음 문구만 저장하고 관련 저장물 행은 넣지 않는다.
 
 **저장물**
 

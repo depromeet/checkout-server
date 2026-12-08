@@ -62,6 +62,19 @@ class ChatAnswerTest {
     }
 
     @Test
+    fun `관련 저장물 없음 문구는 PRD 에서 정한 문구다`() {
+        assertEquals("모아둔 정보에서는 찾지 못했어요. 다른 질문으로 다시 찾아볼까요?", ChatAnswer.notFound().content)
+    }
+
+    @Test
+    fun `답변기가 쓴 저장물을 비워 주면 정해진 문구로 답하고 관련 저장물은 없다`() {
+        val answer = ChatAnswer.compose(listOf(1, 2), ChatAnswerDraft("찾지 못했어요.", emptyList()))
+
+        assertEquals("모아둔 정보에서는 찾지 못했어요. 다른 질문으로 다시 찾아볼까요?", answer.content)
+        assertEquals(emptyList(), answer.sources)
+    }
+
+    @Test
     fun `관련 저장물은 5개를 넘지 않는다`() {
         val answer = ChatAnswer.compose((1L..8L).toList(), ChatAnswerDraft("답변", listOf(8, 7, 6, 5, 4, 3)))
 
