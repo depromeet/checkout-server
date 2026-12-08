@@ -21,9 +21,15 @@ variable "aws_region" {
 }
 
 variable "backup_retention_days" {
-  description = "DB 덤프 보관 기간(일). 만료 뒤 이전 버전으로 하루 더 남았다가 완전히 지워진다"
+  description = "DB 덤프(postgres/) 보관 기간(일). 만료 뒤 이전 버전으로 하루 더 남았다가 삭제 대상이 된다"
   type        = number
   default     = 30
+}
+
+variable "log_retention_days" {
+  description = "로그 원본(logs/) 보관 기간(일). PRD COMMON-07 이용 기록 90일"
+  type        = number
+  default     = 90
 }
 
 variable "site_address" {

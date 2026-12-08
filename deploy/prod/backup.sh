@@ -5,6 +5,7 @@
 # 올리기 전에 덤프를 검사한다: 크기가 하한보다 작거나 pg_restore 가 끝까지 읽지 못하면 올리지 않고 실패한다.
 # 노드 역할은 없는 이름으로만 올릴 수 있다(--if-none-match '*'). 이미 올린 덤프는 서버에서 덮어쓰거나 지울 수 없다.
 # 실패하면 0 이 아닌 값으로 끝나고, systemd 유닛이 failed 가 된다.
+# 성공하면 metrics/backup.prom 에 시각을 남기고, Grafana 가 26시간 넘게 성공이 없으면 경보한다.
 set -euo pipefail
 umask 077
 
@@ -56,5 +57,19 @@ bucket="checkout-prod-backup-$account"
 # 서버의 AWS CLI 는 snap 이라 출력을 파일로 리다이렉트하면 AppArmor 가 막는다(write-env.sh). 결과는 버린다.
 aws s3api put-object --region "$region" --bucket "$bucket" --key "$key" \
   --body "$dump" --if-none-match '*' >/dev/null
+
+mkdir -p "$dir/metrics"
+chmod 755 "$dir/metrics"
+metric=$(mktemp "$dir/metrics/.backup.XXXXXX")
+{
+  echo "# HELP checkout_backup_last_success_timestamp_seconds DB 백업이 마지막으로 성공한 시각"
+  echo "# TYPE checkout_backup_last_success_timestamp_seconds gauge"
+  echo "checkout_backup_last_success_timestamp_seconds $(date +%s)"
+  echo "# HELP checkout_backup_last_size_bytes 마지막으로 올린 DB 덤프 크기"
+  echo "# TYPE checkout_backup_last_size_bytes gauge"
+  echo "checkout_backup_last_size_bytes $size"
+} >"$metric"
+chmod 644 "$metric"
+mv -f "$metric" "$dir/metrics/backup.prom"
 
 echo "백업 완료: $key (${size}바이트)"

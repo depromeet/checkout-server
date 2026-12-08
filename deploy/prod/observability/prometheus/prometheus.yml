@@ -1,0 +1,4 @@
+# 지표는 Alloy 가 원격 쓰기(remote write)로 넣는다. Prometheus 는 직접 수집하지 않는다.
+# 보관 기간은 compose 의 실행 옵션(--storage.tsdb.retention.*)에 둔다.
+global:
+  evaluation_interval: 1m
