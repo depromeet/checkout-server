@@ -125,13 +125,10 @@ class AuthServiceTest {
     fun `약관에 동의하면 종류와 현재 버전과 동의 시각을 기록한다`() {
         val memberId = signedUpMemberId()
 
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
         assertEquals(
-            setOf(
-                Triple(TermsType.SERVICE, TermsType.SERVICE.currentVersion, NOW),
-                Triple(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, NOW),
-            ),
+            TermsType.entries.map { Triple(it, it.currentVersion, NOW) }.toSet(),
             termsAgreements(memberId).map { Triple(it.type, it.version, it.at) }.toSet(),
         )
         assertTrue(termsAgreements(memberId).all { it.action == TermsAction.AGREED })
@@ -143,7 +140,7 @@ class AuthServiceTest {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
         memberRepository.appendTermsAgreements(
             memberId,
             listOf(TermsAgreement(TermsType.SERVICE, TermsType.SERVICE.currentVersion, TermsAction.WITHDRAWN, NOW)),
@@ -151,11 +148,17 @@ class AuthServiceTest {
         )
 
         val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
         assertTrue(result.termsAgreementRequired)
         assertEquals(
-            listOf(TermsAction.AGREED, TermsAction.AGREED, TermsAction.WITHDRAWN, TermsAction.AGREED),
+            listOf(
+                TermsAction.AGREED,
+                TermsAction.AGREED,
+                TermsAction.AGREED,
+                TermsAction.WITHDRAWN,
+                TermsAction.AGREED,
+            ),
             termsAgreements(memberId).map { it.action },
         )
     }
@@ -165,7 +168,7 @@ class AuthServiceTest {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
         val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
 
@@ -183,19 +186,62 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `외부 AI 전송 동의가 빠져 있으면 거절하고 다음 로그인에서도 약관 동의가 필요하다`() {
+        kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
+        kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
+        val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
+
+        val error = assertFailsWith<AppException> {
+            authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        }
+        val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
+
+        assertEquals(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, error.errorCode)
+        assertTrue(termsAgreements(memberId).isEmpty())
+        assertTrue(result.termsAgreementRequired)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원은 다음 로그인에서 약관 동의가 필요 없다`() {
+        kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
+        kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
+        val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
+        authService.agreeToTerms(memberId, ALL_TERMS)
+        authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
+
+        val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
+
+        assertFalse(result.termsAgreementRequired)
+        assertFalse(consentService.canSendToExternalAi(memberId))
+    }
+
+    @Test
+    fun `외부 AI 전송에 동의한 적 없는 회원이 철회해도 기록하지 않고 가입이 끝나지 않는다`() {
+        val memberId = signedUpMemberId()
+
+        authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
+        val error = assertFailsWith<AppException> {
+            authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        }
+
+        assertEquals(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, error.errorCode)
+        assertTrue(termsAgreements(memberId).isEmpty())
+    }
+
+    @Test
     fun `이미 동의한 약관에 다시 동의해도 한 번만 기록한다`() {
         val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
-        assertEquals(2, termsAgreements(memberId).size)
+        assertEquals(3, termsAgreements(memberId).size)
     }
 
     @Test
     fun `회원 행이 없으면 약관 동의를 로그인이 필요하다고 거절한다`() {
         val error = assertFailsWith<AppException> {
-            authService.agreeToTerms(999, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+            authService.agreeToTerms(999, ALL_TERMS)
         }
 
         assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
@@ -216,7 +262,7 @@ class AuthServiceTest {
                 email = "hy****@kakao.com",
                 joinedAt = NOW,
                 termsAgreementRequired = true,
-                aiTransferAgreed = true,
+                aiTransferAgreed = false,
             ),
             info,
         )
@@ -225,7 +271,7 @@ class AuthServiceTest {
     @Test
     fun `외부 AI 전송 동의를 철회하면 내 정보의 aiTransferAgreed 만 거짓이 되고 termsAgreementRequired 는 그대로다`() {
         val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
         val beforeWithdrawal = authService.myInfo(memberId)
 
         authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
@@ -240,7 +286,7 @@ class AuthServiceTest {
     @Test
     fun `필수 약관 동의가 남았고 철회하지 않은 회원은 aiTransferAgreed 가 참이고 termsAgreementRequired 도 참이다`() {
         val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
         memberRepository.appendTermsAgreements(
             memberId,
             listOf(TermsAgreement(TermsType.PRIVACY, "1", TermsAction.WITHDRAWN, NOW)),
@@ -277,7 +323,7 @@ class AuthServiceTest {
     @Test
     fun `외부 AI 전송 동의를 철회하면 철회 기록을 더하고 외부 AI 로 보낼 수 없다`() {
         val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY, TermsType.AI_TRANSFER))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
         authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
 
@@ -288,6 +334,7 @@ class AuthServiceTest {
     @Test
     fun `이미 철회한 외부 AI 전송 동의를 다시 철회해도 기록을 더하지 않는다`() {
         val memberId = signedUpMemberId()
+        authService.agreeToTerms(memberId, ALL_TERMS)
         authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
         val recorded = termsAgreements(memberId).size
 
@@ -299,18 +346,18 @@ class AuthServiceTest {
     @Test
     fun `외부 AI 전송 동의가 아닌 약관은 철회를 400 으로 거절하고 기록하지 않는다`() {
         val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
         val error = assertFailsWith<AppException> { authService.withdrawTerms(memberId, TermsType.SERVICE) }
 
         assertEquals(CommonError.INVALID_INPUT, error.errorCode)
-        assertEquals(2, termsAgreements(memberId).size)
+        assertEquals(3, termsAgreements(memberId).size)
     }
 
     @Test
     fun `철회한 뒤 약관 동의로 외부 AI 전송에 다시 동의하면 동의 기록을 더하고 다시 보낼 수 있다`() {
         val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
         authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
 
         authService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
@@ -322,12 +369,12 @@ class AuthServiceTest {
     @Test
     fun `약관 동의 상태는 종류마다 상태를 준다`() {
         val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        authService.agreeToTerms(memberId, ALL_TERMS)
 
         val statuses = authService.termsAgreementStatuses(memberId)
 
         assertEquals(listOf(TermsType.SERVICE, TermsType.PRIVACY, TermsType.AI_TRANSFER), statuses.map { it.type })
-        assertTrue(statuses.all { it.agreed })
+        assertTrue(statuses.all { it.agreed && it.required })
     }
 
     @Test
@@ -477,5 +524,6 @@ class AuthServiceTest {
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")
         private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
+        private val ALL_TERMS = TermsType.entries.toSet()
     }
 }
