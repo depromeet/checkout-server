@@ -6,16 +6,22 @@
 # 환경변수
 #   BLOCKING  true 면 어긋남(error)이 있을 때 실패한다. 기본 false (결과만 남긴다)
 #   SPEC_SHA  Codex 에게 준 spec 레포 커밋 해시(40자)
+#   REREVIEW  true 면 다시 검사(/doc-review)다. 이전 검사의 지적을 뺀 새 지적만 있으므로 제목과 개수 줄에 그렇게 적는다. 기본 false
 set -euo pipefail
 
 result="$1"
 BLOCKING=${BLOCKING:-false}
 SPEC_SHA=${SPEC_SHA:-}
+REREVIEW=${REREVIEW:-false}
 spec_repo="depromeet/checkout-spec"
 
-# 첫 줄은 PR 댓글을 찾아 고쳐 쓰는 표시다.
+# 다시 검사는 이전 지적을 뺀 결과라 "새" 지적으로 적는다.
+title="문서 정합성 검사 (Codex)" none="어긋난 곳 없음." new=""
+[[ "$REREVIEW" != "true" ]] || { title="문서 정합성 검사 (Codex, 다시)" none="새 어긋남 없음." new="새 "; }
+
+# 첫 줄은 이 PR 의 이전 검사 댓글을 찾는 표시다. 다시 검사는 이 표시가 있는 봇 댓글의 지적을 뺀다.
 echo "<!-- doc-review -->"
-echo "## 문서 정합성 검사 (Codex)"
+echo "## $title"
 echo
 if [[ -n "$SPEC_SHA" ]]; then
   # 커밋 하나가 spec 레포의 모든 문서 상태를 정한다. 그 시점의 PRD.md 와 be/*.md 전체와 대조했다는 뜻이다.
@@ -36,9 +42,9 @@ errors=$(jq '[.findings[] | select(.severity == "error")] | length' "$result")
 questions=$(jq '[.findings[] | select(.severity == "question")] | length' "$result")
 
 if ((errors + questions == 0)); then
-  echo "어긋난 곳 없음."
+  echo "$none"
 else
-  echo "어긋남 ${errors}개, 확인 필요 ${questions}개"
+  echo "${new}어긋남 ${errors}개, ${new}확인 필요 ${questions}개"
   # 출처마다 절을 나눈다. 순서는 고정하고, 지적이 없는 출처는 절을 뺀다.
   # 출처|제목|고칠 곳
   for section in \
