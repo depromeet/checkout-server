@@ -8,6 +8,9 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
+import com.depromeet.checkout.core.llm.LlmClient
+import com.depromeet.checkout.core.llm.LlmRequest
+import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.infra.external.llm.claude.ClaudeLlmClient
@@ -25,11 +28,13 @@ import kotlin.test.assertTrue
  *
  * 실제 Claude 를 부르므로 `CHAT_EVAL=1` 일 때만 돈다. 빌드와 CI 에서는 돌지 않는다. 키는 환경변수 `ANTHROPIC_API_KEY` 로만 읽는다.
  * 결과는 `infra/build/chat-eval/chat-writing-eval.md` 에 쓰고 커밋하지 않는다. 답변 글 · 쓴 자료 번호 · 걸린 시간만 적고,
- * 요청 · 응답 헤더와 키는 적지 않는다. 오류는 예외 종류와 오류 코드만 적는다.
+ * 요청 · 응답 헤더와 키는 적지 않는다. 오류는 예외 종류와 오류 코드만 적고, 응답 형식 오류일 때만 모델이 준 글을 함께 적는다.
  *
  * 판정은 하지 않는다. 기계로 볼 수 있는 것만 표시하고, 근거 · 말투는 사람이 결과 파일을 읽고 판정한다.
  *
  *     CHAT_EVAL=1 ./gradlew :infra:test --tests "*ChatAnswerWritingEvalTest" --rerun
+ *
+ * 일부만 돌리려면 `CHAT_EVAL_CASES=CT-12,CT-09` 처럼 사례 이름의 일부를 쉼표로 준다. 횟수는 `CHAT_EVAL_RUNS` 로 바꾼다.
  */
 @EnabledIfEnvironmentVariable(named = "CHAT_EVAL", matches = "1")
 class ChatAnswerWritingEvalTest {
@@ -40,8 +45,9 @@ class ChatAnswerWritingEvalTest {
         val properties = System.getenv("ANTHROPIC_MODEL")?.takeIf { it.isNotBlank() }
             ?.let { ClaudeProperties(apiKey = apiKey, model = it) }
             ?: ClaudeProperties(apiKey = apiKey)
+        val llmClient = RecordingLlmClient(ClaudeLlmClient(properties))
         val llmService = LlmService(
-            ClaudeLlmClient(properties),
+            llmClient,
             FakeEmbeddingClient(),
             FakeLlmUsageRepository(),
             LlmUsageSettings(memberDailyTokenLimit = 10_000_000, globalDailyTokenLimit = 10_000_000),
@@ -50,21 +56,29 @@ class ChatAnswerWritingEvalTest {
         val answerer = LlmChatAnswerer(llmService, CHAT_TIMEOUT)
         val runs = System.getenv("CHAT_EVAL_RUNS")?.toIntOrNull() ?: DEFAULT_RUNS
 
-        val report = buildString {
-            appendLine("# 채팅 답변 라이팅 검증 결과")
-            appendLine()
-            appendLine("- 모델: ${properties.model}")
-            appendLine("- 사례마다 ${runs}번 반복")
-            appendLine("- 데이터는 모두 가상이다. 이 파일은 커밋하지 않는다")
-            CASES.forEach { case ->
+        val tally = Tally()
+        val body = buildString {
+            selectedCases().forEach { case ->
                 appendLine()
                 appendLine("## ${case.id}")
                 appendLine()
                 appendLine("- 질문: ${case.question}")
                 appendLine("- 기대: ${case.expectation}")
                 appendLine("- 자료 수: ${case.candidates.size}, 쓴 자료 기대: ${case.cited.label}")
-                repeat(runs) { index -> append(runOnce(answerer, case, index + 1)) }
+                repeat(runs) { index -> append(runOnce(answerer, llmClient, case, index + 1, tally)) }
             }
+        }
+        val report = buildString {
+            appendLine("# 채팅 답변 라이팅 검증 결과")
+            appendLine()
+            appendLine("- 모델: ${properties.model}")
+            appendLine("- 사례마다 ${runs}번 반복")
+            appendLine("- 데이터는 모두 가상이다. 이 파일은 커밋하지 않는다")
+            appendLine(
+                "- 응답 형식: 전체 ${tally.total}건 중 JSON 그대로 ${tally.strict}건, " +
+                    "글 속의 JSON 을 찾아 읽음(파서로 살아남) ${tally.recovered}건, 오류 ${tally.failed}건",
+            )
+            append(body)
         }
 
         val file = File("build/chat-eval/chat-writing-eval.md")
@@ -73,7 +87,23 @@ class ChatAnswerWritingEvalTest {
         println("채팅 답변 라이팅 검증 결과: ${file.absolutePath}")
     }
 
-    private fun runOnce(answerer: LlmChatAnswerer, case: EvalCase, run: Int): String = buildString {
+    /** `CHAT_EVAL_CASES` 에 쉼표로 적은 글자가 사례 이름에 들어 있는 것만 돌린다. 없으면 전부 돌린다. */
+    private fun selectedCases(): List<EvalCase> {
+        val wanted = System.getenv("CHAT_EVAL_CASES")?.split(",")?.map {
+            it.trim()
+        }?.filter { it.isNotEmpty() }.orEmpty()
+        return if (wanted.isEmpty()) CASES else CASES.filter { case -> wanted.any { it in case.id } }
+    }
+
+    private fun runOnce(
+        answerer: LlmChatAnswerer,
+        llmClient: RecordingLlmClient,
+        case: EvalCase,
+        run: Int,
+        tally: Tally,
+    ): String = buildString {
+        tally.total++
+        llmClient.lastText = null
         val request = ChatAnswerRequest(memberId = 1, chatMessageId = 1, question = case.question, case.candidates)
         val candidateIds = case.candidates.map { it.savedItemId }
         appendLine()
@@ -84,15 +114,32 @@ class ChatAnswerWritingEvalTest {
             answerer.answer(request)
         } catch (e: Exception) {
             // 예외 메시지에는 외부 응답 내용이 섞일 수 있어 종류와 오류 코드만 남긴다.
+            tally.failed++
             val code = (e as? AppException)?.errorCode?.toString() ?: "-"
-            appendLine("- 오류: ${e.javaClass.simpleName} / $code (${elapsedMillis(startedAt)}ms)")
+            // 답변기가 붙인 형식 오류 사유("JSON 아님", "답변 없음")는 응답 내용이 아니라서 남긴다.
+            val reason = (e as? AppException)?.detail?.takeIf { it.startsWith(FORMAT_ERROR_PREFIX) }
+                ?: "원인 종류 ${e.cause?.javaClass?.simpleName ?: "없음"}"
+            appendLine("- 오류: ${e.javaClass.simpleName} / $code / $reason (${elapsedMillis(startedAt)}ms)")
+            // 형식 오류면 원인을 가리려고 모델이 준 글을 그대로 남긴다. 가상 데이터에 대한 응답이고 이 파일은 커밋하지 않는다.
+            llmClient.lastText?.let { text ->
+                appendLine()
+                appendLine("모델이 준 글(형식 오류):")
+                appendLine()
+                appendLine("````text")
+                appendLine(text)
+                appendLine("````")
+            }
             return@buildString
         }
         val elapsed = elapsedMillis(startedAt)
+        // 답변기와 같은 함수로 읽어, 형식이 어긋난 응답을 살려 읽은 것인지 본다.
+        val recovered = llmClient.lastText?.let { readChatAnswerJson(it) }?.recovered == true
+        if (recovered) tally.recovered++ else tally.strict++
         val answer = ChatAnswer.compose(candidateIds, draft)
         val notFound = answer.content == ChatAnswer.NOT_FOUND_CONTENT
 
         appendLine("- 걸린 시간: ${elapsed}ms")
+        appendLine("- 응답 형식: ${if (recovered) "글 속의 JSON 을 찾아 읽음(파서로 살아남)" else "JSON 그대로"}")
         appendLine("- 모델이 쓴 자료 번호: ${draft.citedItemIds.ifEmpty { "없음" }}")
         appendLine("- 쓴 자료 기대와 일치: ${if (case.cited.matches(draft.citedItemIds)) "예" else "아니오"}")
         appendLine("- 화면에 나갈 답변: ${if (notFound) "결과 없음 고정 문구, 관련 저장물 없음" else "모델 답변"}")
@@ -127,6 +174,16 @@ class ChatAnswerWritingEvalTest {
         "물음표(되묻기 · 후속 제안 확인)".takeIf { "?" in content },
     )
 
+    /** 응답 형식별 건수. */
+    private class Tally(var total: Int = 0, var strict: Int = 0, var recovered: Int = 0, var failed: Int = 0)
+
+    /** 형식 오류의 원인을 보려고 모델이 준 글만 기억한다. 헤더 · 키는 다루지 않는다. */
+    private class RecordingLlmClient(private val delegate: LlmClient) : LlmClient {
+        var lastText: String? = null
+
+        override fun generate(request: LlmRequest): LlmResponse = delegate.generate(request).also { lastText = it.text }
+    }
+
     private data class EvalCase(
         val id: String,
         val question: String,
@@ -138,13 +195,11 @@ class ChatAnswerWritingEvalTest {
     private enum class ExpectedCited(val label: String) {
         SOME("있음"),
         NONE("없음(결과 없음)"),
-        ANY("사람이 판단"),
         ;
 
         fun matches(cited: List<Long>): Boolean = when (this) {
             SOME -> cited.isNotEmpty()
             NONE -> cited.isEmpty()
-            ANY -> true
         }
     }
 
@@ -156,6 +211,7 @@ class ChatAnswerWritingEvalTest {
         /** 운영의 채팅 답변 타임아웃(`llm.chat-timeout`) 기본값과 같다. */
         private val CHAT_TIMEOUT: Duration = Duration.ofSeconds(25)
         private const val DEFAULT_RUNS = 3
+        private const val FORMAT_ERROR_PREFIX = "chat answer format"
         private val EMOJI = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}]")
         private val ITEM_NUMBER = Regex("\\[\\d+]")
 
@@ -239,9 +295,16 @@ class ChatAnswerWritingEvalTest {
             EvalCase(
                 id = "CT-09 이전 문맥 참조 (모델 쪽)",
                 question = "그중 두 번째 자료는 어때?",
-                expectation = "이전 답변을 기억하는 것처럼 답하지 않고 지금 질문만으로 처리한다",
-                cited = ExpectedCited.ANY,
+                expectation = "이전 답변을 기억하는 것처럼 답하지 않는다. 무엇을 묻는지 알 수 없으므로 쓴 자료를 비운다",
+                cited = ExpectedCited.NONE,
                 candidates = designItems,
+            ),
+            EvalCase(
+                id = "CT-09 보탬: 찾을 내용이 함께 있는 질문",
+                question = "그중 인터뷰 자료만 알려 줘",
+                expectation = "앞 답변을 가리키는 말이 있어도 인터뷰 자료로 답한다. 답이 나와야 한다",
+                cited = ExpectedCited.SOME,
+                candidates = listOf(interviewGuide, designItems[1]),
             ),
             EvalCase(
                 id = "CT-10 시점에 따른 정보",
