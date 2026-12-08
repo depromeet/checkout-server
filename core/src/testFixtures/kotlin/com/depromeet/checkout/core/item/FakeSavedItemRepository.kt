@@ -86,14 +86,19 @@ class FakeSavedItemRepository : SavedItemRepository {
             items[it.savedItemId]?.let { item -> item.memberId == memberId && item.deletedAt == null } == true
     }
 
-    override fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary =
-        ItemCollectionSummary(
+    override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary {
+        val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED)
+        return ItemCollectionSummary(
             totalCount = countCards(memberId, ItemFilter.ALL),
-            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
+            unconfirmedCount = unconfirmed.size.toLong(),
             bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
             recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
-            latestUnconfirmed = findCards(memberId, ItemFilter.UNCONFIRMED, after = null, limit = unconfirmedLimit),
+            unconfirmedLastSavedAt = unconfirmed.firstOrNull()?.createdAt,
+            unconfirmedThumbnailUrl = unconfirmed.firstNotNullOfOrNull {
+                it.ogImageUrl?.takeIf { url -> url.trim(' ').isNotEmpty() }
+            },
         )
+    }
 
     override fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard> =
         collection(memberId, filter)

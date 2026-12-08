@@ -3,6 +3,7 @@ package com.depromeet.checkout.api.config
 import com.depromeet.checkout.infra.storage.postgresql.PostgreSqlContainerConfiguration
 import org.hamcrest.Matchers.contains
 import org.hamcrest.Matchers.hasItem
+import org.hamcrest.Matchers.hasItems
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -78,13 +79,16 @@ class OpenApiDocsTest {
     }
 
     @Test
-    fun `S-1 미확인 썸네일 목록의 원소는 null 일 수 있게 보인다`() {
+    fun `S-1 미확인 썸네일은 null 일 수 있는 문자열 하나로 보인다`() {
         mockMvc.perform(get("/v3/api-docs"))
             .andExpect(
                 jsonPath(
-                    "$.components.schemas.ItemUnconfirmedSummaryResponse.properties.thumbnailUrls.items.type",
-                    hasItem("null"),
+                    "$.components.schemas.ItemUnconfirmedSummaryResponse.properties.thumbnailUrl.type",
+                    hasItems("string", "null"),
                 ),
+            )
+            .andExpect(
+                jsonPath("$.components.schemas.ItemUnconfirmedSummaryResponse.properties.thumbnailUrls").doesNotExist(),
             )
     }
 
