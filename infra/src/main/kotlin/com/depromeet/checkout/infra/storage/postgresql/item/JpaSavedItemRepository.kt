@@ -3,6 +3,7 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportFilter
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCollectionSummary
@@ -41,6 +42,7 @@ class JpaSavedItemRepository(
             platform = item.platform.name,
             collectLevel = item.collectLevel.name,
             memo = item.memo,
+            memoWrittenAt = item.memoWrittenAt,
             title = item.title,
             ogImageUrl = item.ogImageUrl,
             videoStartSeconds = item.videoStartSeconds,
@@ -143,10 +145,10 @@ class JpaSavedItemRepository(
         bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
         recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
         unconfirmedLastSavedAt = collectionJpaRepository
-            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, Limit.of(1))
+            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, ProcessStatus.FAILED, Limit.of(1))
             .firstOrNull(),
         unconfirmedThumbnailUrl = collectionJpaRepository
-            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, Limit.of(1))
+            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, ProcessStatus.FAILED, Limit.of(1))
             .firstOrNull(),
     )
 
@@ -155,6 +157,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findFirstPage(
                 memberId,
                 ProcessStatus.DONE,
+                ProcessStatus.FAILED,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 Limit.of(limit),
@@ -163,6 +166,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findPageAfter(
                 memberId,
                 ProcessStatus.DONE,
+                ProcessStatus.FAILED,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 after.savedAt,
@@ -173,8 +177,13 @@ class JpaSavedItemRepository(
         return entities.map { it.toCard() }
     }
 
-    override fun countCards(memberId: Long, filter: ItemFilter): Long =
-        collectionJpaRepository.count(memberId, ProcessStatus.DONE, filter.unconfirmedOnly(), filter.bookmarkedOnly())
+    override fun countCards(memberId: Long, filter: ItemFilter): Long = collectionJpaRepository.count(
+        memberId,
+        ProcessStatus.DONE,
+        ProcessStatus.FAILED,
+        filter.unconfirmedOnly(),
+        filter.bookmarkedOnly(),
+    )
 
     @Transactional
     override fun confirm(id: Long, now: Instant): Int = savedItemJpaRepository.updateConfirmed(id, now)
@@ -198,6 +207,17 @@ class JpaSavedItemRepository(
     }
 
     @Transactional
+    override fun fallBackToEtc(id: Long, now: Instant): Int = savedItemJpaRepository.updateEtcOnClassifyError(
+        id,
+        Category.ETC,
+        CategorySource.AI,
+        CategorySource.USER,
+        ProcessStatus.DONE,
+        ProcessStatus.FAILED,
+        now,
+    )
+
+    @Transactional
     override fun updateMemo(id: Long, memo: String?, now: Instant): Int = if (memo == null) {
         savedItemJpaRepository.clearMemo(id, MEMO_EDITABLE, now)
     } else {
@@ -214,6 +234,7 @@ class JpaSavedItemRepository(
         val entities = if (after == null) {
             importJpaRepository.findFirstPage(
                 memberId,
+                COLLECTED,
                 ProcessStatus.DONE,
                 unclassifiedOnly,
                 Limit.of(limit),
@@ -221,6 +242,7 @@ class JpaSavedItemRepository(
         } else {
             importJpaRepository.findPageAfter(
                 memberId,
+                COLLECTED,
                 ProcessStatus.DONE,
                 unclassifiedOnly,
                 after.savedAt,
@@ -230,6 +252,13 @@ class JpaSavedItemRepository(
         }
         return entities.map { it.toDomain() }
     }
+
+    /** 두 개수를 REPEATABLE READ 한 트랜잭션에서 세어 같은 스냅샷을 본다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    override fun countImportItems(memberId: Long): ImportCounts = ImportCounts(
+        all = importJpaRepository.count(memberId, COLLECTED, ProcessStatus.DONE, unclassifiedOnly = false),
+        unclassified = importJpaRepository.count(memberId, COLLECTED, ProcessStatus.DONE, unclassifiedOnly = true),
+    )
 
     override fun findPendingIds(memberId: Long): List<Long> =
         importJpaRepository.findIdsByStatus(memberId, ProcessStatus.PENDING)
@@ -243,6 +272,9 @@ class JpaSavedItemRepository(
     override fun resetForRetry(id: Long, now: Instant): Int = savedItemJpaRepository.resetForRetry(id, now)
 
     companion object {
+        /** 카테고리가 있으면 컬렉션에 들어가는 처리 상태(spec `be/api-collection.md` 2절). 가져오기 목록은 이 상태의 카테고리 있는 저장물을 뺀다. */
+        private val COLLECTED = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
+
         /** 정리 전 · 정리 중에는 메모를 쓸 수 없다(S-6 409). */
         private val MEMO_EDITABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
 

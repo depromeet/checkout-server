@@ -43,6 +43,7 @@ class SavedItemJpaEntity(
     val collectLevel: CollectLevel,
     @Column(length = 200)
     val memo: String?,
+    val memoWrittenAt: Instant?,
     @Column(length = 500)
     val title: String?,
     @Column(length = 2048)

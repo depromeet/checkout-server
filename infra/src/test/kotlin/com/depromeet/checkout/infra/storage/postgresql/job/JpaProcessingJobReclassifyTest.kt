@@ -14,9 +14,11 @@ import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 
-/** 재분류(S-9) 작업 조회: 재분류 중인 저장물, 오늘 재분류 요청 수. 재분류 작업은 `ANALYZE` · `CATEGORY_CHANGED` 다. */
+/**
+ * 재분류(S-9) 작업 조회: 재분류 중인 저장물, 오늘 재분류 요청 수. 재분류 작업은 `ANALYZE` · `CATEGORY_CHANGED` 이고,
+ * 메모 자동 분류(`ANALYZE` · `MEMO_CLASSIFY`)는 분류 중으로 함께 보되 요청 수에 세지 않는다.
+ */
 class JpaProcessingJobReclassifyTest : StorageTest() {
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
@@ -48,22 +50,26 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
     }
 
     @Test
-    fun `저장물을 하나도 주지 않으면 재분류 작업도 없다`() {
-        assertEquals(emptyList(), jobRepository.findActiveReclassify(emptyList()))
+    fun `진행 중인 메모 자동 분류 작업도 분류 중으로 찾는다`() {
+        val itemId = item()
+        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
+
+        val found = jobRepository.findActiveReclassify(listOf(itemId))
+
+        assertEquals(listOf(JobReason.MEMO_CLASSIFY), found.map { it.reason })
     }
 
     @Test
-    fun `가장 최근 재분류 작업은 끝난 작업도 보고 다른 사유의 정리 작업은 보지 않는다`() {
+    fun `오늘 재분류 요청 수에 메모 자동 분류는 세지 않는다`() {
         val itemId = item()
-        create(itemId, at = NOW.minusSeconds(60)).id!!.let { jobRepository.failUnfinished(it, "TEST", null, NOW) }
-        val latest = create(itemId)
-        jobRepository.failUnfinished(latest.id!!, "LATEST", null, NOW)
-        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW.plusSeconds(1)))
+        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
 
-        val found = jobRepository.findLatestReclassify(itemId)
+        assertEquals(0, jobRepository.countReclassifySince(MEMBER, TODAY_START))
+    }
 
-        assertEquals(latest.id, found?.id)
-        assertEquals("LATEST", found?.lastErrorCode)
+    @Test
+    fun `저장물을 하나도 주지 않으면 재분류 작업도 없다`() {
+        assertEquals(emptyList(), jobRepository.findActiveReclassify(emptyList()))
     }
 
     @Test
@@ -76,15 +82,21 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
         val next = jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.CATEGORY_CHANGED, NOW))
 
         assertNotNull(next)
-        assertEquals(next.id, jobRepository.findLatestReclassify(itemId)?.id)
+        assertEquals(next.id, jobRepository.findLatestAnalyze(itemId)?.id)
     }
 
     @Test
-    fun `재분류한 적이 없으면 가장 최근 재분류 작업이 없다`() {
+    fun `가장 최근 정리 작업은 사유와 상관없이 끝난 작업도 보고 벡터 작업은 보지 않는다`() {
         val itemId = item()
-        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, NOW))
+        create(itemId, at = NOW.minusSeconds(60)).id!!.let { jobRepository.failUnfinished(it, "TEST", null, NOW) }
+        val retry = jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
+        jobRepository.failUnfinished(retry.id!!, "LATEST", null, NOW.plusSeconds(1))
+        jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, NOW.plusSeconds(2)))
 
-        assertNull(jobRepository.findLatestReclassify(itemId))
+        val found = jobRepository.findLatestAnalyze(itemId)
+
+        assertEquals(retry.id, found?.id)
+        assertEquals(NOW.plusSeconds(1), found?.completedAt)
     }
 
     @Test

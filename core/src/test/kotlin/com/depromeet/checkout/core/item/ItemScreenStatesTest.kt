@@ -98,64 +98,112 @@ class ItemScreenStatesTest {
 
     @Test
     fun `정리 실패면 재분류 버튼이 없다`() {
-        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(ProcessStatus.FAILED, category = null))
+        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(item(ProcessStatus.FAILED)))
     }
 
     @Test
-    fun `카테고리가 있으면 재분류 버튼이 없다`() {
-        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(ProcessStatus.DONE, Category.PLACE))
+    fun `직접 고른 카테고리나 AI 가 고른 기타가 아닌 카테고리가 있으면 재분류 버튼이 없다`() {
+        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(item(category = Category.PLACE)))
+        assertEquals(
+            ItemReclassifyState.HIDDEN,
+            reclassifyState(item(category = Category.ETC, categorySource = CategorySource.USER)),
+        )
     }
 
     @Test
     fun `정리 전이나 정리 중이면 재분류할 준비가 안 됐다`() {
-        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(ProcessStatus.PENDING, category = null))
-        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(ProcessStatus.PROCESSING, category = null))
+        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(item(ProcessStatus.PENDING)))
+        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(item(ProcessStatus.PROCESSING)))
     }
 
     @Test
-    fun `정리가 끝난 미분류 저장물은 재분류할 수 있다`() {
-        assertEquals(ItemReclassifyState.AVAILABLE, reclassifyState(ProcessStatus.DONE, category = null))
+    fun `정리가 끝난 미분류 저장물은 마지막 분류 뒤에 메모를 고쳤으면 재분류할 수 있다`() {
+        assertEquals(ItemReclassifyState.AVAILABLE, reclassifyState(item()))
+    }
+
+    @Test
+    fun `AI 가 기타로 분류한 저장물도 마지막 분류 뒤에 메모를 고쳤으면 재분류할 수 있다`() {
+        assertEquals(ItemReclassifyState.AVAILABLE, reclassifyState(item(category = Category.ETC)))
+    }
+
+    @Test
+    fun `마지막 분류 뒤에 메모를 고치지 않았으면 메모를 고쳐야 재분류할 수 있다`() {
+        assertEquals(
+            ItemReclassifyState.MEMO_NOT_CHANGED,
+            reclassifyState(item(), lastClassifiedAt = MEMO_WRITTEN_AT, limitReached = true),
+        )
+        assertEquals(ItemReclassifyState.MEMO_NOT_CHANGED, reclassifyState(item(memo = null)))
     }
 
     @Test
     fun `재분류 중이면 다시 누를 수 없고 분류 중으로 보인다`() {
         assertEquals(
             ItemReclassifyState.IN_PROGRESS,
-            reclassifyState(ProcessStatus.DONE, category = null, reclassifying = true, limitReached = true),
+            reclassifyState(item(), reclassifying = true, lastClassifiedAt = MEMO_WRITTEN_AT, limitReached = true),
         )
+    }
+
+    @Test
+    fun `정리 실패 저장물을 메모로 분류하는 중이면 분류 중으로 보인다`() {
+        assertEquals(ItemReclassifyState.IN_PROGRESS, reclassifyState(item(ProcessStatus.FAILED), reclassifying = true))
     }
 
     @Test
     fun `재분류 중에 카테고리를 직접 고르면 재분류 버튼이 없다`() {
         assertEquals(
             ItemReclassifyState.HIDDEN,
-            reclassifyState(ProcessStatus.DONE, Category.PLACE, reclassifying = true),
+            reclassifyState(
+                item(category = Category.PLACE, categorySource = CategorySource.USER),
+                reclassifying = true,
+            ),
         )
     }
 
     @Test
     fun `오늘 재분류를 다 썼으면 미분류 저장물도 누를 수 없다`() {
-        assertEquals(
-            ItemReclassifyState.LIMIT_REACHED,
-            reclassifyState(ProcessStatus.DONE, category = null, limitReached = true),
-        )
+        assertEquals(ItemReclassifyState.LIMIT_REACHED, reclassifyState(item(), limitReached = true))
     }
 
     @Test
     fun `오늘 재분류를 다 써도 정리 전이면 준비가 안 된 것으로 보인다`() {
-        assertEquals(
-            ItemReclassifyState.NOT_READY,
-            reclassifyState(ProcessStatus.PENDING, category = null, limitReached = true),
-        )
+        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(item(ProcessStatus.PENDING), limitReached = true))
     }
 
     private fun retryState(failReason: ItemFailReason?, failedToday: Boolean = false, limitReached: Boolean = false) =
         ItemRetryState.of(failReason, failedToday, limitReached)
 
+    @Test
+    fun `AI 가 고른 카테고리가 있는 정리 실패 저장물도 메모 자동 분류 중이면 분류 중이고 아니면 보이지 않는다`() {
+        val item = item(processStatus = ProcessStatus.FAILED, category = Category.PLACE)
+
+        assertEquals(ItemReclassifyState.IN_PROGRESS, reclassifyState(item, reclassifying = true))
+        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(item))
+    }
+
     private fun reclassifyState(
-        processStatus: ProcessStatus,
-        category: Category?,
+        item: SavedItem,
         reclassifying: Boolean = false,
+        lastClassifiedAt: Instant? = LAST_CLASSIFIED_AT,
         limitReached: Boolean = false,
-    ) = ItemReclassifyState.of(processStatus, category, reclassifying, limitReached)
+    ) = ItemReclassifyState.of(item, reclassifying, lastClassifiedAt, limitReached)
+
+    /** 기본은 마지막 분류 뒤에 메모를 쓴 정리 완료 미분류 저장물이다. */
+    private fun item(
+        processStatus: ProcessStatus = ProcessStatus.DONE,
+        category: Category? = null,
+        categorySource: CategorySource? = category?.let { CategorySource.AI },
+        memo: String? = "메모",
+    ) = savedItem(
+        processStatus = processStatus,
+        failCode = if (processStatus == ProcessStatus.FAILED) ItemFailReason.TEMPORARY else null,
+        category = category,
+        categorySource = categorySource,
+        memo = memo,
+        memoWrittenAt = MEMO_WRITTEN_AT,
+    )
+
+    companion object {
+        private val LAST_CLASSIFIED_AT = Instant.parse("2026-12-01T00:00:00Z")
+        private val MEMO_WRITTEN_AT = LAST_CLASSIFIED_AT.plusSeconds(60)
+    }
 }

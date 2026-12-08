@@ -60,21 +60,146 @@ class SavedItemTest {
     }
 
     @Test
-    fun `정리가 끝난 미분류 저장물만 재분류할 수 있다`() {
+    fun `정리가 끝난 미분류 저장물만 재분류 대상이다`() {
         val reclassifiable = ProcessStatus.entries.filter { newItem().copy(processStatus = it).canReclassify() }
 
         assertEquals(listOf(ProcessStatus.DONE), reclassifiable)
     }
 
     @Test
-    fun `카테고리가 있으면 재분류할 수 없다`() {
-        val item = newItem().copy(
-            processStatus = ProcessStatus.DONE,
+    fun `AI 가 기타로 분류한 저장물은 재분류 대상이다`() {
+        val item = savedItem(processStatus = ProcessStatus.DONE, category = Category.ETC)
+
+        assertTrue(item.canReclassify())
+    }
+
+    @Test
+    fun `직접 고른 카테고리나 AI 가 고른 기타가 아닌 카테고리가 있으면 재분류 대상이 아니다`() {
+        val items = listOf(
+            savedItem(
+                processStatus = ProcessStatus.DONE,
+                category = Category.ETC,
+                categorySource = CategorySource.USER,
+            ),
+            savedItem(
+                processStatus = ProcessStatus.DONE,
+                category = Category.PLACE,
+                categorySource = CategorySource.USER,
+            ),
+            savedItem(processStatus = ProcessStatus.DONE, category = Category.PLACE),
+        )
+
+        assertTrue(items.none { it.canReclassify() })
+    }
+
+    @Test
+    fun `마지막 분류 뒤에 메모를 썼으면 메모를 고친 것이다`() {
+        val item = savedItem(memo = "메모", memoWrittenAt = NOW.plusSeconds(1))
+
+        assertTrue(item.memoWrittenAfter(NOW))
+    }
+
+    @Test
+    fun `마지막 분류 전에 쓴 메모는 고친 것이 아니다`() {
+        val item = savedItem(memo = "메모", memoWrittenAt = NOW)
+
+        assertFalse(item.memoWrittenAfter(NOW))
+        assertFalse(item.memoWrittenAfter(NOW.plusSeconds(1)))
+    }
+
+    @Test
+    fun `분류 뒤에 메모를 지웠으면 고친 것이 아니다`() {
+        val item = savedItem(memo = null, memoWrittenAt = NOW.plusSeconds(1))
+
+        assertFalse(item.memoWrittenAfter(NOW))
+    }
+
+    @Test
+    fun `분류한 적이 없으면 메모가 있을 때 고친 것으로 본다`() {
+        assertTrue(savedItem(memo = "메모", memoWrittenAt = NOW).memoWrittenAfter(null))
+        assertFalse(savedItem(memo = null, memoWrittenAt = NOW).memoWrittenAfter(null))
+    }
+
+    @Test
+    fun `재분류 대상이고 마지막 분류 뒤에 메모를 고쳤으면 재분류를 요청할 수 있다`() {
+        val item = savedItem(category = null, memo = "메모", memoWrittenAt = NOW.plusSeconds(1))
+
+        assertTrue(item.canRequestReclassify(lastClassifiedAt = NOW))
+        assertFalse(item.canRequestReclassify(lastClassifiedAt = NOW.plusSeconds(2)))
+        assertFalse(item.copy(processStatus = ProcessStatus.FAILED).canRequestReclassify(lastClassifiedAt = NOW))
+    }
+
+    @Test
+    fun `자동 분류 대상은 정리가 끝났거나 실패했고 직접 고르지 않은 미분류나 AI 기타다`() {
+        val allowed = listOf(
+            savedItem(processStatus = ProcessStatus.DONE, category = null),
+            savedItem(processStatus = ProcessStatus.DONE, category = Category.ETC),
+            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null),
+        )
+        val denied = listOf(
+            savedItem(processStatus = ProcessStatus.PENDING, category = null),
+            savedItem(processStatus = ProcessStatus.PROCESSING, category = null),
+            savedItem(processStatus = ProcessStatus.DONE, category = Category.PLACE),
+            savedItem(
+                processStatus = ProcessStatus.DONE,
+                category = Category.ETC,
+                categorySource = CategorySource.USER,
+            ),
+        )
+
+        assertTrue(allowed.all { it.isAutoClassifyTarget() })
+        assertTrue(denied.none { it.isAutoClassifyTarget() })
+    }
+
+    @Test
+    fun `직접 고르지 않은 정리 실패 저장물에 메모를 쓰면 메모 자동 분류를 시작한다`() {
+        val failed = listOf(
+            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.ACCESS_DENIED, category = null),
+            savedItem(
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.TEMPORARY,
+                category = Category.ETC,
+            ),
+        )
+
+        assertTrue(failed.all { it.startsMemoClassify("메모") })
+    }
+
+    @Test
+    fun `AI 가 기타가 아닌 카테고리를 고른 정리 실패 저장물도 메모를 고치면 메모 자동 분류를 시작한다`() {
+        val item = savedItem(
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.ACCESS_DENIED,
             category = Category.PLACE,
+            categorySource = CategorySource.AI,
+        )
+
+        assertTrue(item.startsMemoClassify("고친 메모"))
+        assertTrue(item.isAutoClassifyTarget())
+    }
+
+    @Test
+    fun `직접 고른 카테고리가 있는 정리 실패 저장물은 자동 분류 대상이 아니다`() {
+        val item = savedItem(
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.TEMPORARY,
+            category = Category.ETC,
             categorySource = CategorySource.USER,
         )
 
-        assertFalse(item.canReclassify())
+        assertFalse(item.isAutoClassifyTarget())
+    }
+
+    @Test
+    fun `메모를 지웠거나 직접 고른 카테고리가 있거나 정리 실패가 아니면 메모 자동 분류를 시작하지 않는다`() {
+        val failed =
+            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null)
+        val chosen = failed.copy(category = Category.PLACE, categorySource = CategorySource.USER)
+        val done = savedItem(processStatus = ProcessStatus.DONE, category = null)
+
+        assertFalse(failed.startsMemoClassify(null))
+        assertFalse(chosen.startsMemoClassify("메모"))
+        assertFalse(done.startsMemoClassify("메모"))
     }
 
     @Test
@@ -105,17 +230,56 @@ class SavedItemTest {
     }
 
     @Test
-    fun `정리 실패 저장물은 카테고리를 골랐어도 가져오기 전체 목록에 남는다`() {
+    fun `카테고리가 없는 정리 실패 저장물은 가져오기 전체 목록에 남는다`() {
         val failed =
             savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null)
-        val chosenOnFailed = savedItem(
+
+        assertTrue(failed.isInImportList(ImportFilter.ALL))
+    }
+
+    @Test
+    fun `카테고리가 생긴 정리 실패 저장물은 가져오기 두 목록에서 빠진다`() {
+        val chosen = savedItem(
             processStatus = ProcessStatus.FAILED,
             failCode = ItemFailReason.TEMPORARY,
             categorySource = CategorySource.USER,
         )
+        val classifiedByMemo = savedItem(
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.ACCESS_DENIED,
+            category = Category.ETC,
+        )
 
-        assertTrue(failed.isInImportList(ImportFilter.ALL))
-        assertTrue(chosenOnFailed.isInImportList(ImportFilter.ALL))
+        for (item in listOf(chosen, classifiedByMemo)) {
+            assertFalse(item.isInImportList(ImportFilter.ALL))
+            assertFalse(item.isInImportList(ImportFilter.UNCLASSIFIED))
+        }
+    }
+
+    @Test
+    fun `컬렉션에는 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이 들어간다`() {
+        val included = listOf(
+            savedItem(processStatus = ProcessStatus.DONE, category = null),
+            savedItem(processStatus = ProcessStatus.DONE),
+            savedItem(
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.TEMPORARY,
+                category = Category.ETC,
+            ),
+        )
+
+        assertTrue(included.all { it.isInCollection() })
+    }
+
+    @Test
+    fun `정리 전 · 정리 중 저장물과 카테고리가 없는 정리 실패 저장물은 컬렉션에 들어가지 않는다`() {
+        val excluded = listOf(
+            savedItem(processStatus = ProcessStatus.PENDING),
+            savedItem(processStatus = ProcessStatus.PROCESSING),
+            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null),
+        )
+
+        assertTrue(excluded.none { it.isInCollection() })
     }
 
     @Test

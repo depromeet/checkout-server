@@ -51,21 +51,29 @@ interface ProcessingJobRepository {
     /**
      * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
      * 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기가 모두 정리 작업을 만들므로, 정리를 마지막으로 요청한 시각이다.
+     * 메모 자동 분류(`MEMO_CLASSIFY`) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
+
+    /**
+     * 저장물의 가장 최근 정리(ANALYZE) 작업. 생성 시각이 아니라 가장 나중에 만든(넣은) 작업이다. 사유는 가리지 않고 끝난 작업도 본다.
+     * 정리 작업이 없으면 null 이다.
+     */
+    fun findLatestAnalyze(savedItemId: Long): ProcessingJob?
 
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveAnalyze(savedItemId: Long): Boolean
 
     // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
+    // 메모 자동 분류(S-6) 작업은 ANALYZE · MEMO_CLASSIFY 다. 화면의 분류 중은 둘을 함께 보고, 하루 재분류 횟수는 재분류만 센다.
 
-    /** [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 재분류 작업. 저장물마다 많아야 하나다(진행 중인 ANALYZE 는 하나). */
+    /**
+     * [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 자동 분류 작업(재분류 · 메모 자동 분류). 저장물마다 많아야 하나다
+     * (진행 중인 ANALYZE 는 하나).
+     */
     fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob>
 
-    /** 저장물의 가장 최근 재분류 작업. 끝난 작업도 본다. 재분류한 적이 없으면 null 이다. */
-    fun findLatestReclassify(savedItemId: Long): ProcessingJob?
-
-    /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
+    /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 메모 자동 분류는 세지 않는다. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
     fun countReclassifySince(memberId: Long, since: Instant): Long
 
     // 다시 정리(I-3) 작업은 ANALYZE · RETRY 다. 이 사유의 작업은 다시 정리 요청만 만든다.
@@ -74,9 +82,10 @@ interface ProcessingJobRepository {
     fun countRetrySince(memberId: Long, since: Instant): Long
 
     /**
-     * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 작업 종류 · 사유는 보지 않는다.
+     * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 카테고리만 고르는
+     * 자동 분류 정리 작업(재분류 `CATEGORY_CHANGED` · 메모 자동 분류 `MEMO_CLASSIFY`)은 빼고, 그 밖의 작업 종류 · 사유는 보지 않는다.
      * 그런 작업이 없으면 빠진다. 정리 한도로 실패한 날을 정하는 데 쓴다. 정리를 마무리하는 작업이면 무엇이든(메모 변경 벡터 포함)
-     * 저장물을 정리 한도 실패로 만들 수 있기 때문이다.
+     * 저장물을 정리 한도 실패로 만들 수 있기 때문이다. 자동 분류 작업은 처리 상태 · 실패 원인을 바꾸지 않는다.
      */
     fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 }

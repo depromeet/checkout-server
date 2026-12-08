@@ -316,6 +316,17 @@ class ItemRetryTest {
     }
 
     @Test
+    fun `정리 한도로 실패한 다음 날 메모 자동 분류가 한도로 실패해도 다시 정리할 수 있다`() {
+        val itemId = failed(ItemFailReason.DAILY_LIMIT, failedAt = TODAY_START.minusSeconds(1))
+        val classify = jobs.create(
+            ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, TODAY_START),
+        )!!
+        jobs.failUnfinished(classify.id!!, LlmError.LLM_LIMIT_EXCEEDED.name, null, TODAY_START)
+
+        assertEquals(ItemRetryState.AVAILABLE, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
     fun `상세는 오늘 다시 정리를 다 썼으면 누를 수 없다`() {
         repeat(2) { service.retry(memberId, failed(ItemFailReason.TEMPORARY)) }
         val itemId = failed(ItemFailReason.TEMPORARY)

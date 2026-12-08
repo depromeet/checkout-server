@@ -66,6 +66,12 @@ enum class JobReason {
 
     /** 사용자가 메모를 바꿨다(S-6). EMBED 작업만 이 사유로 만든다. */
     MEMO_CHANGED,
+
+    /**
+     * 정리 실패 저장물에 메모를 쓰거나 고쳐 메모로 카테고리를 고른다(S-6, PRD PROCESS-02). ANALYZE 작업만 이 사유로 만든다.
+     * 화면에서는 재분류와 같이 분류 중 · 결과로 보이지만 하루 재분류 횟수에 세지 않는다.
+     */
+    MEMO_CLASSIFY,
 }
 
 enum class JobStatus { PENDING, QUEUED, RUNNING, DONE, FAILED }

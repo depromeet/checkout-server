@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
@@ -47,14 +48,14 @@ class ItemReclassifyResultTest {
     }
 
     @Test
-    fun `재분류가 끝났는데 미분류면 못 찾음이다`() {
+    fun `재분류가 끝났는데 미분류면 못 찾음이고 메모를 고치기 전에는 다시 요청할 수 없다`() {
         val itemId = reclassified()
         finish(itemId)
 
         val detail = service.detail(memberId, itemId)
 
         assertEquals(LastReclassifyResult.NOT_FOUND, detail.reclassifyResult)
-        assertEquals(ItemReclassifyState.AVAILABLE, detail.reclassify)
+        assertEquals(ItemReclassifyState.MEMO_NOT_CHANGED, detail.reclassify)
     }
 
     @Test
@@ -72,8 +73,44 @@ class ItemReclassifyResultTest {
 
         val detail = service.detail(memberId, itemId)
 
-        assertEquals(ItemReclassifyState.AVAILABLE, detail.reclassify)
+        assertEquals(ItemReclassifyState.MEMO_NOT_CHANGED, detail.reclassify)
         assertEquals(LastReclassifyResult.ERROR, detail.reclassifyResult)
+    }
+
+    @Test
+    fun `요청하고 5분이 지나면 워커가 기타로 저장하기 전에도 카테고리를 기타로 보인다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofMinutes(5))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.ETC, detail.category)
+        assertNull(items.findById(itemId)!!.category)
+    }
+
+    @Test
+    fun `재분류가 오류로 끝나 기타가 되면 결과는 오류이고 메모를 고치기 전에는 다시 요청할 수 없다`() {
+        val itemId = reclassified()
+        jobs.failUnfinished(reclassifyJobId(itemId), "LLM_UNAVAILABLE", null, NOW)
+        items.fallBackToEtc(itemId, NOW)
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.ETC, detail.category)
+        assertEquals(LastReclassifyResult.ERROR, detail.reclassifyResult)
+        assertEquals(ItemReclassifyState.MEMO_NOT_CHANGED, detail.reclassify)
+    }
+
+    @Test
+    fun `재분류가 끝나 AI 가 기타를 찾았으면 결과가 없다`() {
+        val itemId = reclassified()
+        finish(itemId)
+        items.put(items.findById(itemId)!!.copy(category = Category.ETC, categorySource = CategorySource.AI))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.ETC, detail.category)
+        assertNull(detail.reclassifyResult)
     }
 
     @Test
@@ -186,10 +223,11 @@ class ItemReclassifyResultTest {
     }
 
     @Test
-    fun `5분이 지난 재분류가 남아 있으면 새 재분류를 받아들이고 남은 작업은 시간 초과 실패로 끝낸다`() {
+    fun `5분이 지난 재분류가 남아 있어도 메모를 고치면 새 재분류를 받아들이고 남은 작업은 시간 초과 실패로 끝낸다`() {
         val itemId = reclassified()
         val oldJobId = reclassifyJobId(itemId)
-        clock.advance(Duration.ofMinutes(5))
+        clock.advance(Duration.ofMinutes(6))
+        service.writeMemo(memberId, itemId, "고친 메모")
 
         service.reclassify(memberId, itemId)
 
@@ -198,6 +236,30 @@ class ItemReclassifyResultTest {
         assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, old.lastErrorCode)
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
         assertNull(service.detail(memberId, itemId).reclassifyResult)
+    }
+
+    @Test
+    fun `5분이 지난 재분류를 새 재분류 요청이 시간 초과로 끝내면 카테고리를 기타로 둔다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofMinutes(6))
+        service.writeMemo(memberId, itemId, "고친 메모")
+
+        service.reclassify(memberId, itemId)
+
+        val item = items.findById(itemId)!!
+        assertEquals(Category.ETC, item.category)
+        assertEquals(CategorySource.AI, item.categorySource)
+    }
+
+    @Test
+    fun `철회로 끝낸 남은 재분류는 카테고리를 기타로 두지 않는다`() {
+        val itemId = reclassified()
+        withdraw()
+        reagree()
+
+        service.reclassify(memberId, itemId)
+
+        assertNull(items.findById(itemId)!!.category)
     }
 
     @Test
@@ -227,7 +289,8 @@ class ItemReclassifyResultTest {
     @Test
     fun `끝내려던 재분류 작업이 그사이 카테고리를 찾았으면 409 이고 새 작업을 넣지 않는다`() {
         val itemId = reclassified()
-        clock.advance(Duration.ofMinutes(5))
+        clock.advance(Duration.ofMinutes(6))
+        service.writeMemo(memberId, itemId, "고친 메모")
         jobs.beforeFailUnfinished = { id, _ ->
             finish(itemId)
             items.put(items.findById(itemId)!!.copy(category = Category.PLACE, categorySource = CategorySource.AI))
@@ -236,18 +299,19 @@ class ItemReclassifyResultTest {
         val error = assertFailsWith<AppException> { service.reclassify(memberId, itemId) }
 
         assertEquals(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, error.errorCode)
-        assertEquals(1, jobs.all().count { it.savedItemId == itemId })
+        assertEquals(1, jobs.all().count { it.savedItemId == itemId && it.jobType == JobType.ANALYZE })
     }
 
     @Test
     fun `끝내려던 재분류 작업이 그사이 못 찾고 끝났으면 새 재분류를 받아들인다`() {
         val itemId = reclassified()
-        clock.advance(Duration.ofMinutes(5))
+        clock.advance(Duration.ofMinutes(6))
+        service.writeMemo(memberId, itemId, "고친 메모")
         jobs.beforeFailUnfinished = { _, _ -> finish(itemId) }
 
         service.reclassify(memberId, itemId)
 
-        assertEquals(2, jobs.all().count { it.savedItemId == itemId })
+        assertEquals(2, jobs.all().count { it.savedItemId == itemId && it.jobType == JobType.ANALYZE })
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
     }
 
@@ -262,12 +326,34 @@ class ItemReclassifyResultTest {
         assertNull(card.chip)
     }
 
-    private fun unclassified(): Long =
-        items.put(savedItem(memberId = memberId, category = null, createdAt = SAVED_AT)).id!!
+    @Test
+    fun `5분이 지난 뒤 메모를 고쳤으면 워커가 그 재분류를 늦게 실패로 끝내도 다시 요청할 수 있다`() {
+        val itemId = reclassified()
+        clock.advance(Duration.ofMinutes(6))
+        service.writeMemo(memberId, itemId, "고친 메모")
+        clock.advance(Duration.ofSeconds(30))
+        jobs.failUnfinished(
+            reclassifyJobId(itemId),
+            AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT,
+            null,
+            clock.instant(),
+        )
+        items.fallBackToEtc(itemId, clock.instant())
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(ItemReclassifyState.AVAILABLE, detail.reclassify)
+        assertEquals(ItemReclassifyState.IN_PROGRESS, service.reclassify(memberId, itemId).reclassify)
+    }
+
+    /** 정리가 끝난 미분류 저장물. 저장할 때 쓴 메모가 있고 분류한 적이 없어 재분류를 요청할 수 있다. */
+    private fun unclassified(): Long = items.put(
+        savedItem(memberId = memberId, category = null, memo = "메모", memoWrittenAt = SAVED_AT, createdAt = SAVED_AT),
+    ).id!!
 
     private fun reclassified(): Long = unclassified().also { service.reclassify(memberId, it) }
 
-    private fun reclassifyJobId(itemId: Long): Long = jobs.all().last { it.savedItemId == itemId }.id!!
+    private fun reclassifyJobId(itemId: Long): Long = jobs.findLatestAnalyze(itemId)!!.id!!
 
     private fun finish(itemId: Long) {
         val jobId = reclassifyJobId(itemId)

@@ -1,0 +1,334 @@
+package com.depromeet.checkout.core.item
+
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.job.FakeJobQueue
+import com.depromeet.checkout.core.job.FakeProcessingJobRepository
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.agreedMember
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** 정리 실패 저장물에 메모를 쓰거나 고치면(S-6) 메모로 카테고리를 고른다(ANALYZE `MEMO_CLASSIFY`, PRD PROCESS-02). */
+class ItemMemoClassifyTest {
+    private val clock = FixedClock(NOW)
+    private val items = FakeSavedItemRepository()
+    private val members = FakeMemberRepository()
+    private val jobs = FakeProcessingJobRepository { items.findById(it)?.memberId }
+    private val queue = FakeJobQueue()
+    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 1)
+    private val service = itemService(items, members, jobs, queue, settings, clock = clock)
+    private val memberId = members.save(agreedMember()).id!!
+
+    @Test
+    fun `정리 실패 저장물에 메모를 쓰면 메모 자동 분류 작업을 만들어 발행한다`() {
+        val itemId = failed()
+
+        service.writeMemo(memberId, itemId, "주말에 갈 카페")
+
+        val job = jobs.all().single { it.jobType == JobType.ANALYZE }
+        assertEquals(JobReason.MEMO_CLASSIFY, job.reason)
+        assertEquals(JobStatus.QUEUED, job.status)
+        assertTrue(job.id in queue.published)
+    }
+
+    @Test
+    fun `메모 자동 분류는 하루 재분류 횟수에 세지 않는다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "주말에 갈 카페")
+        val other = items.put(
+            savedItem(
+                memberId = memberId,
+                category = null,
+                memo = "메모",
+                memoWrittenAt = SAVED_AT,
+                createdAt = SAVED_AT,
+            ),
+        ).id!!
+
+        val result = service.reclassify(memberId, other)
+
+        assertEquals(1, result.limit.used)
+    }
+
+    @Test
+    fun `메모를 지우거나 직접 고른 카테고리가 있으면 메모 자동 분류를 하지 않는다`() {
+        val cleared = failed(memo = "메모")
+        val chosen = failed(category = Category.PLACE, categorySource = CategorySource.USER)
+
+        service.writeMemo(memberId, cleared, null)
+        service.writeMemo(memberId, chosen, "메모")
+
+        assertTrue(jobs.all().none { it.jobType == JobType.ANALYZE })
+    }
+
+    @Test
+    fun `메모 자동 분류 중에 메모를 고치면 앞 작업을 끝내고 새 메모로 다시 분류한다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "처음 메모")
+        val first = analyzeJobs(itemId).single()
+        clock.advance(Duration.ofSeconds(30))
+
+        service.writeMemo(memberId, itemId, "고친 메모")
+
+        val (old, new) = analyzeJobs(itemId)
+        assertEquals(first.id, old.id)
+        assertEquals(JobStatus.FAILED, old.status)
+        assertEquals(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, old.lastErrorCode)
+        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+        assertEquals(JobStatus.QUEUED, new.status)
+    }
+
+    @Test
+    fun `처음 정리 작업이 아직 진행 중이면 메모만 저장하고 메모 자동 분류를 만들지 않는다`() {
+        val itemId = failed()
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, SAVED_AT))
+
+        service.writeMemo(memberId, itemId, "메모")
+
+        assertEquals("메모", items.findById(itemId)?.memo)
+        assertEquals(listOf(JobReason.INITIAL), analyzeJobs(itemId).map { it.reason })
+    }
+
+    @Test
+    fun `메모 자동 분류 중이면 상세는 분류 중이고 정리 상태 카드는 정리 실패 칩에 분류 중이다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+
+        val detail = service.detail(memberId, itemId)
+        val card = service.importList(memberId, ImportFilter.ALL, cursor = null, size = 10).items.single()
+
+        assertEquals(ItemReclassifyState.IN_PROGRESS, detail.reclassify)
+        assertEquals(ProcessStatus.FAILED, detail.processStatus)
+        assertEquals(ImportChip.FAILED, card.chip)
+        assertTrue(card.reclassifying)
+    }
+
+    @Test
+    fun `메모 자동 분류가 못 찾고 끝나면 결과는 못 찾음이고 버튼은 보이지 않는다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+        finishLatestJob(itemId)
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(LastReclassifyResult.NOT_FOUND, detail.reclassifyResult)
+        assertEquals(ItemReclassifyState.HIDDEN, detail.reclassify)
+        assertNull(detail.category)
+    }
+
+    @Test
+    fun `메모 자동 분류를 요청하고 5분이 지나면 분류 중 오류이고 카테고리를 기타로 보인다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+        clock.advance(Duration.ofMinutes(5))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(LastReclassifyResult.ERROR, detail.reclassifyResult)
+        assertEquals(Category.ETC, detail.category)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리가 있는 정리 실패 저장물도 메모를 고치면 다시 분류하고 상세는 분류 중이다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.PLACE)
+
+        service.writeMemo(memberId, itemId, "고친 메모")
+
+        assertEquals(listOf(JobReason.MEMO_CLASSIFY), analyzeJobs(itemId).map { it.reason })
+        assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리가 있는 정리 실패 저장물의 메모 자동 분류가 5분을 넘기면 상세는 기타로 보인다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.PLACE)
+        service.writeMemo(memberId, itemId, "고친 메모")
+        clock.advance(Duration.ofMinutes(5))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(LastReclassifyResult.ERROR, detail.reclassifyResult)
+        assertEquals(Category.ETC, detail.category)
+    }
+
+    @Test
+    fun `메모 자동 분류 작업이 메모를 지워 실패로 끝났으면 결과는 못 찾음이다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+        service.writeMemo(memberId, itemId, null)
+        jobs.failUnfinished(
+            jobs.findLatestAnalyze(itemId)!!.id!!,
+            AnalyzeJobHandler.ERROR_VERSION_CONFLICT,
+            null,
+            clock.instant(),
+        )
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(LastReclassifyResult.NOT_FOUND, detail.reclassifyResult)
+        assertNull(detail.category)
+    }
+
+    @Test
+    fun `메모 자동 분류 중에도 다시 정리를 받아들이고 메모 자동 분류는 끝낸다`() {
+        val itemId = items.put(
+            savedItem(
+                memberId = memberId,
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.TEMPORARY,
+                category = null,
+                createdAt = SAVED_AT,
+            ),
+        ).id!!
+        service.writeMemo(memberId, itemId, "메모")
+
+        service.retry(memberId, itemId)
+
+        val (classify, retry) = analyzeJobs(itemId)
+        assertEquals(JobStatus.FAILED, classify.status)
+        assertEquals(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, classify.lastErrorCode)
+        assertEquals(JobReason.RETRY, retry.reason)
+        assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+    }
+
+    @Test
+    fun `메모를 쓰고 바로 지운 메모 자동 분류는 분류 중으로 보이지 않고 결과는 못 찾음이다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+        service.writeMemo(memberId, itemId, null)
+
+        val detail = service.detail(memberId, itemId)
+        val card = service.importList(memberId, ImportFilter.ALL, cursor = null, size = 10).items.single()
+
+        assertEquals(ItemReclassifyState.HIDDEN, detail.reclassify)
+        assertEquals(LastReclassifyResult.NOT_FOUND, detail.reclassifyResult)
+        assertFalse(card.reclassifying)
+    }
+
+    @Test
+    fun `메모를 지운 메모 자동 분류가 5분 넘게 남아 있어도 기타가 아니라 미분류다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+        service.writeMemo(memberId, itemId, null)
+        clock.advance(Duration.ofMinutes(6))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertNull(detail.category)
+        assertEquals(LastReclassifyResult.NOT_FOUND, detail.reclassifyResult)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리가 있으면 분류 중 메모를 지워도 카테고리를 그대로 두고 결과가 없다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.PLACE)
+        service.writeMemo(memberId, itemId, "고친 메모")
+        service.writeMemo(memberId, itemId, null)
+        clock.advance(Duration.ofMinutes(6))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.PLACE, detail.category)
+        assertNull(detail.reclassifyResult)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리가 있는데 메모를 지운 뒤 메모 자동 분류가 실패해도 오류로 보이지 않는다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.PLACE)
+        service.writeMemo(memberId, itemId, "고친 메모")
+        service.writeMemo(memberId, itemId, null)
+        jobs.failUnfinished(
+            jobs.findLatestAnalyze(itemId)!!.id!!,
+            AnalyzeJobHandler.ERROR_VERSION_CONFLICT,
+            null,
+            clock.instant(),
+        )
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.PLACE, detail.category)
+        assertNull(detail.reclassifyResult)
+    }
+
+    @Test
+    fun `AI 가 고른 기타가 있는데 메모를 지운 뒤 메모 자동 분류가 실패해도 기타를 그대로 두고 결과가 없다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.ETC)
+        service.writeMemo(memberId, itemId, "고친 메모")
+        service.writeMemo(memberId, itemId, null)
+        jobs.failUnfinished(
+            jobs.findLatestAnalyze(itemId)!!.id!!,
+            AnalyzeJobHandler.ERROR_VERSION_CONFLICT,
+            null,
+            clock.instant(),
+        )
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.ETC, detail.category)
+        assertNull(detail.reclassifyResult)
+    }
+
+    @Test
+    fun `새 메모로 대신해 끝낸 메모 자동 분류가 마지막 작업이어도 오류로 보이지 않는다`() {
+        val itemId = failed(memo = "메모")
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()))!!
+        jobs.failUnfinished(job.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, clock.instant())
+
+        val detail = service.detail(memberId, itemId)
+
+        assertNull(detail.category)
+        assertNull(detail.reclassifyResult)
+    }
+
+    @Test
+    fun `가장 최근 정리 작업은 생성 시각이 앞서도 나중에 만든 작업이다`() {
+        val itemId = failed(memo = "메모")
+        val later = jobs.create(
+            ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()),
+        )!!
+        jobs.failUnfinished(later.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, clock.instant())
+        val created = jobs.create(
+            ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant().minusSeconds(1)),
+        )!!
+
+        assertEquals(created.id, jobs.findLatestAnalyze(itemId)!!.id)
+    }
+
+    private fun failed(
+        memo: String? = null,
+        category: Category? = null,
+        categorySource: CategorySource? = category?.let { CategorySource.AI },
+    ): Long = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.ACCESS_DENIED,
+            category = category,
+            categorySource = categorySource,
+            memo = memo,
+            memoWrittenAt = memo?.let { SAVED_AT },
+            createdAt = SAVED_AT,
+        ),
+    ).id!!
+
+    private fun analyzeJobs(itemId: Long): List<ProcessingJob> =
+        jobs.all().filter { it.savedItemId == itemId && it.jobType == JobType.ANALYZE }.sortedBy { it.id }
+
+    private fun finishLatestJob(itemId: Long) {
+        val jobId = jobs.findLatestAnalyze(itemId)!!.id!!
+        val attempt = jobs.start(jobId, clock.instant(), clock.instant())!!
+        jobs.complete(jobId, attempt, clock.instant())
+    }
+
+    companion object {
+        private val NOW = Instant.parse("2026-12-12T03:00:00Z")
+        private val SAVED_AT = Instant.parse("2026-12-01T00:00:00Z")
+    }
+}
