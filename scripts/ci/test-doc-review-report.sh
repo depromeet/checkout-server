@@ -10,10 +10,10 @@ failures=0
 
 fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
 
-# run <결과 파일> <BLOCKING> [SPEC_SHA] → 출력은 $work/out.md, 종료 코드는 $code
+# run <결과 파일> <BLOCKING> [SPEC_SHA] [REREVIEW] → 출력은 $work/out.md, 종료 코드는 $code
 run() {
   code=0
-  BLOCKING="$2" SPEC_SHA="${3:-}" "$script" "$1" > "$work/out.md" 2>&1 || code=$?
+  BLOCKING="$2" SPEC_SHA="${3:-}" REREVIEW="${4:-false}" "$script" "$1" > "$work/out.md" 2>&1 || code=$?
 }
 has() { grep -qF -- "$1" "$work/out.md"; }
 
@@ -124,6 +124,20 @@ JSON
 run "$work/be-only.json" false "$sha"
 first=$(grep -A10 -xF '### API 스펙 (be/)' "$work/out.md" | grep -m1 -E '^\| (어긋남|확인 필요) \|' || true)
 [[ "$first" == "| 어긋남 |"* ]] || fail "API 스펙 절에서 어긋남이 먼저 나오지 않음: $first"
+
+# 13. 다시 검사(REREVIEW=true)면 제목에 "다시"를 붙이고, 지적이 없으면 새 어긋남이 없다고 적는다. 첫 줄 표시는 같다
+run "$work/pass.json" false "$sha" true
+[[ "$(head -1 "$work/out.md")" == "<!-- doc-review -->" ]] || fail "다시 검사의 첫 줄이 댓글 표시가 아님"
+has "## 문서 정합성 검사 (Codex, 다시)" || fail "다시 검사 제목이 없음"
+has "새 어긋남 없음." || fail "다시 검사의 지적 없음 문구가 없음"
+if has "어긋난 곳 없음."; then fail "다시 검사인데 처음 검사의 지적 없음 문구가 나옴"; fi
+run "$work/found.json" false "$sha" true
+has "새 어긋남 1개, 새 확인 필요 1개" || fail "다시 검사의 개수 줄이 틀림: $(cat "$work/out.md")"
+
+# 14. 처음 검사는 제목에 "다시"가 없다
+run "$work/pass.json" false "$sha"
+has "## 문서 정합성 검사 (Codex)" || fail "처음 검사 제목이 없음"
+if has "(Codex, 다시)"; then fail "처음 검사인데 다시 검사 제목이 나옴"; fi
 
 if ((failures > 0)); then
   echo "$failures 개 실패" >&2
