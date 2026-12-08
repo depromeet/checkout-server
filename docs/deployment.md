@@ -55,7 +55,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 값은 코드·설정 파일·문서에 넣지 않는다. 로컬은 레포 루트의 `.env`(커밋 금지), 서버는 `/srv/checkout/.env`(7절)에 둔다. 개발 서버 값은 서버에서 직접 적고 서버 밖에 남기지 않는다. 운영 서버 값의 원본은 SSM Parameter Store이고, 서버 `.env`는 거기서 만든다(7절 "운영 인프라 (Terraform)"). 이름은 `.env.example`에도 같은 목록을 둔다.
 
-"필요한 곳"은 그 값을 읽는 쪽이다. `앱`은 애플리케이션, `Compose`는 Compose 파일(로컬 `compose.yaml`, 서버 `deploy/compose.yaml`)이다. `서버`는 개발 서버 `.env`에 반드시 넣고, `로컬`은 로컬에서만 쓴다. `(선택)`은 기본값이 있어 비워도 된다.
+"필요한 곳"은 그 값을 읽는 쪽이다. `앱`은 애플리케이션, `Compose`는 Compose 파일(로컬 `compose.yaml`, 개발 서버 `deploy/compose.yaml`, 운영 서버 `deploy/prod/compose.yaml`)이다. `서버`는 개발 서버 `.env`에 반드시 넣고, `로컬`은 로컬에서만 쓴다. `(선택)`은 기본값이 있어 비워도 된다.
 
 | 이름 | 필요한 곳 | 용도 |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | `LLM_MEMBER_DAILY_TOKEN_LIMIT` | 앱(선택) | 한 사용자가 하루(한국 시간 자정 기준)에 쓸 수 있는 LLM 입력·출력 토큰 합. 넘으면 호출하지 않는다. 기본 1,000,000(임시값) |
 | `LLM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 5,000,000(임시값) |
 | `LINK_FETCH_USER_AGENT` | 앱(선택) | 링크 수집 요청에 싣는 봇 이름. `이름/버전` 형식이고 이름은 영문자·`_`·`-`만 쓴다. 형식이 틀리면 뜨지 않는다. 기본 `TeamOneLinkBot/0.1`(임시값, E4-6 머지 전에 정한다) |
+| `GRAFANA_ADMIN_PASSWORD` | 운영 Compose | Grafana 관리자 비밀번호. Terraform이 SSM에 만들고, Grafana 데이터가 처음 만들어질 때만 쓰인다(7절 "운영 서버 관측") |
 | `LINK_FETCH_TIMEOUT` | 앱(선택) | 링크 하나를 수집하는 전체 시간 상한(robots.txt, 리다이렉트, 연결 대기 포함). ISO-8601. 기본 20초. `LLM_TIMEOUT`과 합쳐도 `JOB_VISIBILITY_TIMEOUT`보다 짧게 둔다 |
 
 기능이 추가되면 이 표에 함께 추가한다.
@@ -121,7 +122,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 권한 정책 | 인라인 정책 `team1-dev-jobs-queue` |
 | DLQ 경보 | 없음 |
 
-- 설정의 환경변수 이름은 5절 표에 있다. 가시성 제한 시간, DB 재시도 상한, 재발행 대기 시간은 앱 기본값을 쓴다. 바꾸려면 서버 `.env`에 적는다.
+- 설정의 환경변수 이름은 5절 표에 있다. 가시성 제한 시간, DB 재시도 상한, 재발행 대기 시간은 앱 기본값을 쓴다. 바꾸려면 개발 서버는 서버 `.env`에 적고, 운영 서버는 SSM(`/checkout/prod/env/<이름>`)에 넣은 뒤 `write-env.sh`로 `.env`를 다시 만든다. 운영 `.env`를 손으로 고치면 다음 `write-env.sh`에서 사라진다.
 - 가시성 제한 시간은 앱이 메시지를 받을 때 직접 지정한다(`JOB_VISIBILITY_TIMEOUT`). 실행 중인 작업을 멈춘 것으로 보는 시간과 같은 값이라 둘이 어긋나지 않는다. 큐에 둔 기본값은 앱이 지정하지 않은 수신에만 쓰인다.
 - 가시성 제한 시간은 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길어야 한다. 현재 기본값은 5분이다.
 - 최대 수신 횟수는 DB 재시도 상한보다 커야 한다. `JOB_MAX_ATTEMPTS`를 5 이상으로 올리면 큐의 최대 수신 횟수도 함께 올린다.
@@ -159,7 +160,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | --- | --- | --- |
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
-| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/`, 로그 원본 `logs/`. 30일 뒤 만료, 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
+| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
 | `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
@@ -167,7 +168,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
-- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
 
 **운영 서버 접속** (`prod/server`)
 
@@ -296,7 +297,7 @@ docker stats --no-stream                            # 메모리 확인
 
 ### 운영 서버
 
-운영 서버(`terraform/prod/server`)의 컨테이너 구성은 개발 서버와 같고, 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
+운영 서버(`terraform/prod/server`)의 앱·PostgreSQL·Caddy 구성은 개발 서버와 같고, 관측 도구 네 개(Alloy·Loki·Prometheus·Grafana)가 더 있다. 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
 
 | 항목 | 운영 |
 | --- | --- |
@@ -307,6 +308,7 @@ docker stats --no-stream                            # 메모리 확인
 | 이미지 태그 | `main`. 되돌릴 때만 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾼다. `write-env.sh`는 이 값을 유지한다 |
 | 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
+| 관측 | 서버 안 Alloy·Loki·Prometheus·Grafana. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
 
 | 서비스 | 메모리 상한 | 비고 |
 | --- | --- | --- |
@@ -314,9 +316,13 @@ docker stats --no-stream                            # 메모리 확인
 | `app` | 1,024MB | 힙 상한 55%(약 560MB) |
 | `postgres` | 640MB | `max_connections=30` |
 | `caddy` | 128MB | |
-| 관측 도구(Alloy·Loki·Prometheus·Grafana) | 768MB | 다음 단계에서 띄운다 |
+| `alloy` | 160MB | 로컬 실측 약 90MB |
+| `loki` | 192MB | 로컬 실측 약 65MB |
+| `prometheus` | 192MB | 로컬 실측 약 45MB |
+| `grafana` | 224MB | 12.4. 로컬 실측 약 120MB. 13.x는 처음 뜰 때 330MB 넘게 써서 쓰지 않는다 |
 | 여유 | 700MB | |
 
+- 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트 몫이다.
 - 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. 부하 테스트 뒤 다시 나눈다.
 
 ```text
@@ -325,13 +331,18 @@ docker stats --no-stream                            # 메모리 확인
 ├── Caddyfile             deploy/prod/Caddyfile
 ├── write-env.sh          SSM → .env
 ├── backup.sh             DB 덤프 → S3 postgres/
+├── log-archive.sh        journald 로그 → S3 logs/
+├── observability/        deploy/prod/observability (Alloy·Loki·Prometheus·Grafana 설정)
 ├── DEPLOYED_REF          파일을 받은 커밋
 ├── .env                  write-env.sh 가 만듦 (root 600)
+├── metrics/              백업·로그 보관의 마지막 성공 시각(Alloy 가 읽음)
+├── log-archive.cursor    로그 보관이 마지막으로 올린 journald 위치
 └── postgres-data/
 /etc/systemd/system/checkout-backup.{service,timer}
+/etc/systemd/system/checkout-log-archive.{service,timer}
 ```
 
-**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). `.env`·`postgres-data/`는 건드리지 않고 컨테이너도 다시 띄우지 않는다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
+**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). 새 `compose.yaml`이 필수로 읽는 값(`${이름:?}`)이 지금 `.env`에 없으면 아무것도 바꾸지 않고 멈춘다. 그대로 올리면 백업을 포함한 모든 `docker compose` 명령이 실패하기 때문이다. 새 값이 생긴 배포는 Terraform apply → `write-env.sh` → `install.sh` 순서로 한다. `observability/`는 통째로 바꾼다. `.env`·`postgres-data/`·`metrics/`·커서는 건드리지 않고 컨테이너도 다시 띄우지 않는다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
 
 ```bash
 # 내 터미널에서. <SHA> 는 main 의 커밋 40자
@@ -352,7 +363,8 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
 - 새 이미지 배포는 `docker compose pull app && docker compose up -d --no-deps app`이다. 운영 자동 배포는 E1-6에서 만든다.
 - 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾸고 같은 명령을 실행한다. 끝나면 `main`으로 돌려놓는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
-- `write-env.sh`는 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다.
+- `write-env.sh`는 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
+- 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등).
 
 **DB 백업 확인**
 
@@ -362,9 +374,73 @@ journalctl -u checkout-backup -n 20              # 결과. 성공하면 "백업 
 systemctl start checkout-backup                  # 손으로 한 번 실행
 ```
 
-- 덤프가 하한(10KB)보다 작거나 `pg_restore`가 끝까지 읽지 못하면 올리지 않고 실패한다. 부팅 직후 실행되면 postgres가 준비될 때까지 5분까지 기다린다. 실패는 유닛이 failed가 될 뿐이라, 알림은 관측 단계의 Grafana 경보로 받는다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 덮어쓰거나 지울 수 없다.
+- 덤프가 하한(10KB)보다 작거나 `pg_restore`가 끝까지 읽지 못하면 올리지 않고 실패한다. 부팅 직후 실행되면 postgres가 준비될 때까지 5분까지 기다린다. 성공하면 `metrics/backup.prom`에 시각을 남기고, 26시간 넘게 성공이 없으면 Grafana 경보가 울린다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 덮어쓰거나 지울 수 없다.
 - 덤프 목록은 내 터미널에서 `aws s3 ls s3://checkout-prod-backup-<계정 ID>/postgres/ --profile checkout-prod`로 본다.
 - 스크립트 테스트는 `deploy/prod/test-scripts.sh`이고 CI `docs` 잡이 돌린다. 스크립트의 `CHECKOUT_DIR`, `CHECKOUT_UNIT_DIR`, `CHECKOUT_REPO`, `CHECKOUT_TARBALL`, `CHECKOUT_SKIP_SYSTEMCTL`, `CHECKOUT_ALLOW_NONROOT`는 테스트에서 경로와 실행 조건을 바꾸는 값이다. 앱 환경변수가 아니라 `.env`·`.env.example`에 두지 않고, 서버에서는 쓰지 않는다.
+
+### 운영 서버 관측
+
+<!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/rules.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
+
+로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 곳은 S3 `logs/`(원본 보관)뿐이다. 설정 파일은 `deploy/prod/observability/`다.
+
+| 구성 | 하는 일 | 보관 |
+| --- | --- | --- |
+| Alloy | journald 로그(컨테이너는 `container`, 서버 서비스는 `unit` 라벨), 서버 지표(node exporter), 컨테이너 지표(cAdvisor), 상태 검사(서버 안 `app:8080`, 바깥 주소 `https://api.check-out.dev`), `metrics/*.prom`을 모은다. 앱 로그는 `log.level`을 `level` 라벨로 꺼낸다 | 없음 |
+| Loki | 로그 검색 | 15일 |
+| Prometheus | 지표 | 15일(2GB 넘으면 오래된 것부터 지움) |
+| Grafana | 대시보드 "운영 서버 한눈에"와 경보. 데이터 소스·대시보드·경보 규칙은 파일로 두고 화면에서 고칠 수 없다 | |
+| `log-archive.sh` | 30분마다 journald 로그를 S3 `logs/<UTC 날짜>/<UTC 시각>.jsonl.gz`로 올린다. 올리기가 성공한 뒤에만 커서를 옮겨, 실패한 구간은 다음 실행이 다시 올린다 | 90일(PRD COMMON-07 이용 기록 90일) |
+
+**Grafana 접속**: 서버의 `127.0.0.1:3000`에만 열려 있고 SSM 포트 포워딩으로 들어간다. 팀원 그룹도 포트 포워딩 권한이 있다.
+
+```bash
+# 내 터미널에서. 켜 둔 동안 http://localhost:3000
+aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID> \
+  --document-name AWS-StartPortForwardingSession --parameters 'portNumber=3000,localPortNumber=3000'
+```
+
+- 계정은 사람마다 따로 둔다. 관리자 비밀번호는 관리자만 자기 터미널에서 읽는다(`aws ssm get-parameter --name /checkout/prod/env/GRAFANA_ADMIN_PASSWORD --with-decryption --profile checkout-prod`). 관리자로 들어가 Administration → Users에서 팀원 계정을 만든다(역할 Viewer, 경보를 다룰 사람은 Editor).
+- 관리자 비밀번호는 Grafana 데이터가 처음 만들어질 때만 쓰인다. 그 뒤에 SSM 값을 바꿔도 Grafana 비밀번호는 바뀌지 않는다.
+
+**경보**: 규칙은 `observability/grafana/provisioning/alerting/rules.yaml`에 있다.
+
+| 경보 | 조건 |
+| --- | --- |
+| 디스크 70%·85% | 루트 디스크 사용률, 10분·5분 이어질 때 |
+| 메모리 90% | 서버 메모리 사용률, 10분 이어질 때 |
+| swap 사용 | 서버 swap 256MB 초과, 10분 이어질 때. 컨테이너는 swap을 못 쓰므로 호스트 쪽을 본다 |
+| 메모리 부족으로 프로세스가 죽음 | 커널 OOM 횟수(`node_vmstat_oom_kill`)가 10분 안에 늘어남. 컨테이너 상한 초과도 여기 잡힌다. 어느 컨테이너인지는 대시보드와 `docker compose ps`로 본다 |
+| 지표 수집 멈춤 | Alloy가 서버 지표를 보내지 않음(다른 경보도 울리지 않을 수 있다) |
+| 앱 상태 검사 실패 | 서버 안 `app:8080/actuator/health`가 2분 넘게 200이 아님 |
+| 바깥 주소 상태 검사 실패 | `https://api.check-out.dev/actuator/health`가 2분 넘게 200이 아님. 앱은 정상인데 이것만 울리면 Caddy·인증서·DNS |
+| 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과 |
+| DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
+| 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
+
+- 관측을 처음 띄운 뒤에는 `systemctl start checkout-backup checkout-log-archive`로 한 번씩 실행해 성공 기록을 남긴다. 기록이 없으면 백업·로그 보관 경보가 바로 울린다.
+- 받을 곳(디스코드·Slack)은 아직 정하지 않았다. 정할 때까지 경보는 Grafana의 Alerting 화면에만 보인다.
+- 서버가 통째로 죽으면 Grafana도 함께 죽는다. 이때는 Lightsail 상태 검사 경보(`checkout-prod-status-check`, 메일)가 알린다. Terraform에 리소스가 없어 CLI로 만들었다(`aws lightsail get-alarms --profile checkout-prod --region ap-northeast-2`로 확인).
+
+**로그 찾기**
+
+```bash
+# 서버에서. 최근 로그
+journalctl CONTAINER_NAME=checkout-app-1 --since "-1h"
+journalctl -u checkout-log-archive -n 20         # 로그 보관 결과. 성공하면 "로그 보관 완료: logs/..."
+# 15일보다 오래된 로그는 S3 원본에서. 내 터미널에서
+aws s3 ls s3://checkout-prod-backup-<계정 ID>/logs/2026/12/08/ --profile checkout-prod
+aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profile checkout-prod | gunzip | grep checkout-app-1
+```
+
+- Grafana Explore에서 Loki로 `{container="checkout-app-1", level="ERROR"}`처럼 찾는다. 앱 로그 본문은 JSON이라 `| json`으로 필드를 꺼낸다.
+- 팀원 그룹은 `logs/`를 받아 볼 수 있다.
+
+**죽은 서버 조사**
+
+1. `aws ssm start-session`으로 들어가지는지 본다. 들어가지면 `docker compose ps`, `journalctl -b -1 -p warning`(재부팅 전 로그), `free -m`, `df -h`를 본다.
+2. 컨테이너만 문제면 `docker compose up -d`로 다시 띄운다(`down`은 쓰지 않는다).
+3. 세션이 안 되면 Lightsail 콘솔에서 재부팅(`aws lightsail reboot-instance`)하고, 켜지지 않으면 최근 스냅샷으로 새 인스턴스를 만든다.
 
 ## 8. 로컬 실행
 

@@ -53,6 +53,7 @@
 - **배포 중 끊김 허용**: 무중단 배포는 하지 않는다. 배포로 중단된 처리 작업은 가시성 제한 시간 뒤 SQS가 다시 보낸다(8장).
 - **DB 위치**: 개발 서버는 PostgreSQL을 앱과 같은 서버에 컨테이너로 띄운다. 관리형 DB는 서버 한 대 분의 비용이 더 든다.
 - **DB 백업**: 운영 서버는 하루 한 번 덤프를 S3 백업 버킷에 30일 보관하고, Lightsail 자동 스냅샷(최근 7개)을 함께 둔다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 지울 수 없다. 개발 서버는 백업하지 않는다([deployment.md](deployment.md) 7절 "운영 서버").
+- **관측**: 운영 서버는 로그·지표를 서버 안에서 모아(Alloy) Loki·Prometheus에 15일(Prometheus는 2GB를 넘으면 더 일찍 지움) 두고 Grafana로 본다. 외부 관측 서비스는 쓰지 않는다. 로그 원본은 30분마다 S3 백업 버킷 `logs/`에 90일 보관한다(PRD COMMON-07 이용 기록 90일). 서버가 통째로 죽는 경우만 서버 밖의 Lightsail 상태 검사 경보가 알린다([deployment.md](deployment.md) 7절 "운영 서버 관측").
 - **작업 큐**: SQS 표준 큐와 DLQ를 환경마다 따로 둔다. 설정값은 [deployment.md](deployment.md)에 둔다.
 - **서버가 2대 이상이 될 때**: 스케줄 작업이 중복 실행되므로 잠금 장치가 필요하다. 워커는 처리 작업의 실행을 조건부 UPDATE로 잡으므로 같은 메시지를 여러 인스턴스가 받아도 한 번만 처리한다.
 
@@ -815,8 +816,7 @@ sequenceDiagram
 
 | 작업 | 시점 |
 | --- | --- |
-| 멈춘 처리 작업 재발행 | 수 분 간격 |
-| 임베딩이 없는 완료 저장물의 임베딩 작업 재생성 | 수 분 간격 |
+| 발행이 빠졌거나 메시지를 잃은 처리 작업, 멈춘 처리 작업 재발행 (`JobRepublishScheduler`) | `job.republish-interval` |
 | 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 

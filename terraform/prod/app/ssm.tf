@@ -1,7 +1,7 @@
 # 앱 환경변수. 서버가 배포 때 local.env_path 아래를 모두 읽어 /srv/checkout/.env 를 만든다.
 #
 # - 비밀이 아닌 설정: String, 값은 이 코드에 있다.
-# - Terraform 이 만드는 비밀값(JWT_SECRET, DB_PASSWORD): 임시(ephemeral) 무작위 값을 쓰기 전용 인자(value_wo)로 넣는다.
+# - Terraform 이 만드는 비밀값(JWT_SECRET, DB_PASSWORD, GRAFANA_ADMIN_PASSWORD): 임시(ephemeral) 무작위 값을 쓰기 전용 인자(value_wo)로 넣는다.
 #   값이 plan·state 에 남지 않고, 사람도 보지 않는다. value_wo_version 을 올릴 때만 새 값으로 바뀐다.
 # - 사람이 넣는 비밀값(카카오·LLM 키, SQS 액세스 키 등): Terraform 이 만들지 않는다. terraform/scripts/put-param.sh 로 넣는다.
 
@@ -54,4 +54,18 @@ resource "aws_ssm_parameter" "db_password" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# Grafana 관리자 비밀번호. Grafana 데이터가 처음 만들어질 때만 쓰인다.
+# 관리자는 이 값으로 들어가 사람마다 계정을 만든다. 값은 관리자가 자기 터미널에서 읽는다(docs/deployment.md 7절 "운영 서버 관측").
+ephemeral "random_password" "grafana_admin_password" {
+  length  = 32
+  special = false
+}
+
+resource "aws_ssm_parameter" "grafana_admin_password" {
+  name             = "${local.env_path}/GRAFANA_ADMIN_PASSWORD"
+  type             = "SecureString"
+  value_wo         = ephemeral.random_password.grafana_admin_password.result
+  value_wo_version = 1
 }

@@ -2,3 +2,4 @@
 account_id = "000000000000"
 # aws_profile           = "checkout-prod"
 # backup_retention_days = 30
+# log_retention_days    = 90
