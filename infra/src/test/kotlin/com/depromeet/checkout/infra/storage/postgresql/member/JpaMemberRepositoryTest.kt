@@ -156,8 +156,7 @@ class JpaMemberRepositoryTest : StorageTest() {
     @Test
     fun `약관 동의 철회 다시 동의를 회원 행에 쌓고 마지막 기록으로 판단한다`() {
         val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
-        val agreedOnce =
-            listOf(record(TermsType.SERVICE, TermsAction.AGREED, 0), record(TermsType.PRIVACY, TermsAction.AGREED, 0))
+        val agreedOnce = TermsType.entries.map { record(it, TermsAction.AGREED, 0) }
         memberRepository.appendTermsAgreements(memberId, agreedOnce, NOW)
         memberRepository.appendTermsAgreements(
             memberId,

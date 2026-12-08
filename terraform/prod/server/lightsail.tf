@@ -26,15 +26,25 @@ resource "aws_lightsail_static_ip" "main" {
   name = "${local.name_prefix}-ip"
 }
 
+# 인스턴스를 새로 만들면 이름이 같아도 다시 붙인다(이름만 보면 Terraform 이 바뀐 걸 모른다).
 resource "aws_lightsail_static_ip_attachment" "main" {
   static_ip_name = aws_lightsail_static_ip.main.name
   instance_name  = aws_lightsail_instance.main.name
+
+  lifecycle {
+    replace_triggered_by = [aws_lightsail_instance.main.arn]
+  }
 }
 
 # 공개 포트는 HTTP·HTTPS 만. 접속은 SSM Session Manager 로 한다.
 # SSM 등록 전에만 22번을 Lightsail 콘솔 브라우저 SSH 에 연다(var.browser_ssh_enabled).
+# 새 인스턴스는 Lightsail 기본 포트(22 포함)로 뜨므로 다시 적용해 80·443만 남긴다.
 resource "aws_lightsail_instance_public_ports" "main" {
   instance_name = aws_lightsail_instance.main.name
+
+  lifecycle {
+    replace_triggered_by = [aws_lightsail_instance.main.arn]
+  }
 
   port_info {
     protocol   = "tcp"

@@ -32,11 +32,26 @@ data class Member(
             TermsAction.AGREED
     }.toSet()
 
-    /** 지금 버전에 아직 동의하지 않은 필수 약관. */
-    fun missingRequiredTerms(): Set<TermsType> = TermsType.entries.filter { it.required }.toSet() - agreedCurrentTerms()
+    /**
+     * 가입을 끝내려면 동의해야 하는 필수 약관. 지금 버전에 동의하지 않은 필수 약관에서 철회한 약관([withdrawnTerms])을 뺀다.
+     * 철회한 회원은 가입이 끝난 회원이라 약관 화면을 다시 띄우지 않는다(PRD COMMON-03).
+     */
+    fun missingRequiredTerms(): Set<TermsType> =
+        TermsType.entries.filter { it.required }.toSet() - agreedCurrentTerms() - withdrawnTerms()
 
     /**
-     * 외부 AI(LLM)로 회원의 정보를 보내도 되는지. 활성 회원이고, 필수 약관에 모두 동의했고, 외부 AI 전송 동의를 철회하지 않았어야 한다.
+     * 동의했다가 철회한 상태인 약관. 버전과 관계없이 그 종류의 마지막 기록이 철회이고, 동의한 기록이 있어야 한다.
+     * 동의한 적 없이 철회 기록만 있으면 철회가 아니라 동의하지 않은 것이다.
+     */
+    private fun withdrawnTerms(): Set<TermsType> = TermsType.entries.filter { type ->
+        val records = termsAgreements.filter { it.type == type }
+        type.withdrawable &&
+            records.lastOrNull()?.action == TermsAction.WITHDRAWN &&
+            records.any { it.action == TermsAction.AGREED }
+    }.toSet()
+
+    /**
+     * 외부 AI(LLM)로 회원의 정보를 보내도 되는지. 활성 회원이고, 가입에 필요한 필수 약관에 모두 동의했고, 외부 AI 전송에 동의한 상태여야 한다.
      * 외부 AI 로 보내는 API 와 워커가 같은 기준으로 쓴다.
      */
     fun canSendToExternalAi(): Boolean =
@@ -50,7 +65,7 @@ data class Member(
     fun keptAiTransferConsent(from: Instant, until: Instant?): Boolean {
         val records = termsAgreements.filter { it.type == TermsType.AI_TRANSFER }
         // [from] 의 상태는 그 시각까지(같은 시각 포함)의 마지막 기록이다. 그 뒤 [until] 전까지의 철회를 본다.
-        if (records.lastOrNull { !it.at.isAfter(from) }?.action == TermsAction.WITHDRAWN) return false
+        if (records.lastOrNull { !it.at.isAfter(from) }?.action != TermsAction.AGREED) return false
         val withdrawnBetween = records.any {
             it.action == TermsAction.WITHDRAWN && it.at.isAfter(from) && (until == null || it.at.isBefore(until))
         }
@@ -58,19 +73,16 @@ data class Member(
     }
 
     /**
-     * [type] 을 철회할 때 이력에 더할 기록. 이미 철회한 상태면 null 이다. 동의 기록이 없어도 철회 기록을 남긴다.
+     * [type] 을 철회할 때 이력에 더할 기록. 이미 철회한 상태이거나 동의한 적이 없으면 null 이다.
      * 철회할 수 없는 종류면 실패한다. 서비스가 먼저 걸러 400 으로 거절한다.
      */
     fun newTermsWithdrawal(type: TermsType, now: Instant): TermsAgreement? {
         require(type.withdrawable) { "철회할 수 없는 약관이다: $type" }
-        if (termsAgreements.lastOrNull { it.type == type }?.action == TermsAction.WITHDRAWN) return null
+        if (termsAgreements.lastOrNull { it.type == type }?.action != TermsAction.AGREED) return null
         return TermsAgreement(type, type.currentVersion, TermsAction.WITHDRAWN, now)
     }
 
-    /**
-     * 약관 종류마다 동의 상태. 동의 여부는 지금 버전의 마지막 기록이 동의인지다.
-     * 외부 AI 전송 동의는 [aiTransferAgreed] 기준이라 기록이 없으면 동의한 상태로 본다. 이때 동의 시각은 없다.
-     */
+    /** 약관 종류마다 동의 상태. 동의 여부는 지금 버전의 마지막 기록이 동의인지다. */
     fun termsAgreementStatuses(): List<TermsAgreementStatus> {
         val agreed = agreedCurrentTerms()
         return TermsType.entries.map { type ->
@@ -79,18 +91,17 @@ data class Member(
                 type = type,
                 required = type.required,
                 version = type.currentVersion,
-                agreed = if (type == TermsType.AI_TRANSFER) aiTransferAgreed() else type in agreed,
+                agreed = type in agreed,
                 agreedAt = current.lastOrNull { it.action == TermsAction.AGREED }?.at,
             )
         }
     }
 
     /**
-     * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 마지막 기록이 철회가 아니면 참이고, 기록이 없어도 참이다.
-     * 버전과 관계없이 마지막 기록을 본다. 필수 약관 동의 여부와는 별개다. 외부 AI 로 보내도 되는지는 [canSendToExternalAi] 로 판단한다.
+     * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 지금 버전의 마지막 기록이 동의일 때만 참이다.
+     * 기록이 없거나(가입 전) 철회했으면 거짓이다. 둘은 [missingRequiredTerms] 로 나눈다. 외부 AI 로 보내도 되는지는 [canSendToExternalAi] 로 판단한다.
      */
-    fun aiTransferAgreed(): Boolean =
-        termsAgreements.lastOrNull { it.type == TermsType.AI_TRANSFER }?.action != TermsAction.WITHDRAWN
+    fun aiTransferAgreed(): Boolean = TermsType.AI_TRANSFER in agreedCurrentTerms()
 
     /** 탈퇴한 회원. 활성 회원만 탈퇴할 수 있다. 데이터는 지우지 않고 보관한다(PRD COMMON-04). */
     fun withdraw(now: Instant): Member {

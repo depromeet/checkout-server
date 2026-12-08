@@ -25,17 +25,14 @@ data class TermsAgreement(
 /** 철회는 [TermsType.withdrawable] 인 약관만 한다. */
 enum class TermsAction { AGREED, WITHDRAWN }
 
-/**
- * 약관 종류와 지금 받는 버전. 종류·필수 여부·문구는 scope.md 결정 대기 11 을 따른다.
- * 정해지기 전까지 서비스 이용약관과 개인정보 수집·이용 동의를 필수로 둔다.
- */
+/** 약관 종류와 지금 받는 버전. 가입할 때 필수 약관에 모두 동의해야 한다(PRD COMMON-03). */
 enum class TermsType(val required: Boolean, val currentVersion: String, val withdrawable: Boolean = false) {
     SERVICE(required = true, currentVersion = "1"),
     PRIVACY(required = true, currentVersion = "1"),
 
     /**
-     * 외부 AI 전송 동의(PRD COMMON-03). 철회할 수 있고, 철회한 동안은 외부 AI 로 보내는 일을 막는다([Member.canSendToExternalAi]).
-     * 가입할 때 필수로 받는 것은 웹이 약관 화면에 항목을 더한 뒤 켠다. 그 전까지는 동의 기록이 없어도 막지 않는다.
+     * 외부 AI 전송 동의(PRD COMMON-03). 가입할 때 필수로 받고, 동의 기록이 없으면 동의하지 않은 것이다.
+     * 철회할 수 있고, 철회한 회원은 가입이 끝난 회원이며 외부 AI 로 보내는 일만 막는다([Member.canSendToExternalAi]).
      */
-    AI_TRANSFER(required = false, currentVersion = "1", withdrawable = true),
+    AI_TRANSFER(required = true, currentVersion = "1", withdrawable = true),
 }

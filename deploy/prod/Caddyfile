@@ -1,0 +1,32 @@
+# SITE_ADDRESS 는 compose.yaml 이 .env 에서 받아 넘긴다. 호스트 이름을 주면 HTTPS 인증서를 자동으로 받는다.
+#
+# 로그는 JSON(표준 오류 → journald). 사용자가 쓴 검색어 같은 내용이 남지 않게, 요청이 담긴 로그에서는
+# 주소의 쿼리 문자열과 요청 헤더를 지운다. 접속 로그(아래 log)와 오류 로그(여기 default)에 같은 규칙을 건다.
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.*$ ""
+				request>headers delete
+			}
+		}
+	}
+}
+
+{$SITE_ADDRESS} {
+	# 접속 로그. 상태 확인 요청은 남기지 않는다.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.*$ ""
+				request>headers delete
+			}
+		}
+	}
+	@health path /actuator/health
+	log_skip @health
+
+	reverse_proxy app:8080
+}

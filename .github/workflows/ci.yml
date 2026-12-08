@@ -101,6 +101,8 @@ jobs:
         run: scripts/ci/test-claude-review.sh
       - name: 운영 파라미터 입력 스크립트 테스트
         run: terraform/scripts/test-put-param.sh
+      - name: 운영 서버 스크립트 테스트
+        run: deploy/prod/test-scripts.sh
 
   # 검사 잡(test, docs)이 모두 통과해야 이미지를 올린다. CI 가 실패한 커밋은 이미지도 배포도 나가지 않는다.
   image:

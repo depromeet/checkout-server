@@ -25,7 +25,8 @@ class MemberController(private val authService: AuthService) {
     @Operation(
         summary = "A-5 내 정보",
         description = "채팅 인사 문구의 닉네임, 계정 정보, 약관 동의가 남았는지(termsAgreementRequired), " +
-            "외부 AI 전송 동의를 철회했는지(aiTransferAgreed)를 준다. 다시 동의한 뒤 다시 부르면 바로 풀린 상태가 온다.",
+            "외부 AI 전송에 동의한 상태인지(aiTransferAgreed)를 준다. termsAgreementRequired 를 먼저 보고, " +
+            "거짓일 때 aiTransferAgreed 가 거짓이면 철회한 회원이다. 다시 동의한 뒤 다시 부르면 바로 풀린 상태가 온다.",
     )
     @GetMapping
     fun me(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<MyInfoResponse> =
@@ -62,8 +63,9 @@ class MemberController(private val authService: AuthService) {
     @Operation(
         summary = "약관 동의",
         description = "로그인 응답의 termsAgreementRequired 가 참일 때 부른다. 약관마다 현재 버전과 동의 시각을 기록한다. " +
-            "아직 동의하지 않은 필수 약관이 빠지면 400 AUTH_REQUIRED_TERMS_NOT_AGREED. 이미 동의한 약관은 다시 기록하지 않는다. " +
-            "외부 AI 전송 동의를 철회한 뒤 다시 동의할 때도 이 API 에 AI_TRANSFER 를 보낸다.",
+            "아직 동의하지 않은 필수 약관(외부 AI 전송 AI_TRANSFER 포함)이 빠지면 400 AUTH_REQUIRED_TERMS_NOT_AGREED. " +
+            "이미 동의한 약관은 다시 기록하지 않는다. 외부 AI 전송 동의를 철회한 회원은 AI_TRANSFER 없이 보내도 400 이 아니고, " +
+            "다시 동의할 때 이 API 에 AI_TRANSFER 를 보낸다.",
     )
     @PostMapping("/terms-agreements")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -78,7 +80,7 @@ class MemberController(private val authService: AuthService) {
         summary = "A-7 동의 철회",
         description = "철회할 수 있는 것은 외부 AI 전송 동의(AI_TRANSFER)뿐이다. 다른 종류는 400 INVALID_INPUT. " +
             "철회해도 로그인은 되고, 외부 AI 로 보내는 API 만 403 AUTH_TERMS_AGREEMENT_REQUIRED 가 된다. " +
-            "이미 철회한 상태여도 204 이고 다시 기록하지 않는다. 다시 동의는 약관 동의 API 로 한다.",
+            "이미 철회한 상태이거나 동의한 적이 없어도 204 이고 기록하지 않는다. 다시 동의는 약관 동의 API 로 한다.",
     )
     @DeleteMapping("/terms-agreements/{type}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

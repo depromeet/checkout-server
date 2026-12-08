@@ -91,7 +91,7 @@ data class MyInfoResponse(
     val joinedAt: Instant,
     @Schema(description = "로그인 응답과 같은 뜻. 참이면 약관 동의 화면을 띄운다. 외부 AI 전송 동의를 철회한 것만으로는 참이 되지 않는다")
     val termsAgreementRequired: Boolean,
-    @Schema(description = "외부 AI 전송 동의 상태. 거짓이면 철회한 상태다(기록이 없으면 참). termsAgreementRequired 와 별개다")
+    @Schema(description = "외부 AI 전송에 동의한 상태인지. termsAgreementRequired 가 거짓인데 이 값이 거짓이면 철회한 회원이다")
     val aiTransferAgreed: Boolean,
 ) {
     companion object {
@@ -120,7 +120,7 @@ data class TermsAgreementStatusResponse(
     val required: Boolean,
     @Schema(description = "지금 받는 약관 버전")
     val version: String,
-    @Schema(description = "지금 버전에 동의한 상태인지. 외부 AI 전송 동의는 철회하지 않았으면 참이다")
+    @Schema(description = "지금 버전에 동의한 상태인지. 동의 기록이 없거나 철회했으면 거짓이다")
     val agreed: Boolean,
     @Schema(description = "지금 버전에 마지막으로 동의한 시각. 동의 기록이 없으면 null")
     val agreedAt: Instant?,

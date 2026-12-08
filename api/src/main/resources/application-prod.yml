@@ -5,3 +5,15 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+logging:
+  structured:
+    format:
+      # 운영 로그는 JSON 한 줄씩(ECS 형식) 남긴다. journald → 관측 도구에서 수준·로거·MDC 필드로 나눠 찾는다.
+      console: ecs
+    json:
+      stacktrace:
+        # Docker 는 16KB 를 넘는 줄을 잘라 journald 항목 여러 개로 남겨, 잘린 조각은 JSON 으로 읽히지 않는다.
+        # 스택 트레이스를 8KB 로 줄이고 원인 예외를 먼저 적어, 한 줄이 16KB 를 넘지 않게 한다.
+        max-length: 8192
+        root: first
