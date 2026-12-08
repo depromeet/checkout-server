@@ -227,7 +227,9 @@ mkdir -p "$work/tar/checkout-server-x/deploy"
 cp -R "$repo_root/deploy/prod" "$work/tar/checkout-server-x/deploy/"
 tar -czf "$work/src.tar.gz" -C "$work/tar" checkout-server-x
 rm -rf "$work/srv" && mkdir -p "$work/srv/observability/grafana" "$work/units"
-echo "keep" >"$work/srv/.env"
+# 새 compose.yaml 이 필수로 읽는 값이 모두 있는 .env
+grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' "$here/compose.yaml" | sed -E 's/^\$\{//; s/:\?$//' | sort -u | sed 's/$/=x/' >"$work/srv/.env"
+cp "$work/srv/.env" "$work/env-keep"
 echo "old" >"$work/srv/observability/grafana/removed-rule.yaml"
 inode() { stat -c '%i' "$1" 2>/dev/null || stat -f '%i' "$1"; }
 mkdir -p "$work/srv/observability/grafana/dashboards"
@@ -242,6 +244,13 @@ run_install() {
 }
 run_install main
 [[ $status -ne 0 ]] || fail "install: 커밋 SHA 가 아니면 실패"
+# 새 compose.yaml 이 필수로 읽는 값이 .env 에 없으면 아무것도 바꾸지 않고 멈춘다(그대로 두면 백업까지 멈춤).
+grep -v '^GRAFANA_ADMIN_PASSWORD=' "$work/env-keep" >"$work/srv/.env"
+run_install "$ref"
+[[ $status -ne 0 ]] || fail "install: compose 가 필수로 읽는 값이 .env 에 없으면 실패"
+contains "$work/out" "GRAFANA_ADMIN_PASSWORD" "install: 없는 값의 이름을 알림"
+[[ ! -e $work/srv/compose.yaml ]] || fail "install: 멈출 때는 파일을 바꾸지 않음"
+cp "$work/env-keep" "$work/srv/.env"
 run_install "$ref"
 [[ $status -eq 0 ]] || fail "install: 성공 ($(cat "$work/out"))"
 for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml; do
@@ -256,7 +265,7 @@ done
 [[ $(file_mode "$work/srv/observability/grafana/provisioning/alerting/rules.yaml") == 644 ]] || fail "install: 관측 설정은 컨테이너가 읽게 644"
 [[ -d $work/srv/metrics ]] || fail "install: 지표 폴더를 만듦"
 [[ ! -e $work/srv/test-scripts.sh ]] || fail "install: 테스트 스크립트는 두지 않음"
-[[ $(cat "$work/srv/.env") == keep ]] || fail "install: .env 를 건드리지 않음"
+cmp -s "$work/srv/.env" "$work/env-keep" || fail "install: .env 를 건드리지 않음"
 [[ $(cat "$work/srv/DEPLOYED_REF") == "$ref" ]] || fail "install: 올린 커밋을 남김"
 
 if ((failures > 0)); then

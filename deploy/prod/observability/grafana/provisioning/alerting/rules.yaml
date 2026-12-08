@@ -144,8 +144,8 @@ groups:
     annotations:
       summary: 서버가 swap 을 256MB 넘게 쓴다. 컨테이너는 swap 을 못 쓰게 막았으므로 호스트(OS·Docker·스크립트) 쪽 메모리를 본다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
-  - uid: container-oom
-    title: 컨테이너가 메모리 상한에 걸려 죽음
+  - uid: oom-kill
+    title: 메모리 부족으로 프로세스가 죽음
     condition: C
     data:
     - refId: A
@@ -155,7 +155,7 @@ groups:
       datasourceUid: prometheus
       model:
         refId: A
-        expr: sum by (name) (increase(container_oom_events_total{name!=""}[10m]))
+        expr: increase(node_vmstat_oom_kill[10m])
         instant: true
         intervalMs: 60000
         maxDataPoints: 43200
@@ -176,7 +176,7 @@ groups:
     labels:
       severity: critical
     annotations:
-      summary: 컨테이너가 메모리 상한(mem_limit)을 넘어 죽었다. 이름(name)을 보고 상한을 다시 나눈다.
+      summary: 최근 10분 안에 커널이 메모리 부족으로 프로세스를 죽였다(컨테이너 상한 초과 포함). 대시보드의 컨테이너 메모리와 docker compose ps 의 재시작으로 어느 컨테이너인지 보고 상한을 다시 나눈다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
   - uid: metrics-missing
     title: 지표 수집 멈춤

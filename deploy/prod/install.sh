@@ -34,6 +34,21 @@ tar -xzf "$work/src.tar.gz" -C "$work/src" --strip-components=1
 src="$work/src/deploy/prod"
 [[ -f $src/compose.yaml ]] || { echo "압축 파일에 deploy/prod/compose.yaml 이 없음" >&2; exit 1; }
 
+# 새 compose.yaml 이 필수로 읽는 값(${이름:?})이 지금 .env 에 없으면 아무것도 바꾸지 않고 멈춘다.
+# 그대로 올리면 백업을 포함한 모든 docker compose 명령이 실패한다. 순서: Terraform apply → write-env.sh → install.sh.
+# .env 가 아직 없는 새 서버는 검사하지 않는다(install.sh 다음에 write-env.sh 를 처음 실행한다).
+if [[ -f $dir/.env ]]; then
+  missing=()
+  while IFS= read -r name; do
+    grep -q "^$name=" "$dir/.env" || missing+=("$name")
+  done < <(grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' "$src/compose.yaml" | sed -E 's/^\$\{//; s/:\?$//' | sort -u)
+  if ((${#missing[@]} > 0)); then
+    echo "새 compose.yaml 에 필요한 값이 .env 에 없어 멈춤: ${missing[*]}" >&2
+    echo "SSM 에 값을 넣고(Terraform apply 또는 put-param.sh) write-env.sh 를 먼저 실행하세요" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$dir"
 install -m 644 "$src/compose.yaml" "$src/Caddyfile" "$dir/"
 install -m 700 "$src/write-env.sh" "$src/backup.sh" "$src/log-archive.sh" "$dir/"
