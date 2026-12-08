@@ -1,0 +1,4 @@
+# terraform.tfvars 로 복사해 값을 채운다. terraform.tfvars 는 커밋하지 않는다.
+account_id = "000000000000"
+# aws_profile           = "checkout-prod"
+# backup_retention_days = 30

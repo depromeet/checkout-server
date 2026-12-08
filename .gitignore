@@ -31,3 +31,16 @@ out/
 # 로그
 *.log
 logs/
+
+# Terraform. state·변수값(계정 ID, 메일 주소)은 커밋하지 않는다. 잠금 파일(.terraform.lock.hcl)은 커밋한다
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+backend.hcl
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json

@@ -1,0 +1,70 @@
+variable "account_id" {
+  description = "운영 AWS 계정 ID. 다른 계정에 잘못 적용하지 않도록 provider 가 확인한다"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "account_id 는 12자리 숫자다."
+  }
+}
+
+variable "state_bucket" {
+  description = "Terraform state 버킷(terraform/bootstrap 의 output state_bucket). prod/app 의 출력을 읽는 데 쓴다"
+  type        = string
+}
+
+variable "availability_zone" {
+  description = "Lightsail 가용 영역. 바꾸면 인스턴스를 새로 만들어야 한다"
+  type        = string
+  default     = "ap-northeast-2a"
+}
+
+variable "aws_profile" {
+  description = "운영 계정 자격 증명이 있는 로컬 AWS CLI 프로필"
+  type        = string
+  default     = "checkout-prod"
+}
+
+variable "aws_region" {
+  description = "리전"
+  type        = string
+  default     = "ap-northeast-2"
+}
+
+variable "browser_ssh_enabled" {
+  description = "22번 포트를 Lightsail 콘솔의 브라우저 SSH(lightsail-connect)에만 연다. 서버를 새로 만들어 SSM 에 등록할 때만 true 로 잠깐 켠다(docs/deployment.md 7절)"
+  type        = bool
+  default     = false
+}
+
+variable "bundle_id" {
+  description = "Lightsail 요금제. small_3_0 = 2GB·2 vCPU·60GB, 월 $12. 바꾸면 인스턴스를 새로 만들어야 한다(런북: 스냅샷으로 옮기기)"
+  type        = string
+  default     = "small_3_0"
+}
+
+variable "log_retention_days" {
+  description = "CloudWatch 로그 보관 기간(일)"
+  type        = number
+  default     = 30
+}
+
+variable "snapshot_time" {
+  description = "자동 스냅샷 시각(UTC, HH:00). 18:00 UTC = 03:00 KST"
+  type        = string
+  default     = "18:00"
+}
+
+locals {
+  name_prefix = "checkout-prod"
+
+  app = data.terraform_remote_state.app.outputs
+
+  env_path_arn = "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter${local.app.env_path}"
+
+  log_groups = {
+    app    = "/checkout/prod/app"
+    caddy  = "/checkout/prod/caddy"
+    system = "/checkout/prod/system"
+  }
+}

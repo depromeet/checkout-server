@@ -31,14 +31,47 @@ class ItemServiceTest {
     }
 
     @Test
-    fun `현황은 최근 저장물 4개와 최근 미확인 저장물 2개를 준다`() {
+    fun `현황은 최근 저장물 4개와 가장 최근 미확인 저장 시각을 준다`() {
         val ids = (0L..5).map { put(savedAt = BASE.plusSeconds(it)) }.reversed()
 
         val summary = service.summary(MEMBER)
 
         assertEquals(6, summary.totalCount)
         assertEquals(ids.subList(0, 4), summary.recent.map { it.itemId })
-        assertEquals(ids.subList(0, 2), summary.latestUnconfirmed.map { it.itemId })
+        assertEquals(BASE.plusSeconds(5), summary.unconfirmedLastSavedAt)
+    }
+
+    @Test
+    fun `현황의 미확인 썸네일은 썸네일 주소가 있는 가장 최근 미확인 저장물의 것이다`() {
+        put(savedAt = BASE, ogImageUrl = "https://img.example.com/old.png")
+        put(savedAt = BASE.plusSeconds(1), ogImageUrl = "https://img.example.com/third.png")
+        put(savedAt = BASE.plusSeconds(2), ogImageUrl = " ")
+        put(savedAt = BASE.plusSeconds(3))
+
+        val summary = service.summary(MEMBER)
+
+        assertEquals("https://img.example.com/third.png", summary.unconfirmedThumbnailUrl)
+        assertEquals(BASE.plusSeconds(3), summary.unconfirmedLastSavedAt)
+    }
+
+    @Test
+    fun `썸네일 있는 미확인 저장물이 없으면 현황의 미확인 썸네일은 null 이다`() {
+        put(savedAt = BASE)
+        put(savedAt = BASE.plusSeconds(1), confirmedAt = NOW, ogImageUrl = "https://img.example.com/confirmed.png")
+
+        val summary = service.summary(MEMBER)
+
+        assertNull(summary.unconfirmedThumbnailUrl)
+    }
+
+    @Test
+    fun `미확인 저장물이 없으면 현황의 미확인 썸네일과 저장 시각은 null 이다`() {
+        put(confirmedAt = NOW, ogImageUrl = "https://img.example.com/confirmed.png")
+
+        val summary = service.summary(MEMBER)
+
+        assertNull(summary.unconfirmedThumbnailUrl)
+        assertNull(summary.unconfirmedLastSavedAt)
     }
 
     @Test
@@ -48,7 +81,6 @@ class ItemServiceTest {
         val summary = service.summary(MEMBER)
 
         assertEquals(listOf("example"), summary.recent.map { it.platformName })
-        assertEquals(listOf("example"), summary.latestUnconfirmed.map { it.platformName })
     }
 
     @Test
@@ -630,6 +662,7 @@ class ItemServiceTest {
         category: Category? = Category.CONTENT,
         confirmedAt: Instant? = null,
         bookmarkedAt: Instant? = null,
+        ogImageUrl: String? = null,
     ): Long = repository.put(
         savedItem(
             memberId = memberId,
@@ -639,6 +672,7 @@ class ItemServiceTest {
             category = category,
             confirmedAt = confirmedAt,
             bookmarkedAt = bookmarkedAt,
+            ogImageUrl = ogImageUrl,
         ),
     ).id!!
 

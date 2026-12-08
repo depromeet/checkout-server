@@ -15,7 +15,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 - 브랜치 보호의 필수 검사는 CI 워크플로의 `ci-result`와 Convention 워크플로의 `convention`이다. `ci-result`는 CI의 검사 잡(`test`, `docs`) 결과를 모은 잡이다. 검사 잡을 추가하면 이 잡과 `image` 잡의 `needs`에 더한다.
 - 이미지는 검사 잡이 모두 통과해야 올린다. CI가 실패한 커밋은 이미지도 개발 서버 반영도 나가지 않는다.
 - `ci-result`라는 이름은 `main` 대상 PR 실행(전체 테스트)에만 붙는다. 브랜치 푸시 실행은 `ci-result (push)`로 남아 필수 검사가 아니다. 같은 커밋에 두 실행이 같은 이름을 남기면 GitHub이 어느 결과로 머지를 허락할지 문서에 정해져 있지 않기 때문이다.
-- `docs` 잡은 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
+- `docs` 잡은 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`, `terraform/scripts/test-put-param.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
 - `develop` 이미지를 올리면 `deploy-dev` 잡이 개발 서버에 반영하고 상태 확인(`/actuator/health`)이 UP인지 본다. 접속 정보와 서버에서 실행하는 명령은 [deployment.md](deployment.md) 7절에 있다.
 - PR이 열린 기능 브랜치에 푸시하면 선택 실행(푸시)과 전체 실행(PR)이 함께 돈다. 선택 실행은 빠른 확인, 전체 실행은 머지 관문이다.
 - 같은 PR이나 기능 브랜치에 새로 푸시하면 진행 중인 이전 실행을 취소한다. `main`·`develop` 푸시는 취소하지 않고 앞 실행이 끝나기를 기다린다. 이미지를 올리거나 개발 서버에 반영하는 도중에 끊기지 않게 하기 위해서다. 기다리는 실행이 여럿이면 GitHub이 가장 최신 것 하나만 남기고 나머지를 취소한다.
@@ -40,7 +40,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 | `scripts/check-docs.sh`, `scripts/test-check-docs.sh`, `scripts/claude/**` | Gradle 테스트 없음. `docs` 잡이 항상 테스트한다 |
 | 루트 빌드 파일, `gradle/**`, `gradle.properties`, `gradlew*`, `.github/workflows/**`, `scripts/ci/**` | 전체 |
 | 모듈 안의 파일 (코드, 테스트, 리소스, 마이그레이션, 모듈의 `build.gradle.kts`, `.md`를 포함한 모든 파일) | 그 모듈과 그 모듈에 의존하는 모듈 |
-| 모듈 밖의 `*.md`, `docs/**`, `.claude/**`, `.github/ISSUE_TEMPLATE/**`, `compose.yaml`, `.env.example`, `Dockerfile`, `.dockerignore`, `.editorconfig`, `.gitignore`, `.gitattributes`, `scripts/git-hooks/**`, `scripts/check-convention.sh`, `scripts/llm-eval/**` | 없음 |
+| 모듈 밖의 `*.md`, `docs/**`, `.claude/**`, `.github/ISSUE_TEMPLATE/**`, `compose.yaml`, `.env.example`, `Dockerfile`, `.dockerignore`, `.editorconfig`, `.gitignore`, `.gitattributes`, `scripts/git-hooks/**`, `scripts/check-convention.sh`, `scripts/llm-eval/**`, `terraform/**` | 없음 |
 | 그 밖에 모듈 밖의 파일 | 전체 |
 
 지금 모듈 의존은 `core ← infra, worker ← api`다. 그래서 `core`가 바뀌면 모든 모듈, `infra`·`worker`가 바뀌면 그 모듈과 `api`, `api`가 바뀌면 `api`만 돈다.
@@ -167,13 +167,25 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 
 - 리뷰를 시작하면 "리뷰 중" 댓글(기준 커밋, 실행 링크)을 바로 달고, 끝나면 그 댓글을 결과로 고쳐 쓴다. high effort 리뷰는 몇 분 걸려, 그동안 요청이 받아들여졌는지 보이게 하기 위해서다.
 - 리뷰 한 번에 댓글 하나다. 이전 리뷰 댓글은 고치지 않는다. 다시 리뷰의 댓글은 새 문제만 담으므로, 아직 고치지 않은 이전 지적은 이전 댓글에 남아 있어야 한다.
-- 지적은 반드시 수정(머지 전에 고칠 것), 권장(고치면 좋은 것), 확인 필요(이 PR만으로 판단할 수 없는 것) 순서로 나눈다. 지적마다 제목 한 줄, 그 코드가 하는 일과 왜 문제인지, 깨지는 경우, 고치는 방향, 해당 코드 줄(PR head 커밋으로 링크)을 적는다.
+- 지적은 반드시 수정(머지 전에 고칠 것), 권장(고치면 좋은 것), 확인 필요(이 PR만으로 판단할 수 없는 것) 순서로 나눈다.
+- 댓글은 위에서부터 훑어 읽게 짠다.
+
+  | 순서 | 내용 |
+  | --- | --- |
+  | 요약 | 이 PR이 하는 일 한 줄, 가장 큰 위험 최대 3줄 |
+  | 지적 목록 표 | 등급·번호, 문제, 언제 겪는지, 위치 |
+  | 등급별 절 | 지적마다 언제 → 무슨 일 → 어디서(해당 코드를 펼쳐 보임) → 이 코드가 하는 일 → 왜 문제인지 → 어긴 규칙(있으면) → 깨지는 과정 → 고치기 |
+  | 맨 아래 작은 글씨 | diff만 본 파일, 기준 커밋, 모델, 토큰 수 |
+- 지적이 1~2개면 본문을 펼쳐 두고, 3개 이상이면 접어 둔다. 표로 전체를 먼저 훑게 하기 위해서다.
+- 깨지는 과정이 3단계 이상이면 흐름 표로 보이고 단계마다 코드 위치를 붙인다. 원인이 되는 줄은 ⚠️로 표시한다. 여러 파일을 거쳐 생기는 문제에서 어느 줄에서 어긋나는지 보이게 하기 위해서다. 2단계 이하면 번호 목록이다.
+- 위치 글자는 파일 이름과 줄만 보이고, 링크는 PR head 커밋의 전체 경로로 건다.
+- 결과 형식(`.github/claude/review.schema.json`)은 칸마다 한 문장, 목록 칸은 항목 하나에 한 문장이다. "짧게 쓰라"는 지시만으로는 모델이 긴 문단을 써서, 형식으로 나눠 받고 배치는 댓글 스크립트가 정한다.
 - 같은 지적을 되풀이하지 않는다. 원인이 같은 지적은 하나로 묶는다. 다시 리뷰할 때는 이 PR의 이전 리뷰 댓글을 모두 함께 보내, 거기서 지적한 문제는 고쳐졌든 아니든 빼고 새 문제만 적게 한다. 이전 지적을 고치면서 새로 생긴 문제는 새 문제로 본다.
 - 의미 있는 문제가 없으면 없다고 적는다. 다시 리뷰에서 새 문제가 없으면 그렇게 적는다.
 - 리뷰하지 못하면(인증 실패, diff가 80만 자를 넘음, 거절 등) "리뷰 중" 댓글을 그 이유로 고쳐 쓴다. 리뷰 잡이 실패하거나 취소돼 결과가 없어도 "리뷰 중"으로 남기지 않고 실패 안내로 바꾼다. 다시 리뷰는 `/claude-review` 댓글로 한다.
 - 댓글을 남기지 않고 끝나는 경우: 리뷰 대상이 아닐 때(포크 PR, draft, 이미 리뷰함, `skip-ai-review` 라벨, 댓글 쓴 사람에게 쓰기 권한이 없음)와 대상 PR을 확인하는 GitHub API 호출이 실패할 때다. 이유는 Actions의 `Claude review` 실행 요약과 로그에만 남는다.
-- 댓글이 PR 댓글 길이 한도(65536자)를 넘으면 지적마다 제목과 위치만 담아 달고, 전체 내용은 실행 요약에 둔다. 댓글에 실행 요약 주소를 적는다.
-- 이 PR에서 지운 파일을 지적하면 PR head에 그 파일이 없으므로 링크 없이 이름만 적는다.
+- 댓글이 PR 댓글 길이 한도(65536자)를 넘으면 본문 없이 지적 목록 표와 지적마다 제목·위치만 담아 달고, 전체 내용은 실행 요약에 둔다. 댓글에 실행 요약 주소를 적는다.
+- 이 PR에서 지운 파일을 지적하면 PR head에 그 파일이 없으므로 링크 없이 전체 경로만 적는다.
 - Claude가 쓴 글의 `@`는 사람을 호출하지 않게 바꿔 적는다. 리뷰 대상 PR에 든 글이 Claude의 답에 섞일 수 있기 때문이다.
 
 **Claude에게 보내는 것**

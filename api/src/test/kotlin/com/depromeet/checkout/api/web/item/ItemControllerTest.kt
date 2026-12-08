@@ -70,7 +70,8 @@ class ItemControllerTest {
                 unconfirmedCount = 12,
                 bookmarkedCount = 4,
                 recent = listOf(card(55)),
-                latestUnconfirmed = listOf(card(55), card(54, thumbnailUrl = null)),
+                unconfirmedLastSavedAt = SAVED_AT,
+                unconfirmedThumbnailUrl = "https://img.example.com/53.png",
             ),
         )
 
@@ -78,8 +79,8 @@ class ItemControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.unconfirmed.count").value(12))
             .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value("2026-12-12T03:00:00Z"))
-            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls[0]").value("https://img.example.com/55.png"))
-            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls[1]").value(null as Any?))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrl").value("https://img.example.com/53.png"))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls").doesNotExist())
             .andExpect(jsonPath("$.data.total.count").value(30))
             .andExpect(jsonPath("$.data.bookmarked.count").value(4))
             .andExpect(jsonPath("$.data.recent[0].itemId").value(55))
@@ -95,13 +96,13 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-1 미확인이 없으면 lastSavedAt 은 null 이다`() {
-        given(itemService.summary(42)).willReturn(ItemCollectionSummary(0, 0, 0, emptyList(), emptyList()))
+    fun `S-1 미확인이 없으면 lastSavedAt 과 thumbnailUrl 은 null 이다`() {
+        given(itemService.summary(42)).willReturn(ItemCollectionSummary(0, 0, 0, emptyList(), null, null))
 
         mockMvc.perform(authorized(get("/api/v1/items/summary")))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value(null as Any?))
-            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls").isEmpty)
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.recent").isEmpty)
     }
 

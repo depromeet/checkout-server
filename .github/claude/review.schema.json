@@ -3,22 +3,46 @@
   "additionalProperties": false,
   "required": ["summary", "findings"],
   "properties": {
-    "summary": { "type": "string" },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change", "risks"],
+      "properties": {
+        "change": { "type": "string" },
+        "risks": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["severity", "title", "file", "line", "quote", "explanation", "scenario", "suggestion"],
+        "required": ["severity", "title", "when", "impact", "file", "line", "quote", "context", "problems", "rule", "steps", "fix"],
         "properties": {
           "severity": { "type": "string", "enum": ["must", "recommend", "question"] },
           "title": { "type": "string" },
+          "when": { "type": "string" },
+          "impact": { "type": "string" },
           "file": { "type": "string" },
           "line": { "type": "integer" },
           "quote": { "type": "string" },
-          "explanation": { "type": "string" },
-          "scenario": { "type": "string" },
-          "suggestion": { "type": "string" }
+          "context": { "type": "string" },
+          "problems": { "type": "array", "items": { "type": "string" } },
+          "rule": { "type": "string" },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["what", "file", "line"],
+              "properties": {
+                "what": { "type": "string" },
+                "file": { "type": "string" },
+                "line": { "type": "integer" }
+              }
+            }
+          },
+          "fix": { "type": "array", "items": { "type": "string" } }
         }
       }
     }
