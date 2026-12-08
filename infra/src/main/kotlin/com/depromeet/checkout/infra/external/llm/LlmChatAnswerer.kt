@@ -10,9 +10,12 @@ import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmService
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.ZoneId
@@ -20,6 +23,7 @@ import java.time.ZoneId
 /**
  * LLM 채팅 답변기. 질문과 찾은 저장물(제목 · 요약 · 주제어 · 메모 · 플랫폼 · 저장일)만 주고, 저장물만 근거로 답하게 한다.
  * 저장물은 번호(1부터)로 주고, LLM 이 답한 번호를 저장물 ID 로 바꾼다. 후보 밖의 번호는 버린다.
+ * 응답은 JSON 객체 하나여야 하지만, 앞뒤에 글이 섞여 와도 그 안의 JSON 을 찾아 읽는다([readChatAnswerJson]).
  *
  * 호출은 [LlmService] 를 거쳐 사용량 상한 검사와 사용량 기록(CHAT)을 한다. 응답 타임아웃은 [chatTimeout] 이고,
  * 답변을 30초 넘게 만드는 중이면 실패로 끝내는 기준보다 짧게 둔다. 질문 · 답변 원문은 로그 · 예외 메시지에 남기지 않는다.
@@ -36,11 +40,10 @@ class LlmChatAnswerer(
             request = LlmRequest(SYSTEM_PROMPT, prompt(request), timeout = chatTimeout),
             chatMessageId = request.chatMessageId,
         )
-        val root = try {
-            JSON.readTree(response.text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
-        } catch (e: JacksonException) {
-            throw invalid("JSON 아님 ${e.javaClass.simpleName}")
-        }
+        val parsed = readChatAnswerJson(response.text) ?: throw invalid("JSON 아님")
+        // 건수를 셀 수 있게 남긴다. 질문 · 답변 원문은 넣지 않는다.
+        if (parsed.recovered) log.warn("채팅 답변 형식이 어긋나 글 속의 JSON 을 찾아 읽음 chatMessageId={}", request.chatMessageId)
+        val root = parsed.root
         val content = root.path("answer").asString("").trim().ifBlank { throw invalid("답변 없음") }
         val cited = root.path("cited").takeIf { it.isArray }?.values()
             ?.mapNotNull { node -> node.asInt(0).takeIf { it in 1..request.candidates.size } }
@@ -77,7 +80,7 @@ class LlmChatAnswerer(
 
     companion object {
         private val ZONE: ZoneId = ZoneId.of("Asia/Seoul")
-        private val JSON: JsonMapper = JsonMapper.builder().build()
+        private val log = LoggerFactory.getLogger(LlmChatAnswerer::class.java)
 
         // 말투 · 근거 구분 · 출력 형식은 디자인팀 UX 라이팅 가이드와 챗봇 라이팅 가이드(2절 응답 규칙, 3절 답변 작성 기준)를 따른다.
         // 근거가 없을 때의 안내 문구는 모델이 쓰지 않고, cited 가 비면 서버가 정해진 문구로 답한다(ChatAnswer.compose).
@@ -120,4 +123,38 @@ class LlmChatAnswerer(
             다른 말 없이 JSON 객체 하나만 답한다. 형식: {"answer": "답변 글", "cited": [답에 실제로 쓴 자료 번호]}
         """.trimIndent()
     }
+}
+
+// 값 하나를 읽은 뒤에 남은 글은 readJsonValue 가 직접 확인한다.
+private val JSON: JsonMapper = JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build()
+
+/** [recovered] 가 참이면 응답 전체가 JSON 이 아니어서 글 속의 JSON 객체를 찾아 읽은 것이다. */
+internal data class ChatAnswerJson(val root: JsonNode, val recovered: Boolean)
+
+/**
+ * 답변기 응답에서 JSON 을 읽는다. 먼저 응답 전체(코드 블록 표시는 뗀다)를 JSON 하나로 읽고, 안 되면 글 속의 JSON 객체를 찾는다.
+ * 찾을 때는 뒤에 있는 `{` 부터 파서로 값 하나씩 읽어 보고, 답변 글(`answer`)이 있는 첫 객체를 쓴다. 그래서 객체가 여러 개면
+ * 답변 글이 있는 마지막 것이고, 답변 글 안의 중괄호에도 깨지지 않는다. 못 찾으면 null 이다.
+ */
+internal fun readChatAnswerJson(text: String): ChatAnswerJson? {
+    val whole = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+    readJsonValue(whole, wholeOnly = true)?.let { return ChatAnswerJson(it, recovered = false) }
+    var start = text.lastIndexOf('{')
+    while (start >= 0) {
+        readJsonValue(text.substring(start), wholeOnly = false)
+            ?.takeIf { it.isObject && it.path("answer").asString("").isNotBlank() }
+            ?.let { return ChatAnswerJson(it, recovered = true) }
+        start = if (start == 0) -1 else text.lastIndexOf('{', start - 1)
+    }
+    return null
+}
+
+/** [text] 맨 앞의 JSON 값 하나를 읽는다. [wholeOnly] 면 그 뒤에 다른 것이 없어야 한다. 읽지 못하면 null 이다. */
+private fun readJsonValue(text: String, wholeOnly: Boolean): JsonNode? = try {
+    JSON.createParser(text).use { parser ->
+        val node: JsonNode? = JSON.readTree(parser)
+        node?.takeIf { !it.isMissingNode && (!wholeOnly || parser.nextToken() == null) }
+    }
+} catch (e: JacksonException) {
+    null
 }

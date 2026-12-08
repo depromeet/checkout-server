@@ -69,6 +69,78 @@ class LlmChatAnswererTest {
     }
 
     @Test
+    fun `글 뒤에 JSON 이 오면 JSON 을 찾아 읽는다`() {
+        respond("성수동 카페 후기를 담아두었어요.\n\n{\"answer\": \"성수동 카페 후기가 있어요.\", \"cited\": [1]}")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("성수동 카페 후기가 있어요.", draft.content)
+        assertEquals(listOf(101L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `JSON 뒤에 글이 와도 JSON 을 읽는다`() {
+        respond("{\"answer\": \"성수동 카페 후기가 있어요.\", \"cited\": [1]}\n\n위와 같이 답했어요.")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("성수동 카페 후기가 있어요.", draft.content)
+        assertEquals(listOf(101L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `글 사이의 코드 블록 안 JSON 을 찾아 읽는다`() {
+        respond("답은 아래와 같아요.\n```json\n{\"answer\": \"답변\", \"cited\": [2]}\n```\n끝이에요.")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("답변", draft.content)
+        assertEquals(listOf(102L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `답변 글에 중괄호가 들어 있어도 답변 글을 그대로 읽는다`() {
+        respond("먼저 적어 볼게요.\n{\"answer\": \"메모에 {회식 후보}라고 적어두었어요. } 끝\", \"cited\": [2]}")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("메모에 {회식 후보}라고 적어두었어요. } 끝", draft.content)
+        assertEquals(listOf(102L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `JSON 객체가 여러 개면 답변 글이 있는 마지막 것을 읽는다`() {
+        respond(
+            "{\"answer\": \"처음 답\", \"cited\": [1]}\n다시 쓸게요.\n" +
+                "{\"answer\": \"마지막 답\", \"cited\": [2]}\n{\"note\": \"참고\"}",
+        )
+
+        val draft = answerer.answer(request)
+
+        assertEquals("마지막 답", draft.content)
+        assertEquals(listOf(102L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `글 안에 JSON 이 없거나 답변 글이 있는 JSON 이 없으면 형식 오류다`() {
+        listOf("찾지 못했어요. {답 없음}", "설명이에요.\n{\"cited\": [1]}").forEach { text ->
+            respond(text)
+
+            val e = assertFailsWith<AppException> { answerer.answer(request) }
+
+            assertEquals(LlmError.LLM_UNAVAILABLE, e.errorCode)
+        }
+    }
+
+    @Test
+    fun `응답 전체가 JSON 이면 살려 읽은 것으로 세지 않고 글이 섞였으면 센다`() {
+        assertEquals(false, readChatAnswerJson("{\"answer\": \"답변\", \"cited\": []}")!!.recovered)
+        assertEquals(false, readChatAnswerJson("```json\n{\"answer\": \"답변\", \"cited\": []}\n```")!!.recovered)
+        assertEquals(true, readChatAnswerJson("답이에요.\n{\"answer\": \"답변\", \"cited\": []}")!!.recovered)
+        assertEquals(true, readChatAnswerJson("{\"answer\": \"답변\", \"cited\": []}\n끝이에요.")!!.recovered)
+    }
+
+    @Test
     fun `프롬프트에는 질문과 후보 저장물의 내용만 넣는다`() {
         respond("""{"answer": "답변", "cited": []}""")
 
