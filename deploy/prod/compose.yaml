@@ -12,7 +12,9 @@ x-logging: &logging
     tag: "{{.Name}}"
 
 # 메모리 상한(MB). 4GB 서버에서 쓸 수 있는 메모리 3,832 를 상한 합으로 나눈다(docs/deployment.md 7절 "운영 서버").
-# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 768(다음 단계) + 여유 700 = 3,832.
+# memswap_limit 을 mem_limit 과 같게 둬 컨테이너가 swap 을 쓰지 못하게 한다. 상한을 넘으면 그 컨테이너만 OOM 으로 죽고 다시 뜬다.
+# 두지 않으면 Docker 가 상한만큼 swap 을 더 허용해(서버 swap 2GB), 넘쳐도 죽지 않고 서버 전체가 느려진다.
+# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 768(alloy 160, loki 192, prometheus 192, grafana 224) + 여유 700 = 3,832.
 services:
   app:
     image: ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 가 없습니다. write-env.sh 를 실행하세요}
@@ -23,6 +25,7 @@ services:
       # 컨테이너 메모리 상한(1,024MB)의 55%, 약 560MB 를 힙 상한으로 둔다. 나머지는 메타스페이스·스레드·버퍼 몫이다.
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=55
     mem_limit: 1024m
+    memswap_limit: 1024m
     depends_on:
       postgres:
         condition: service_healthy
@@ -39,6 +42,7 @@ services:
     # 앱 풀(Hikari 기본 10) + 백업·수동 접속 여유.
     command: ["postgres", "-c", "max_connections=30"]
     mem_limit: 640m
+    memswap_limit: 640m
     # 포트를 바깥에 열지 않는다. 접속은 서버에서 `docker compose exec postgres psql` 로 한다.
     volumes:
       - ./postgres-data:/var/lib/postgresql/data
@@ -56,6 +60,7 @@ services:
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?.env 에 SITE_ADDRESS 가 없습니다}
     mem_limit: 128m
+    memswap_limit: 128m
     ports:
       - "80:80"
       - "443:443"
@@ -68,7 +73,98 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # ── 관측 ── 서버 안에서 로그·지표를 모아 Grafana 로 본다(docs/deployment.md 7절 "운영 서버 관측").
+  # 바깥으로 여는 포트는 없다. Grafana 는 서버의 127.0.0.1:3000 에만 열고 SSM 포트 포워딩으로 접속한다.
+
+  # 수집: journald 로그, 서버·컨테이너 지표, 앱 상태 검사, 스크립트가 남긴 성공 시각(metrics/).
+  alloy:
+    image: grafana/alloy:v1.22.0
+    # 서버 지표의 instance 라벨. 컨테이너를 다시 만들어도 같은 이름이라 지표가 이어진다.
+    hostname: checkout-prod
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data", "--disable-reporting"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?.env 에 SITE_ADDRESS 가 없습니다}
+    mem_limit: 160m
+    memswap_limit: 160m
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy/data
+      - ./metrics:/metrics:ro
+      # journald 로그(영구 저장 폴더)와 이를 읽는 데 필요한 머신 ID.
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      # 서버 지표(node exporter)와 컨테이너 지표(cAdvisor).
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    depends_on:
+      - loki
+      - prometheus
+    restart: unless-stopped
+    logging: *logging
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yaml"]
+    mem_limit: 192m
+    memswap_limit: 192m
+    volumes:
+      - ./observability/loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    restart: unless-stopped
+    logging: *logging
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-remote-write-receiver
+    mem_limit: 192m
+    memswap_limit: 192m
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+    logging: *logging
+
+  # 13.x 는 처음 뜰 때 메모리를 330MB 넘게 써서 12.4 를 쓴다(로컬 실측: 12.4 약 120MB).
+  grafana:
+    image: grafana/grafana:12.4.9
+    environment:
+      # 관리자 비밀번호는 Grafana 데이터가 처음 만들어질 때만 쓰인다. 그 뒤에 바꾸려면 Grafana 안에서 바꾼다.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env 에 GRAFANA_ADMIN_PASSWORD 가 없습니다}
+      GF_SERVER_ROOT_URL: http://localhost:3000
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    mem_limit: 224m
+    memswap_limit: 224m
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - loki
+      - prometheus
+    restart: unless-stopped
+    logging: *logging
+
 volumes:
   # 발급받은 인증서. 지우면 다시 발급받는데, 짧은 시간에 반복하면 발급 횟수 제한에 걸린다.
   caddy-data:
   caddy-config:
+  # 관측 데이터. 지워도 서비스에는 영향이 없다(로그 원본은 S3 logs/ 에 있다).
+  alloy-data:
+  loki-data:
+  prometheus-data:
+  grafana-data:

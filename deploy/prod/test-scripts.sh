@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, install.sh)를 가짜 aws·docker 로 검사한다.
+# deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, log-archive.sh, install.sh)를 가짜 aws·docker·journalctl 로 검사한다.
 # 실행: deploy/prod/test-scripts.sh
 set -euo pipefail
 
@@ -49,12 +49,33 @@ case "$*" in
   *) echo "fake docker: 모르는 명령 $*" >&2; exit 1 ;;
 esac
 FAKE
-chmod +x "$work/bin/aws" "$work/bin/docker"
+
+# 가짜 journalctl. --cursor-file 의 커서 다음부터 $FAKE/journal 을 출력하고, 읽은 게 있으면 커서 파일에 마지막 커서를 쓴다.
+#   $FAKE/journal 의 줄은 "커서 내용" 형식이다. 커서는 숫자이고, 커서 파일의 숫자보다 큰 줄만 낸다.
+cat >"$work/bin/journalctl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$FAKE/journalctl-args"
+file=""
+for arg in "$@"; do
+  [[ $arg == --cursor-file=* ]] && file=${arg#--cursor-file=}
+done
+after=0
+[[ -n $file && -f $file ]] && after=$(cat "$file")
+last=""
+while read -r c msg; do
+  ((c > after)) || continue
+  printf '{"__CURSOR":"%s","MESSAGE":"%s"}\n' "$c" "$msg"
+  last=$c
+done <"$FAKE/journal"
+[[ -n $last && -n $file ]] && echo "$last" >"$file"
+true
+FAKE
+chmod +x "$work/bin/aws" "$work/bin/docker" "$work/bin/journalctl"
 
 export FAKE="$work"
 run() { # 스크립트 이름, 나머지 인자. 출력은 $work/out, 종료 코드는 $status
   local script=$1; shift
-  rm -f "$work/aws-args" "$work/docker-args" "$work/uploaded"
+  rm -f "$work/aws-args" "$work/docker-args" "$work/journalctl-args" "$work/uploaded"
   set +e
   PATH="$work/bin:$PATH" CHECKOUT_DIR="$work/srv" "$here/$script" "$@" >"$work/out" 2>&1
   status=$?
@@ -66,7 +87,7 @@ file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 ### write-env.sh
 mkdir -p "$work/srv"
 tab=$'\t'
-required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY"
+required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD"
 : >"$work/params"
 for name in $required; do
   echo "/checkout/prod/env/$name${tab}value-of-$name" >>"$work/params"
@@ -131,11 +152,16 @@ contains "$work/aws-args" "--if-none-match" "backup: 없는 이름으로만 올�
 contains "$work/aws-args" "checkout-prod-backup-123456789012" "backup: 계정 번호로 버킷 이름을 만듦"
 grep -qE '^postgres/[0-9]{8}T[0-9]{6}Z\.dump$' "$work/aws-args" || fail "backup: 키는 postgres/<UTC 시각>.dump"
 lacks "$work/docker-args" "PGPASSWORD" "backup: 비밀번호를 명령 인자에 넣지 않음"
+contains "$work/srv/metrics/backup.prom" "checkout_backup_last_success_timestamp_seconds " "backup: 성공 시각을 지표 파일에 남김"
+contains "$work/srv/metrics/backup.prom" "checkout_backup_last_size_bytes 20000" "backup: 덤프 크기를 지표 파일에 남김"
+[[ $(file_mode "$work/srv/metrics/backup.prom") == 644 ]] || fail "backup: 지표 파일은 Alloy 가 읽게 644"
 
+cp "$work/srv/metrics/backup.prom" "$work/metric-before"
 head -c 100 /dev/zero >"$work/dump"
 run backup.sh
 [[ $status -ne 0 ]] || fail "backup: 하한보다 작은 덤프는 실패"
 [[ ! -f $work/aws-args ]] || ! grep -q put-object "$work/aws-args" || fail "backup: 작은 덤프는 올리지 않음"
+cmp -s "$work/srv/metrics/backup.prom" "$work/metric-before" || fail "backup: 실패하면 성공 시각을 바꾸지 않음"
 
 head -c 20000 /dev/zero >"$work/dump"
 touch "$work/restore-fail"
@@ -157,13 +183,55 @@ run backup.sh
 [[ $status -ne 0 ]] || fail "backup: 올리기가 실패하면 실패"
 rm -f "$work/put-fail"
 
+### log-archive.sh
+rm -rf "$work/srv" && mkdir -p "$work/srv"
+printf '1 first\n2 second\n' >"$work/journal"
+run log-archive.sh
+[[ $status -eq 0 ]] || fail "log-archive: 성공 ($(cat "$work/out"))"
+grep -qE '^logs/[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{8}T[0-9]{6}Z\.jsonl\.gz$' "$work/aws-args" || fail "log-archive: 키는 logs/<UTC 날짜>/<UTC 시각>.jsonl.gz"
+contains "$work/aws-args" "--if-none-match" "log-archive: 없는 이름으로만 올림"
+[[ $(gzip -dc "$work/uploaded" | wc -l | tr -d ' ') -eq 2 ]] || fail "log-archive: 읽은 로그를 모두 압축해 올림"
+gzip -dc "$work/uploaded" | grep -q '"MESSAGE":"second"' || fail "log-archive: 로그 내용을 그대로 올림"
+contains "$work/journalctl-args" "--output-fields=" "log-archive: 필요한 필드만 남김"
+[[ $(cat "$work/srv/log-archive.cursor") == 2 ]] || fail "log-archive: 올린 뒤 커서를 마지막 로그로 옮김"
+contains "$work/srv/metrics/log_archive.prom" "checkout_log_archive_last_lines 2" "log-archive: 올린 줄 수를 지표 파일에 남김"
+[[ -z $(find "$work/srv" -maxdepth 1 -name '.log-archive.*') ]] || fail "log-archive: 작업 폴더를 남기지 않음"
+
+# 다음 실행은 새 로그만 올린다.
+printf '1 first\n2 second\n3 third\n' >"$work/journal"
+run log-archive.sh
+[[ $(gzip -dc "$work/uploaded" | wc -l | tr -d ' ') -eq 1 ]] || fail "log-archive: 지난번 커서 다음부터 올림"
+
+# 새 로그가 없으면 올리지 않고 성공 시각만 남긴다.
+rm -f "$work/srv/metrics/log_archive.prom"
+run log-archive.sh
+[[ $status -eq 0 ]] || fail "log-archive: 새 로그가 없어도 성공"
+[[ ! -f $work/aws-args ]] || ! grep -q put-object "$work/aws-args" || fail "log-archive: 새 로그가 없으면 올리지 않음"
+[[ -f $work/srv/metrics/log_archive.prom ]] || fail "log-archive: 새 로그가 없어도 성공 시각을 남김"
+
+# 올리기가 실패하면 커서와 성공 시각을 그대로 둬, 다음 실행이 같은 구간을 다시 올린다.
+printf '1 first\n2 second\n3 third\n4 fourth\n' >"$work/journal"
+cp "$work/srv/metrics/log_archive.prom" "$work/metric-before"
+touch "$work/put-fail"
+run log-archive.sh
+[[ $status -ne 0 ]] || fail "log-archive: 올리기가 실패하면 실패"
+[[ $(cat "$work/srv/log-archive.cursor") == 3 ]] || fail "log-archive: 실패하면 커서를 옮기지 않음"
+cmp -s "$work/srv/metrics/log_archive.prom" "$work/metric-before" || fail "log-archive: 실패하면 성공 시각을 바꾸지 않음"
+rm -f "$work/put-fail"
+run log-archive.sh
+gzip -dc "$work/uploaded" | grep -q '"MESSAGE":"fourth"' || fail "log-archive: 실패한 구간을 다음 실행에서 올림"
+
 ### install.sh
 repo_root="$(cd "$here/../.." && pwd)"
 mkdir -p "$work/tar/checkout-server-x/deploy"
 cp -R "$repo_root/deploy/prod" "$work/tar/checkout-server-x/deploy/"
 tar -czf "$work/src.tar.gz" -C "$work/tar" checkout-server-x
-rm -rf "$work/srv" && mkdir -p "$work/srv" "$work/units"
+rm -rf "$work/srv" && mkdir -p "$work/srv/observability/grafana" "$work/units"
 echo "keep" >"$work/srv/.env"
+echo "old" >"$work/srv/observability/grafana/removed-rule.yaml"
+inode() { stat -c '%i' "$1" 2>/dev/null || stat -f '%i' "$1"; }
+mkdir -p "$work/srv/observability/grafana/dashboards"
+obs_inode=$(inode "$work/srv/observability/grafana/dashboards")
 ref=0123456789abcdef0123456789abcdef01234567
 run_install() {
   set +e
@@ -176,11 +244,17 @@ run_install main
 [[ $status -ne 0 ]] || fail "install: 커밋 SHA 가 아니면 실패"
 run_install "$ref"
 [[ $status -eq 0 ]] || fail "install: 성공 ($(cat "$work/out"))"
-for f in compose.yaml Caddyfile write-env.sh backup.sh; do
+for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml; do
   [[ -f $work/srv/$f ]] || fail "install: $f 를 둠"
 done
 [[ $(file_mode "$work/srv/backup.sh") == 700 ]] || fail "install: 스크립트는 700"
 [[ -f $work/units/checkout-backup.timer ]] || fail "install: 백업 타이머를 둠"
+[[ -f $work/units/checkout-log-archive.timer ]] || fail "install: 로그 보관 타이머를 둠"
+[[ ! -e $work/srv/observability/grafana/removed-rule.yaml ]] || fail "install: 레포에서 지운 관측 설정은 서버에서도 지움"
+[[ $(inode "$work/srv/observability/grafana/dashboards") == "$obs_inode" ]] || fail "install: 관측 설정 폴더를 지우지 않고 그 자리에서 덮어씀(떠 있는 컨테이너가 계속 봄)"
+[[ -f $work/srv/observability/grafana/dashboards/overview.json ]] || fail "install: 대시보드를 둠"
+[[ $(file_mode "$work/srv/observability/grafana/provisioning/alerting/rules.yaml") == 644 ]] || fail "install: 관측 설정은 컨테이너가 읽게 644"
+[[ -d $work/srv/metrics ]] || fail "install: 지표 폴더를 만듦"
 [[ ! -e $work/srv/test-scripts.sh ]] || fail "install: 테스트 스크립트는 두지 않음"
 [[ $(cat "$work/srv/.env") == keep ]] || fail "install: .env 를 건드리지 않음"
 [[ $(cat "$work/srv/DEPLOYED_REF") == "$ref" ]] || fail "install: 올린 커밋을 남김"

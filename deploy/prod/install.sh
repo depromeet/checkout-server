@@ -2,8 +2,8 @@
 # 레포의 deploy/prod/ 파일을 커밋 하나에서 받아 운영 서버에 둔다. root 로 실행한다(SSM Run Command 는 root 로 실행된다).
 #   sudo bash install.sh <커밋 SHA 40자>
 # 받는 곳은 공개 레포의 GitHub 압축 파일이다. 브랜치 이름 대신 커밋을 받아, 무엇을 올렸는지 남게 한다.
-# 두는 것: /srv/checkout 의 compose.yaml, Caddyfile, write-env.sh, backup.sh / /etc/systemd/system 의 백업 유닛.
-# .env, postgres-data/ 는 건드리지 않는다. 컨테이너는 다시 띄우지 않는다(docs/deployment.md 7절 "운영 서버").
+# 두는 것: /srv/checkout 의 compose.yaml, Caddyfile, 스크립트, observability/ / /etc/systemd/system 의 백업·로그 보관 유닛.
+# .env, postgres-data/, metrics/, 로그 보관 커서는 건드리지 않는다. 컨테이너는 다시 띄우지 않는다(docs/deployment.md 7절 "운영 서버").
 set -euo pipefail
 umask 022
 
@@ -36,12 +36,23 @@ src="$work/src/deploy/prod"
 
 mkdir -p "$dir"
 install -m 644 "$src/compose.yaml" "$src/Caddyfile" "$dir/"
-install -m 700 "$src/write-env.sh" "$src/backup.sh" "$dir/"
-install -m 644 "$src/systemd/checkout-backup.service" "$src/systemd/checkout-backup.timer" "$unit_dir/"
+install -m 700 "$src/write-env.sh" "$src/backup.sh" "$src/log-archive.sh" "$dir/"
+# 관측 설정 파일(설정·경보 규칙·대시보드)을 그 자리에서 덮어쓴다. 쌓인 로그·지표는 Docker 볼륨에 있어 건드리지 않는다.
+# 폴더를 지우고 새로 만들면 떠 있는 컨테이너가 지워진 빈 폴더를 계속 보므로(Grafana 는 대시보드가 사라진다) 폴더는 그대로 둔다.
+# 레포에서 지운 파일만 서버에서도 지운다.
+obs="$dir/observability"
+mkdir -p "$obs"
+while IFS= read -r -d '' f; do
+  [[ -e $src/observability/$f ]] || rm -f "$obs/$f"
+done < <(cd "$obs" && find . -type f -print0)
+cp -R "$src/observability/." "$obs/"
+chmod -R u=rwX,go=rX "$obs"
+install -d -m 755 "$dir/metrics"
+install -m 644 "$src"/systemd/checkout-*.service "$src"/systemd/checkout-*.timer "$unit_dir/"
 echo "$ref" >"$dir/DEPLOYED_REF"
 
 if [[ -z ${CHECKOUT_SKIP_SYSTEMCTL:-} ]]; then
   systemctl daemon-reload
-  systemctl enable --now checkout-backup.timer
+  systemctl enable --now checkout-backup.timer checkout-log-archive.timer
 fi
 echo "deploy/prod 를 $ref 로 맞춤: $dir"

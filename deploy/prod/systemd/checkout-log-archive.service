@@ -1,0 +1,10 @@
+# 서버 journald 로그를 S3 로 올린다(/srv/checkout/log-archive.sh). checkout-log-archive.timer 가 실행한다.
+# 결과는 journalctl -u checkout-log-archive 로 본다.
+[Unit]
+Description=checkout 운영 로그 S3 보관
+
+[Service]
+Type=oneshot
+# User= 가 없는 서비스에는 HOME 이 없다. 서버 AWS CLI(snap)가 설정 폴더를 찾게 둔다.
+Environment=HOME=/root
+ExecStart=/srv/checkout/log-archive.sh

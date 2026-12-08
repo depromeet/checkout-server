@@ -67,14 +67,17 @@
   - [x] 22번 닫기(`browser_ssh_enabled` 기본값 false). #162 머지 뒤 apply, 공개 포트 80/443만·Session Manager 접속 확인
   - [x] 리뷰 반영 apply(#162 머지 뒤, 네 스택 다시 plan 해 차이 없음): 노드 역할에 앱 경로 밖 파라미터 읽기 거부, 백업은 없는 이름으로만 올리기(If-None-Match 강제)·이전 버전 1일. apply 뒤 서버에서 다른 경로 `GetParameter` 거부, 백업 조건 없이 올리기 거부·같은 이름 다시 올리기 실패·새 이름 성공 확인
   - [x] 로그 그룹 30일(Terraform: app, caddy, system)
-  - [ ] Terraform PR: CloudWatch 로그 그룹 3개와 노드 역할의 로그·지표 쓰기 권한 제거, 백업 버킷 `logs/*`에 새 이름으로만 올리기 허용(`postgres/*`와 같은 If-None-Match 조건)
-  - [ ] 관측 compose(`deploy/prod/` 아래 설정 파일): Alloy가 journald 로그(컨테이너 이름으로 나눔), 호스트·컨테이너 지표, 앱 `/actuator/health` 검사를 모아 Loki·Prometheus(둘 다 서버 15일)로, Grafana로 봄. Grafana 데이터 소스·대시보드·경보 규칙은 파일로
-  - [ ] Grafana 접속: 외부 포트 없이 SSM 포트 포워딩. 사람마다 계정, 관리자 비밀번호는 SSM SecureString(`write-env.sh`)
-  - [ ] Grafana 경보: 디스크 70%·85%, 앱 헬스 실패 2분, 5분 에러 로그 급증, 메모리·swap, 백업·로그 보관 실패. 받을 곳은 디스코드 웹훅(개인 서버 웹훅으로 먼저 시험) → 안 되면 SES 메일
-  - [ ] 로그 S3 보관 `deploy/prod/log-archive.sh` + 30분 타이머: journald 커서 파일로 이어 읽기, 압축 `logs/<UTC 시각>.jsonl.gz`, `put-object --if-none-match '*'`, 실패는 Grafana 경보. 테스트(가짜 journalctl·aws). 보관 30일(버킷 수명 주기)
-  - [ ] journald 영구 저장 유지(`/var/log/journal` 있음·기본 설정 확인함). 죽은 서버 조사는 재부팅 뒤 `journalctl -b -1`, 안 켜지면 스냅샷으로 새 인스턴스
-  - [ ] 서버 죽음 알림: Lightsail 상태 검사 실패 경보 + 메일. Terraform 리소스가 없어 CLI로 만들고 런북에 적음. 4GB로 다시 만든 뒤, 만들기 전에 가격 확인
-  - [ ] 운영 프로필 JSON 로그(`logging.structured.format.console`)
+  - [x] Terraform PR(#166): CloudWatch 로그 그룹 3개와 노드 역할의 로그·지표 쓰기 권한 제거, 백업 버킷 `logs/*`에 새 이름으로만 올리기 허용(`postgres/*`와 같은 If-None-Match 조건)
+  - [x] 관측 compose(`deploy/prod/` 아래 설정 파일): Alloy가 journald 로그(컨테이너 이름으로 나눔), 호스트·컨테이너 지표, 앱 `/actuator/health` 검사를 모아 Loki·Prometheus(둘 다 서버 15일)로, Grafana로 봄. Grafana 데이터 소스·대시보드·경보 규칙은 파일로 → `deploy/prod/observability/`. 바깥 주소 상태 검사도 추가. 로컬에서 띄워 경보 규칙 10개 평가 확인. Grafana 13.x는 처음 뜰 때 330MB 넘게 써서 12.4로, 관측 768MB를 Alloy 160·Loki 192·Prometheus 192·Grafana 224로 다시 나눔(로컬 실측 90·65·45·120)
+  - [ ] 관측 서버 확인(머지·apply 뒤): 네 컨테이너 기동, journald 로그·컨테이너 지표가 Grafana에 보임, 메모리 실측
+  - [x] Grafana 접속: 외부 포트 없이 SSM 포트 포워딩. 사람마다 계정, 관리자 비밀번호는 SSM SecureString(`write-env.sh`) → `GRAFANA_ADMIN_PASSWORD`는 Terraform이 만듦(`value_wo`). 팀원 그룹에 포트 포워딩 권한 이미 있음
+  - [x] Grafana 경보: 디스크 70%·85%, 앱 헬스 실패 2분, 5분 에러 로그 급증, 메모리·swap, 백업·로그 보관 실패 → 서버 swap 2GB 사용 경보와 컨테이너 OOM 경보, 지표 수집 멈춤·바깥 주소 검사 추가. 컨테이너는 swap을 못 쓰게 `memswap_limit` = `mem_limit`(서버 app 컨테이너가 swap 1GB를 더 쓸 수 있던 것을 확인). 백업·로그 보관은 스크립트가 `metrics/*.prom`에 남긴 성공 시각으로 봄
+  - [ ] 경보 받을 곳: 디스코드·Slack 중 정하기(사람). 정할 때까지 Grafana 화면에만 보임
+  - [x] 로그 S3 보관 `deploy/prod/log-archive.sh` + 30분 타이머: journald 커서 파일로 이어 읽기, 압축 `logs/<UTC 시각>.jsonl.gz`, `put-object --if-none-match '*'`, 실패는 Grafana 경보. 테스트(가짜 journalctl·aws). 보관 30일(버킷 수명 주기) → 키는 `logs/<UTC 날짜>/<UTC 시각>.jsonl.gz`, 올린 뒤에만 커서 이동. 보관은 PRD COMMON-07(이용 기록 90일)에 맞춰 `logs/` 90일, `postgres/` 30일로 수명 주기 규칙을 나눔(Terraform, 머지 뒤 apply)
+  - [ ] 팀원 그룹 정책 정리(Terraform 밖, CLI): CloudWatch Logs 읽기 빼기, 백업 버킷 `logs/*` 받기 추가
+  - [x] journald 영구 저장 유지(`/var/log/journal` 있음·기본 설정 확인함). 죽은 서버 조사는 재부팅 뒤 `journalctl -b -1`, 안 켜지면 스냅샷으로 새 인스턴스
+  - [x] 서버 죽음 알림: Lightsail 상태 검사 실패 경보 + 메일. Terraform 리소스가 없어 CLI로 만들고 런북에 적음. 4GB로 다시 만든 뒤, 만들기 전에 가격 확인
+  - [x] 운영 프로필 JSON 로그(`logging.structured.format.console`) (#167, 스택 트레이스 8KB 제한)
 - [ ] 연결 (연결)
   - [ ] Porkbun `api` A 레코드 부탁(팀원, Terraform 밖), 인증서 발급 확인
   - [ ] Vercel `API_URL`(웹), 카카오 운영 콜백, Gemini 유료 키, Anthropic 운영 한도 (사람)
