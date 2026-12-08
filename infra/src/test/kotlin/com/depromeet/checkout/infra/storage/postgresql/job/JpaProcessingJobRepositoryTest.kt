@@ -274,6 +274,18 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `정리 작업 시각에 메모 자동 분류 작업은 세지 않는다`() {
+        val itemId = SAVED_ITEM_ID + 20
+        val first = jobRepository.create(analyze(savedItemId = itemId, now = NOW))!!.id!!
+        jobRepository.failUnfinished(first, "TEST", null, NOW)
+        jobRepository.create(analyze(JobReason.MEMO_CLASSIFY, savedItemId = itemId, now = NOW.plusSeconds(60)))
+
+        val latest = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+
+        assertEquals(mapOf(itemId to NOW), latest)
+    }
+
+    @Test
     fun `저장물을 하나도 주지 않으면 정리 작업 시각도 없다`() {
         assertEquals(emptyMap(), jobRepository.findLatestAnalyzeCreatedAt(emptyList()))
     }

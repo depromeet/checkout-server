@@ -120,11 +120,14 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         limit: Limit,
     ): List<ProcessingJobJpaEntity>
 
-    /** 저장물마다 가장 최근 정리 작업의 생성 시각. idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다. */
+    /**
+     * 저장물마다 가장 최근 정리 작업의 생성 시각. 메모 자동 분류 작업은 정리 요청이 아니라 세지 않는다.
+     * idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다.
+     */
     @Query(
         """
         select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE'
+        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE' and j.reason <> 'MEMO_CLASSIFY'
         group by j.savedItemId
         """,
     )

@@ -251,7 +251,7 @@ class AnalyzeJobHandler(
         val item = itemRepository.findById(job.savedItemId) ?: return
         if (item.deletedAt != null || !item.isAutoClassifyTarget()) return
         // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니라 미분류로 끝난 것이다([ReclassifyProgress] 의 못 찾음).
-        if (job.reason == JobReason.MEMO_CLASSIFY && item.memo == null) return
+        if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
         log.info(
             "자동 분류가 오류로 끝나 기타로 둔다: jobId={}, savedItemId={}, errorCode={}",

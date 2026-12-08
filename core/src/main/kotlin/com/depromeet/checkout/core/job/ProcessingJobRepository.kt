@@ -51,6 +51,7 @@ interface ProcessingJobRepository {
     /**
      * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
      * 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기가 모두 정리 작업을 만들므로, 정리를 마지막으로 요청한 시각이다.
+     * 메모 자동 분류(`MEMO_CLASSIFY`) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 

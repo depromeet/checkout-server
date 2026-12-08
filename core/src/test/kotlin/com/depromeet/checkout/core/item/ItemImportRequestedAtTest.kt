@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
 /**
  * 정리 상태 카드의 `requestedAt`(spec `be/api-import.md` 2절). 저장 · 다시 정리 · 재분류를 요청한 시각과
  * 멈춘 정리가 다시 이어진 시각 중 가장 최근이다. 넷 모두 정리(ANALYZE) 작업을 만들므로 가장 최근 정리 작업을 만든 시각이다.
+ * 정리 실패 저장물의 메모 자동 분류 작업은 세지 않는다.
  */
 class ItemImportRequestedAtTest {
     private val clock = FixedClock(SAVED_AT)
@@ -99,6 +100,18 @@ class ItemImportRequestedAtTest {
                 memoWrittenAt = SAVED_AT,
                 createdAt = SAVED_AT,
             ),
+        ).id!!
+        clock.advance(Duration.ofMinutes(5))
+
+        service.writeMemo(memberId, itemId, "새 메모")
+
+        assertEquals(SAVED_AT, cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `정리 실패 저장물의 메모 자동 분류는 정리 요청으로 세지 않는다`() {
+        val itemId = items.put(
+            savedItem(memberId = memberId, processStatus = ProcessStatus.FAILED, category = null, createdAt = SAVED_AT),
         ).id!!
         clock.advance(Duration.ofMinutes(5))
 

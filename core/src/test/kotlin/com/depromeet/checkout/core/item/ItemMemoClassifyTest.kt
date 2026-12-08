@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -196,6 +197,64 @@ class ItemMemoClassifyTest {
         assertEquals(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, classify.lastErrorCode)
         assertEquals(JobReason.RETRY, retry.reason)
         assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+    }
+
+    @Test
+    fun `메모를 쓰고 바로 지운 메모 자동 분류는 분류 중으로 보이지 않고 결과는 못 찾음이다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+        service.writeMemo(memberId, itemId, null)
+
+        val detail = service.detail(memberId, itemId)
+        val card = service.importList(memberId, ImportFilter.ALL, cursor = null, size = 10).items.single()
+
+        assertEquals(ItemReclassifyState.HIDDEN, detail.reclassify)
+        assertEquals(LastReclassifyResult.NOT_FOUND, detail.reclassifyResult)
+        assertFalse(card.reclassifying)
+    }
+
+    @Test
+    fun `메모를 지운 메모 자동 분류가 5분 넘게 남아 있어도 기타가 아니라 미분류다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+        service.writeMemo(memberId, itemId, null)
+        clock.advance(Duration.ofMinutes(6))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertNull(detail.category)
+        assertEquals(LastReclassifyResult.NOT_FOUND, detail.reclassifyResult)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리가 있으면 분류 중 메모를 지워도 카테고리를 그대로 두고 결과가 없다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.PLACE)
+        service.writeMemo(memberId, itemId, "고친 메모")
+        service.writeMemo(memberId, itemId, null)
+        clock.advance(Duration.ofMinutes(6))
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.PLACE, detail.category)
+        assertNull(detail.reclassifyResult)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리가 있는데 메모를 지운 뒤 메모 자동 분류가 실패해도 오류로 보이지 않는다`() {
+        val itemId = failed(memo = "처음 메모", category = Category.PLACE)
+        service.writeMemo(memberId, itemId, "고친 메모")
+        service.writeMemo(memberId, itemId, null)
+        jobs.failUnfinished(
+            jobs.findLatestAnalyze(itemId)!!.id!!,
+            AnalyzeJobHandler.ERROR_VERSION_CONFLICT,
+            null,
+            clock.instant(),
+        )
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(Category.PLACE, detail.category)
+        assertNull(detail.reclassifyResult)
     }
 
     private fun failed(
