@@ -100,7 +100,8 @@ class ImportController(private val itemService: ItemService) {
     @Operation(
         summary = "I-5 정리 상태 확인",
         description =
-        "가져오기 탭을 보는 동안 정리 전 · 정리 중 카드의 ID 로 5초마다 부른다. " +
+        "가져오기 탭을 보는 동안 정리 전 · 정리 중 카드와 reclassifying 이 참인 카드(메모로 자동 분류하는 중인 정리 실패 카드 포함)의 " +
+            "ID 로 5초마다 부른다. " +
             "아직 I-2 전체 목록에 있으면 items 에 카드로, 빠졌으면 completedItemIds 에 넣는다. 같은 ID 는 한 번만 준다. " +
             "counts 는 지금 두 목록의 개수다(I-2 와 같음). " +
             "지운 저장물, 다른 회원의 저장물, 없는 ID 는 items · completedItemIds 어디에도 넣지 않고 404 를 주지 않는다. " +
