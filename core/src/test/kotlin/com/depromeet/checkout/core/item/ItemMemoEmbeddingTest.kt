@@ -96,7 +96,7 @@ class ItemMemoEmbeddingTest {
     }
 
     @Test
-    fun `지우기 작업이 다시 쓴 메모의 벡터보다 늦게 끝나도 그 벡터를 지우지 않는다`() {
+    fun `메모가 지워진 저장물을 읽은 작업이 메모를 다시 쓴 뒤에 끝나면 다시 쓴 메모의 벡터가 남는다`() {
         val id = memoOnlyItem("성수동 조용한 카페")
         service.writeMemo(memberId, id, null)
         // 메모가 지워진 저장물을 읽은 작업이 결과를 저장하기 전에, 메모를 다시 쓰고 그 벡터가 먼저 저장된다.

@@ -12,6 +12,12 @@ interface SavedItemRepository {
      */
     fun findById(id: Long): SavedItem?
 
+    /**
+     * 저장물 행을 잠그고(`for update`) 돌려준다. 호출한 쪽의 트랜잭션 안에서 부른다. 트랜잭션이 끝날 때까지 이 저장물을 바꾸는
+     * 요청(메모 · 삭제 등)이 기다리므로, 읽은 내용으로 정한 일을 그 내용이 바뀌기 전에 저장할 수 있다.
+     */
+    fun findByIdLocked(id: Long): SavedItem?
+
     /** 회원이 저장한, 지우지 않은 같은 링크(URL 해시). 없으면 null. */
     fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem?
 

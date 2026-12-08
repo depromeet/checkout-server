@@ -221,6 +221,30 @@ class EmbedJobHandlerTest {
     }
 
     @Test
+    fun `요약도 메모도 없는 저장물의 벡터를 지울 때 더 새 버전으로 만든 벡터는 남긴다`() {
+        // 결과를 저장할 때 읽은 저장물(version 2, 내용 없음)보다 새 버전으로 만든 벡터가 이미 있다.
+        val item = items.put(
+            savedItem(memberId = MEMBER, processStatus = ProcessStatus.DONE, summary = null, version = 2),
+        )
+        items.saveEmbedding(
+            SavedItemEmbedding(item.id!!, MEMBER, floatArrayOf(1f, 0f), "embed-model", 3, clock.instant()),
+        )
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertEquals(3, assertNotNull(items.findEmbedding(item.id)).savedItemVersion)
+    }
+
+    @Test
+    fun `결과를 저장할 때 저장물을 잠그고 읽는다`() {
+        val item = analyzedItem(summary = "요약")
+
+        handler.handle(jobFor(item)).save()
+
+        assertEquals(listOf(item.id), items.lockedIds)
+    }
+
+    @Test
     fun `메모를 바꿔 만든 벡터는 화면 상태를 바꾸지 않는다`() {
         val item = items.put(savedItem(processStatus = ProcessStatus.FAILED, summary = null, memo = "메모"))
 

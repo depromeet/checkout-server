@@ -50,9 +50,10 @@ class EmbedJobHandler(
         val embedding = text?.let { embed(job, item, it) }
         return JobResult {
             val now = clock.instant()
-            val current = itemRepository.findById(item.id)?.takeIf { it.deletedAt == null }
+            // 벡터를 만드는 동안 메모가 지워졌을 수 있어, 저장할지 지울지는 지금의 저장물로 정한다. 행을 잠가, 읽고 저장하는 사이에
+            // 메모가 지워지고 그 벡터 작업이 먼저 끝나 지운 메모의 벡터가 뒤늦게 저장되는 일을 막는다.
+            val current = itemRepository.findByIdLocked(item.id)?.takeIf { it.deletedAt == null }
                 ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
-            // 벡터를 만드는 동안 메모가 지워졌을 수 있어, 저장할지 지울지는 지금의 저장물로 정한다.
             if (hasContent(current)) {
                 embedding?.let { itemRepository.saveEmbedding(it) }
             } else {

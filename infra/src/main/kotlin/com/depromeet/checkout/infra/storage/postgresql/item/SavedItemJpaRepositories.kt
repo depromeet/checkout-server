@@ -6,8 +6,10 @@ import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
+import jakarta.persistence.LockModeType
 import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.Repository
@@ -15,6 +17,11 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
+    /** 저장물 행을 `for update` 로 잠근다. 호출한 쪽의 트랜잭션이 끝날 때까지 이 행을 바꾸는 요청은 기다린다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from SavedItemJpaEntity s where s.id = :id")
+    fun lockById(@Param("id") id: Long): SavedItemJpaEntity?
+
     /**
      * 삭제되지 않은 같은 링크가 없을 때만 삽입하고 새 ID 를 돌려준다. 있으면 null.
      * ON CONFLICT 에는 부분 유일 인덱스의 WHERE 조건까지 적어야 그 인덱스를 고른다.

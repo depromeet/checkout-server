@@ -57,6 +57,8 @@ class JpaSavedItemRepository(
 
     override fun findById(id: Long): SavedItem? = savedItemJpaRepository.findById(id).orElse(null)?.toDomain()
 
+    override fun findByIdLocked(id: Long): SavedItem? = savedItemJpaRepository.lockById(id)?.toDomain()
+
     override fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem? =
         savedItemJpaRepository.findByMemberIdAndNormalizedUrlHashAndDeletedAtIsNull(
             memberId,
