@@ -102,7 +102,10 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                     else -> ReclassifyProgress(inProgress = true, result = null)
                 }
                 JobStatus.FAILED ->
-                    if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN ||
+                    // 새 메모 · 다시 정리로 대신해 끝낸 작업은 결과 없이 끝난 것이다.
+                    if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED) {
+                        NONE
+                    } else if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN ||
                         ReclassifyTimeLimit.withdrewBefore(
                             member,
                             latestJob.createdAt,

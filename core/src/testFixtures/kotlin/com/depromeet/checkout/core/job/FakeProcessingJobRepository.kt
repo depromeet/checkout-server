@@ -131,7 +131,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? = jobs.values.filter {
         it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE
-    }.maxWithOrNull(compareBy<ProcessingJob>({ it.createdAt }, { it.id }))
+    }.maxByOrNull { it.id!! }
 
     @Synchronized
     override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {

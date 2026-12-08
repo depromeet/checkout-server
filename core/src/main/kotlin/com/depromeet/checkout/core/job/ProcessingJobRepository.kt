@@ -55,7 +55,10 @@ interface ProcessingJobRepository {
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 
-    /** 저장물의 가장 최근 정리(ANALYZE) 작업. 사유는 가리지 않고 끝난 작업도 본다. 정리 작업이 없으면 null 이다. */
+    /**
+     * 저장물의 가장 최근 정리(ANALYZE) 작업. 생성 시각이 아니라 가장 나중에 만든(넣은) 작업이다. 사유는 가리지 않고 끝난 작업도 본다.
+     * 정리 작업이 없으면 null 이다.
+     */
     fun findLatestAnalyze(savedItemId: Long): ProcessingJob?
 
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */

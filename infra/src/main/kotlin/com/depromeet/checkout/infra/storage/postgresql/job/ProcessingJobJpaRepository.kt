@@ -142,11 +142,11 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun existsActiveAnalyze(@Param("savedItemId") savedItemId: Long): Boolean
 
-    /** 저장물의 가장 최근에 만든 작업 하나. idx_processing_job_saved_item(saved_item_id, created_at desc) 을 탄다. */
-    fun findFirstBySavedItemIdAndJobTypeOrderByCreatedAtDescIdDesc(
-        savedItemId: Long,
-        jobType: JobType,
-    ): ProcessingJobJpaEntity?
+    /**
+     * 저장물의 가장 나중에 만든 작업 하나. 생성 시각은 요청을 받은 시각이라 먼저 받은 요청이 늦게 넣은 작업이 더 이를 수 있어 ID 로 고른다.
+     * idx_processing_job_saved_item(saved_item_id, created_at desc) 으로 저장물을 좁힌다.
+     */
+    fun findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId: Long, jobType: JobType): ProcessingJobJpaEntity?
 
     /** 진행 중인 자동 분류 작업(재분류 · 메모 자동 분류). uk_processing_job_active_analyze 를 탄다. */
     @Query(

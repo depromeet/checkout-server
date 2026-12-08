@@ -743,6 +743,32 @@ class AnalyzeJobHandlerTest {
         assertNull(items.findById(item.id)!!.category)
     }
 
+    @Test
+    fun `자동 분류 중에 동의를 철회한 뒤 다른 오류로 실패하면 기타로 두지 않는다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        clock.advance(Duration.ofMinutes(1))
+        withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(30))
+
+        handler.onFailed(job, JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
+    @Test
+    fun `더 나중에 만든 정리 작업이 있으면 앞 자동 분류 작업의 실패는 기타로 두지 않는다`() {
+        val item = failedWithMemo()
+        val old = jobFor(item, JobReason.MEMO_CLASSIFY)
+        jobs.failUnfinished(old.id!!, "LLM_UNAVAILABLE", null, clock.instant())
+        clock.advance(Duration.ofSeconds(10))
+        jobFor(item, JobReason.MEMO_CLASSIFY)
+
+        handler.onFailed(old, JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        assertNull(items.findById(item.id!!)!!.category)
+    }
+
     private fun failedWithMemo(): SavedItem = items.put(
         savedItem(
             processStatus = ProcessStatus.FAILED,

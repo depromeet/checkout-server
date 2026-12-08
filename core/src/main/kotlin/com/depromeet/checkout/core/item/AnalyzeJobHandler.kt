@@ -250,6 +250,11 @@ class AnalyzeJobHandler(
         }
         val item = itemRepository.findById(job.savedItemId) ?: return
         if (item.deletedAt != null || !item.isAutoClassifyTarget()) return
+        // 실패를 기록한 뒤 후처리 전에 새 분류 작업이 생겼으면 그 작업이 결과를 정한다. 앞 작업의 실패로 새 결과를 덮지 않는다.
+        if (jobRepository.findLatestAnalyze(item.id!!)?.id != job.id) return
+        // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다([ReclassifyProgress] 와 같은 기준).
+        val failedAt = minOf(clock.instant(), job.createdAt.plus(ReclassifyTimeLimit.LIMIT))
+        if (!consentService.keptAiTransferConsent(item.memberId, job.createdAt, failedAt)) return
         // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니라 미분류로 끝난 것이다([ReclassifyProgress] 의 못 찾음).
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())

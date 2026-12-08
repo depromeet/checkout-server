@@ -257,6 +257,32 @@ class ItemMemoClassifyTest {
         assertNull(detail.reclassifyResult)
     }
 
+    @Test
+    fun `새 메모로 대신해 끝낸 메모 자동 분류가 마지막 작업이어도 오류로 보이지 않는다`() {
+        val itemId = failed(memo = "메모")
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()))!!
+        jobs.failUnfinished(job.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, clock.instant())
+
+        val detail = service.detail(memberId, itemId)
+
+        assertNull(detail.category)
+        assertNull(detail.reclassifyResult)
+    }
+
+    @Test
+    fun `가장 최근 정리 작업은 생성 시각이 앞서도 나중에 만든 작업이다`() {
+        val itemId = failed(memo = "메모")
+        val later = jobs.create(
+            ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()),
+        )!!
+        jobs.failUnfinished(later.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, clock.instant())
+        val created = jobs.create(
+            ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant().minusSeconds(1)),
+        )!!
+
+        assertEquals(created.id, jobs.findLatestAnalyze(itemId)!!.id)
+    }
+
     private fun failed(
         memo: String? = null,
         category: Category? = null,

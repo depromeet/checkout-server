@@ -71,7 +71,7 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
         }
 
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? =
-        jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByCreatedAtDescIdDesc(savedItemId, JobType.ANALYZE)
+        jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.ANALYZE)
             ?.toDomain()
 
     override fun countReclassifySince(memberId: Long, since: Instant): Long =
