@@ -26,13 +26,15 @@ data class ItemDetail(
 ) {
     companion object {
         /**
-         * [reclassify] 는 재분류 진행 상태([ReclassifyProgress]), [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
+         * [reclassify] 는 재분류 진행 상태([ReclassifyProgress]), [lastClassifiedAt] 은 마지막 분류가 끝난 시각
+         * ([ReclassifyTimeLimit.lastClassifiedAt]), [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
          * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지다([ItemRetryState.of]).
          */
         fun of(
             item: SavedItem,
             domains: RegistrableDomains,
             reclassify: ReclassifyProgress,
+            lastClassifiedAt: Instant?,
             reclassifyLimitReached: Boolean,
             retryFailedToday: Boolean,
             retryLimitReached: Boolean,
@@ -49,15 +51,16 @@ data class ItemDetail(
                 confirmed = item.confirmedAt != null,
                 bookmarked = item.bookmarkedAt != null,
                 memo = item.memo,
-                category = item.category,
+                // 자동 분류 오류는 기타다(PRD PROCESS-02). 요청하고 5분이 지나 오류가 됐는데 워커가 아직 기타로 저장하지 않았으면 여기서 맞춘다.
+                category = if (reclassify.result == LastReclassifyResult.ERROR) Category.ETC else item.category,
                 processStatus = item.processStatus,
                 failReason = failReason,
                 retry = ItemRetryState.of(failReason, retryFailedToday, retryLimitReached),
                 linkOnly = isLinkOnly(item.processStatus, item.collectLevel),
                 reclassify = ItemReclassifyState.of(
-                    item.processStatus,
-                    item.category,
+                    item,
                     reclassify.inProgress,
+                    lastClassifiedAt,
                     reclassifyLimitReached,
                 ),
                 reclassifyResult = reclassify.result,

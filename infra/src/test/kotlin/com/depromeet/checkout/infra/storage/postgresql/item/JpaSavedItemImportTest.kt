@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportFilter
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.Platform
@@ -26,12 +27,12 @@ class JpaSavedItemImportTest : StorageTest() {
     private var sequence = 0
 
     @Test
-    fun `전체 목록에는 정리가 끝나 카테고리가 생긴 것을 뺀 내 저장물만 들어간다`() {
+    fun `전체 목록에는 카테고리가 생겨 컬렉션에 들어간 것을 뺀 내 저장물만 들어간다`() {
         val pending = item(savedAt = NOW.plusSeconds(5), status = ProcessStatus.PENDING)
         val processing = item(savedAt = NOW.plusSeconds(4), status = ProcessStatus.PROCESSING)
         val failed = item(savedAt = NOW.plusSeconds(3), status = ProcessStatus.FAILED)
         val unclassified = item(savedAt = NOW.plusSeconds(2), status = ProcessStatus.DONE)
-        val chosenOnFailed = item(
+        item(
             savedAt = NOW.plusSeconds(1),
             status = ProcessStatus.FAILED,
             category = Category.PLACE,
@@ -43,7 +44,7 @@ class JpaSavedItemImportTest : StorageTest() {
 
         val items = savedItemRepository.findImportItems(MEMBER, ImportFilter.ALL, after = null, limit = 50)
 
-        assertEquals(listOf(pending, processing, failed, unclassified, chosenOnFailed), items.ids())
+        assertEquals(listOf(pending, processing, failed, unclassified), items.ids())
     }
 
     @Test
@@ -59,6 +60,23 @@ class JpaSavedItemImportTest : StorageTest() {
         val items = savedItemRepository.findImportItems(MEMBER, ImportFilter.UNCLASSIFIED, after = null, limit = 50)
 
         assertEquals(listOf(unclassified), items.ids())
+    }
+
+    @Test
+    fun `두 목록의 개수를 목록과 같은 기준으로 센다`() {
+        item(status = ProcessStatus.PENDING)
+        item(status = ProcessStatus.PROCESSING)
+        item(status = ProcessStatus.FAILED)
+        item(status = ProcessStatus.DONE)
+        item(status = ProcessStatus.DONE)
+        item(status = ProcessStatus.FAILED, category = Category.ETC, categorySource = CategorySource.AI)
+        item(status = ProcessStatus.DONE, category = Category.PLACE)
+        item(status = ProcessStatus.DONE, deleted = true)
+        item(status = ProcessStatus.DONE, memberId = OTHER_MEMBER)
+
+        val counts = savedItemRepository.countImportItems(MEMBER)
+
+        assertEquals(ImportCounts(all = 5, unclassified = 2), counts)
     }
 
     @Test

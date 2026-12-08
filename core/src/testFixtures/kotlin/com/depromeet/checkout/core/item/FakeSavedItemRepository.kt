@@ -112,9 +112,9 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun countCards(memberId: Long, filter: ItemFilter): Long = collection(memberId, filter).size.toLong()
 
-    /** 실제 구현과 같은 컬렉션 기준(DONE, 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
+    /** 실제 구현과 같은 컬렉션 기준([SavedItem.isInCollection], 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
     private fun collection(memberId: Long, filter: ItemFilter): List<SavedItem> = items.values
-        .filter { it.memberId == memberId && it.deletedAt == null && it.processStatus == ProcessStatus.DONE }
+        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection() }
         .filter {
             when (filter) {
                 ItemFilter.ALL -> true
@@ -169,10 +169,35 @@ class FakeSavedItemRepository : SavedItemRepository {
         return deleted
     }
 
+    override fun fallBackToEtc(id: Long, now: Instant): Int = update(id, {
+        it.deletedAt == null && it.isAutoClassifyTarget()
+    }) {
+        it.copy(
+            category = Category.ETC,
+            categorySource = CategorySource.AI,
+            categoryData = null,
+            version = it.version + 1,
+            updatedAt = now,
+        )
+    }
+
     override fun updateMemo(id: Long, memo: String?, now: Instant): Int =
         update(id, { it.deletedAt == null && it.processStatus in MEMO_EDITABLE && it.memo != memo }) {
-            it.copy(memo = memo, version = it.version + 1, updatedAt = now)
+            it.copy(
+                memo = memo,
+                memoWrittenAt = if (memo != null) now else it.memoWrittenAt,
+                version = it.version + 1,
+                updatedAt = now,
+            )
         }
+
+    override fun countImportItems(memberId: Long): ImportCounts {
+        val mine = items.values.filter { it.memberId == memberId && it.deletedAt == null }
+        return ImportCounts(
+            all = mine.count { it.isInImportList(ImportFilter.ALL) }.toLong(),
+            unclassified = mine.count { it.isInImportList(ImportFilter.UNCLASSIFIED) }.toLong(),
+        )
+    }
 
     override fun findImportItems(
         memberId: Long,

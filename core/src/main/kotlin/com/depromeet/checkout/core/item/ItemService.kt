@@ -140,19 +140,26 @@ class ItemService(
             ?.takeIf { it.memberId == memberId && it.deletedAt == null }
             ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
         val now = clock.instant()
-        // 재분류 버튼은 정리가 끝난 미분류 저장물에서만, 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다.
-        // 그 밖은 조회하지 않는다.
+        // 분류 중 · 결과는 자동 분류 대상(정리가 끝났거나 실패한 미분류 · AI 기타)에서만, 재분류 횟수는 재분류 대상에서만,
+        // 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
+        val classifiable = item.isAutoClassifyTarget()
         val reclassifiable = item.canReclassify()
         val failed = item.failReason() != null
+        val member = if (classifiable) memberRepository.findById(memberId) else null
+        val latestAnalyze = if (classifiable) jobRepository.findLatestAnalyze(itemId) else null
         return ItemDetail.of(
             item,
             domains,
-            reclassify = ReclassifyProgress.of(
-                item,
-                latestJob = if (reclassifiable) jobRepository.findLatestReclassify(itemId) else null,
-                member = if (reclassifiable) memberRepository.findById(memberId) else null,
-                now = now,
-            ),
+            reclassify = ReclassifyProgress.of(item, latestAnalyze, member, now),
+            lastClassifiedAt = if (reclassifiable) {
+                ReclassifyTimeLimit.lastClassifiedAt(
+                    latestAnalyze,
+                    member,
+                    now,
+                )
+            } else {
+                null
+            },
             reclassifyLimitReached = reclassifiable &&
                 reclassifiedToday(memberId, now) >= limitSettings.reclassifyDaily,
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
@@ -218,7 +225,7 @@ class ItemService(
     /**
      * S-6 메모 쓰기 · 고치기 · 지우기. 저장한 메모를 돌려준다(앞뒤 공백을 뺀 값, 지웠으면 null).
      * 판정 순서: 약관 동의(403) → 내 저장물(404) → 길이(400) → 정리 상태(409) → 같은 값이면 그대로(200).
-     * 바뀌면 메모와 임베딩 작업을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
+     * 바뀌면 메모와 임베딩 작업(정리 실패 저장물이면 메모 자동 분류 작업도, [ItemWriteService.changeMemo])을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
      */
     fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
         requireTermsAgreed(memberId)
@@ -228,7 +235,7 @@ class ItemService(
             throw AppException(ItemError.ITEM_MEMO_NOT_EDITABLE, "itemId=$itemId processStatus=${item.processStatus}")
         }
         if (item.memo == newMemo) return newMemo
-        writeService.changeMemo(itemId, newMemo, clock.instant())?.let { publish(it) }
+        writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it) }
         return newMemo
     }
 
@@ -316,13 +323,14 @@ class ItemService(
 
     // 정리 상태 목록 · 확인(I-2 · I-5)은 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙).
 
-    /** I-2 정리 상태 목록. 카드는 링크 저장(I-1)과 같은 [ImportCard.of] 로 만든다. */
+    /** I-2 정리 상태 목록. 카드는 링크 저장(I-1)과 같은 [ImportCard.of] 로 만든다. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 두 목록의 개수를 준다. */
     fun importList(memberId: Long, filter: ImportFilter, cursor: String?, size: Int): ImportCardPage {
         if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
         val after = cursor?.let { ItemCursor.parse(it) }
         val items = savedItemRepository.findImportItems(memberId, filter, after, size + 1)
         val page = items.take(size)
         return ImportCardPage(
+            counts = if (after == null) savedItemRepository.countImportItems(memberId) else null,
             items = importCards(page),
             nextCursor = if (items.size > size) page.last().let { ItemCursor(it.createdAt, it.id!!) } else null,
         )
@@ -339,6 +347,7 @@ class ItemService(
         val mine = requested.mapNotNull { found[it] }
         val (listed, completed) = mine.partition { it.isInImportList(ImportFilter.ALL) }
         return ImportStatus(
+            counts = savedItemRepository.countImportItems(memberId),
             items = importCards(listed),
             completedItemIds = completed.map { it.id!! },
         )

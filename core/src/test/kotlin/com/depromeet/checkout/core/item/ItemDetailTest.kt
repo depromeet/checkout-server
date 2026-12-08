@@ -11,6 +11,7 @@ class ItemDetailTest {
     private fun detailOf(
         item: SavedItem,
         reclassifying: Boolean = false,
+        lastClassifiedAt: Instant? = null,
         reclassifyLimitReached: Boolean = false,
         retryFailedToday: Boolean = false,
         retryLimitReached: Boolean = false,
@@ -18,6 +19,7 @@ class ItemDetailTest {
         item,
         FakeRegistrableDomains(),
         ReclassifyProgress(inProgress = reclassifying, result = null),
+        lastClassifiedAt,
         reclassifyLimitReached,
         retryFailedToday,
         retryLimitReached,
@@ -102,8 +104,15 @@ class ItemDetailTest {
     }
 
     @Test
-    fun `정리가 끝난 미분류 링크만 저장물은 링크만이고 재분류할 수 있다`() {
-        val item = savedItem(id = 1, collectLevel = CollectLevel.LINK_MEMO, title = null, category = null)
+    fun `정리가 끝난 미분류 링크만 저장물은 메모를 쓰면 링크만이고 재분류할 수 있다`() {
+        val item = savedItem(
+            id = 1,
+            collectLevel = CollectLevel.LINK_MEMO,
+            title = null,
+            category = null,
+            memo = "메모",
+            memoWrittenAt = AT,
+        )
 
         val detail = detailOf(item)
 
@@ -123,11 +132,20 @@ class ItemDetailTest {
 
     @Test
     fun `오늘 재분류를 다 썼으면 재분류 버튼이 한도에 걸린다`() {
-        val item = savedItem(id = 1, category = null)
+        val item = savedItem(id = 1, category = null, memo = "메모", memoWrittenAt = AT)
 
         val detail = detailOf(item, reclassifyLimitReached = true)
 
         assertEquals(ItemReclassifyState.LIMIT_REACHED, detail.reclassify)
+    }
+
+    @Test
+    fun `마지막 분류 뒤에 메모를 고치지 않았으면 재분류 버튼이 메모를 고쳐야 한다고 보인다`() {
+        val item = savedItem(id = 1, category = null, memo = "메모", memoWrittenAt = AT)
+
+        val detail = detailOf(item, lastClassifiedAt = AT.plusSeconds(1))
+
+        assertEquals(ItemReclassifyState.MEMO_NOT_CHANGED, detail.reclassify)
     }
 
     companion object {

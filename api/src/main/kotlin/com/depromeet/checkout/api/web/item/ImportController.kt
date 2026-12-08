@@ -54,8 +54,9 @@ class ImportController(private val itemService: ItemService) {
         summary = "I-2 정리 상태 목록",
         description =
         "지운 저장물은 빠진다. 최근 저장순. " +
-            "정리가 끝난 뒤 카테고리가 생기면(AI 분류, 미분류에서 직접 고르기) 두 목록에서 모두 빠진다. " +
-            "정리 실패 저장물은 카테고리를 골라도 전체 목록에 남는다. " +
+            "카테고리가 생기면(AI 분류, 메모 자동 분류, 직접 고르기) 두 목록에서 모두 빠진다. " +
+            "정리 실패 저장물도 카테고리가 생기면 빠지고 정리 실패인 채로 컬렉션에 들어간다. " +
+            "counts 는 두 목록의 개수이고 첫 페이지에만 준다. " +
             "가져오기 탭을 보는 동안 바뀐 카드는 I-5 로 받는다. 동의를 철회해도 부를 수 있다. " +
             "400 INVALID_INPUT(잘못된 filter · cursor · size).",
     )
@@ -77,6 +78,7 @@ class ImportController(private val itemService: ItemService) {
             "받아들인 요청만 다시 정리 한도에 센다. 요청이 겹치면 하나만 받아들이고 나머지는 409 다. " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
             "409 ITEM_RETRY_NOT_ALLOWED(정리 실패가 아님 · 원문 접근 제한 · 정리 한도로 실패한 날), 429 ITEM_RETRY_LIMIT_EXCEEDED. " +
+            "메모 자동 분류 중이면 그 분류를 끝내고 받는다. " +
             "409 와 429 에 함께 걸리면 409 다.",
     )
     @PostMapping("/items/{itemId}/retry")
@@ -100,6 +102,7 @@ class ImportController(private val itemService: ItemService) {
         description =
         "가져오기 탭을 보는 동안 정리 전 · 정리 중 카드의 ID 로 5초마다 부른다. " +
             "아직 I-2 전체 목록에 있으면 items 에 카드로, 빠졌으면 completedItemIds 에 넣는다. 같은 ID 는 한 번만 준다. " +
+            "counts 는 지금 두 목록의 개수다(I-2 와 같음). " +
             "지운 저장물, 다른 회원의 저장물, 없는 ID 는 items · completedItemIds 어디에도 넣지 않고 404 를 주지 않는다. " +
             "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(잘못된 ids).",
     )

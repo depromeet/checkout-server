@@ -18,7 +18,7 @@ import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** 컬렉션 조회(S-1 · S-2) 쿼리. 정리 완료 · 지우지 않음 · 내 것 기준과 순서 · 이어 받기를 본다. */
+/** 컬렉션 조회(S-1 · S-2) 쿼리. 컬렉션 기준(정리 완료, 카테고리가 있는 정리 실패) · 지우지 않음 · 내 것 기준과 순서 · 이어 받기를 본다. */
 class JpaSavedItemCollectionTest : StorageTest() {
     @Autowired
     private lateinit var savedItemRepository: SavedItemRepository
@@ -26,7 +26,7 @@ class JpaSavedItemCollectionTest : StorageTest() {
     private var sequence = 0
 
     @Test
-    fun `컬렉션에는 정리가 끝났고 지우지 않은 내 저장물만 들어간다`() {
+    fun `컬렉션에는 정리가 끝났거나 카테고리가 생긴 정리 실패인, 지우지 않은 내 저장물만 들어간다`() {
         val done = item()
         item(status = ProcessStatus.PENDING)
         item(status = ProcessStatus.PROCESSING)
@@ -276,27 +276,34 @@ class JpaSavedItemCollectionTest : StorageTest() {
     }
 
     @Test
-    fun `카테고리를 직접 고른 정리 실패 저장물은 현황과 목록과 개수에 들어가지 않는다`() {
+    fun `카테고리가 생긴 정리 실패 저장물은 현황과 목록과 개수에 들어간다`() {
         val done = item(ogImageUrl = "https://img.example.com/done.png")
         val chosen = item(
             savedAt = NOW.plusSeconds(1),
             status = ProcessStatus.FAILED,
             ogImageUrl = "https://img.example.com/failed.png",
         )
-        savedItemRepository.changeCategory(chosen, Category.PLACE, NOW.plusSeconds(2))
+        item(
+            savedAt = NOW.plusSeconds(2),
+            status = ProcessStatus.FAILED,
+            ogImageUrl = "https://img.example.com/none.png",
+        )
+        savedItemRepository.changeCategory(chosen, Category.PLACE, NOW.plusSeconds(3))
 
         val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4)
 
-        assertEquals(1, summary.totalCount)
-        assertEquals(1, summary.unconfirmedCount)
-        assertEquals(listOf(done), summary.recent.ids())
-        assertEquals(NOW, summary.unconfirmedLastSavedAt)
-        assertEquals("https://img.example.com/done.png", summary.unconfirmedThumbnailUrl)
-        assertEquals(
-            listOf(done),
-            savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50).ids(),
-        )
-        assertEquals(1, savedItemRepository.countCards(MEMBER, ItemFilter.ALL))
+        assertEquals(2, summary.totalCount)
+        assertEquals(2, summary.unconfirmedCount)
+        assertEquals(listOf(chosen, done), summary.recent.ids())
+        assertEquals(NOW.plusSeconds(1), summary.unconfirmedLastSavedAt)
+        assertEquals("https://img.example.com/failed.png", summary.unconfirmedThumbnailUrl)
+        for (filter in listOf(ItemFilter.ALL, ItemFilter.UNCONFIRMED)) {
+            assertEquals(
+                listOf(chosen, done),
+                savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50).ids(),
+            )
+            assertEquals(2, savedItemRepository.countCards(MEMBER, filter))
+        }
     }
 
     private fun item(

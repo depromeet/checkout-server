@@ -54,18 +54,22 @@ interface ProcessingJobRepository {
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 
+    /** 저장물의 가장 최근 정리(ANALYZE) 작업. 사유는 가리지 않고 끝난 작업도 본다. 정리 작업이 없으면 null 이다. */
+    fun findLatestAnalyze(savedItemId: Long): ProcessingJob?
+
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveAnalyze(savedItemId: Long): Boolean
 
     // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
+    // 메모 자동 분류(S-6) 작업은 ANALYZE · MEMO_CLASSIFY 다. 화면의 분류 중은 둘을 함께 보고, 하루 재분류 횟수는 재분류만 센다.
 
-    /** [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 재분류 작업. 저장물마다 많아야 하나다(진행 중인 ANALYZE 는 하나). */
+    /**
+     * [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 자동 분류 작업(재분류 · 메모 자동 분류). 저장물마다 많아야 하나다
+     * (진행 중인 ANALYZE 는 하나).
+     */
     fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob>
 
-    /** 저장물의 가장 최근 재분류 작업. 끝난 작업도 본다. 재분류한 적이 없으면 null 이다. */
-    fun findLatestReclassify(savedItemId: Long): ProcessingJob?
-
-    /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
+    /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 메모 자동 분류는 세지 않는다. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
     fun countReclassifySince(memberId: Long, since: Instant): Long
 
     // 다시 정리(I-3) 작업은 ANALYZE · RETRY 다. 이 사유의 작업은 다시 정리 요청만 만든다.

@@ -1,6 +1,5 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
@@ -71,12 +70,9 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
             }
         }
 
-    override fun findLatestReclassify(savedItemId: Long): ProcessingJob? =
-        jobJpaRepository.findFirstBySavedItemIdAndJobTypeAndReasonOrderByCreatedAtDescIdDesc(
-            savedItemId,
-            JobType.ANALYZE,
-            JobReason.CATEGORY_CHANGED,
-        )?.toDomain()
+    override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? =
+        jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByCreatedAtDescIdDesc(savedItemId, JobType.ANALYZE)
+            ?.toDomain()
 
     override fun countReclassifySince(memberId: Long, since: Instant): Long =
         jobJpaRepository.countReclassifySince(memberId, since)

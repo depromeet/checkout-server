@@ -546,6 +546,22 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `정리 상태 목록은 첫 페이지에만 필터와 상관없이 두 목록의 개수를 준다`() {
+        (0L..2).forEach { put(savedAt = BASE.plusSeconds(it), status = ProcessStatus.PENDING, category = null) }
+        put(category = null)
+        put(status = ProcessStatus.FAILED, category = Category.ETC)
+        put()
+
+        val all = service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 2)
+        val unclassified = service.importList(MEMBER, ImportFilter.UNCLASSIFIED, cursor = null, size = 2)
+        val next = service.importList(MEMBER, ImportFilter.ALL, assertNotNull(all.nextCursor).encode(), size = 2)
+
+        assertEquals(ImportCounts(all = 4, unclassified = 1), all.counts)
+        assertEquals(ImportCounts(all = 4, unclassified = 1), unclassified.counts)
+        assertNull(next.counts)
+    }
+
+    @Test
     fun `정리 상태 목록 크기가 1에서 50 사이가 아니거나 커서가 서버가 만든 것이 아니면 INVALID_INPUT 이다`() {
         val calls = listOf(
             { service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 0) },
@@ -572,6 +588,18 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `정리 상태 확인은 지금 두 목록의 개수를 준다`() {
+        val processing = put(status = ProcessStatus.PROCESSING, category = null)
+        put(category = null)
+        put(status = ProcessStatus.FAILED, category = null)
+        put()
+
+        val status = service.importStatus(MEMBER, listOf(processing))
+
+        assertEquals(ImportCounts(all = 3, unclassified = 1), status.counts)
+    }
+
+    @Test
     fun `미분류 저장물에 카테고리를 고르면 정리 상태 목록에서 빠지고 확인에서는 완료다`() {
         val unclassified = put(status = ProcessStatus.DONE, category = null)
 
@@ -582,17 +610,18 @@ class ItemServiceTest {
     }
 
     @Test
-    fun `정리 실패 저장물은 카테고리를 골라도 정리 상태 목록에 남고 컬렉션에 들어가지 않는다`() {
+    fun `정리 실패 저장물은 카테고리를 고르면 정리 상태 목록에서 빠지고 정리 실패인 채로 컬렉션에 들어간다`() {
         val failed = put(status = ProcessStatus.FAILED, category = null)
 
         service.chooseCategory(MEMBER, failed, Category.PLACE)
 
+        assertEquals(emptyList(), service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items)
+        assertEquals(listOf(failed), service.importStatus(MEMBER, listOf(failed)).completedItemIds)
         assertEquals(
             listOf(failed),
-            service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items.map { it.itemId },
+            service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20).items.map { it.itemId },
         )
-        assertEquals(listOf(failed), service.importStatus(MEMBER, listOf(failed)).items.map { it.itemId })
-        assertEquals(emptyList(), service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20).items)
+        assertEquals(ProcessStatus.FAILED, service.detail(MEMBER, failed).processStatus)
     }
 
     @Test

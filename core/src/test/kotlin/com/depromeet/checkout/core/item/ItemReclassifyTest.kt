@@ -13,6 +13,7 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -137,14 +138,62 @@ class ItemReclassifyTest {
     }
 
     @Test
-    fun `재분류가 끝나 카테고리를 찾지 못한 저장물은 다시 요청할 수 있고 한 번 더 센다`() {
+    fun `재분류가 끝난 뒤 메모를 고치지 않았으면 409 이고 횟수를 쓰지 않는다`() {
         val itemId = unclassified()
         service.reclassify(memberId, itemId)
-        jobs.failUnfinished(jobs.all().single().id!!, "TEST", null, NOW)
+        finishLatestJob(itemId)
+        clock.advance(Duration.ofMinutes(1))
+
+        val error = assertFailsWith<AppException> { service.reclassify(memberId, itemId) }
+
+        assertEquals(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, error.errorCode)
+        assertEquals(1, service.limits(memberId).reclassify.used)
+    }
+
+    @Test
+    fun `재분류가 끝나 카테고리를 찾지 못한 저장물은 메모를 고치면 다시 요청할 수 있고 한 번 더 센다`() {
+        val itemId = unclassified()
+        service.reclassify(memberId, itemId)
+        finishLatestJob(itemId)
+        clock.advance(Duration.ofMinutes(1))
+        service.writeMemo(memberId, itemId, "고친 메모")
 
         val result = service.reclassify(memberId, itemId)
 
         assertEquals(2, result.limit.used)
+    }
+
+    @Test
+    fun `메모가 없는 미분류 저장물은 409 다`() {
+        val itemId = items.put(savedItem(memberId = memberId, category = null, createdAt = SAVED_AT)).id!!
+
+        val error = assertFailsWith<AppException> { service.reclassify(memberId, itemId) }
+
+        assertEquals(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, error.errorCode)
+    }
+
+    @Test
+    fun `정리가 끝난 뒤 메모를 고친 AI 기타 저장물은 재분류를 받는다`() {
+        val itemId = items.put(savedItem(memberId = memberId, category = Category.ETC, createdAt = SAVED_AT)).id!!
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, SAVED_AT))
+        finishLatestJob(itemId)
+        clock.advance(Duration.ofMinutes(1))
+        service.writeMemo(memberId, itemId, "고친 메모")
+
+        val result = service.reclassify(memberId, itemId)
+
+        assertEquals(ItemReclassifyState.IN_PROGRESS, result.reclassify)
+    }
+
+    @Test
+    fun `마지막 분류 뒤에 메모를 고치지 않은 미분류 저장물의 상세는 메모를 고쳐야 재분류할 수 있다`() {
+        val itemId = unclassified()
+        service.reclassify(memberId, itemId)
+        finishLatestJob(itemId)
+
+        val detail = service.detail(memberId, itemId)
+
+        assertEquals(ItemReclassifyState.MEMO_NOT_CHANGED, detail.reclassify)
     }
 
     @Test
@@ -219,6 +268,8 @@ class ItemReclassifyTest {
         val itemId = service.save(memberId, "https://example.com/chosen", null).card.itemId
         jobs.all().forEach { jobs.failUnfinished(it.id!!, "TEST", null, NOW) }
         items.updateProcessStatus(itemId, ProcessStatus.DONE, null, NOW)
+        clock.advance(Duration.ofMinutes(1))
+        service.writeMemo(memberId, itemId, "메모")
         service.reclassify(memberId, itemId)
         service.chooseCategory(memberId, itemId, Category.PLACE)
 
@@ -229,8 +280,16 @@ class ItemReclassifyTest {
         assertEquals(ItemReclassifyState.HIDDEN, service.detail(memberId, itemId).reclassify)
     }
 
-    private fun unclassified(): Long =
-        items.put(savedItem(memberId = memberId, category = null, createdAt = SAVED_AT)).id!!
+    /** 정리가 끝난 미분류 저장물. 저장할 때 쓴 메모가 있고 분류한 적이 없어 재분류를 요청할 수 있다. */
+    private fun unclassified(): Long = items.put(
+        savedItem(memberId = memberId, category = null, memo = "메모", memoWrittenAt = SAVED_AT, createdAt = SAVED_AT),
+    ).id!!
+
+    private fun finishLatestJob(itemId: Long) {
+        val jobId = jobs.findLatestAnalyze(itemId)!!.id!!
+        val attempt = jobs.start(jobId, clock.instant(), clock.instant())!!
+        jobs.complete(jobId, attempt, clock.instant())
+    }
 
     companion object {
         private val NOW = Instant.parse("2026-12-12T03:00:00Z")

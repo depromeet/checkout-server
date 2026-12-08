@@ -62,7 +62,7 @@ data class ImportCard(
             canSendToExternalAi: Boolean,
         ): ImportCard {
             // 재분류 중에 카테고리를 직접 고르면 작업이 남아 있어도 재분류 중이 아니다. S-3 `reclassify` 가 HIDDEN 인 것과 맞춘다.
-            val reclassifying = reclassifyJobActive && item.canReclassify()
+            val reclassifying = reclassifyJobActive && item.isAutoClassifyTarget()
             val chip = ImportChip.of(item.processStatus, reclassifying, canSendToExternalAi)
             val failReason = item.failCode.takeIf { chip == ImportChip.FAILED }
             return ImportCard(
@@ -105,11 +105,16 @@ sealed interface ItemSaveOutcome {
     data class AlreadySaved(override val item: SavedItem, override val used: Int) : ItemSaveOutcome
 }
 
-/** 정리 상태 목록(I-2) 한 페이지. [nextCursor] 가 null 이면 끝이다. */
-data class ImportCardPage(val items: List<ImportCard>, val nextCursor: ItemCursor?)
+/** 정리 상태 목록 두 개(I-2 `filter`)의 전체 개수. 지운 저장물은 세지 않는다. */
+data class ImportCounts(val all: Long, val unclassified: Long)
+
+/** 정리 상태 목록(I-2) 한 페이지. [counts] 는 첫 페이지에만 있다. [nextCursor] 가 null 이면 끝이다. */
+data class ImportCardPage(val counts: ImportCounts?, val items: List<ImportCard>, val nextCursor: ItemCursor?)
 
 /** 정리 상태 확인(I-5) 결과. */
 data class ImportStatus(
+    /** 지금 두 목록의 개수. I-2 의 [ImportCardPage.counts] 와 같은 기준이다. */
+    val counts: ImportCounts,
     /** 아직 정리 상태 목록에 있는 저장물의 카드. 요청한 ID 순서다. */
     val items: List<ImportCard>,
     /** 정리 · 분류가 끝나 목록에서 빠진 저장물. 요청한 ID 순서다. */

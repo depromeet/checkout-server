@@ -119,12 +119,16 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
 
     @Synchronized
-    override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
-        jobs.values.filter { it.savedItemId in savedItemIds && it.isReclassify() && it.status in ACTIVE }
+    override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> = jobs.values.filter {
+        it.savedItemId in savedItemIds &&
+            it.jobType == JobType.ANALYZE &&
+            (it.reason == JobReason.CATEGORY_CHANGED || it.reason == JobReason.MEMO_CLASSIFY) &&
+            it.status in ACTIVE
+    }
 
     @Synchronized
-    override fun findLatestReclassify(savedItemId: Long): ProcessingJob? = jobs.values.filter {
-        it.savedItemId == savedItemId && it.isReclassify()
+    override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? = jobs.values.filter {
+        it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE
     }.maxWithOrNull(compareBy<ProcessingJob>({ it.createdAt }, { it.id }))
 
     @Synchronized

@@ -465,6 +465,72 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `메모를 넣어 저장하면 저장한 시각이 메모 시각이다`() {
+        val id = savedItemRepository.insert(newItem(memo = "메모")).id
+
+        assertEquals(NOW, savedItemRepository.findById(id)?.memoWrittenAt)
+    }
+
+    @Test
+    fun `메모를 쓰거나 고치면 메모 시각을 채우고 지우면 그대로 둔다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+
+        savedItemRepository.updateMemo(id, "메모", NOW.plusSeconds(1))
+        val written = savedItemRepository.findById(id)?.memoWrittenAt
+        savedItemRepository.updateMemo(id, "고친 메모", NOW.plusSeconds(2))
+        val changed = savedItemRepository.findById(id)?.memoWrittenAt
+        savedItemRepository.updateMemo(id, null, NOW.plusSeconds(3))
+        val cleared = savedItemRepository.findById(id)?.memoWrittenAt
+
+        assertEquals(NOW.plusSeconds(1), written)
+        assertEquals(NOW.plusSeconds(2), changed)
+        assertEquals(NOW.plusSeconds(2), cleared)
+    }
+
+    @Test
+    fun `자동 분류 오류면 미분류 저장물을 AI 가 고른 기타로 두고 version 을 올린다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.ACCESS_DENIED, NOW)
+
+        val updated = savedItemRepository.fallBackToEtc(id, NOW.plusSeconds(1))
+
+        assertEquals(1, updated)
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(Category.ETC, item.category)
+        assertEquals(CategorySource.AI, item.categorySource)
+        assertEquals(ProcessStatus.FAILED, item.processStatus)
+        assertEquals(1, item.version)
+    }
+
+    @Test
+    fun `자동 분류 오류면 AI 가 고른 카테고리가 있는 정리 실패 저장물도 기타로 둔다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.ACCESS_DENIED, NOW)
+        savedItemRepository.saveAnalysisResult(id, 0, analysisResult().copy(category = Category.PLACE), NOW)
+
+        val updated = savedItemRepository.fallBackToEtc(id, NOW.plusSeconds(1))
+
+        assertEquals(1, updated)
+        assertEquals(Category.ETC, savedItemRepository.findById(id)?.category)
+    }
+
+    @Test
+    fun `자동 분류 오류여도 직접 고른 카테고리와 정리 중 저장물은 바꾸지 않는다`() {
+        val chosen = savedItemRepository.insert(newItem(hash = "1".repeat(64))).id
+        savedItemRepository.updateProcessStatus(chosen, ProcessStatus.DONE, null, NOW)
+        savedItemRepository.changeCategory(chosen, Category.PLACE, NOW)
+        val processing = savedItemRepository.insert(newItem(hash = "2".repeat(64))).id
+        savedItemRepository.updateProcessStatus(processing, ProcessStatus.PROCESSING, null, NOW)
+
+        val updated = listOf(chosen, processing).sumOf { savedItemRepository.fallBackToEtc(it, NOW) }
+
+        assertEquals(0, updated)
+        assertEquals(Category.PLACE, savedItemRepository.findById(chosen)?.category)
+        assertNull(savedItemRepository.findById(processing)?.category)
+    }
+
+    @Test
     fun `정리 실패 저장물은 메모를 바꿀 수 있다`() {
         val id = savedItemRepository.insert(newItem()).id
         savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)

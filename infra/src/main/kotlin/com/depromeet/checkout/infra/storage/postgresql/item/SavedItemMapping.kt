@@ -16,6 +16,7 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     platform = platform,
     collectLevel = collectLevel,
     memo = memo,
+    memoWrittenAt = memoWrittenAt,
     title = title,
     ogImageUrl = ogImageUrl,
     processStatus = processStatus,
