@@ -126,6 +126,24 @@ class ItemMemoEmbeddingTest {
         assertEquals(emptyList(), search())
     }
 
+    @Test
+    fun `예전 메모로 벡터를 만든 작업이 메모를 지웠다가 다시 쓴 뒤에 끝나도 예전 메모의 벡터를 저장하지 않는다`() {
+        val id = memoOnlyItem("성수동 조용한 카페")
+        service.writeMemo(memberId, id, "고친 메모")
+        // 고친 메모로 벡터를 만든 작업이 결과를 저장하기 전에, 메모를 지우고 지우기 작업이 끝난 뒤 메모를 다시 쓴다.
+        val late = handler.handle(start(waitingEmbedJobs().single()))
+        service.writeMemo(memberId, id, null)
+        runWaitingEmbedJobs()
+        service.writeMemo(memberId, id, "다시 쓴 메모")
+
+        late.save()
+
+        assertNull(items.findEmbedding(id))
+        runWaitingEmbedJobs()
+        assertEquals(items.findById(id)!!.version, assertNotNull(items.findEmbedding(id)).savedItemVersion)
+        assertEquals("메모: 다시 쓴 메모", embeddingClient.requests.last().text)
+    }
+
     /** 요약 없이 메모만 있는 정리 완료 저장물(링크만 저장)과 그 메모로 만든 벡터. */
     private fun memoOnlyItem(memo: String): Long {
         val id = items.put(

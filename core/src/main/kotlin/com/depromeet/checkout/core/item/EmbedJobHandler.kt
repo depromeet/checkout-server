@@ -17,7 +17,7 @@ import java.time.Clock
 
 /**
  * EMBED 작업: 실행할 때의 저장물로 검색 벡터를 만들어 저장한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고,
- * 요약도 메모도 없으면 만들지 않는다. 결과를 저장할 때 요약도 메모도 없는 저장물이면 예전 벡터(지운 메모로 만든 것)를 지운다.
+ * 요약도 메모도 없으면 만들지 않는다. 만드는 동안 요약 · 메모가 바뀌었으면 저장하지 않는다. 결과를 저장할 때 요약도 메모도 없는 저장물이면 예전 벡터(지운 메모로 만든 것)를 지운다.
  *
  * 정리 중인 저장물은 벡터를 저장하는 트랜잭션에서 정리 완료로 바꾸고, 벡터를 끝내 만들지 못하면 정리 실패로 바꾼다([embedFinishesProcessing]).
  * 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다. 정리 중이 아닌 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
@@ -55,7 +55,11 @@ class EmbedJobHandler(
             val current = itemRepository.findByIdLocked(item.id)?.takeIf { it.deletedAt == null }
                 ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
             if (hasContent(current)) {
-                embedding?.let { itemRepository.saveEmbedding(it) }
+                // 벡터를 만든 요약 · 메모가 그사이 바뀌었으면 저장하지 않는다. 그 변경이 만든 벡터 작업이 맡는다.
+                // 버전으로 비교하지 않는다. 카테고리 직접 고르기는 version 을 올리지만 벡터 작업을 만들지 않는다.
+                if (current.summary == item.summary && current.memo == item.memo) {
+                    embedding?.let { itemRepository.saveEmbedding(it) }
+                }
             } else {
                 itemRepository.deleteEmbeddingUpTo(item.id, current.version)
             }
