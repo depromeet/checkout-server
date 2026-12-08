@@ -5,3 +5,9 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+logging:
+  structured:
+    format:
+      # 운영 로그는 JSON 한 줄씩(ECS 형식) 남긴다. journald → 관측 도구에서 수준·로거·MDC 필드로 나눠 찾는다.
+      console: ecs

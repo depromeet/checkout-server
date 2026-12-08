@@ -1,0 +1,11 @@
+# 매일 18:30 UTC(03:30 KST). Lightsail 자동 스냅샷(18:00 UTC) 뒤다.
+# 서버가 꺼져 있어 놓친 실행은 켜진 뒤 한 번 실행한다(Persistent).
+[Unit]
+Description=checkout 운영 DB 백업 (매일)
+
+[Timer]
+OnCalendar=*-*-* 18:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -17,8 +17,7 @@ resource "aws_lightsail_instance" "main" {
   }
 
   lifecycle {
-    # 2GB → 4GB 교체 동안만 false. 교체 apply 뒤 다음 PR 에서 true 로 되돌린다.
-    prevent_destroy = false
+    prevent_destroy = true
     ignore_changes  = [user_data]
   }
 }

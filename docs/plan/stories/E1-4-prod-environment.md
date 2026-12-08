@@ -38,7 +38,7 @@
   - [x] server plan → 확인 → apply (12개, 다시 plan 해 차이 없음, 인스턴스 running·포트 80/443 + 22는 lightsail-connect만·자동 스냅샷 확인)
   - [x] user_data: Docker(journald 드라이버, live-restore, no-new-privileges), swap 2GB, journald 1GB, 옛 이미지 정리 타이머, 보안 업데이트 자동 적용, SSM 에이전트, AWS CLI. Lightsail이 앞에 자기 스크립트를 붙여 sh(dash)로 돌려서 sh 껍데기 + bash 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`)로 바꿈
   - [x] 지금 서버는 처음 user_data가 `pipefail`에서 멈춰서, 고친 스크립트를 Run Command로 실행(성공). 설치 결과 확인
-  - [ ] 4GB(`medium_3_0`, 2 vCPU, 80GB, $24)로 다시 만들기 (Terraform PR). 서버가 빈 지금 `bundle_id`만 바꿔 새로 만들고 고정 IP 다시 붙이기, `free -m`으로 쓸 수 있는 메모리 확인. 인스턴스 `prevent_destroy`는 이 PR에서 끄고 운영 compose PR에서 다시 켬. 이름이 같아도 고정 IP 연결·공개 포트를 다시 만들게 `replace_triggered_by`(새 인스턴스는 기본 포트 22가 열려 뜸). SSM은 처음처럼 `browser_ssh_enabled`를 잠깐 켜고 브라우저 SSH로 다시 등록한 뒤 끔, 옛 노드 등록 해제
+  - [x] 4GB(`medium_3_0`, 2 vCPU, 80GB, $24)로 다시 만들기 (Terraform PR). 서버가 빈 지금 `bundle_id`만 바꿔 새로 만들고 고정 IP 다시 붙이기, `free -m`으로 쓸 수 있는 메모리 확인. 인스턴스 `prevent_destroy`는 이 PR에서 끄고 운영 compose PR에서 다시 켬. 이름이 같아도 고정 IP 연결·공개 포트를 다시 만들게 `replace_triggered_by`(새 인스턴스는 기본 포트 22가 열려 뜸). SSM은 처음처럼 `browser_ssh_enabled`를 잠깐 켜고 브라우저 SSH로 다시 등록한 뒤 끔, 옛 노드 등록 해제 → 12/8 apply(#166): `medium_3_0` running, 고정 IP 다시 붙음, 새 노드 등록·옛 노드 해제·22 닫음, 다시 plan 차이 없음. `free -m` 전체 3,832MB(추정보다 68 적음)
   - [ ] 4GB 메모리 실측 (메모리 실측). 관측 도구까지 모두 켠 상태로 30분 부하(저장 반복 + 링크 정리 작업 4개 동시 + 채팅·목록 조회). LLM은 실제로 부르지 않고 가짜 LLM 서버(`baseUrl` 설정)로, 링크 수집도 가짜 페이지 서버로. `docker stats` 최고값, `free -m`, `vmstat` swap 입출력, OOMKilled 확인
     - 통과: 컨테이너마다 최고값이 상한의 80% 이하, OOMKilled 없음, 부하 중 swap 입출력 거의 0
     - 떨어지면: 실측에 맞게 상한을 다시 나눔(합은 쓸 수 있는 메모리를 넘지 않음, 여유 768MB 유지)
@@ -52,12 +52,12 @@
   - [x] 사람이 넣는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`): `terraform/scripts/put-param.sh`(값을 인자·화면에 안 남김, 600 임시 파일, 허용 이름만). 테스트 `test-put-param.sh`
   - [x] 비밀이 아닌 설정(`SPRING_PROFILES_ACTIVE`, `SITE_ADDRESS`, `DB_NAME`, `DB_USERNAME`, `SQS_REGION`, `SQS_QUEUE_URL`)은 String
   - [x] app plan → 확인 → apply (20개), state에 비밀값이 없는지 확인(값 칸 비어 있음, `has_value_wo`)
-  - [ ] 서버가 SSM에서 `/srv/checkout/.env`(root 600)를 만드는 스크립트 `deploy/prod/write-env.sh`. 값은 화면·로그에 안 남김. 서버 CLI는 노드 역할을 쓰는 것 확인함(root만). 앱 컨테이너는 그 자격 증명을 못 쓰므로 앱 SQS는 고정 IP 조건의 정적 키로 둠
+  - [x] 서버가 SSM에서 `/srv/checkout/.env`(root 600)를 만드는 스크립트 `deploy/prod/write-env.sh`. 값은 화면·로그에 안 남김. 서버 CLI는 노드 역할을 쓰는 것 확인함(root만). 앱 컨테이너는 그 자격 증명을 못 쓰므로 앱 SQS는 고정 IP 조건의 정적 키로 둠 → 서버 AWS CLI가 snap이라 리다이렉트(`> 파일`) 출력이 AppArmor에 막혀 파이프로 받음. 서버에서 실행해 .env(root 600) 확인
 - [ ] 운영 compose (운영 compose)
-  - [ ] `deploy/prod/compose.yaml`·`deploy/prod/Caddyfile`: 개발 서버 compose 바탕. journald 로그 드라이버(컨테이너 이름 태그), 이미지 `main`, Caddy 접속 로그(`/actuator/health` 제외)
-  - [ ] 메모리 상한: 합이 쓸 수 있는 메모리와 딱 맞게. 4GB 약 3,900MB(추정) = 호스트 572(OS·Docker·SSM 실측 494 + 스크립트) + app 1,024 + postgres 640 + Caddy 128 + Alloy 128 + Loki 256 + Prometheus 224 + Grafana 160 + 여유 768. 다시 만든 뒤 실제 값으로 확정
-  - [ ] 서버에 올리는 방법: 서버가 main의 `deploy/prod/` 파일을 받아 `/srv/checkout`에 둠(SSM 명령). 자동 배포는 E1-6(#158)
-  - [ ] 서버에서 띄우기: postgres·Caddy·app 기동, `docker logs`·`journalctl CONTAINER_NAME=` 로 로그 확인. 외부 키가 없으면 앱이 뜨는지 먼저 확인하고, 안 뜨면 compose·DB·Caddy까지만 확인하고 키 입력(사람) 뒤 다시 확인
+  - [x] `deploy/prod/compose.yaml`·`deploy/prod/Caddyfile`: 개발 서버 compose 바탕. journald 로그 드라이버(컨테이너 이름 태그), 이미지 `main`, Caddy 접속 로그(`/actuator/health` 제외) → Caddy 접속·오류 로그 모두 쿼리 문자열·요청 헤더 지움(서버에서 확인)
+  - [x] 메모리 상한: 합이 쓸 수 있는 메모리와 딱 맞게. 4GB 3,832MB(실측) = 호스트 572(OS·Docker·SSM 실측 494 + 스크립트) + app 1,024 + postgres 640 + Caddy 128 + Alloy 128 + Loki 256 + Prometheus 224 + Grafana 160 + 여유 700. 다시 만든 뒤 실제 값으로 확정
+  - [x] 서버에 올리는 방법: 서버가 main의 `deploy/prod/` 파일을 받아 `/srv/checkout`에 둠(SSM 명령). 자동 배포는 E1-6(#158) → `deploy/prod/install.sh <커밋 SHA>`(GitHub 압축 파일, 커밋 고정)
+  - [ ] 서버에서 띄우기: postgres·Caddy·app 기동, `docker logs`·`journalctl CONTAINER_NAME=` 로 로그 확인. 외부 키가 없으면 앱이 뜨는지 먼저 확인하고, 안 뜨면 compose·DB·Caddy까지만 확인하고 키 입력(사람) 뒤 다시 확인 → postgres·Caddy 뜸, 인증서 발급(Let's Encrypt) 확인. 앱은 LLM 키가 없으면 뜨지 않음(의도된 동작) → 키 입력 전까지 app 멈춰 둠
   - [ ] 외부 키 입력 `put-param.sh` (사람)
 - [ ] 접속·관측 (SSM, 관측)
   - [x] SSM 하이브리드 노드 역할(Terraform): 환경변수 읽기, 백업 올리기만, 로그·지표 쓰기 (`prod/server` 코드)
@@ -81,8 +81,8 @@
   - API 노출은 개발 서버와 같게 둔다: 주소는 열려 있고 API는 로그인 토큰으로만 막음, CORS 없음(웹은 Vercel 서버가 `rewrites`로 부름). 비밀 헤더는 필요해지면 웹팀과 함께
 - [ ] 백업 (백업, 복원 리허설)
   - [x] 백업 버킷 + 수명 주기(보관 30일, 이전 버전 1일)(Terraform `prod/app` 코드). 서버는 없는 이름으로 올리기만(노드 역할, `prod/server`)
-  - [ ] 백업 스크립트 `deploy/prod/backup.sh`(`set -euo pipefail`, `pg_dump -Fc`, `pg_restore --list`·크기 하한 검증, 날짜·시각 이름 `postgres/<UTC 시각>.dump`, `put-object --if-none-match '*'`, 실패는 Grafana 경보) + 테스트(가짜 docker·aws)
-  - [ ] systemd 타이머(매일 18:30 UTC, 자동 스냅샷 18:00 뒤) 설치, 한 번 손으로 돌려 S3 업로드·Grafana에서 로그 확인
+  - [x] 백업 스크립트 `deploy/prod/backup.sh`(`set -euo pipefail`, `pg_dump -Fc`, `pg_restore --list`·크기 하한 검증, 날짜·시각 이름 `postgres/<UTC 시각>.dump`, `put-object --if-none-match '*'`, 실패는 Grafana 경보) + 테스트(가짜 docker·aws)
+  - [ ] systemd 타이머(매일 18:30 UTC, 자동 스냅샷 18:00 뒤) 설치, 한 번 손으로 돌려 S3 업로드·Grafana에서 로그 확인 → 타이머 설치, 손으로 한 번 실행해 S3 업로드 확인(29,874바이트). Grafana 로그 확인은 관측 PR
   - [ ] 수동 스냅샷 주 1회 절차
   - [ ] 복원 리허설: 새 인스턴스에서 덤프로 앱 기동
 - [ ] 문서 (문서)
@@ -90,7 +90,7 @@
   - [ ] `docs/deployment.md` 운영 절과 런북(접속, Grafana 접속, 파일 올리기, 손 배포, 되돌리기, 백업 확인, 복원, 수동 스냅샷, S3 로그 찾기, 죽은 서버 조사·장애 대응(세션 → compose 재시작 → Lightsail 재부팅·켜기), 팀원 CLI MFA, 사양 올리기), `docs/ci.md` 스크립트 테스트 목록
   - [ ] `docs/architecture.md` 배포 구성에 관측(서버 안 Alloy·Loki·Prometheus·Grafana) 반영
   - [x] `docs/plan/roadmap.md`: E1-4·E8-2 이슈 번호, E1-6 행 추가(#158)
-  - [ ] `docs/plan/roadmap.md`: E1-5 이슈 번호(#159)·주차 (보류, 승환 확인 대기)
+  - [x] `docs/plan/roadmap.md`: E1-5 이슈 번호(#159)·주차 (보류, 승환 확인 대기) → #159, 4주
 
 ## 참고
 

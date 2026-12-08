@@ -1,0 +1,74 @@
+# 운영 서버용. 개발 서버(deploy/compose.yaml)와 구성은 같고, 로그·메모리 상한·접속 로그가 다르다.
+# 서버에서는 /srv/checkout 에 이 파일, Caddyfile, .env 를 두고 그 폴더에서 root 로 실행한다(docs/deployment.md 7절 "운영 서버").
+# .env 는 write-env.sh 가 SSM Parameter Store 에서 만든다. 서버에서 손으로 고치지 않는다.
+#
+# 새 이미지 배포는 `docker compose pull app && docker compose up -d --no-deps app` 만 쓴다. `docker compose down` 은 쓰지 않는다.
+# down 은 모든 컨테이너를 지워 DB·Caddy까지 멈추고, -v 를 붙이면 인증서 볼륨이 지워진다.
+
+# 로그는 journald 로 보낸다. 컨테이너를 새로 만들어도 로그가 남고, 컨테이너 이름(CONTAINER_NAME)으로 나눠 본다.
+x-logging: &logging
+  driver: journald
+  options:
+    tag: "{{.Name}}"
+
+# 메모리 상한(MB). 4GB 서버에서 쓸 수 있는 메모리 3,832 를 상한 합으로 나눈다(docs/deployment.md 7절 "운영 서버").
+# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 768(다음 단계) + 여유 700 = 3,832.
+services:
+  app:
+    image: ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 가 없습니다. write-env.sh 를 실행하세요}
+    env_file: .env
+    environment:
+      # DB 는 같은 Compose 의 postgres 서비스다.
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:?.env 에 DB_NAME 이 없습니다}
+      # 컨테이너 메모리 상한(1,024MB)의 55%, 약 560MB 를 힙 상한으로 둔다. 나머지는 메타스페이스·스레드·버퍼 몫이다.
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=55
+    mem_limit: 1024m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${DB_NAME:?.env 에 DB_NAME 이 없습니다}
+      POSTGRES_USER: ${DB_USERNAME:?.env 에 DB_USERNAME 이 없습니다}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?.env 에 DB_PASSWORD 가 없습니다}
+      TZ: UTC
+    # 앱 풀(Hikari 기본 10) + 백업·수동 접속 여유.
+    command: ["postgres", "-c", "max_connections=30"]
+    mem_limit: 640m
+    # 포트를 바깥에 열지 않는다. 접속은 서버에서 `docker compose exec postgres psql` 로 한다.
+    volumes:
+      - ./postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  # HTTPS 종단. SITE_ADDRESS 의 인증서를 자동으로 발급·갱신하고 app:8080 으로 넘긴다.
+  caddy:
+    image: caddy:2
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?.env 에 SITE_ADDRESS 가 없습니다}
+    mem_limit: 128m
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  # 발급받은 인증서. 지우면 다시 발급받는데, 짧은 시간에 반복하면 발급 횟수 제한에 걸린다.
+  caddy-data:
+  caddy-config:
