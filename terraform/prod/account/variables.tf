@@ -51,7 +51,7 @@ variable "guardduty_min_severity" {
 variable "monthly_budget_usd" {
   description = "월 비용 예산(USD)"
   type        = number
-  default     = 30
+  default     = 35
 }
 
 locals {

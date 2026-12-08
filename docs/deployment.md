@@ -160,14 +160,14 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
 | `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), DB 덤프 버킷(보관 30일, 만료 뒤 하루 안에 완전 삭제) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`small_3_0`)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 로그 그룹(30일). `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy`(4GB로 바꾸는 동안만 꺼 둠) | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
 - 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
-- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`다(CI는 돌리지 않는다).
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
 
 **운영 서버 접속** (`prod/server`)
 
@@ -175,7 +175,8 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
   - 접속: `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID>`. 노드 ID(`mi-…`)는 `aws ssm describe-instance-information`으로 본다. `ssm-user`로 들어간다.
   - 명령만 보낼 때: `aws ssm send-command --document-name AWS-RunShellScript`. 명령은 `sh`로 실행된다.
 - 서버의 AWS CLI는 SSM 노드 역할(`checkout-prod-node`) 자격 증명을 쓴다. 이 자격 증명은 root에만 있어서 Run Command(root로 실행)에서는 바로 쓰이고, Session Manager 세션(`ssm-user`)에서는 `sudo`로 실행해야 한다.
-- 노드 역할로는 앱 환경변수(`/checkout/prod/env/`) 읽기, 백업 버킷 `postgres/`에 없는 이름으로 올리기(`aws s3api put-object --if-none-match '*'`, 덮어쓰기 불가), 로그·지표 쓰기만 된다. 다른 경로의 파라미터 읽기는 명시적으로 거부한다(SSM 에이전트용 AWS 관리 정책이 파라미터 읽기를 넓게 허용하기 때문). 앱 SQS 키는 고정 IP에서만 쓸 수 있다.
+- 노드 역할로는 앱 환경변수(`/checkout/prod/env/`) 읽기, 백업 버킷 `postgres/`(DB 덤프)·`logs/`(로그 원본)에 없는 이름으로 올리기(`aws s3api put-object --if-none-match '*'`, 덮어쓰기 불가)만 된다. 다른 경로의 파라미터 읽기는 명시적으로 거부한다(SSM 에이전트용 AWS 관리 정책이 파라미터 읽기를 넓게 허용하기 때문). 앱 SQS 키는 고정 IP에서만 쓸 수 있다.
+- 인스턴스를 새로 만들면(요금제 변경 등) 고정 IP 연결과 공개 포트 설정도 다시 만든다(`replace_triggered_by`). 새 인스턴스는 Lightsail 기본 포트(22 포함)로 뜨기 때문이다. 고정 IP는 따로 된 자원이라 주소는 그대로다.
 - user_data는 Lightsail이 자기 스크립트를 앞에 붙여 `sh`로 실행한다. 그래서 `sh` 껍데기가 설치 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`, bash)를 써서 실행한다. 설치가 중간에 멈추면 고쳐서 이 파일을 다시 실행한다.
 
 새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):

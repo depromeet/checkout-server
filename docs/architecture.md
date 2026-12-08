@@ -47,9 +47,9 @@
 - **한 프로세스**: API, 스케줄러, 워커가 같은 애플리케이션에서 돈다. 산출물은 컨테이너 이미지 1개다.
 - **역할 켜고 끄기**: 워커와 스케줄러는 설정 플래그(`WORKER_ENABLED`, `SCHEDULER_ENABLED`)로 켜고 끈다. 같은 이미지를 컨테이너 두 개로 띄워 역할을 나누는 것이 코드 변경 없이 가능하다.
   - 예외: 채팅 답변 실행기(`worker/job/ExecutorChatAnswerRunner`)는 플래그와 상관없이 켠다. 질문을 받은 프로세스가 커밋 뒤 바로 답변을 만들어야 해서다(작업 큐를 거치지 않는다). 서버가 재시작해 만드는 중이던 답변이 사라지면 30초 실패 처리(예약 작업과 채팅 화면 읽기)가 `FAILED`로 끝낸다.
-- **환경**: `local`(각자 PC, Docker Compose) / `dev`(개발 서버) / `prod`(운영 서버). 운영 서버는 별도 AWS 계정의 서울 Lightsail 한 대이고, 구성은 개발 서버와 같다(앱·PostgreSQL·Caddy Compose). 운영 AWS 자원은 Terraform(`terraform/`)으로 관리한다([deployment.md](deployment.md) 7절).
+- **환경**: `local`(각자 PC, Docker Compose) / `dev`(개발 서버) / `prod`(운영 서버). 운영 서버는 별도 AWS 계정의 서울 Lightsail 한 대(4GB)이고, 구성은 개발 서버와 같다(앱·PostgreSQL·Caddy Compose). 운영 AWS 자원은 Terraform(`terraform/`)으로 관리한다([deployment.md](deployment.md) 7절).
 - **개발 서버**: AWS Lightsail 서버 한 대(2GB)에 앱·PostgreSQL·Caddy(HTTPS) 컨테이너를 Docker Compose로 띄운다. 구성은 [deployment.md](deployment.md) 7절에 있다.
-- **도메인**: 웹과 API를 `check-out.dev`(Porkbun, DNS도 Porkbun) 한 도메인 아래에 둔다. API는 서브도메인이고, 웹은 루트 도메인이나 서브도메인이다. 개발 서버 API는 `dev-api.check-out.dev`다. 운영 API와 웹의 호스트 이름은 웹팀 확인 전이다(11장).
+- **도메인**: 웹과 API를 `check-out.dev`(Porkbun, DNS도 Porkbun) 한 도메인 아래에 둔다. API는 서브도메인이고, 웹은 루트 도메인이나 서브도메인이다. 개발 서버 API는 `dev-api.check-out.dev`다. 운영 API는 `api.check-out.dev`이고, 운영 웹의 호스트 이름은 웹팀 확인 전이다(11장).
 - **배포 중 끊김 허용**: 무중단 배포는 하지 않는다. 배포로 중단된 처리 작업은 가시성 제한 시간 뒤 SQS가 다시 보낸다(8장).
 - **DB 위치**: 개발 서버는 PostgreSQL을 앱과 같은 서버에 컨테이너로 띄운다. 관리형 DB는 서버 한 대 분의 비용이 더 든다.
 - **DB 백업** `[제안]`: 하루 한 번 덤프를 서버 밖에 보관한다. 아직 만들지 않았다.
