@@ -30,6 +30,7 @@ import java.time.Instant
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -137,6 +138,52 @@ class EmbedJobHandlerTest {
     }
 
     @Test
+    fun `철회 상태에서 메모를 지워 남는 내용이 없으면 외부 호출 없이 예전 벡터를 지운다`() {
+        val item = items.put(
+            savedItem(
+                memberId = WITHDRAWN_MEMBER,
+                processStatus = ProcessStatus.DONE,
+                summary = null,
+                memo = null,
+                version = 2,
+            ),
+        )
+        items.saveEmbedding(
+            SavedItemEmbedding(item.id!!, WITHDRAWN_MEMBER, floatArrayOf(1f, 0f), "embed-model", 1, clock.instant()),
+        )
+
+        val next = handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertNull(next)
+        assertNull(items.findEmbedding(item.id))
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(usages.all().isEmpty())
+        assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
+        assertEquals(1, jobs.all().size)
+    }
+
+    @Test
+    fun `철회 상태에서 내용이 남은 저장물의 벡터는 지우지 않는다`() {
+        val item = items.put(
+            savedItem(
+                memberId = WITHDRAWN_MEMBER,
+                processStatus = ProcessStatus.DONE,
+                summary = "요약",
+                memo = null,
+                version = 2,
+            ),
+        )
+        items.saveEmbedding(
+            SavedItemEmbedding(item.id!!, WITHDRAWN_MEMBER, floatArrayOf(1f, 0f), "embed-model", 1, clock.instant()),
+        )
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertEquals(1, assertNotNull(items.findEmbedding(item.id)).savedItemVersion)
+        assertTrue(embeddingClient.requests.isEmpty())
+    }
+
+    @Test
     fun `벡터를 저장하고 처음 정리 중인 저장물은 정리 완료가 된다`() {
         val item = analyzedItem(summary = "요약", version = 1)
 
@@ -171,6 +218,43 @@ class EmbedJobHandlerTest {
         assertTrue(embeddingClient.requests.isEmpty())
         assertNull(items.findEmbedding(item.id))
         assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `요약도 메모도 없는 저장물의 벡터를 지울 때 더 새 버전으로 만든 벡터는 남긴다`() {
+        // 결과를 저장할 때 읽은 저장물(version 2, 내용 없음)보다 새 버전으로 만든 벡터가 이미 있다.
+        val item = items.put(
+            savedItem(memberId = MEMBER, processStatus = ProcessStatus.DONE, summary = null, version = 2),
+        )
+        items.saveEmbedding(
+            SavedItemEmbedding(item.id!!, MEMBER, floatArrayOf(1f, 0f), "embed-model", 3, clock.instant()),
+        )
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertEquals(3, assertNotNull(items.findEmbedding(item.id)).savedItemVersion)
+    }
+
+    @Test
+    fun `벡터를 만드는 동안 요약이 바뀌어 저장을 건너뛴 작업은 정리 중인 저장물을 정리 완료로 바꾸지 않는다`() {
+        val item = analyzedItem(summary = null, memo = "메모")
+        val result = handler.handle(jobFor(item, JobReason.MEMO_CHANGED))
+        // 결과를 저장하기 전에 다시 정리의 분석이 끝나 요약이 생겼다. 정리 마무리는 그 분석이 만든 벡터 작업이 맡는다.
+        items.put(item.copy(summary = "새 요약", version = item.version + 1))
+
+        result.save()
+
+        assertNull(items.findEmbedding(item.id!!))
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `결과를 저장할 때 저장물을 잠그고 읽는다`() {
+        val item = analyzedItem(summary = "요약")
+
+        handler.handle(jobFor(item)).save()
+
+        assertEquals(listOf(item.id), items.lockedIds)
     }
 
     @Test

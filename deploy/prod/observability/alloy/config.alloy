@@ -1,0 +1,101 @@
+// 운영 서버의 로그와 지표를 모아 Loki·Prometheus 로 보낸다(docs/deployment.md 7절 "운영 서버 관측").
+
+// ── 로그: journald ──────────────────────────────────────────────
+// 컨테이너 로그(journald 로그 드라이버)와 서버 서비스 로그(백업·로그 보관·SSM 에이전트)를 함께 읽는다.
+// 라벨은 container(컨테이너 이름)와 unit(systemd 유닛)만 둔다. 나머지는 Grafana 에서 내용으로 찾는다.
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal_container_name"]
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "read" {
+  path          = "/var/log/journal"
+  max_age       = "12h"
+  relabel_rules = loki.relabel.journal.rules
+  labels        = { job = "journal" }
+  forward_to    = [loki.process.app.receiver]
+}
+
+// 앱 로그는 ECS JSON 한 줄이다. 수준(log.level)만 라벨로 꺼내 에러 경보와 검색에 쓴다.
+loki.process "app" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.match {
+    selector = "{container=\"checkout-app-1\"}"
+
+    stage.json {
+      expressions = { level = "log.level" }
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// ── 지표 ──────────────────────────────────────────────────────
+// 서버(CPU·메모리·swap·디스크). 백업·로그 보관 스크립트가 남긴 마지막 성공 시각(/metrics/*.prom)도 함께 읽는다.
+prometheus.exporter.unix "host" {
+  procfs_path = "/host/proc"
+  sysfs_path  = "/host/sys"
+  rootfs_path = "/host/root"
+
+  textfile {
+    directory = "/metrics"
+  }
+}
+
+// 컨테이너별 메모리·CPU·OOM.
+prometheus.exporter.cadvisor "containers" {
+  docker_host      = "unix:///var/run/docker.sock"
+  docker_only      = true
+  storage_duration = "1m"
+}
+
+// 앱 상태: 컨테이너 안쪽(app:8080)과 바깥 주소(Caddy·인증서·DNS 포함) 둘 다 본다.
+prometheus.exporter.blackbox "health" {
+  config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { valid_status_codes: [200] } } } }"
+
+  target {
+    name    = "app"
+    address = "http://app:8080/actuator/health"
+    module  = "http_2xx"
+  }
+
+  target {
+    name    = "public"
+    address = "https://" + sys.env("SITE_ADDRESS") + "/actuator/health"
+    module  = "http_2xx"
+  }
+}
+
+prometheus.scrape "all" {
+  targets = array.concat(
+    prometheus.exporter.unix.host.targets,
+    prometheus.exporter.cadvisor.containers.targets,
+    prometheus.exporter.blackbox.health.targets,
+  )
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}

@@ -18,6 +18,8 @@ import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -62,6 +64,7 @@ class ExecutorChatAnswerRunnerTest {
                     listOf(1L, 2L).forEach { save(agreedMember(id = it)) }
                 },
             ),
+            BehaviorEventService(FakeBehaviorEventRepository(), clock),
             clock,
         ),
         concurrency = 1,

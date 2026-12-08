@@ -14,7 +14,7 @@ region=ap-northeast-2
 env_file="$dir/.env"
 
 # Terraform 이 만드는 값과 SQS 키. 하나라도 없으면 .env 를 만들지 않는다.
-required=(SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY)
+required=(SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD)
 # 사람이 put-param.sh 로 넣는 값. 없어도 .env 는 만들고 이름만 알린다.
 # 이 중 카카오 앱 정보 셋이 없거나 LLM 키가 하나도 없으면 운영 프로필 앱은 뜨지 않는다(KakaoConfiguration, LlmClientConfiguration).
 startup=(KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS)

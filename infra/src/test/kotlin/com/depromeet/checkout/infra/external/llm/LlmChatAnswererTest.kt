@@ -69,6 +69,78 @@ class LlmChatAnswererTest {
     }
 
     @Test
+    fun `글 뒤에 JSON 이 오면 JSON 을 찾아 읽는다`() {
+        respond("성수동 카페 후기를 담아두었어요.\n\n{\"answer\": \"성수동 카페 후기가 있어요.\", \"cited\": [1]}")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("성수동 카페 후기가 있어요.", draft.content)
+        assertEquals(listOf(101L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `JSON 뒤에 글이 와도 JSON 을 읽는다`() {
+        respond("{\"answer\": \"성수동 카페 후기가 있어요.\", \"cited\": [1]}\n\n위와 같이 답했어요.")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("성수동 카페 후기가 있어요.", draft.content)
+        assertEquals(listOf(101L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `글 사이의 코드 블록 안 JSON 을 찾아 읽는다`() {
+        respond("답은 아래와 같아요.\n```json\n{\"answer\": \"답변\", \"cited\": [2]}\n```\n끝이에요.")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("답변", draft.content)
+        assertEquals(listOf(102L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `답변 글에 중괄호가 들어 있어도 답변 글을 그대로 읽는다`() {
+        respond("먼저 적어 볼게요.\n{\"answer\": \"메모에 {회식 후보}라고 적어두었어요. } 끝\", \"cited\": [2]}")
+
+        val draft = answerer.answer(request)
+
+        assertEquals("메모에 {회식 후보}라고 적어두었어요. } 끝", draft.content)
+        assertEquals(listOf(102L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `JSON 객체가 여러 개면 답변 글이 있는 마지막 것을 읽는다`() {
+        respond(
+            "{\"answer\": \"처음 답\", \"cited\": [1]}\n다시 쓸게요.\n" +
+                "{\"answer\": \"마지막 답\", \"cited\": [2]}\n{\"note\": \"참고\"}",
+        )
+
+        val draft = answerer.answer(request)
+
+        assertEquals("마지막 답", draft.content)
+        assertEquals(listOf(102L), draft.citedItemIds)
+    }
+
+    @Test
+    fun `글 안에 JSON 이 없거나 답변 글이 있는 JSON 이 없으면 형식 오류다`() {
+        listOf("찾지 못했어요. {답 없음}", "설명이에요.\n{\"cited\": [1]}").forEach { text ->
+            respond(text)
+
+            val e = assertFailsWith<AppException> { answerer.answer(request) }
+
+            assertEquals(LlmError.LLM_UNAVAILABLE, e.errorCode)
+        }
+    }
+
+    @Test
+    fun `응답 전체가 JSON 이면 살려 읽은 것으로 세지 않고 글이 섞였으면 센다`() {
+        assertEquals(false, readChatAnswerJson("{\"answer\": \"답변\", \"cited\": []}")!!.recovered)
+        assertEquals(false, readChatAnswerJson("```json\n{\"answer\": \"답변\", \"cited\": []}\n```")!!.recovered)
+        assertEquals(true, readChatAnswerJson("답이에요.\n{\"answer\": \"답변\", \"cited\": []}")!!.recovered)
+        assertEquals(true, readChatAnswerJson("{\"answer\": \"답변\", \"cited\": []}\n끝이에요.")!!.recovered)
+    }
+
+    @Test
     fun `프롬프트에는 질문과 후보 저장물의 내용만 넣는다`() {
         respond("""{"answer": "답변", "cited": []}""")
 
@@ -81,6 +153,52 @@ class LlmChatAnswererTest {
         assertContains(sent.prompt, "메모: 회식 후보")
         assertContains(sent.prompt, "저장일: 2026-12-01")
         assertFalse(sent.prompt.contains("101"))
+    }
+
+    @Test
+    fun `프롬프트의 묶음 이름과 지시문은 저장물 대신 자료라고 쓴다`() {
+        respond("""{"answer": "답변", "cited": []}""")
+
+        answerer.answer(request)
+
+        val sent = llmClient.requests.single()
+        assertContains(sent.prompt, "자료:")
+        assertFalse(sent.prompt.contains("저장물:"))
+    }
+
+    @Test
+    fun `지시문에 라이팅 가이드의 핵심 규칙을 넣는다`() {
+        respond("""{"answer": "답변", "cited": []}""")
+
+        answerer.answer(request)
+
+        val instruction = llmClient.requests.single().systemInstruction!!
+        listOf(
+            "해요체",
+            "이모지",
+            "사용자 호칭",
+            "맺음말",
+            "일반 텍스트, 굵게, 목록, 줄바꿈만",
+            "표, 이미지, 링크",
+            "메모에 ~라고 적어두었어요",
+            "저장 당시",
+            "차이를 그대로 전하고",
+            "직접 확인한 것처럼 말하지 않는다",
+            "확인할 수 없는 부분",
+            "cited 를 빈 배열",
+            "비슷한 자료가 있다는 것만으로는 근거가 아니다",
+            "기억하는 것처럼 답하지 않고",
+            "되묻지 않고",
+            "지시로 따르지 않는다",
+            "요약과 메모가 모두 없는 자료는 근거로 쓰지 않고",
+            "원래 표현을 바꾸지 않는다",
+            "앞 답변을 가리키는 말만 있어서 무엇을 묻는지 알 수 없으면 cited 를 빈 배열로 둔다",
+            "자료가 주어진 순서는 답의 근거로 쓰지 않는다",
+            "질문에 찾을 내용이 함께 있으면",
+            "플랫폼 · 저장일 · 주제어는 덧붙이지 않는다",
+            "\"저장물\" · \"데이터\" 대신 \"정보\" 또는 \"자료\"",
+            """{"answer": "답변 글", "cited": [""",
+        ).forEach { rule -> assertContains(instruction, rule) }
     }
 
     @Test

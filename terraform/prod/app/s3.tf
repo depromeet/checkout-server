@@ -47,11 +47,14 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "backup" {
 resource "aws_s3_bucket_lifecycle_configuration" "backup" {
   bucket = aws_s3_bucket.backup.id
 
+  # 만료 뒤 이전 버전으로 하루 더 남았다가 삭제 대상이 된다. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다.
   rule {
     id     = "expire-backups"
     status = "Enabled"
 
-    filter {}
+    filter {
+      prefix = "postgres/"
+    }
 
     expiration {
       days = var.backup_retention_days
@@ -60,6 +63,31 @@ resource "aws_s3_bucket_lifecycle_configuration" "backup" {
     noncurrent_version_expiration {
       noncurrent_days = 1
     }
+  }
+
+  # 로그 원본. PRD COMMON-07 "이용 기록은 90일 보관한다".
+  rule {
+    id     = "expire-logs"
+    status = "Enabled"
+
+    filter {
+      prefix = "logs/"
+    }
+
+    expiration {
+      days = var.log_retention_days
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
+
+  rule {
+    id     = "abort-incomplete-uploads"
+    status = "Enabled"
+
+    filter {}
 
     abort_incomplete_multipart_upload {
       days_after_initiation = 1

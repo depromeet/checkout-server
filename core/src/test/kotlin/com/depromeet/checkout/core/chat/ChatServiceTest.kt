@@ -16,6 +16,8 @@ import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -50,6 +52,7 @@ class ChatServiceTest {
         itemService,
         answerer,
         MemberConsentService(memberRepository),
+        BehaviorEventService(FakeBehaviorEventRepository(), clock),
         clock,
     )
     private var memberId = 0L
@@ -330,6 +333,20 @@ class ChatServiceTest {
             ),
             messageRepository.findReferences(answer.id!!),
         )
+    }
+
+    @Test
+    fun `답변기가 답변에 쓴 저장물을 하나도 주지 않으면 정해진 문구만 저장하고 관련 저장물은 없다`() {
+        searchable(10)
+        answerer.draft = { ChatAnswerDraft("찾지 못했어요.", emptyList()) }
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.DONE, stored.status)
+        assertEquals("모아둔 정보에서는 찾지 못했어요. 다른 질문으로 다시 찾아볼까요?", stored.content)
+        assertEquals(emptyList(), messageRepository.findReferences(answer.id!!))
     }
 
     @Test

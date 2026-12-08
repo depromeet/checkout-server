@@ -220,6 +220,42 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `임베딩을 만든 저장물 버전이 기준 버전 이하이면 지운다`() {
+        val older = savedItemRepository.insert(newItem()).id
+        val same = savedItemRepository.insert(newItem(hash = "b".repeat(64))).id
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(older, 1, floatArrayOf(1f), "embed-model", 1, NOW))
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(same, 1, floatArrayOf(1f), "embed-model", 2, NOW))
+
+        val olderDeleted = savedItemRepository.deleteEmbeddingUpTo(older, 2)
+        val sameDeleted = savedItemRepository.deleteEmbeddingUpTo(same, 2)
+
+        assertTrue(olderDeleted)
+        assertTrue(sameDeleted)
+        assertNull(savedItemRepository.findEmbedding(older))
+        assertNull(savedItemRepository.findEmbedding(same))
+    }
+
+    @Test
+    fun `기준 버전보다 새 저장물 버전으로 만든 임베딩은 지우지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(1f), "embed-model", 3, NOW))
+
+        val deleted = savedItemRepository.deleteEmbeddingUpTo(id, 2)
+
+        assertFalse(deleted)
+        assertEquals(3, assertNotNull(savedItemRepository.findEmbedding(id)).savedItemVersion)
+    }
+
+    @Test
+    fun `임베딩이 없는 저장물은 지울 것이 없다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val deleted = savedItemRepository.deleteEmbeddingUpTo(id, 5)
+
+        assertFalse(deleted)
+    }
+
+    @Test
     fun `확인 북마크 시작 시점 컬럼은 새 저장물에서 비어 있게 읽힌다`() {
         val id = savedItemRepository.insert(newItem()).id
 

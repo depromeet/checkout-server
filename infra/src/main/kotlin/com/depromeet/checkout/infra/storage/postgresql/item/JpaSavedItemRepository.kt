@@ -59,6 +59,8 @@ class JpaSavedItemRepository(
 
     override fun findById(id: Long): SavedItem? = savedItemJpaRepository.findById(id).orElse(null)?.toDomain()
 
+    override fun findByIdLocked(id: Long): SavedItem? = savedItemJpaRepository.lockById(id)?.toDomain()
+
     override fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem? =
         savedItemJpaRepository.findByMemberIdAndNormalizedUrlHashAndDeletedAtIsNull(
             memberId,
@@ -127,6 +129,10 @@ class JpaSavedItemRepository(
 
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? =
         embeddingJpaRepository.findById(savedItemId).orElse(null)?.toDomain()
+
+    @Transactional
+    override fun deleteEmbeddingUpTo(savedItemId: Long, savedItemVersion: Long): Boolean =
+        embeddingJpaRepository.deleteBySavedItemIdUpToVersion(savedItemId, savedItemVersion) == 1
 
     override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> =
         embeddingJpaRepository.findSearchable(memberId).map { it.toDomain() }

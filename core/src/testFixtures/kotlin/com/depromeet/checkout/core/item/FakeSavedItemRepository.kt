@@ -10,6 +10,9 @@ class FakeSavedItemRepository : SavedItemRepository {
     private val items = linkedMapOf<Long, SavedItem>()
     private val keywords = mutableMapOf<Long, List<SavedItemKeyword>>()
     private val embeddings = mutableMapOf<Long, SavedItemEmbedding>()
+
+    /** 잠그고 읽은([findByIdLocked]) 저장물 ID. 테스트가 잠금 읽기를 썼는지 확인할 때 본다. */
+    val lockedIds = mutableListOf<Long>()
     private var nextId = 1L
 
     override fun insert(item: SavedItem): SavedItemInsertResult {
@@ -23,6 +26,11 @@ class FakeSavedItemRepository : SavedItemRepository {
     }
 
     override fun findById(id: Long): SavedItem? = items[id]
+
+    override fun findByIdLocked(id: Long): SavedItem? {
+        lockedIds += id
+        return findById(id)
+    }
 
     override fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem? = items.values.firstOrNull {
         it.memberId == memberId && it.normalizedUrlHash == normalizedUrlHash && it.deletedAt == null
@@ -80,6 +88,13 @@ class FakeSavedItemRepository : SavedItemRepository {
     }
 
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? = embeddings[savedItemId]
+
+    override fun deleteEmbeddingUpTo(savedItemId: Long, savedItemVersion: Long): Boolean {
+        val existing = embeddings[savedItemId] ?: return false
+        if (existing.savedItemVersion > savedItemVersion) return false
+        embeddings.remove(savedItemId)
+        return true
+    }
 
     override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> = embeddings.values.filter {
         it.memberId == memberId &&

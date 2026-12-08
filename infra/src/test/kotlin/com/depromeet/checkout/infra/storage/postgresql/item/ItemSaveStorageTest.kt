@@ -148,6 +148,36 @@ class ItemSaveStorageTest : StorageTest() {
     }
 
     @Test
+    fun `저장물을 잠그고 읽은 트랜잭션이 끝날 때까지 메모 지우기는 기다린다`() {
+        val memberId = agreedMember()
+        val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
+        savedItemRepository.updateProcessStatus(itemId, ProcessStatus.DONE, null, NOW)
+        changeMemo(itemId, "메모")
+        val locked = CountDownLatch(1)
+        val memoCleared = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+
+        try {
+            val clearing = executor.submit {
+                locked.await()
+                changeMemo(itemId, null)
+                memoCleared.countDown()
+            }
+            val clearedWhileLocked = transactionTemplate.execute {
+                savedItemRepository.findByIdLocked(itemId)
+                locked.countDown()
+                memoCleared.await(500, TimeUnit.MILLISECONDS)
+            }
+            clearing.get(10, TimeUnit.SECONDS)
+
+            assertEquals(false, clearedWhileLocked)
+            assertEquals(null, savedItemRepository.findById(itemId)!!.memo)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `같은 회원이 동시에 한도보다 많이 재분류를 요청해도 한도만큼만 받아들인다`() {
         val memberId = agreedMember()
         val itemIds = (1..LIMIT + 2).map { unclassifiedItem(memberId, it) }

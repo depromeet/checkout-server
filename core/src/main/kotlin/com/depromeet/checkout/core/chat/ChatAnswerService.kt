@@ -5,6 +5,8 @@ import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.metric.BehaviorEventName
+import com.depromeet.checkout.core.metric.BehaviorEventService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -18,6 +20,9 @@ import java.time.Clock
  * 답변 만들기: 질문 벡터로 내 저장물을 찾고([ItemService.searchRelated]), 기준값을 넘는 것이 없으면 LLM 을 부르지 않고
  * 관련 저장물 없음으로 답한다. 있으면 찾은 저장물만 답변기에 주고, 관련 저장물은 최대 [ChatAnswer.MAX_SOURCES] 개다.
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
+ *
+ * 답변이 완료(DONE)로 저장되면 `chat_question_sent` 를 남긴다(docs/metrics.md). 관련 저장물 없음 답변도 남기고, 실패한 답변과
+ * 차례가 지나 버린 결과는 남기지 않는다. 남기지 못해도 답변은 완료다.
  */
 @Service
 class ChatAnswerService(
@@ -26,6 +31,7 @@ class ChatAnswerService(
     private val itemService: ItemService,
     private val answerer: ChatAnswerer,
     private val consentService: MemberConsentService,
+    private val behaviorEventService: BehaviorEventService,
     private val clock: Clock,
 ) {
     /** 시도 번호가 지났으면 아무것도 하지 않고, 저장할 때 차례가 지났으면(30초 실패, 다시 묻기) 결과를 버린다. */
@@ -65,7 +71,14 @@ class ChatAnswerService(
             )
         ) {
             log.info("차례가 지난 답변이라 결과를 버린다: messageId={}, attempt={}", messageId, attempt)
+            return
         }
+        // 완료로 저장(커밋)된 뒤에 남긴다. 답변 하나는 완료가 한 번뿐이라 다시 묻기로 완료돼도 질문 하나에 한 번이다.
+        behaviorEventService.record(
+            BehaviorEventName.CHAT_QUESTION_SENT,
+            memberId,
+            mapOf(RESULT_COUNT to answer.sources.size),
+        )
     }
 
     private fun answer(memberId: Long, messageId: Long, question: String): ChatAnswer {
@@ -82,6 +95,8 @@ class ChatAnswerService(
     }
 
     companion object {
+        /** `chat_question_sent` 의 속성: 답변에 보여 준 관련 저장물 수(0 ~ [ChatAnswer.MAX_SOURCES]). */
+        private const val RESULT_COUNT = "resultCount"
         private val log = LoggerFactory.getLogger(ChatAnswerService::class.java)
     }
 }

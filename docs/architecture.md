@@ -53,6 +53,7 @@
 - **배포 중 끊김 허용**: 무중단 배포는 하지 않는다. 배포로 중단된 처리 작업은 가시성 제한 시간 뒤 SQS가 다시 보낸다(8장).
 - **DB 위치**: 개발 서버는 PostgreSQL을 앱과 같은 서버에 컨테이너로 띄운다. 관리형 DB는 서버 한 대 분의 비용이 더 든다.
 - **DB 백업**: 운영 서버는 하루 한 번 덤프를 S3 백업 버킷에 30일 보관하고, Lightsail 자동 스냅샷(최근 7개)을 함께 둔다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 지울 수 없다. 개발 서버는 백업하지 않는다([deployment.md](deployment.md) 7절 "운영 서버").
+- **관측**: 운영 서버는 로그·지표를 서버 안에서 모아(Alloy) Loki·Prometheus에 15일(Prometheus는 2GB를 넘으면 더 일찍 지움) 두고 Grafana로 본다. 외부 관측 서비스는 쓰지 않는다. 로그 원본은 30분마다 S3 백업 버킷 `logs/`에 90일 보관한다(PRD COMMON-07 이용 기록 90일). 서버가 통째로 죽는 경우만 서버 밖의 Lightsail 상태 검사 경보가 알린다([deployment.md](deployment.md) 7절 "운영 서버 관측").
 - **작업 큐**: SQS 표준 큐와 DLQ를 환경마다 따로 둔다. 설정값은 [deployment.md](deployment.md)에 둔다.
 - **서버가 2대 이상이 될 때**: 스케줄 작업이 중복 실행되므로 잠금 장치가 필요하다. 워커는 처리 작업의 실행을 조건부 UPDATE로 잡으므로 같은 메시지를 여러 인스턴스가 받아도 한 번만 처리한다.
 
@@ -348,7 +349,7 @@ erDiagram
 | refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 로그아웃하면 그 행, 탈취를 감지하면 같은 묶음(`family_id`)의 행, 탈퇴한 회원의 토큰이 오면 회원의 행을 모두 지운다. 만료된 행은 예약 작업이 지운다. 탈퇴하면 회원의 행을 모두 지운다 |
 | saved_item.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴해도 보관 |
 | saved_item_keyword.saved_item_id | saved_item | N : 1 | 같은 애그리거트 | 재분석 때 교체 |
-| saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | 저장물을 삭제하면 지움. EMBED가 다시 만듦 |
+| saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | 저장물을 삭제하면 지움. EMBED가 다시 만들고, 요약도 메모도 없는 저장물이면 지움 |
 | saved_item_embedding.member_id | member | N : 1 | 검색 범위용 중복 값 | |
 | processing_job.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 진행 중 작업은 `ITEM_DELETED`로 FAILED |
 | chat.member_id | member | N : 1 | 다른 애그리거트 | 보관 |
@@ -508,7 +509,7 @@ erDiagram
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
-| event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent` ([metrics.md](metrics.md) 3절) |
+| event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent`, `member_withdrawn` ([metrics.md](metrics.md) 3절) |
 | member_id | bigint | N | 단순 값. 도메인 테이블과 조인하지 않음 |
 | properties | jsonb | Y | `entryPath`, `resultCount` |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
@@ -540,6 +541,7 @@ erDiagram
 
 - 처리 작업 삽입은 대상을 적지 않은 `ON CONFLICT DO NOTHING`이다. 두 부분 유일 인덱스(진행 중 ANALYZE, 대기 중 EMBED)를 한 대상으로 적을 수 없어서다. 이 테이블의 유일 제약은 PK와 이 둘뿐이다. ANALYZE가 삽입되지 않으면 API가 409, EMBED가 삽입되지 않으면 이미 대기 중인 작업이 있는 것이라 실패로 보지 않는다.
 - 임베딩 저장은 `ON CONFLICT (saved_item_id) DO UPDATE ... WHERE saved_item_embedding.saved_item_version < excluded.saved_item_version`. 늦게 끝난 옛 버전 작업이 새 벡터를 덮지 않는다.
+- 임베딩 작업이 벡터를 지울 때는 `saved_item_version <= 결과를 저장할 때 읽은 저장물 version` 조건을 건다(`SavedItemRepository.deleteEmbeddingUpTo`). 그 뒤 다시 쓴 메모로 만든 벡터는 지우지 않는다.
 - 저장물에는 카테고리별 인덱스를 두지 않는다. 카테고리 필터가 보류라서다.
 - 저장물 삽입은 `ON CONFLICT (member_id, normalized_url_hash) WHERE deleted_at IS NULL DO NOTHING`. 부분 인덱스 조건까지 적어야 동작한다. 삽입된 행이 없으면 처리 작업을 만들지 않고 기존 저장물을 "이미 저장됨"으로 돌려준다.
 - 목록 페이지네이션은 (created_at, id) 커서.
@@ -573,7 +575,7 @@ stateDiagram-v2
 | 1 | 없음 → PENDING | 저장 · 다시 정리 · 재분류 요청 API, 메모 쓰기(EMBED), 외부 AI 전송 다시 동의와 철회로 건너뛴 분석 · 임베딩 작업의 완료(정리 전 저장물 이어 가기) | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409. 다시 동의 이어 가기와 건너뛴 작업 완료 때의 다시 넣기는 저장물을 바꾸지 않고 작업만 넣으며, 삽입되지 않으면 409 없이 넘어간다(진행 중인 작업이 마무리한다). EMBED는 이 인덱스 대상이 아님. 메모 쓰기는 대기 중(PENDING·QUEUED)인 EMBED 작업이 있으면 새로 만들지 않고 200이다. 그 작업이 실행될 때 최신 메모를 읽는다 | 저장물과 한 트랜잭션. 다시 동의 때의 이어 가기는 저장물을 바꾸지 않고 작업만 따로 넣는다(저장소가 작업마다 커밋). 철회로 건너뛴 작업의 완료 때는 그 작업의 완료 트랜잭션에서, 그사이 다시 동의했으면 저장물 상태는 그대로 두고 같은 일을 다시 넣고, 아니면 처음 정리 · 다시 정리 흐름의 저장물을 정리 전으로 둔다 |
 | 2 | PENDING → QUEUED | 발행자(커밋 후) | `status = 'PENDING'` | |
 | 3 | PENDING·QUEUED → RUNNING | 워커(메시지 수신) | `status IN ('PENDING','QUEUED')` 또는 `status = 'RUNNING' AND status_changed_at < now() - 가시성 제한 시간` | `attempt_count + 1`, 워커는 올린 값을 자기 차례 번호로 기억. INITIAL·RETRY ANALYZE면 저장물 `process_status = PROCESSING`(따로 커밋). 외부 AI 로 보낼 수 없는 회원이면 바꾸지 않고, 실행할 때 동의를 통과하면 그때 바꾼다 |
-| 4 | RUNNING → DONE | 워커 | `status = 'RUNNING' AND attempt_count = 내 차례 번호` | 한 트랜잭션으로: ANALYZE면 분석 결과 · 주제어 저장과 EMBED 작업 생성(커밋 뒤 발행). 재분류 대상이 아니게 된 저장물의 재분류 ANALYZE는 아무것도 저장하지 않고 끝난다. EMBED면 벡터 저장과, 저장물이 `PROCESSING`이고 이 EMBED가 정리를 마무리하면 `process_status = DONE`. INITIAL·RETRY EMBED는 마무리하고, 메모 변경 · 재분류 EMBED는 같은 저장물에 진행 중인 ANALYZE가 없을 때만 마무리한다(있으면 그 작업이 정한다. 없으면 정리의 EMBED가 대기 중인 이 EMBED에 막혀 생기지 않은 것이다). 처음 정리는 벡터가 저장된 순간 완료이고, 벡터를 만들 재료(요약 · 메모)가 없으면 벡터 없이 완료다. 외부 AI 로 보낼 수 없어 건너뛴 작업이면 결과 대신 다시 넣기 또는 정리 전으로 두기를 한다(아래 비동기 처리 흐름) |
+| 4 | RUNNING → DONE | 워커 | `status = 'RUNNING' AND attempt_count = 내 차례 번호` | 한 트랜잭션으로: ANALYZE면 분석 결과 · 주제어 저장과 EMBED 작업 생성(커밋 뒤 발행). 재분류 대상이 아니게 된 저장물의 재분류 ANALYZE는 아무것도 저장하지 않고 끝난다. EMBED면 벡터 저장과, 저장물이 `PROCESSING`이고 이 EMBED가 정리를 마무리하면 `process_status = DONE`. INITIAL·RETRY EMBED는 마무리하고, 메모 변경 · 재분류 EMBED는 같은 저장물에 진행 중인 ANALYZE가 없을 때만 마무리한다(있으면 그 작업이 정한다. 없으면 정리의 EMBED가 대기 중인 이 EMBED에 막혀 생기지 않은 것이다). 처음 정리는 벡터가 저장된 순간 완료이고, 벡터를 만들 재료(요약 · 메모)가 없으면 벡터 없이 완료다. 결과를 저장할 때 잠그고 다시 읽은 저장물에 요약도 메모도 없으면 남아 있는 벡터를 지운다. 요약이나 메모가 있는데 벡터를 만든 것과 다르면 벡터를 저장하지 않고 `process_status`도 바꾸지 않는다(그 변경이 만든 EMBED가 저장하고 마무리한다). 외부 AI 로 보낼 수 없어 건너뛴 작업이면 결과 대신 다시 넣기 또는 정리 전으로 두기를 하고, 요약도 메모도 없는 저장물의 벡터는 이때도 지운다(아래 비동기 처리 흐름) |
 | 5 | RUNNING → QUEUED | 워커(재시도할 수 있는 실패, 상한 미만) | 4와 같음 | 메시지를 지우지 않아 가시성 제한 시간 뒤 재전송 |
 | 6 | RUNNING → FAILED | 워커(재시도 불가 실패, 또는 attempt_count 상한) | 4와 같음 | 메시지 삭제. INITIAL·RETRY ANALYZE이거나, 4의 기준으로 정리를 마무리하는 EMBED면 저장물 `process_status = FAILED`, `fail_code`(따로 커밋). 원인이 없는 글 · 볼 수 없는 글이면 `ACCESS_DENIED`, LLM 사용량 상한이면 `DAILY_LIMIT`, 그 밖은 `TEMPORARY`. 저장물이 지워졌으면(`ITEM_DELETED`) 바꾸지 않는다 |
 | 7 | PENDING·QUEUED·RUNNING → FAILED | DLQ 처리, 재분류 요청 API(S-9), 메모 쓰기(S-6), 다시 정리 API(I-3) | `status NOT IN ('DONE','FAILED')` | DLQ는 원래 오지 않는 경로라 알람도 보냄. S-9는 재분류 중이 아닌 남은 재분류 작업(철회 · 5분 초과)을 끝내고, 0건이면(그사이 워커가 끝냄) 저장물을 다시 읽어 카테고리가 생겼을 때만 409. S-6은 진행 중인 메모 자동 분류 작업을 `MEMO_CLASSIFY_SUPERSEDED`로 끝내고 새 메모로 다시 만든다. 0건이면 그대로 새로 만든다. I-3도 진행 중인 메모 자동 분류 작업을 같은 코드로 끝낸다 |
@@ -620,7 +622,7 @@ stateDiagram-v2
 - 질문과 답변 두 행은 한 트랜잭션으로 넣는다(`ChatWriteService`). 그 트랜잭션에서 회원의 살아 있는 대화 행을 `for update`로 잠근다. 대화가 없으면 `insert … on conflict do nothing`으로 만든 뒤 잠가, 동시에 와도 대화는 하나만 생긴다. 새 대화 시작과 다시 묻기도 같은 행을 잠근다.
 - 답변을 만드는 동안에는 새 질문을 보내거나 새 대화를 시작할 수 없다(409). 새 대화 시작이 동시에 두 번 오면 뒤의 요청은 지울 대화가 없어 그대로 성공한다.
 - 답변은 커밋 뒤 같은 프로세스에서 비동기로 만든다(`ChatAnswerRunner`, 작업 큐를 거치지 않는다). 동시에 만드는 수는 `chat.answer-concurrency`를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다. 실행기는 `WORKER_ENABLED`와 상관없이 켠다(4장). 웹은 답변을 폴링한다.
-- 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 "찾지 못했어요"로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
+- 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 관련 저장물 없음 문구(`ChatAnswer.NOT_FOUND_CONTENT`, PRD 4-4 확정 문구)로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
 - 검색은 회원의 지우지 않은 저장물의 벡터만 읽고(`SavedItemRepository.findEmbeddings`, 저장물 행과 조인) 코사인 유사도를 앱에서 계산한다. 다른 회원의 저장물과 지운 저장물은 나오지 않는다.
 - LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)에 걸린 답변은 `LIMIT_EXCEEDED`, 그 밖의 실패는 `ERROR`로 끝낸다. 채팅 LLM 호출의 응답 타임아웃은 `llm.chat-timeout`(기본 25초)이다.
 - 답변을 저장할 때는 `chat_message`를 `status = 'GENERATING' and attempt = :받은 번호` 조건으로 먼저 갱신하고, 1건일 때만 같은 트랜잭션에서 관련 저장물을 넣는다. 0건이면 버려진 시도로 보고 결과를 버린다. 스스로 실패 처리할 때도 같은 조건을 쓴다.
@@ -630,7 +632,7 @@ stateDiagram-v2
 - 다시 묻기는 새 행을 만들지 않는다. 대화의 마지막 메시지가 `ERROR` 실패일 때만, 그 행을 `GENERATING`으로 되돌리고 `attempt`를 1 올리고 관련 저장물 행을 지운다. `LIMIT_EXCEEDED`에는 다시 묻기가 없다.
 - 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜는 답변 행을 만든 시각(`created_at`)으로 정하고, 경계는 앱에서 한국 시간 자정으로 계산해 넘긴다. 다시 묻기는 같은 행을 쓰므로, 어제 실패한 답변을 오늘 다시 물어 받으면 어제 몫으로 센다.
 - 버려진 시도의 LLM 호출도 `llm_usage`에 기록한다. 질문 벡터 호출(`EMBED`)에도 `chat_message_id`를 채운다.
-- 찾은 저장물 중 답변에 쓴 것이 하나도 없으면 "찾지 못했어요" 안내만 저장하고 관련 저장물 행은 넣지 않는다.
+- 찾은 저장물 중 답변에 쓴 것이 하나도 없으면 같은 관련 저장물 없음 문구만 저장하고 관련 저장물 행은 넣지 않는다.
 
 **저장물**
 
@@ -645,6 +647,8 @@ stateDiagram-v2
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
 - 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
 - 원문 열기(S-4) · 조회 기록(S-11)의 행동 이벤트는 `BehaviorEventService`로 남긴다. 기록이 실패하면 로그만 남기고 응답은 그대로 성공한다. 트랜잭션 밖에서 불러, 기록 실패가 확인을 되돌리지 않는다.
+- 방문(`user_active`)은 `UserActiveService`가 가입을 마친 회원의 한국 시간 날짜별 첫 인증 요청에 남긴다. 요청마다 DB를 읽지 않도록 오늘 남긴 회원을 프로세스 메모리에 기억하고, 날짜가 바뀌면 버린다. 하루 한 번은 저장소가 지킨다(`BehaviorEventRepository.saveIfAbsentSince`): 회원 · 이벤트별 트랜잭션 잠금(`pg_advisory_xact_lock`)을 잡고 오늘 것이 없을 때만 넣는다. 유일 제약은 두지 않았다. 서버가 다시 뜨거나 여러 대여도 하루 한 번이고, 남기지 못하면 기억하지 않아 다음 요청에서 다시 남긴다.
+- 채팅 질문(`chat_question_sent`)은 `ChatAnswerService`가 답변을 완료(DONE)로 저장한 뒤에 남긴다. 답변 하나는 완료가 한 번뿐이라(시도 번호 조건부 UPDATE) 다시 묻기로 완료돼도 질문 하나에 한 번이다.
 - 메모가 바뀌면 메모와 같은 트랜잭션에서 임베딩 작업을 등록하고(`MEMO_CHANGED`), 커밋 뒤 발행한다. 대기 중인 임베딩 작업이 있으면 새로 만들지 않는다.
 - 정리 실패 저장물에 메모를 쓰거나 고치면(`SavedItem.startsMemoClassify`) 실패 원인과 관계없이 같은 트랜잭션에서 메모 자동 분류 작업(ANALYZE · `MEMO_CLASSIFY`)도 만든다(PRD PROCESS-02). 메모를 지우거나 직접 고른 카테고리가 있으면 만들지 않는다. AI가 고른 카테고리(기타가 아니어도)는 새 메모로 다시 고른다. 진행 중인 메모 자동 분류가 있으면 메모를 바꾸기 전에 끝내고(`MEMO_CLASSIFY_SUPERSEDED`) 메모를 바꾼 뒤 새 메모로 다시 만든다. 작업 행 → 저장물 행 순서로 잠가, 같은 순서로 잠그는 작업 완료 트랜잭션(작업 행을 DONE으로 바꾼 뒤 결과 저장)과 교착되지 않게 한다. 같은 메모를 먼저 저장한 요청의 분류를 끝냈으면 다시 만든다. 처음 정리 · 다시 정리 작업이 아직 진행 중이면(5분이 지나 정리 실패가 됐지만 끝나지 않음) 그 작업이 결과를 덮을 수 있어 만들지 않는다. 메모 쓰기는 저장물 행을 갱신하므로 같은 저장물의 메모 쓰기는 차례대로 처리되고, 진행 중인 정리 작업은 하나다. 작업은 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다(제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로). 5분 제한과 철회는 재분류와 같고, 실행할 때 직접 골랐거나 메모를 지웠으면 결과 없이 끝난다. 메모를 지웠으면 5분이 지났어도 시간 초과 · 철회보다 먼저 결과 없이 끝나고, 다른 이유로 실패했어도 기타로 두지 않는다. 결과는 미분류면 못 찾음(`NOT_FOUND`)이고, AI가 고른 카테고리가 있으면 그대로 두어 결과가 없다. 상세와 카드도 상태보다 이 판정을 먼저 본다(`ReclassifyProgress`, 워커와 같은 `SavedItem.startsMemoClassify`). 그래서 메모를 지운 작업은 분류 중으로 보이지 않는다. 새 메모나 다시 정리로 대신해 끝낸 작업(`MEMO_CLASSIFY_SUPERSEDED`)은 오류가 아니라 상세에서 결과가 없다. 하루 재분류 횟수에 세지 않는다. 화면에서는 재분류와 같이 분류 중(S-3 `reclassify=IN_PROGRESS`, 카드 `reclassifying`)과 결과로 보이고, 카드 칩은 `FAILED` 그대로다.
 - 컬렉션 조회(S-1 · S-2)는 지우지 않은 그 회원의 저장물 중 정리가 끝났거나(`DONE`) 카테고리가 있는 정리 실패(`FAILED`) 저장물을 본다(`SavedItem.isInCollection`). 현황 개수 · 최근 저장물 · 미확인 썸네일과 목록 세 개가 같은 조건을 쓴다(`SavedItemRepository`의 컬렉션 조회 메서드).
@@ -664,7 +668,7 @@ stateDiagram-v2
 - 서비스는 넷이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다.
   - `AuthService`: 로그인 · 토큰 · 약관 동의 · 탈퇴(A-1 ~ A-8). 진입점이 부르는 서비스다.
   - `MemberConsentService`: 외부 AI 로 보내도 되는지 확인한다. `AuthService`는 다시 동의할 때 `ItemService`를 부르고, `ItemService`가 쓰는 처리 작업 서비스는 분석 · 임베딩 작업을 통해 동의 확인을 부르므로, 한 클래스에 두면 서로를 의존한다. 회원 저장소 말고는 의존하지 않는다.
-  - `MemberStatusService`: 활성 회원인지 확인한다. api 가 현재 사용자를 해석할 때마다 부른다. `AuthService`를 받으면 api 의 모든 요청 처리가 로그인 제공자 · 저장물 서비스까지 의존하게 되므로, 회원 저장소만 의존하게 나눴다.
+  - `MemberStatusService`: 활성 회원인지 확인하고, 가입을 마쳤는지(남은 필수 약관 동의가 없는지)를 함께 돌려준다(`ActiveMember`). api 가 현재 사용자를 해석할 때마다 부른다. `AuthService`를 받으면 api 의 모든 요청 처리가 로그인 제공자 · 저장물 서비스까지 의존하게 되므로, 회원 저장소만 의존하게 나눴다.
   - `MemberWithdrawalService`: 탈퇴 저장(회원 상태 · 로그인 수단 끊기 · 리프레시 토큰 삭제)을 한 트랜잭션으로 커밋한다. `AuthService.withdraw`는 카카오 연결 끊기(외부 호출)를 트랜잭션 밖에서 먼저 부르고 이 서비스를 부른다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않는다(`ItemWriteService`와 같은 이유).
 - 회원 확인 서비스 둘의 규칙은 `.claude/rules/architecture.md` "서비스와 조회"에 있다.
 
@@ -746,7 +750,7 @@ stateDiagram-v2
 | `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/job/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 상한은 Claude와 Gemini의 토큰을 합쳐 센다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분하고, 이런 일시 오류는 Gemini로 넘기지 않는다. Claude 크레딧 소진은 Anthropic 오류 문서 기준으로 HTTP 402(오류 유형과 상관없이), 429 중 `error.details.error_code`가 `enforced_spend_limit_reached`인 것(월 지출 한도), 400 `invalid_request_error` 중 Console에서 정한 지출 한도에 닿았다는 메시지이거나 선불 잔액이 부족하다는 메시지("credit balance is too low", 공식 문서에는 없다)인 것으로 판정하고 Gemini로 다시 호출한다. 사용량 기록의 모델은 실제로 응답한 모델이다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
-- **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
+- **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 활성 회원 확인을 지난 요청은 방문 기록(`UserActiveService`)에 넘긴다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
 - **카카오 로그인**: 웹은 인가 코드와 그 코드를 받은 콜백 주소(`redirectUri`)를 함께 보낸다. 서버는 그 주소가 환경별 허용 목록(`KAKAO_ALLOWED_REDIRECT_URIS`)의 값과 글자 그대로 같을 때만 그 주소로 카카오와 교환한다. 앞부분 일치나 패턴 일치는 쓰지 않는다. 목록에 없으면 카카오를 부르지 않고 400 `AUTH_REDIRECT_URI_NOT_ALLOWED`다. 로컬 웹이 개발 서버로 로그인할 수 있게 하려는 것이다.
 - **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰과 같은 묶음의 리프레시 토큰을 모두 지운 뒤 401 이다. 다른 묶음(다른 기기의 로그인)은 그대로 둔다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 현재 사용자를 해석할 때(`web/common/CurrentMemberIdArgumentResolver`)마다 `MemberStatusService.requireActive`로 활성 회원인지 확인하고, 탈퇴했거나 없는 회원이면 유효한 액세스 토큰이어도 401 `AUTH_UNAUTHORIZED`다. 탈퇴(`DELETE /api/v1/members/me`)는 사유 코드(`WithdrawalReason`)를 하나 이상 받아, 로그인 제공자 연결을 끊고(`OAuthClient.unlink`, 카카오는 어드민 키) 회원 상태 · 로그인 수단 끊기 · 리프레시 토큰 삭제를 한 트랜잭션으로 저장한 뒤(`MemberWithdrawalService`) 사유를 행동 이벤트(`member_withdrawn`)로 남긴다. 연결 끊기는 트랜잭션 밖에서 먼저 부르고, 실패하면 아무것도 바꾸지 않고 500 `AUTH_OAUTH_UNAVAILABLE`(호출 한도 초과는 `AUTH_OAUTH_RATE_LIMITED`)이라 그대로 다시 요청할 수 있다. 회원 상태는 활성일 때만 바꾸는 조건부 갱신이라, 같은 회원의 탈퇴가 동시에 오면 하나만 저장하고 늦은 쪽은 이벤트 없이 204 로 끝난다. 이벤트를 남기지 못해도 탈퇴는 성공이다. 앱과 연결되지 않은 카카오 계정(카카오 오류 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다. 어드민 키(`KAKAO_ADMIN_KEY`)가 비어 있으면 연결 끊기를 건너뛰고 경고를 남긴다. 끊은 로그인 수단의 카카오 계정으로 다시 로그인하면 새 회원으로 가입된다. 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의했다가 철회한 외부 AI 전송 동의는 여기서 빼, 철회한 회원에게는 약관 동의를 다시 요구하지 않는다(`Member.missingRequiredTerms`). 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다. 외부 AI 전송 동의(`AI_TRANSFER`)는 철회(`DELETE /api/v1/members/me/terms-agreements/{type}`)할 수 있고, 다시 동의는 약관 동의 API로 받는다. 가입 필수 약관이라 동의 기록이 없으면 가입이 끝나지 않은 것이고 외부 AI 로 보내지 않는다. 동의한 적 없는 회원의 철회는 기록하지 않는다. 외부 AI로 보내도 되는지는 `Member.canSendToExternalAi`(활성 회원, 가입에 필요한 필수 약관 모두 동의, 외부 AI 전송에 동의한 상태) 하나로 판단한다. 외부 AI로 보내는 API(저장, 메모, 카테고리 고르기, 채팅 질문·다시 묻기)는 이 기준이 거짓이면 403 `AUTH_TERMS_AGREEMENT_REQUIRED`이고, 철회 전용 코드는 두지 않는다. 보기 API(목록·상세·원문 열기·북마크·삭제·조회 기록·채팅 불러오기·새 대화)는 검사하지 않는다. 워커(분석 · 임베딩 작업, 채팅 답변)는 외부 AI 를 부르기 전에 `MemberConsentService.canSendToExternalAi`로 같은 기준을 쓴다(아래 비동기 처리 흐름). 채팅 응답의 `hasProcessingItems`(C-1 · C-2 · C-3 · C-4)는 이 기준이 거짓이면 정리가 멈춰 있으므로 정리 전 · 정리 중 저장물이 있어도 거짓이다. 약관 동의를 받은 뒤 이 기준이 참이면(외부 AI 전송 다시 동의 등) 새 동의 기록이 없어도 정리 전 저장물을 이어서 정리한다(아래 비동기 처리 흐름). 동의 확인은 `MemberConsentService`가 맡는다(서비스를 나눈 이유는 7장 회원 구현 규칙). 내 정보(`GET /api/v1/members/me`)는 `termsAgreementRequired`(로그인과 같은 기준)와 `aiTransferAgreed`(외부 AI 전송 동의의 지금 버전 마지막 기록이 동의일 때만 참. 기록이 없거나 철회했으면 거짓. 약관 동의 상태의 `AI_TRANSFER`와 같은 기준)를 따로 준다. `termsAgreementRequired`가 거짓인데 `aiTransferAgreed`가 거짓이면 철회한 회원이다. 이메일은 `@` 앞 두 글자만 남겨 가린다. 약관 동의 상태(`GET /api/v1/members/me/terms-agreements`)는 종류마다 지금 버전의 동의 여부와 마지막 동의 시각을 준다. 외부 AI 전송 동의(`AI_TRANSFER`)도 같은 기준이라, 기록이 없거나 철회했으면 `agreed`가 거짓이다.
 - **꺼내기**: 인사이트(대시보드 · 컬렉션)와 채팅 검색이다. 둘 다 저장물 조회와 열람 로그 기록을 공통으로 쓴다. 채팅 검색의 임베딩은 PostgreSQL에 `bytea`로 저장하고 유사도는 앱에서 계산한다. 질문 벡터(`task: search result | query: …`)와 회원의 지우지 않은 저장물 벡터의 코사인 유사도가 기준값(`item.search.min-similarity`, 기본 0.62)을 넘는 것을 관련도순으로 쓴다. 질문 벡터 호출도 `LlmService`를 거쳐 사용량(EMBED, `chat_message_id`)을 남긴다.
@@ -806,7 +810,7 @@ sequenceDiagram
 - **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 다시 시도해 새로 읽은 저장물로 분석한다. 재분류는 새로 읽은 저장물이 재분류 대상이 아니면 분석하지 않고 끝낸다. 분석 결과는 사용자가 정한 값(직접 고른 카테고리, 메모)을 덮지 않는다. 정리 전 · 정리 중 저장물의 카테고리 고르기와 정리 실패가 아닌 저장물의 다시 정리 요청은 거절한다(409). 카테고리 고르기는 처리 작업을 만들지 않는다.
 - **메모**: 메모가 바뀌면 메모 서비스는 임베딩 작업을 등록한다. 정리 실패 저장물이면 메모 자동 분류 작업도 만든다(위 메모 규칙).
 - **삭제**: 저장물 삭제 API는 소프트 딜리트만 하고 `version`을 올리지 않는다. 진행 중인 처리 작업은 워커가 작업을 수행하거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
-- **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만들고 커밋 뒤 발행한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고(Gemini `gemini-embedding-2`, 768차원), 요약도 메모도 없으면 만들지 않는다. 처음 정리는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 처음 정리 중에 벡터를 끝내 만들지 못하면 정리 실패다. 정리가 끝난 저장물의 임베딩 실패는 화면 상태를 바꾸지 않는다.
+- **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만들고 커밋 뒤 발행한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고(Gemini `gemini-embedding-2`, 768차원), 요약도 메모도 없으면 만들지 않는다. 메모를 지워 요약도 메모도 없게 된 저장물은 그 메모 변경의 임베딩 작업이 결과를 저장하는 트랜잭션에서 예전 벡터를 지워 채팅 검색에서 빠진다(PRD 4-4). 벡터를 저장하는 작업은 저장할지 지울지를 그때 저장물 행을 잠그고(`SavedItemRepository.findByIdLocked`) 다시 읽어 정한다. 다시 읽은 저장물에 요약이나 메모가 있는데 벡터를 만든 것과 다르면 저장하지 않고 정리 완료로도 바꾸지 않으며, 그 변경이 만든 임베딩 작업에 맡긴다. 요약도 메모도 없어진 경우는 여기에 들지 않아, 이 작업이 벡터를 지우고 정리를 마무리할 작업이면 벡터 없이 완료로 바꾼다. 잠금 때문에 메모 지우기는 이 트랜잭션이 끝난 뒤에 커밋되고 그 임베딩 작업이 뒤따라 지운다. 그래서 예전 메모를 읽고 늦게 끝난 작업이 지운 메모의 벡터를 되살리지 않는다. 외부 AI 로 보낼 수 없어 건너뛰는 작업도 외부 호출 없이 이 지우기만은 한다. 이 작업은 벡터를 저장하지 않으므로 잠그지 않고 읽어, 읽은 버전 이하의 벡터만 지운다. 임베딩 작업이 돌기 전까지는(보통 곧바로, 발행에 실패하면 다시 발행될 때까지) 예전 벡터로 검색 후보에 들어올 수 있다. 처음 정리는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 처음 정리 중에 벡터를 끝내 만들지 못하면 정리 실패다. 정리가 끝난 저장물의 임베딩 실패는 화면 상태를 바꾸지 않는다.
 - **외부 AI 전송 동의**: 분석 · 임베딩 작업은 링크 수집 · LLM · 임베딩을 부르기 전에 회원이 외부 AI 로 보낼 수 있는지(`MemberConsentService.canSendToExternalAi`) 확인한다. 필수 약관 동의가 남았거나(외부 AI 전송 동의 기록이 없는 회원 포함) 철회한 회원은 보낼 수 없다. 보낼 수 없으면 아무것도 부르지 않고 결과를 저장하지 않은 채 작업을 끝낸다. 분석 작업은 시작할 때도 확인해, 처음 정리면 저장물을 정리 중으로 바꾸지 않는다. 시작할 때 철회 상태였다가 실행 전에 다시 동의했으면 실행할 때 정리 중으로 바꾼다. 이어지는 벡터 작업은 정리 중인 저장물만 정리 완료로 바꾸고, 다시 동의할 때의 이어 가기는 이 작업이 실행 중이라 넣지 못하기 때문이다. 건너뛴 작업을 끝내는 완료 트랜잭션(DONE으로 바꾼 뒤)에서는 회원 행을 잠그고(`MemberConsentService.canSendToExternalAiLocked`) 동의를 다시 확인한다(`core/item/ProcessingPause.kt`의 `pauseForExternalAiWithdrawal`). 할 일은 저장물 상태가 아니라 건너뛴 작업의 종류와 사유로 정한다. 같은 저장물에 다른 작업(메모 벡터와 다시 정리 등)이 함께 진행 중일 수 있기 때문이다. 그사이 다시 동의했으면 저장물 상태는 그대로 두고 같은 일을 다시 넣는다. 정리 작업은 처음 정리(INITIAL)로 넣고 시작할 때 정리 중이 되며, 벡터 작업은 같은 사유로 넣는다. 진행 중인 같은 종류의 작업이 있어 넣지 못하면 그 작업이 마무리한다. 철회가 이어지면 정리를 마무리할 작업일 때만 저장물을 정리 전으로 두고, 정리 실패로는 바꾸지 않는다. 정리 작업은 처음 정리 · 다시 정리(INITIAL · RETRY)면 정리 중이던 저장물을 정리 전으로 둔다. 다시 정리는 요청(I-3) 때 이미 정리 전으로 되돌리므로 따로 볼 상태가 없다. 벡터 작업은 완료 · 실패 때와 같은 기준(`core/item/EmbedFinishesProcessing.kt`의 `embedFinishesProcessing`, 상태 전이 표 4번)으로 정리를 마무리하면 정리 중인 저장물을 정리 전으로 둔다. 철회 때 정리 중이던 저장물은 정리 전으로 보이고(PRD COMMON-03), 다시 동의하면 이어 간다. 메모 수정으로 만든 정리 작업과, 정리를 마무리하지 않는 메모 수정 · 재분류 벡터 작업은 화면 상태를 바꾸지 않는다. 재분류 정리 작업은 건너뛰지 않고 다시 시도하지 않는 실패(`RECLASSIFY_WITHDRAWN`)로 끝나, 다시 넣지 않고 상세에 결과가 없다(재분류 하루 한도를 재분류 작업 수로 센다). 재분류 정리 작업은 지금 보낼 수 있는지 대신 요청부터 끝날 때까지 동의를 유지했는지(`MemberConsentService.keptAiTransferConsent`)를 봐, 철회했다가 다시 동의했어도 결과 없이 끝낸다. 실행 중에 철회한 뒤 다른 오류로 실패한 작업도 상세에서는 결과가 없다(`ReclassifyTimeLimit.withdrewBefore`). 약관 동의(A-4)를 받은 뒤 회원이 외부 AI 로 보낼 수 있으면, 새 동의 기록이 없어도 `AuthService.agreeToTerms`가 `ItemService.resumePendingItems`로 지우지 않은 정리 전 저장물마다 처음 정리 작업(ANALYZE · INITIAL)을 넣고 발행한다. 동의 기록을 커밋한 뒤 작업 넣기가 실패해도 다시 동의하면 이어 가게 하려는 것이다. 다시 동의로 정리 작업을 넣는 경로는 둘이다. 하나는 이어 가기로, `ItemService.enqueueAnalyze`가 작업을 넣고(저장소가 커밋) 바로 발행한다. 다른 하나는 위의 건너뛴 작업의 완료로, 넣은 작업은 처리 작업 서비스가 커밋 뒤 이어지는 작업으로 발행한다. 동의 기록(회원 행 UPDATE)은 완료 트랜잭션의 잠금을 기다리므로, 다시 동의가 먼저 커밋되면 완료 트랜잭션이 넣고, 늦으면 이어 가기가 정리 전이 된 저장물을 찾아 넣는다. 정리 작업은 두 경로 모두 다시 정리 횟수에 세지 않도록 처음 정리로 넣고, 같은 저장물에 진행 중인 정리 작업이 있으면 넣지 않는다(정리 작업 유일 인덱스). 완료 트랜잭션은 작업 행(DONE으로 UPDATE) 뒤에 회원 행을 잠그고, 재분류 요청은 회원 행을 잠근 뒤 같은 저장물의 정리 작업을 넣다가 커밋 전의 작업 행을 기다릴 수 있어 둘이 교착될 수 있다. 같은 저장물에 다시 정리가 실행 중일 때 다시 동의와 재분류 요청이 겹쳐야 하는 드문 경우이고, PostgreSQL 이 한쪽을 롤백한다. 작업 완료가 롤백되면 다시 시도할 수 있는 실패(`JOB_UNEXPECTED_ERROR`)로 다시 실행되고, 재분류 요청이 롤백되면 그 요청은 500이다. 잠금 순서를 맞추지 않고 이렇게 둔다. 채팅 답변은 질문 벡터를 만들기 전에 같은 기준으로 확인하고, 보낼 수 없으면 `ERROR`로 끝낸다.
 - **동시 처리 수**: 워커의 동시 처리 수에 상한(`WORKER_CONCURRENCY`)을 두고, 한 번에 받는 메시지 수를 비어 있는 처리 칸 수로 제한한다. API와 같은 프로세스에서 돌고 DB 커넥션을 나눠 쓰기 때문이다.
 - 분석(LLM 호출)은 트랜잭션 밖에서 한다. 실행 잡기와 결과 저장이 각각 따로 커밋된다. ([.claude/rules/architecture.md](../.claude/rules/architecture.md)의 트랜잭션)
@@ -819,8 +823,7 @@ sequenceDiagram
 
 | 작업 | 시점 |
 | --- | --- |
-| 멈춘 처리 작업 재발행 | 수 분 간격 |
-| 임베딩이 없는 완료 저장물의 임베딩 작업 재생성 | 수 분 간격 |
+| 발행이 빠졌거나 메시지를 잃은 처리 작업, 멈춘 처리 작업 재발행 (`JobRepublishScheduler`) | `job.republish-interval` |
 | 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 
