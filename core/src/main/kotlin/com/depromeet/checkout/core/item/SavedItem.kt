@@ -110,7 +110,7 @@ data class SavedItem(
      */
     fun keepsCollectionOnRetry(): Boolean = processStatus == ProcessStatus.FAILED && category != null
 
-    /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 상세는 원문만 연다. */
+    /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 저장물은 상세에 들어가지 않는다. */
     fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 
     /**

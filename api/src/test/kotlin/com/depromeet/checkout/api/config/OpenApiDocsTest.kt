@@ -55,6 +55,14 @@ class OpenApiDocsTest {
     }
 
     @Test
+    fun `정리 상태 카드는 컬렉션에 들어가 있는지를 참거짓으로 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(
+                jsonPath("$.components.schemas.ImportCardResponse.properties.inCollection.type").value("boolean"),
+            )
+    }
+
+    @Test
     fun `정리 상태 카드 · 저장물 카드 · 상세는 화면에 보이는 플랫폼 이름을 보인다`() {
         val schemas = "$.components.schemas"
         mockMvc.perform(get("/v3/api-docs"))
