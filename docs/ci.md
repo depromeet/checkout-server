@@ -13,7 +13,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 | 기능 브랜치 푸시 | 영향받는 모듈의 테스트 | 없음 |
 | 수동 실행 | 전체 | 없음 |
 
-- 브랜치 보호의 필수 검사는 CI 워크플로의 `ci-result`와 Convention 워크플로의 `convention`이다. `ci-result`는 CI의 검사 잡(`test`, `docs`) 결과를 모은 잡이다. 검사 잡을 추가하면 이 잡과 `image` 잡의 `needs`에 더하고, `test`·`docs`처럼 `production` 푸시에서는 돌지 않게 한다(`if: github.ref != 'refs/heads/production'`).
+- 브랜치 보호의 필수 검사는 CI 워크플로의 `ci-result`와 Convention 워크플로의 `convention`이다. `ci-result`는 CI의 검사 잡(`test`, `docs`) 결과를 모은 잡이다. 검사 잡을 추가하면 이 잡과 `image` 잡의 `needs`에 더하고, `test`·`docs`처럼 `production` 푸시에서는 돌지 않게 한다(`if: github.event_name != 'push' || github.ref != 'refs/heads/production'`). `production`을 골라 수동 실행하면 돈다.
 - `develop`·`main` 이미지는 검사 잡이 모두 통과해야 올린다. CI가 실패한 커밋은 이미지도 개발 서버 반영도 나가지 않는다. `production` 이미지의 관문은 같은 트리의 `main` CI 결과다(아래).
 - `ci-result`라는 이름은 `main` 대상 PR 실행(전체 테스트)에만 붙는다. 브랜치 푸시 실행은 `ci-result (push)`로 남아 필수 검사가 아니다. 같은 커밋에 두 실행이 같은 이름을 남기면 GitHub이 어느 결과로 머지를 허락할지 문서에 정해져 있지 않기 때문이다.
 - `docs` 잡은 `production` 푸시가 아니면 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/test-check-convention.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`, `terraform/scripts/test-put-param.sh`, `deploy/prod/test-scripts.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
@@ -22,7 +22,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 - `production` 이미지는 `main` 이미지나 `fp-` 이미지를 다시 쓰지 않는다. GHCR 태그는 어느 브랜치의 워크플로든 붙이거나 옮길 수 있어서, 태그로 찾은 이미지는 브랜치에서 미리 올린 것일 수 있다. 개발 서버는 이 위험을 받아들이고 지문 재사용을 유지한다. 흐름과 권한, 되돌리기는 [deployment.md](deployment.md) 7절 "운영 배포"에 있다.
 - PR이 열린 기능 브랜치에 푸시하면 선택 실행(푸시)과 전체 실행(PR)이 함께 돈다. 선택 실행은 빠른 확인, 전체 실행은 머지 관문이다.
 - 같은 PR이나 기능 브랜치에 새로 푸시하면 진행 중인 이전 실행을 취소한다. `main`·`develop`·`production` 푸시는 취소하지 않고 앞 실행이 끝나기를 기다린다. 이미지를 올리거나 서버에 반영하는 도중에 끊기지 않게 하기 위해서다. 기다리는 실행이 여럿이면 GitHub이 가장 최신 것 하나만 남기고 나머지를 취소한다.
-  - 실행을 다시 돌릴 때는 그 브랜치의 최신 실행을 고른다. 옛 실행을 다시 돌리면 브랜치 태그가 옛 커밋의 이미지로 돌아간다.
+  - `main`·`develop` 실행을 다시 돌릴 때는 그 브랜치의 최신 실행을 고른다. 옛 실행을 다시 돌리면 브랜치 태그가 옛 커밋의 이미지로 돌아간다. `production`은 옛 실행을 다시 돌리면 "`production` 끝 커밋이 아니다"로 빌드 전에 실패해 태그도 배포도 바뀌지 않는다.
 
 ## 2. 영향받는 테스트 고르기
 

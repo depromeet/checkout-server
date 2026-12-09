@@ -221,14 +221,15 @@ data "aws_iam_policy_document" "deploy_assume_role" {
 }
 
 # 배포 역할: 운영 노드 하나에 배포 문서 하나만 보낸다. SendCommand 는 문서와 대상 노드를 함께 검사한다.
+# deploy_node_id 가 없으면(새 서버 등록 전) 노드 자원이 빠져 어디에도 보낼 수 없다.
 data "aws_iam_policy_document" "deploy" {
   statement {
     sid     = "SendDeployCommand"
     actions = ["ssm:SendCommand"]
-    resources = [
+    resources = compact([
       aws_ssm_document.deploy.arn,
-      "arn:aws:ssm:${var.aws_region}:${var.account_id}:managed-instance/${var.deploy_node_id}",
-    ]
+      var.deploy_node_id == null ? null : "arn:aws:ssm:${var.aws_region}:${var.account_id}:managed-instance/${var.deploy_node_id}",
+    ])
   }
 
   # 명령 결과 읽기와 취소는 자원을 좁히지 않았다. 이 역할로 운영 계정의 다른 Run Command 결과도 읽거나 취소할 수 있다

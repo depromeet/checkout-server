@@ -184,13 +184,13 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 
 새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):
 
-1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고 apply한다. 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다.
+1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고, `deploy_node_id`는 지운 채로 apply한다(새 노드 ID는 등록한 뒤에 생긴다. 그동안 배포 역할은 명령을 보낼 수 없다). 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다.
 2. 내 터미널에서 활성화를 만든다. 코드는 1회용, 1시간 유효다. state에 남지 않게 Terraform이 아니라 CLI로 만든다.
    `aws ssm create-activation --profile checkout-prod --region ap-northeast-2 --iam-role checkout-prod-node --registration-limit 1 --default-instance-name checkout-prod --expiration-date <1시간 뒤 UTC>`
 3. Lightsail 콘솔의 브라우저 SSH에서 `cloud-init status --long`이 `done`인지 보고 등록한다.
    `sudo snap stop amazon-ssm-agent` → `sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -code "<코드>" -id "<ID>" -region ap-northeast-2 -y` → `sudo snap start amazon-ssm-agent`
 4. `aws ssm describe-instance-information`에서 Online을 확인하고, 다 쓴 활성화를 지운다(`aws ssm delete-activation`). 내 터미널에서 `aws ssm start-session`으로 실제로 들어가지는지 확인한다. 들어가지지 않으면 다음 단계로 가지 않는다(22번을 닫으면 다시 열어야 들어갈 수 있다).
-5. tfvars의 `browser_ssh_enabled`를 지우고 apply해 22번을 닫는다.
+5. tfvars의 `browser_ssh_enabled`를 지우고, 4번의 노드 ID를 `deploy_node_id`에 넣어 apply한다. 22번이 닫히고 배포 역할이 새 노드에 명령을 보낼 수 있게 된다. GitHub Environment `production`의 `DEPLOY_NODE_ID`도 바꾼다(아래 "운영 배포").
 
 앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 사용자당 키는 두 개까지라 교체할 때는 새 키를 만든 뒤 아래 순서로 옛 키를 지운다.
 
@@ -433,7 +433,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 
 - 이 명령도 되돌리기 직전에 DB를 덤프한다.
 - 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
-- 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 바로 전 릴리스 앱이 새 스키마에서도 돌게 만든다(`.claude/rules/storage.md`).
+- 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
 - 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.
 - 배포 직전 덤프는 DB가 깨졌을 때 복구하는 데만 쓴다. 그때도 복원하기 전에 지금 DB에서 덤프 뒤의 철회·탈퇴(회원의 `terms_agreements`·`status`·`withdrawn_at`, 로그인 수단의 `revoked_at`)와 저장물·대화 삭제(`deleted_at`)를 뽑아 두고, 복원한 뒤 다시 반영하고 탈퇴 회원의 리프레시 토큰을 지운다. 지금 DB를 읽을 수 없으면 덤프 뒤의 철회·탈퇴를 알 수 없어, 복원한 뒤 서비스를 열기 전에 사람에게 확인한다.
 - 다음 `production` 푸시는 다시 그 커밋을 빌드해 배포한다. 되돌린 원인을 고친 커밋을 `main`에 넣고 릴리스한다.

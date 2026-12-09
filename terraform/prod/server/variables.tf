@@ -14,11 +14,12 @@ variable "state_bucket" {
 }
 
 variable "deploy_node_id" {
-  description = "배포 명령을 보낼 SSM 관리 노드 ID(mi-...). 서버를 SSM 에 다시 등록하면 바뀐다"
+  description = "배포 명령을 보낼 SSM 관리 노드 ID(mi-...). 서버를 SSM 에 다시 등록하면 바뀐다. 새 서버를 등록하기 전(노드 ID 가 없을 때)은 비워 두고, 그동안 배포 역할은 명령을 보낼 수 없다"
   type        = string
+  default     = null
 
   validation {
-    condition     = can(regex("^mi-[0-9a-f]{17}$", var.deploy_node_id))
+    condition     = var.deploy_node_id == null || can(regex("^mi-[0-9a-f]{17}$", var.deploy_node_id))
     error_message = "deploy_node_id 는 mi- 로 시작하는 SSM 관리 노드 ID 다."
   }
 }

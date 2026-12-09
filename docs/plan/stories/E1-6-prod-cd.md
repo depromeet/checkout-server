@@ -56,6 +56,6 @@
 - 선행 #157이 아직 열려 있지만 승환님 지시로 착수(12/9).
 - 레포 설정 할 일(사람): `main` 규칙의 허용 머지 방식은 squash만으로 두고, 레포 설정에서 머지 커밋을 켬(지금 `allow_merge_commit: false`). `production` 규칙은 머지 커밋만
 - OIDC sub 형식은 GitHub API(`repos/.../actions/oidc/customization/sub`)로 확인: 기본 템플릿 + immutable subject, 앞부분 `repo:depromeet@18240792/checkout-server@1452686604`
-- 12/9 정함(승환): 되돌리기는 DB를 복원하지 않는다(덤프 뒤의 외부 AI 동의 철회·탈퇴가 되살아나면 안 됨). 마이그레이션은 바로 전 릴리스 앱과 호환되게(`.claude/rules/storage.md`). 배포는 새벽에만(서버 한 대라 배포 때 앱이 잠깐 내려감)
+- 12/9 정함(승환): 되돌리기는 DB를 복원하지 않는다(덤프 뒤의 외부 AI 동의 철회·탈퇴가 되살아나면 안 됨). 마이그레이션은 지금 운영 앱(`production`)이 새 스키마에서도 돌게, expand/contract로(`.claude/rules/storage.md`). 배포는 새벽에만(서버 한 대라 배포 때 앱이 잠깐 내려감)
 - 12/9 리뷰 뒤 바꿈(승환): `production` 이미지는 `main` 이미지에 태그만 붙이지 않고 `production` 푸시에서 직접 빌드(GHCR 태그·`fp-` 이미지는 어느 브랜치든 올릴 수 있어서). 서버는 `이력 태그@digest`로 받음
 - 12/9 정함(승환, 추천안 그대로. 이미지·배포 값은 위 리뷰 뒤 결정으로 바뀜): 릴리스 PR은 head 검사만(제목·본문 검사 건너뜀) / 배포는 production 이력 태그를 받아 `.env`의 `APP_IMAGE_TAG`를 그 값으로(되돌리기도 같은 명령) / main 이미지는 머지 커밋의 두 번째 부모 + 트리 같음 확인 / `production` 푸시는 테스트 안 돌림 / Terraform은 `prod/server`, 명령 문서는 얇게 / 배포 직전 덤프는 `backup.sh` / 배포 실패 알림 채널은 미정이라 잡 실패까지만
