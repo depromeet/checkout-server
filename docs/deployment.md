@@ -111,7 +111,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | 최대 수신 횟수 | 5회. 넘으면 DLQ로 옮긴다 | DB 재시도 상한(기본 3)보다 크게 둔다. 실패 판정은 DB의 시도 횟수로 한다. DLQ는 안전망이다 |
 | 보관 기간 | 작업 큐 4일(기본), DLQ 14일(최대) | DLQ는 원인을 확인할 시간을 둔다 |
 | 암호화 | SSE-SQS (SQS 관리 키) | 추가 비용이 없다 |
-| 경보 | DLQ에 메시지가 생기면 CloudWatch 경보. 아직 만들지 않았다 | 원래 오지 않는 경로다 |
+| 경보 | 운영만. DLQ에 메시지가 생기거나 작업 큐에서 15분 넘게 기다린 메시지가 있으면 CloudWatch 경보(7절 "운영 서버 관측") | DLQ는 원래 오지 않는 경로다. 오래 기다린 메시지는 워커가 멈췄다는 뜻이다 |
 | 권한 | 앱 전용 IAM 사용자에 작업 큐의 발행·받기·삭제(`sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`)만 | 앱이 쓰는 SQS API는 이 셋뿐이다. DLQ는 사람이 콘솔에서 본다 |
 
 개발 환경에 만든 것은 아래와 같다. 리전은 `ap-southeast-2`다. 운영 환경의 큐(`checkout-prod-jobs`, DLQ `checkout-prod-jobs-dlq`, 서울)와 앱 IAM 사용자는 Terraform으로 만들었다(7절 "운영 인프라 (Terraform)").
@@ -162,11 +162,11 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | --- | --- | --- |
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
-| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
+| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 작업 큐 경보(CloudWatch 경보 2개, 운영 경보 SNS 토픽 `checkout-prod-ops-alerts`, 디스코드로 보내는 Lambda `checkout-prod-alarm-to-discord`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
 | `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
-- 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
+- 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 Gradle 테스트를 돌리지 않는다([ci.md](ci.md) 2장). `terraform/` 아래 스크립트·Lambda 테스트는 문서 검사 잡이 항상 돌린다.
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
@@ -462,9 +462,9 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 
 ### 운영 서버 관측
 
-<!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/rules.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
+<!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/ 의 rules.yaml · user-features.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
 
-로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 곳은 S3 `logs/`(원본 보관)뿐이다. 설정 파일은 `deploy/prod/observability/`다.
+로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널(경보 이름·개수·지표 값만, 로그 내용·회원 번호 없음)뿐이다. 설정 파일은 `deploy/prod/observability/`다.
 
 | 구성 | 하는 일 | 보관 |
 | --- | --- | --- |
@@ -485,7 +485,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 - 계정은 사람마다 따로 둔다. 관리자 비밀번호는 관리자만 자기 터미널에서 읽는다(`aws ssm get-parameter --name /checkout/prod/env/GRAFANA_ADMIN_PASSWORD --with-decryption --profile checkout-prod`). 관리자로 들어가 Administration → Users에서 팀원 계정을 만든다(역할 Viewer, 경보를 다룰 사람은 Editor).
 - 관리자 비밀번호는 Grafana 데이터가 처음 만들어질 때만 쓰인다. 그 뒤에 SSM 값을 바꿔도 Grafana 비밀번호는 바뀌지 않는다.
 
-**경보**: 규칙은 `observability/grafana/provisioning/alerting/rules.yaml`에 있다.
+**경보**: 서버 상태 규칙은 `observability/grafana/provisioning/alerting/rules.yaml`, 사용자 기능 규칙은 같은 폴더의 `user-features.yaml`에 있다.
 
 | 경보 | 조건 |
 | --- | --- |
@@ -499,10 +499,34 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과 |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
+| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
+| Claude 크레딧·지출 한도 소진 | 5분 안에 앱 로그 `Claude 크레딧·지출 한도 소진` 1건 이상 |
+| 하루 전체 토큰 상한 도달 | 5분 안에 앱 로그 `하루 전체 토큰 상한에 걸렸다` 1건 이상 |
 
 - 관측을 처음 띄운 뒤에는 `systemctl start checkout-backup checkout-log-archive`로 한 번씩 실행해 성공 기록을 남긴다. 기록이 없으면 백업·로그 보관 경보가 바로 울린다.
 - 받을 곳(디스코드·Slack)은 아직 정하지 않았다. 정할 때까지 경보는 Grafana의 Alerting 화면에만 보인다.
 - 서버가 통째로 죽으면 Grafana도 함께 죽는다. 이때는 Lightsail 상태 검사 경보(`checkout-prod-status-check`, 메일)가 알린다. Terraform에 리소스가 없어 CLI로 만들었다(`aws lightsail get-alarms --profile checkout-prod --region ap-northeast-2`로 확인).
+
+**서버 밖 경보(CloudWatch)**: 서버가 죽어도 울리게 작업 큐 경보는 CloudWatch에 둔다(`terraform/prod/app/cloudwatch.tf`, 토픽 `sns.tf`, Lambda `lambda.tf`). 경보 → SNS `checkout-prod-ops-alerts` → Lambda `checkout-prod-alarm-to-discord` → 디스코드 운영 경보 채널로 간다. 회복(OK)도 보낸다. Lambda는 Grafana와 같은 웹훅 주소(`/checkout/prod/env/DISCORD_WEBHOOK_URL`)를 부를 때마다 읽는다. Terraform은 이 값을 읽지 않는다.
+
+| 경보 | 조건 |
+| --- | --- |
+| `checkout-prod-jobs-oldest-age` | 작업 큐에서 가장 오래 기다린 메시지가 15분 넘음(5분 최댓값) |
+| `checkout-prod-jobs-dlq-messages` | DLQ 메시지 1개 이상(5분 최댓값) |
+
+- 디스코드에 오지 않으면 Lambda 로그를 본다: `aws logs tail /aws/lambda/checkout-prod-alarm-to-discord --since 1h --profile checkout-prod --region ap-northeast-2`. 웹훅 주소를 바꾸면 `put-param.sh`로 넣기만 하면 된다(Lambda는 다시 만들지 않아도 된다).
+- 처음 apply는 `DISCORD_WEBHOOK_URL`을 `put-param.sh`로 넣은 뒤에 한다. 파라미터가 없으면 Lambda가 실패하고, SNS가 몇 번 다시 시도한 뒤 경보를 버린다. 경보는 ALARM에 머무는 동안 다시 보내지 않는다.
+- 시험: `aws cloudwatch set-alarm-state --alarm-name <경보> --state-value ALARM --state-reason "시험" --profile checkout-prod --region ap-northeast-2`. 다음 평가(5분 안)에 실제 지표로 OK로 돌아온다.
+
+**경보별 대응**
+
+| 경보 | 대응 |
+| --- | --- |
+| 작업이 실패로 끝남 | Explore에서 `{container="checkout-app-1"} \|= "작업 실패로 끝낸다"`로 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 시각의 ERROR 로그를 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
+| Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
+| 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
+| `checkout-prod-jobs-oldest-age` | 앱이 떠 있는지(`docker compose ps`), 워커가 켜져 있는지, 앱 로그에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
+| `checkout-prod-jobs-dlq-messages` | 앱이 작업 메시지를 받은 뒤 지우지 못하고 5번 넘게 다시 받았다. 콘솔에서 DLQ 메시지를 열어 작업 번호를 보고 DB의 `processing_job` 상태를 확인한다. 원인을 고친 뒤 메시지는 지운다(작업은 DB 기준으로 다시 발행된다) |
 
 **로그 찾기**
 
