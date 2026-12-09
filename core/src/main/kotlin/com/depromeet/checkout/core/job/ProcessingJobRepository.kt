@@ -64,6 +64,9 @@ interface ProcessingJobRepository {
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveAnalyze(savedItemId: Long): Boolean
 
+    /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 벡터(EMBED) 작업이 있는가. 사유는 가리지 않는다. */
+    fun existsActiveEmbed(savedItemId: Long): Boolean
+
     // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
     // 메모 자동 분류(S-6) 작업은 ANALYZE · MEMO_CLASSIFY 다. 화면의 분류 중은 둘을 함께 보고, 하루 재분류 횟수는 재분류만 센다.
 
@@ -76,7 +79,10 @@ interface ProcessingJobRepository {
     /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 메모 자동 분류는 세지 않는다. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
     fun countReclassifySince(memberId: Long, since: Instant): Long
 
-    // 다시 정리(I-3) 작업은 ANALYZE · RETRY 다. 이 사유의 작업은 다시 정리 요청만 만든다.
+    // 다시 정리(I-3) 작업은 ANALYZE · RETRY 다. 이 사유의 작업은 다시 정리 요청만 만든다. 이어지는 벡터 작업은 EMBED · RETRY 다.
+
+    /** [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 다시 정리 작업. 정리(ANALYZE)와 이어지는 벡터(EMBED) 작업을 함께 본다. */
+    fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob>
 
     /** 회원의 저장물에 [since] 이후 만든 다시 정리 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 다시 정리 한도). */
     fun countRetrySince(memberId: Long, since: Instant): Long

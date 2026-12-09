@@ -75,9 +75,13 @@ class ImportController(private val itemService: ItemService) {
         summary = "I-3 다시 정리하기",
         description =
         "요청 본문은 없다. 정리 실패 저장물을 처음부터 다시 정리한다. 직접 고른 카테고리와 메모는 바뀌지 않는다. " +
+            "카테고리가 없으면 정리 전(PENDING)으로 되돌려 정리 상태 목록에 보인다. " +
+            "카테고리가 있으면 FAILED 그대로 컬렉션에 남고 정리 상태 목록에는 보이지 않는다. 상세 retry 는 IN_PROGRESS 이고, " +
+            "응답 카드 chip 은 FAILED 다. 성공해도 카테고리는 그대로다(메모 자동 분류 · 기타 포함). " +
             "받아들인 요청만 다시 정리 한도에 센다. 요청이 겹치면 하나만 받아들이고 나머지는 409 다. " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
-            "409 ITEM_RETRY_NOT_ALLOWED(정리 실패가 아님 · 원문 접근 제한 · 정리 한도로 실패한 날), 429 ITEM_RETRY_LIMIT_EXCEEDED. " +
+            "409 ITEM_RETRY_NOT_ALLOWED(정리 실패가 아님 · 카테고리가 있는 저장물을 이미 다시 정리하는 중 · 원문 접근 제한 · " +
+            "정리 한도로 실패한 날), 429 ITEM_RETRY_LIMIT_EXCEEDED. " +
             "메모 자동 분류 중이면 그 분류를 끝내고 받는다. " +
             "409 와 429 에 함께 걸리면 409 다.",
     )

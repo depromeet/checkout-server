@@ -122,11 +122,20 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
 
     @Synchronized
+    override fun existsActiveEmbed(savedItemId: Long): Boolean =
+        jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.EMBED && it.status in ACTIVE }
+
+    @Synchronized
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> = jobs.values.filter {
         it.savedItemId in savedItemIds &&
             it.jobType == JobType.ANALYZE &&
             (it.reason == JobReason.CATEGORY_CHANGED || it.reason == JobReason.MEMO_CLASSIFY) &&
             it.status in ACTIVE
+    }
+
+    @Synchronized
+    override fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob> = jobs.values.filter {
+        it.savedItemId in savedItemIds && it.reason == JobReason.RETRY && it.status in ACTIVE
     }
 
     @Synchronized

@@ -28,7 +28,8 @@ data class ItemDetail(
         /**
          * [reclassify] 는 재분류 진행 상태([ReclassifyProgress]), [lastClassifiedAt] 은 마지막 분류가 끝난 시각
          * ([ReclassifyTimeLimit.lastClassifiedAt]), [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
-         * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지다([ItemRetryState.of]).
+         * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지,
+         * [retryInProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다([ItemRetryState.of], [RetryProgress]).
          */
         fun of(
             item: SavedItem,
@@ -38,6 +39,7 @@ data class ItemDetail(
             reclassifyLimitReached: Boolean,
             retryFailedToday: Boolean,
             retryLimitReached: Boolean,
+            retryInProgress: Boolean,
         ): ItemDetail {
             val failReason = item.failReason()
             return ItemDetail(
@@ -55,7 +57,7 @@ data class ItemDetail(
                 category = if (reclassify.result == LastReclassifyResult.ERROR) Category.ETC else item.category,
                 processStatus = item.processStatus,
                 failReason = failReason,
-                retry = ItemRetryState.of(failReason, retryFailedToday, retryLimitReached),
+                retry = ItemRetryState.of(failReason, retryFailedToday, retryLimitReached, retryInProgress),
                 linkOnly = isLinkOnly(item.processStatus, item.collectLevel),
                 reclassify = ItemReclassifyState.of(
                     item,

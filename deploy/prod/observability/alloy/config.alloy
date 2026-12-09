@@ -60,11 +60,12 @@ prometheus.exporter.unix "host" {
   }
 }
 
-// 컨테이너별 메모리·CPU·OOM.
+// 컨테이너별 메모리·CPU. 다른 지표(디스크·네트워크·프로세스 등)까지 모으면 Alloy 메모리가 상한(160MB)에 닿아 두 가지만 모은다.
 prometheus.exporter.cadvisor "containers" {
   docker_host      = "unix:///var/run/docker.sock"
   docker_only      = true
   storage_duration = "1m"
+  enabled_metrics  = ["cpu", "memory"]
 }
 
 // 앱 상태: 컨테이너 안쪽(app:8080)과 바깥 주소(Caddy·인증서·DNS 포함) 둘 다 본다.

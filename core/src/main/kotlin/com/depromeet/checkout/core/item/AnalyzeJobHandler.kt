@@ -26,6 +26,11 @@ import java.time.Clock
  *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
+ * 카테고리가 있는 정리 실패 저장물의 다시 정리([SavedItem.keepsCollectionOnRetry], 실행할 때의 저장물로 본다)는 정리 중으로 바꾸지 않고
+ * 카테고리(출처 · 카테고리 정보 포함)를 그대로 둔 채 원문 결과만 저장한다. 실패하면 정리 실패 그대로 실패 원인만 바꾼다. 요청한 뒤 외부 AI 전송
+ * 동의를 철회한 적이 있으면 결과 없이 끝내고([ERROR_RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를
+ * 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
+ *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
  * 바꾸지 않고, 시작한 뒤 철회했으면 작업을 끝낼 때 정리 전(PENDING)으로 되돌린다. 정리 실패로는 바꾸지 않는다.
  * 작업을 끝낼 때 그사이 다시 동의했으면 정리 작업을 다시 넣는다([pauseForExternalAiWithdrawal]).
@@ -42,7 +47,9 @@ class AnalyzeJobHandler(
 
     override fun onStart(job: ProcessingJob) {
         if (!job.changesScreenStatus()) return
-        val memberId = itemRepository.findById(job.savedItemId)?.memberId
+        val item = itemRepository.findById(job.savedItemId)
+        if (item != null && job.keepsCollection(item)) return
+        val memberId = item?.memberId
         if (memberId != null && !consentService.canSendToExternalAi(memberId)) return
         itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PROCESSING, null, clock.instant())
     }
@@ -56,15 +63,18 @@ class AnalyzeJobHandler(
             log.info("메모 자동 분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult.NOTHING
         }
+        val keepsCollection = job.keepsCollection(item)
         if (job.classifies()) {
             checkReclassify(job, item.memberId)
+        } else if (keepsCollection) {
+            checkRetryConsent(job, item.memberId)
         } else if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return pauseIfWithdrawn(job)
         }
         // 시작할 때 철회 상태라 정리 중으로 바꾸지 않았는데 그사이 다시 동의했으면 여기서 맞춘다.
         // 정리 완료는 이어지는 벡터 작업이 정리 중인 저장물에만 하고, 다시 동의할 때의 이어 가기는 이 작업이 실행 중이라 넣지 못한다.
-        if (job.changesScreenStatus() && item.processStatus != ProcessStatus.PROCESSING) {
+        if (job.changesScreenStatus() && !keepsCollection && item.processStatus != ProcessStatus.PROCESSING) {
             itemRepository.updateProcessStatus(item.id!!, ProcessStatus.PROCESSING, null, clock.instant())
         }
         // 재분류 중에 카테고리를 직접 고르면 고른 값을 따르고 재분류 결과는 버린다(PRD PROCESS-02). 결과를 저장할 때 version 이
@@ -78,7 +88,8 @@ class AnalyzeJobHandler(
         val fetched = fetch(item)
         val analysis = analyze(job, item, fetched)
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
-        val found = analysis?.takeIf { item.categorySource != CategorySource.USER }
+        // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리(메모 자동 분류 · 기타)도 그대로 둔다.
+        val found = analysis?.takeIf { item.categorySource != CategorySource.USER && !keepsCollection }
         val result = AnalysisResult(
             title = (fetched.title ?: item.title)?.take(SavedItem.TITLE_MAX),
             ogImageUrl = fetched.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
@@ -99,6 +110,9 @@ class AnalyzeJobHandler(
                 // 분석하는 동안 철회했거나 5분이 지났으면 결과를 버린다. 회원 행은 잠그지 않는다. 이 트랜잭션은 작업 행을 먼저 바꿨고
                 // S-9 는 회원 행을 잠근 뒤 작업 행을 바꿔, 잠그면 서로 기다릴 수 있다. 저장과 같은 순간 커밋된 철회는 놓칠 수 있다.
                 checkReclassify(job, item.memberId)
+            } else if (keepsCollection) {
+                // 분석하는 동안 철회했으면 결과를 버린다. 회원 행을 잠그지 않는 이유는 재분류와 같다.
+                checkRetryConsent(job, item.memberId)
             }
             if (itemRepository.saveAnalysisResult(item.id!!, item.version, result, now) == 0) {
                 if (itemRepository.findById(item.id)?.deletedAt != null) {
@@ -113,7 +127,7 @@ class AnalyzeJobHandler(
     }
 
     override fun onFailed(job: ProcessingJob, failure: JobFailure) {
-        if (failure.errorCode == ERROR_ITEM_DELETED) return
+        if (failure.errorCode == ERROR_ITEM_DELETED || failure.errorCode == ERROR_RETRY_WITHDRAWN) return
         if (job.classifies()) {
             fallBackToEtc(job, failure)
             return
@@ -224,6 +238,17 @@ class AnalyzeJobHandler(
         if (until != null) throw JobFailure(ERROR_RECLASSIFY_TIME_LIMIT, retryable = false)
     }
 
+    /**
+     * 컬렉션에 남긴 다시 정리를 요청한 뒤 지금까지 외부 AI 전송 동의를 줄곧 유지했는지 본다. 철회한 적이 있으면 다시 동의했어도
+     * 결과 없이 끝낸다([ERROR_RETRY_WITHDRAWN]). 상세의 다시 정리 중([RetryProgress])과 같은 기준이다.
+     */
+    private fun checkRetryConsent(job: ProcessingJob, memberId: Long) {
+        if (!consentService.keptAiTransferConsent(memberId, job.createdAt, null)) {
+            log.info("다시 정리를 요청한 뒤 철회해 결과 없이 끝낸다: jobId={}, savedItemId={}", job.id, job.savedItemId)
+            throw JobFailure(ERROR_RETRY_WITHDRAWN, retryable = false)
+        }
+    }
+
     /** 처음 정리 · 다시 정리만 정리 전으로 두거나 다시 넣는다([pauseForExternalAiWithdrawal]). 메모 수정 정리 작업은 작업만 끝낸다. */
     private fun pauseIfWithdrawn(job: ProcessingJob): JobResult {
         if (!job.changesScreenStatus()) return JobResult.NOTHING
@@ -268,6 +293,10 @@ class AnalyzeJobHandler(
 
     private fun ProcessingJob.changesScreenStatus() = reason == JobReason.INITIAL || reason == JobReason.RETRY
 
+    /** 카테고리가 있는 정리 실패 저장물을 컬렉션에 남긴 채 다시 정리하는 작업인가. 실행할 때의 저장물로 본다. */
+    private fun ProcessingJob.keepsCollection(item: SavedItem) =
+        reason == JobReason.RETRY && item.keepsCollectionOnRetry()
+
     /** 카테고리만 다시 고르는 자동 분류 작업(재분류 · 메모 자동 분류)인가. 오류로 끝나면 기타가 된다. */
     private fun ProcessingJob.classifies() = reason in ReclassifyTimeLimit.CLASSIFY_REASONS
 
@@ -288,6 +317,12 @@ class AnalyzeJobHandler(
 
         /** 메모를 다시 고쳤거나(S-6) 다시 정리를 받아(I-3) 끝낸 메모 자동 분류 작업. 결과 없이 끝난 것이고 오류가 아니다. */
         const val ERROR_MEMO_CLASSIFY_SUPERSEDED = "MEMO_CLASSIFY_SUPERSEDED"
+
+        /**
+         * 카테고리가 있는 정리 실패 저장물의 다시 정리를 요청한 뒤 외부 AI 전송 동의를 철회해 결과 없이 끝낸 정리 · 벡터 작업.
+         * 저장물은 정리 실패 그대로 두고 다시 동의해도 이어 가지 않는다(PRD COMMON-03).
+         */
+        const val ERROR_RETRY_WITHDRAWN = "RETRY_WITHDRAWN"
 
         /** 요청하고 [ReclassifyTimeLimit.LIMIT] 이 지난 자동 분류 작업. 분류 중 오류다. */
         const val ERROR_RECLASSIFY_TIME_LIMIT = "RECLASSIFY_TIME_LIMIT"

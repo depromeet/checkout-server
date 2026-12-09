@@ -73,8 +73,10 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰고 완료 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
-        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED))
+    fun `카테고리가 없는 정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰고 완료 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
+        val item = items.put(
+            savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED, category = null),
+        )
         val job = jobFor(item, JobReason.RETRY)
         handler.onStart(job)
         val result = handler.handle(job)
@@ -93,8 +95,10 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰면 정리 전으로 두어 다시 동의할 때 이어 가게 한다`() {
-        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED))
+    fun `카테고리가 없는 정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰면 정리 전으로 두어 다시 동의할 때 이어 가게 한다`() {
+        val item = items.put(
+            savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED, category = null),
+        )
         val job = jobFor(item, JobReason.RETRY)
         handler.onStart(job)
         val result = handler.handle(job)
@@ -768,6 +772,107 @@ class AnalyzeJobHandlerTest {
 
         assertNull(items.findById(item.id!!)!!.category)
     }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리는 시작해도 정리 중으로 바꾸지 않는다`() {
+        val item = failedWithCategory()
+        val job = jobFor(item, JobReason.RETRY)
+
+        handler.onStart(job)
+        handler.handle(job).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리는 원문 결과를 저장하고 카테고리는 그대로 둔다`() {
+        val item = failedWithCategory()
+
+        val nextJobId = handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.ETC, saved.category)
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertNull(saved.categoryData)
+        assertEquals("성수동 카페 소개", saved.summary)
+        assertEquals("수집한 제목", saved.title)
+        assertEquals(listOf("성수동", "카페"), items.findKeywords(item.id).map { it.keyword })
+        val embed = jobs.findById(nextJobId!!)!!
+        assertEquals(Pair(JobType.EMBED, JobReason.RETRY), Pair(embed.jobType, embed.reason))
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리가 실패하면 정리 실패 그대로 실패 원인만 바꾼다`() {
+        val item = failedWithCategory()
+
+        handler.onFailed(jobFor(item, JobReason.RETRY), JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.DAILY_LIMIT, saved.failCode)
+        assertEquals(Category.ETC, saved.category)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리를 요청한 뒤 철회했으면 수집 · 분석 없이 결과 없이 끝난다`() {
+        val item = failedWithCategory()
+        val job = jobFor(item, JobReason.RETRY)
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+
+        handler.onStart(job)
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertFalse(failure.retryable)
+        assertTrue(fetcher.requests.isEmpty())
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리는 철회했다가 다시 동의해도 이어 가지 않는다`() {
+        val item = failedWithCategory()
+        val job = jobFor(item, JobReason.RETRY)
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(1))
+        reagree(MEMBER)
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(listOf(job.id), jobs.all().map { it.id })
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리 분석 중에 철회하면 결과를 저장하지 않는다`() {
+        val item = failedWithCategory()
+        val result = handler.handle(jobFor(item, JobReason.RETRY))
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertNull(items.findById(item.id!!)!!.summary)
+    }
+
+    /** 메모 자동 분류로 AI 가 기타로 고른 정리 실패 저장물. 컬렉션에 들어가 있다. */
+    private fun failedWithCategory(): SavedItem = items.put(
+        savedItem(
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.TEMPORARY,
+            category = Category.ETC,
+            categorySource = CategorySource.AI,
+            title = null,
+            memo = "메모",
+        ),
+    )
 
     private fun failedWithMemo(): SavedItem = items.put(
         savedItem(

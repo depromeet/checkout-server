@@ -59,6 +59,9 @@ enum class ItemFailReason {
 
 /** S-3 [다시 정리하기] 버튼 상태. 위에 있는 값이 먼저다. */
 enum class ItemRetryState {
+    /** 로딩, 비활성: 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중([RetryProgress]) */
+    IN_PROGRESS,
+
     /** 버튼 없음: 정리 실패가 아님, 원문 접근 제한(ACCESS_DENIED) */
     HIDDEN,
 
@@ -75,10 +78,18 @@ enum class ItemRetryState {
     companion object {
         /**
          * [failReason] 은 정리 실패 원인(정리 실패가 아니면 null), [failedToday] 는 정리 한도로 실패한 날이 오늘인지,
-         * [limitReached] 는 오늘 다시 정리를 다 썼는지다. 다시 정리(I-3)의 409 · 429 판정도 이 순서를 따라, 둘 다 걸리면 409 다.
+         * [limitReached] 는 오늘 다시 정리를 다 썼는지, [inProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다.
+         * 다시 정리(I-3)의 409 · 429 판정도 이 순서를 따라, 둘 다 걸리면 409 다. 다시 정리하는 중도 409 다.
          */
-        fun of(failReason: ItemFailReason?, failedToday: Boolean, limitReached: Boolean): ItemRetryState = when {
-            failReason == null || failReason == ItemFailReason.ACCESS_DENIED -> HIDDEN
+        fun of(
+            failReason: ItemFailReason?,
+            failedToday: Boolean,
+            limitReached: Boolean,
+            inProgress: Boolean = false,
+        ): ItemRetryState = when {
+            failReason == null -> HIDDEN
+            inProgress -> IN_PROGRESS
+            failReason == ItemFailReason.ACCESS_DENIED -> HIDDEN
             failReason == ItemFailReason.DAILY_LIMIT && failedToday -> WAIT_NEXT_DAY
             limitReached -> LIMIT_REACHED
             else -> AVAILABLE
