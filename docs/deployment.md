@@ -336,7 +336,7 @@ docker stats --no-stream                            # 메모리 확인
 ├── backup.sh             DB 덤프 → S3 postgres/
 ├── log-archive.sh        journald 로그 → S3 logs/
 ├── deploy.sh             배포·되돌리기 (아래 "운영 배포")
-├── .deploy.lock          배포를 한 번에 하나만 돌리는 잠금 파일(deploy.sh 가 만든다)
+├── .deploy.lock          .env 를 바꾸는 일(deploy.sh, write-env.sh)을 한 번에 하나만 돌리는 잠금 파일
 ├── observability/        deploy/prod/observability (Alloy·Loki·Prometheus·Grafana 설정)
 ├── DEPLOYED_REF          파일을 받은 커밋
 ├── .env                  write-env.sh 가 만듦 (root 600)
@@ -395,7 +395,7 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 
 1. `release-image` 잡: 머지 커밋의 두 번째 부모(`main` 커밋)가 `main`에 있고 트리가 `production`과 같은지 확인한다. 그 커밋의 `main` CI(`main` 푸시 실행, 전체 테스트)가 성공했는지 GitHub Actions API로 보고, 진행 중이면 20분까지 기다린다. 성공했으면 그 트리로 jar와 이미지를 직접 빌드해 `production`·`production-<UTC 시각>-<커밋 7자리>` 태그로 올리고, 올린 digest를 다음 잡에 넘긴다.
 2. `deploy-prod` 잡(GitHub Environment `production`): OIDC로 운영 계정의 배포 역할을 받아, 배포 명령 문서 `checkout-prod-deploy`에 1번의 `<이력 태그>@<digest>`를 넣어 운영 노드에 보낸다. 명령이 끝날 때까지 기다리고 출력을 잡 로그에 남긴다.
-3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
+3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포나 `write-env.sh`가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`. 스키마가 없는 새 DB는 건너뜀) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
 4. `deploy-prod` 잡이 바깥 주소(`PROD_HEALTH_URL`)도 2분 안에 UP인지 본다.
 
 - 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. 그때 만들던 채팅 답변은 재시작으로 사라져 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
@@ -405,7 +405,7 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 - `main` CI가 실패·취소로 끝났으면 바로 실패한다. 그 실행을 다시 돌려 성공한 뒤 `release-image`를 다시 돌리거나, `main` 끝 커밋으로 릴리스 PR을 다시 올린다.
 - 덤프나 이미지 받기가 실패하면 `.env`와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패하면 잡이 실패하고, 자동으로 되돌리지 않는다. `deploy.sh` 출력에 되돌릴 이전 값이 남는다.
 - `.env`를 바꾼 뒤 앱 띄우기가 실패하면 `.env`만 새 값으로 남는다. 앱을 바꾼 뒤 상태 확인 중에 실패하거나 명령이 실행 제한(10분)에 걸려 멈추면 `.env`와 앱 컨테이너가 모두 확인되지 않은 새 값으로 남는다. 그때는 아래 되돌리기를 실행한다. 이 상태에서 `docker compose up -d`를 그대로 실행하면 확인되지 않은 새 이미지가 뜬다.
-- 명령은 노드에 60초 안에 전달되지 않으면 실행되지 않는다. 기다리다 끝나거나 잡이 실패·취소됐을 때 아직 실행되지 않은 명령(Pending·Delayed)은 `deploy-prod`가 취소한다. 노드가 늦게 다시 연결돼 옛 명령이 실행되는 일을 막는다. 이미 실행 중인 명령은 끊지 않는다. `.env` 교체와 앱 띄우기 사이에서 끊으면 앱이 멈출 수 있어서다. 실행 중인 명령은 10분 안에 스스로 끝나므로, 잡 요약에 "실행 중이라 취소하지 않았다"가 남으면 SSM에서 결과를 본다(`get-command-invocation`, 아래 "되돌리기").
+- 명령은 노드에 660초(전달 대기 60초 + 문서의 실행 제한 600초) 안에 전달되지 않으면 실행되지 않는다. SSM이 두 값을 더한 시간까지 전달을 시도하기 때문이다. `deploy-prod`는 그보다 긴 720초를 기다린다. 기다리다 끝나거나 잡이 실패·취소됐을 때 아직 실행되지 않은 명령(Pending·Delayed)은 `deploy-prod`가 취소한다. 노드가 늦게 다시 연결돼 옛 명령이 실행되는 일을 막는다. 이미 실행 중인 명령은 끊지 않는다. `.env` 교체와 앱 띄우기 사이에서 끊으면 앱이 멈출 수 있어서다. 실행 중인 명령은 10분 안에 스스로 끝나므로, 잡 요약에 "실행 중이라 취소하지 않았다"나 "상태를 읽지 못해 취소하지 않았다"가 남으면 SSM에서 결과를 본다(`get-command-invocation`, 아래 "되돌리기"). 상태를 읽은 뒤 취소를 보내기 전의 짧은 사이에 명령이 실행을 시작하면 실행 중인 명령이 취소될 수 있다. SSM의 취소는 "전달 전일 때만"을 지정할 수 없어 이 경우는 막지 못한다. 앞 단계가 실패·취소됐을 때만 일어나므로, 그때는 SSM 결과와 서버 `.env`·앱을 확인하고 필요하면 되돌린다.
 - SSM으로 실행한 스크립트에는 `HOME`이 없어 `deploy.sh`가 `/root`로 둔다. `backup.sh`의 AWS CLI(snap)가 설정 폴더를 찾게 하기 위해서다(systemd 서비스의 `Environment=HOME=/root`와 같은 이유).
 - 배포 순서는 `deploy.sh`에 있고 `install.sh`로 서버에 올린다. 명령 문서는 `deploy.sh`에 값 하나만 넘기므로, 순서를 바꿔도 Terraform을 다시 apply하지 않는다. `deploy.sh`를 바꾼 PR은 머지한 뒤 `install.sh`로 서버에 올려야 다음 배포부터 쓰인다.
 - 배포 실패 알림은 GitHub의 잡 실패 알림뿐이다. 앱이 내려가 있으면 Grafana의 앱 상태 경보도 울린다.
@@ -430,7 +430,7 @@ GitHub Environment `production` (레포 관리자가 만든다)
 
 이전 배포 값(`<이력 태그>@<digest>`)으로 같은 명령을 보낸다. 값은 실제로 배포에 성공한 것에서 고른다. 잡 요약의 값은 그 실행이 빌드하거나 보낸 이미지라, 빌드는 성공하고 배포는 실패한 실행의 값일 수 있다. 아래에서 찾는다.
 
-- 성공한 배포 명령 목록: `aws ssm list-commands --profile checkout-prod --region ap-northeast-2 --filters key=DocumentName,value=checkout-prod-deploy key=Status,value=Success --query 'Commands[].[RequestedDateTime,Parameters.ImageTag[0]]' --output text`. 요청 시각으로 가장 최근 것이 지금 떠 있는 값이고, 되돌릴 값은 그 바로 앞 것이다. 서버에서 `deploy.sh`를 직접 실행한 배포는 여기에 없고, SSM은 명령 기록을 30일만 남긴다.
+- 성공한 배포 명령 목록: `aws ssm list-commands --profile checkout-prod --region ap-northeast-2 --filters key=DocumentName,value=checkout-prod-deploy key=Status,value=Success --query 'Commands[].[RequestedDateTime,Parameters.ImageTag[0]]' --output text`. 요청 시각으로 고른다. 성공한 배포를 되돌릴 때는 가장 최근 것(지금 떠 있는 값)의 바로 앞 것을 쓴다. 배포가 실패해 확인되지 않은 값이 떠 있을 때는 이 목록에 그 값이 없으므로, 가장 최근 것(마지막 성공 값)을 쓴다. 마이그레이션은 마지막 운영 앱과만 호환되게 만들므로 그보다 앞 값은 뜨지 않을 수 있다. 서버에서 `deploy.sh`를 직접 실행한 배포는 여기에 없고, SSM은 명령 기록을 30일만 남긴다.
 - 지금 배포의 `deploy.sh` 출력 "배포 완료: <값> (상태 UP). 되돌리기: deploy.sh <이전 값>"의 `<이전 값>`. 이전 값은 서버 `.env`에서 읽은 것이라, 그 앞 배포가 상태 확인에 실패한 채 남아 있었다면 실패한 값일 수 있다. 위 목록에서 성공한 값인지 확인한다.
 
 GHCR 화면의 태그로 digest를 찾지 않는다. 태그는 누구나 옮길 수 있다(위 "digest로 받는 이유"). `production` 태그나 이력 태그가 붙은 이미지는 정리에서 지우지 않는다([ci.md](ci.md) 4장 "보관"). 누가 그 태그를 다른 이미지로 옮기면 원래 이미지가 정리 대상이 될 수 있다. 그때는 받기가 실패해 아무것도 바뀌지 않고 멈춘다.

@@ -150,6 +150,16 @@ run write-env.sh
 contains "$env" "APP_IMAGE_TAG='$deployed'" "write-env: 이력 태그@digest 를 유지"
 [[ $(grep -c '^APP_IMAGE_TAG=' "$env") -eq 1 ]] || fail "write-env: APP_IMAGE_TAG 는 한 줄"
 
+# 배포가 잠금을 쥐고 있으면 .env 를 읽거나 바꾸지 않고 바로 실패한다(배포한 값을 옛 값으로 덮지 않게).
+cp "$env" "$work/env-before"
+touch "$work/lock-busy"
+run write-env.sh
+[[ $status -ne 0 ]] || fail "write-env: 배포가 진행 중이면 실패"
+[[ ! -f $work/aws-args ]] || fail "write-env: 배포가 진행 중이면 SSM 을 읽지 않음"
+cmp -s "$env" "$work/env-before" || fail "write-env: 배포가 진행 중이면 .env 를 그대로 둠"
+contains "$work/out" "배포가 진행 중" "write-env: 배포가 진행 중임을 알림"
+rm -f "$work/lock-busy"
+
 # 필수 값이 빠지면 실패하고 기존 .env 를 바꾸지 않는다.
 cp "$env" "$work/env-before"
 grep -v "/JWT_SECRET$tab" "$work/params" >"$work/tmp" && cp "$work/params" "$work/params-full" && mv "$work/tmp" "$work/params"

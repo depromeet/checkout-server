@@ -25,6 +25,14 @@ if [[ $EUID -ne 0 && -z ${CHECKOUT_ALLOW_NONROOT:-} ]]; then
   exit 1
 fi
 
+# deploy.sh 와 같은 잠금을 잡는다. 배포가 .env 의 APP_IMAGE_TAG 를 바꾸는 사이에 이 스크립트가 옛 값을 읽어 다시 쓰면
+# 배포한 값이 옛 값으로 덮인다. 기다리지 않고 바로 실패해, 배포가 끝난 뒤 다시 실행하게 한다.
+exec 9>"$dir/.deploy.lock"
+if ! flock -n 9; then
+  echo "배포가 진행 중이다. 끝난 뒤 다시 실행한다" >&2
+  exit 1
+fi
+
 tmp=$(mktemp "$dir/.env.XXXXXX")
 raw=$(mktemp "$dir/.env-raw.XXXXXX")
 trap 'rm -f "$tmp" "$raw"' EXIT
