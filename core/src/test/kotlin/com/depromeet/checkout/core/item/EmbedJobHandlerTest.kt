@@ -26,6 +26,7 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -434,6 +435,183 @@ class EmbedJobHandlerTest {
         )
 
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리 벡터를 저장하면 정리 완료가 되고 카테고리는 그대로다`() {
+        val item = failedWithCategory()
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.DONE, saved.processStatus)
+        assertNull(saved.failCode)
+        assertEquals(Category.ETC, saved.category)
+        assertNotNull(items.findEmbedding(item.id))
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리 벡터가 끝내 실패하면 정리 실패 그대로 실패 원인만 바꾼다`() {
+        val item = failedWithCategory()
+
+        handler.onFailed(
+            jobFor(item, JobReason.RETRY),
+            JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false),
+        )
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.DAILY_LIMIT, saved.failCode)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리 벡터를 요청한 뒤 철회했으면 결과 없이 끝나고 다시 동의해도 이어 가지 않는다`() {
+        val item = failedWithCategory()
+        val job = jobFor(item, JobReason.RETRY)
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(1))
+        reagree(MEMBER)
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertFalse(failure.retryable)
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
+        assertNull(items.findEmbedding(item.id))
+        assertEquals(listOf(job.id), jobs.all().map { it.id })
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리 벡터를 만드는 동안 철회하면 저장하지 않는다`() {
+        val item = failedWithCategory()
+        val result = handler.handle(jobFor(item, JobReason.RETRY))
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
+        assertNull(items.findEmbedding(item.id))
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리 벡터가 대기 중인 메모 벡터 작업에 막혀도 메모 벡터 작업이 정리 완료로 끝낸다`() {
+        val item = failedWithCategory()
+        val memoJob = jobFor(item, JobReason.MEMO_CHANGED)
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        assertNull(jobs.create(ProcessingJob.create(item.id, JobType.EMBED, JobReason.RETRY, clock.instant())))
+
+        handler.handle(memoJob).save()
+
+        assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 메모 벡터는 성공한 다시 정리가 없으면 화면 상태를 바꾸지 않는다`() {
+        val item = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        jobs.failUnfinished(retry.id!!, "LINK_TIMEOUT", null, clock.instant())
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 메모 벡터를 철회로 건너뛰어도 정리 전으로 두지 않는다`() {
+        val item = failedWithCategory(memberId = WITHDRAWN_MEMBER)
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        val memoJob = jobFor(item, JobReason.MEMO_CHANGED)
+        val result = handler.handle(memoJob)
+        completeJob(memoJob)
+
+        result.save()
+
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물의 다시 정리 벡터를 만드는 동안 메모를 고치면 메모 벡터 작업이 정리 완료로 끝낸다`() {
+        val item = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        val retryEmbed = jobFor(item, JobReason.RETRY)
+        jobs.start(retryEmbed.id!!, clock.instant(), clock.instant())
+        val result = handler.handle(retryEmbed)
+        items.updateMemo(item.id, "고친 메모", clock.instant())
+        val memoJob = jobFor(item, JobReason.MEMO_CHANGED)
+
+        result.save()
+        val afterRetryEmbed = items.findById(item.id)!!.processStatus
+        handler.handle(memoJob).save()
+
+        assertEquals(ProcessStatus.FAILED, afterRetryEmbed)
+        assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `다시 정리를 마무리하는 메모 벡터 작업은 다시 정리를 요청한 뒤 철회했으면 다시 동의해도 정리 완료로 바꾸지 않는다`() {
+        val item = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(1))
+        reagree(MEMBER)
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        val saved = items.findById(item.id)!!
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
+    }
+
+    @Test
+    fun `다시 정리를 마무리하는 메모 벡터 작업이 실패해도 다시 정리를 요청한 뒤 철회했으면 실패 원인을 바꾸지 않는다`() {
+        val item = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+
+        handler.onFailed(
+            jobFor(item, JobReason.MEMO_CHANGED),
+            JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false),
+        )
+
+        assertEquals(ItemFailReason.TEMPORARY, items.findById(item.id)!!.failCode)
+    }
+
+    /** 메모 자동 분류로 AI 가 기타로 고른 정리 실패 저장물. 다시 정리 작업이 원문 결과(요약)를 저장한 뒤다. */
+    private fun failedWithCategory(memberId: Long = MEMBER): SavedItem = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.TEMPORARY,
+            category = Category.ETC,
+            categorySource = CategorySource.AI,
+            summary = "요약",
+            memo = "메모",
+            version = 1,
+        ),
+    )
+
+    private fun withdraw(memberId: Long) {
+        val withdrawn =
+            TermsAgreement(
+                TermsType.AI_TRANSFER,
+                TermsType.AI_TRANSFER.currentVersion,
+                TermsAction.WITHDRAWN,
+                clock.instant(),
+            )
+        members.appendTermsAgreements(memberId, listOf(withdrawn), clock.instant())
     }
 
     private fun analyzedItem(

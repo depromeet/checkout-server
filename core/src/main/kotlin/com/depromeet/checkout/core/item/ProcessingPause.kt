@@ -37,8 +37,11 @@ internal fun pauseForExternalAiWithdrawal(
     val pause = when (job.jobType) {
         // 처음 정리 · 다시 정리 저장물은 시작 전에 정리 전이고, 시작할 때 철회 상태면 그대로 둔다. 정리 전이 아니면(정리 중) 정리 전으로 둔다.
         JobType.ANALYZE -> firstProcessing && item.processStatus != ProcessStatus.PENDING
-        // 벡터 작업은 끝날 때 정리를 마무리할 작업만. 완료 · 실패 때와 같은 기준이다.
-        JobType.EMBED -> embedFinishesProcessing(job, item, jobRepository)
+        // 벡터 작업은 끝날 때 정리를 마무리할 작업만. 완료 · 실패 때와 같은 기준이다. 정리 실패 그대로 컬렉션에 남긴 다시 정리는
+        // 정리 전으로 두지 않는다(정리 중인 저장물만).
+        JobType.EMBED ->
+            item.processStatus == ProcessStatus.PROCESSING &&
+                embedFinishesProcessing(job, item, jobRepository)
     }
     if (pause) itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PENDING, null, now)
     return null

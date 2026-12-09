@@ -15,6 +15,7 @@ class ItemDetailTest {
         reclassifyLimitReached: Boolean = false,
         retryFailedToday: Boolean = false,
         retryLimitReached: Boolean = false,
+        retryInProgress: Boolean = false,
     ) = ItemDetail.of(
         item,
         FakeRegistrableDomains(),
@@ -23,6 +24,7 @@ class ItemDetailTest {
         reclassifyLimitReached,
         retryFailedToday,
         retryLimitReached,
+        retryInProgress,
     )
 
     @Test

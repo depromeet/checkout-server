@@ -142,6 +142,15 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun existsActiveAnalyze(@Param("savedItemId") savedItemId: Long): Boolean
 
+    /** 진행 중인 벡터 작업이 있는지. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    @Query(
+        """
+        select count(j) > 0 from ProcessingJobJpaEntity j
+        where j.savedItemId = :savedItemId and j.jobType = 'EMBED' and j.status in ('PENDING', 'QUEUED', 'RUNNING')
+        """,
+    )
+    fun existsActiveEmbed(@Param("savedItemId") savedItemId: Long): Boolean
+
     /**
      * 저장물의 가장 나중에 만든 작업 하나. 생성 시각은 요청을 받은 시각이라 먼저 받은 요청이 늦게 넣은 작업이 더 이를 수 있어 ID 로 고른다.
      * idx_processing_job_saved_item(saved_item_id, created_at desc) 으로 저장물을 좁힌다.
@@ -157,6 +166,15 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         """,
     )
     fun findActiveReclassify(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
+
+    /** 진행 중인 다시 정리 작업(정리 · 벡터). idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    @Query(
+        """
+        select j from ProcessingJobJpaEntity j
+        where j.savedItemId in :savedItemIds and j.reason = 'RETRY' and j.status in ('PENDING', 'QUEUED', 'RUNNING')
+        """,
+    )
+    fun findActiveRetry(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
 
     /**
      * 회원의 재분류 작업 수. 회원의 저장물(idx_saved_item_member_created_all)에서 저장물의 작업(idx_processing_job_saved_item)으로 간다.

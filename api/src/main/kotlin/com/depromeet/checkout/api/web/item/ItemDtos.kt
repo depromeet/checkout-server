@@ -145,12 +145,16 @@ data class ItemDetailResponse(
     val category: CategoryResponse?,
     @Schema(
         description = "PENDING 정리 전, PROCESSING 정리 중, DONE 정리 완료(재분류 중 포함), FAILED 정리 실패. " +
+            "카테고리가 있는 정리 실패 저장물은 다시 정리하는 동안에도 FAILED 다. " +
             "동의를 철회한 동안 정리 중이던 저장물은 PENDING 이다",
     )
     val processStatus: ProcessStatus,
     @Schema(description = "정리 실패 원인. 정리 실패가 아니면 null")
     val failReason: ItemFailReason?,
-    @Schema(description = "[다시 정리하기] 버튼 상태. 동의를 철회해도 그대로다")
+    @Schema(
+        description = "[다시 정리하기] 버튼 상태. IN_PROGRESS 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이다" +
+            "(로딩, 비활성. 끝날 때까지 5초마다 다시 부른다). 동의를 철회하면 IN_PROGRESS 가 아니고, 그 밖의 값은 철회해도 그대로다",
+    )
     val retry: ItemRetryState,
     @Schema(
         description = "참이면 \"링크만 저장된 자료예요\". 정리가 끝났고 원문을 요청하지 않아 링크만 남은 저장물이다" +

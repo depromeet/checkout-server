@@ -61,6 +61,8 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
 
     override fun existsActiveAnalyze(savedItemId: Long): Boolean = jobJpaRepository.existsActiveAnalyze(savedItemId)
 
+    override fun existsActiveEmbed(savedItemId: Long): Boolean = jobJpaRepository.existsActiveEmbed(savedItemId)
+
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         if (savedItemIds.isEmpty()) {
             emptyList()
@@ -69,6 +71,12 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
                 it.toDomain()
             }
         }
+
+    override fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob> = if (savedItemIds.isEmpty()) {
+        emptyList()
+    } else {
+        jobJpaRepository.findActiveRetry(savedItemIds).map { it.toDomain() }
+    }
 
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? =
         jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.ANALYZE)
