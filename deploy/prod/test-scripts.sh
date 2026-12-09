@@ -104,7 +104,7 @@ file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 ### write-env.sh
 mkdir -p "$work/srv"
 tab=$'\t'
-required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD"
+required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD DISCORD_WEBHOOK_URL"
 : >"$work/params"
 for name in $required; do
   echo "/checkout/prod/env/$name${tab}value-of-$name" >>"$work/params"
@@ -168,6 +168,13 @@ run write-env.sh
 contains "$work/out" "JWT_SECRET" "write-env: 없는 필수 값의 이름을 알림"
 cmp -s "$env" "$work/env-before" || fail "write-env: 실패하면 기존 .env 를 그대로 둠"
 mv "$work/params-full" "$work/params"
+
+# compose 가 ${이름:?} 로 필수로 읽는 값은 모두 write-env.sh 의 필수 목록에 있어야 한다(APP_IMAGE_TAG 는 write-env.sh 가 직접 쓴다).
+# 하나라도 빠지면 write-env.sh 가 성공한 뒤에도 배포의 docker compose pull·up 이 보간 오류로 멈춘다.
+we_required=" $(sed -nE 's/^required=\((.*)\)$/\1/p' "$here/write-env.sh") APP_IMAGE_TAG "
+while read -r name; do
+  [[ $we_required == *" $name "* ]] || fail "write-env: compose 필수 값 $name 이 write-env.sh 필수 목록에 없음"
+done < <(grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' "$here/compose.yaml" | sed -E 's/^\$\{//; s/:\?$//' | sort -u)
 
 # 작은따옴표가 든 값은 받지 않는다.
 echo "/checkout/prod/env/GEMINI_API_KEY${tab}it's" >>"$work/params"
@@ -422,7 +429,7 @@ contains "$work/out" "GRAFANA_ADMIN_PASSWORD" "install: 없는 값의 이름을 
 cp "$work/env-keep" "$work/srv/.env"
 run_install "$ref"
 [[ $status -eq 0 ]] || fail "install: 성공 ($(cat "$work/out"))"
-for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh deploy.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml observability/grafana/provisioning/alerting/user-features.yaml; do
+for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh deploy.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml observability/grafana/provisioning/alerting/user-features.yaml observability/grafana/provisioning/alerting/contact-points.yaml; do
   [[ -f $work/srv/$f ]] || fail "install: $f 를 둠"
 done
 [[ $(file_mode "$work/srv/backup.sh") == 700 ]] || fail "install: 스크립트는 700"
