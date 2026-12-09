@@ -135,7 +135,17 @@ class ItemWriteService(
         val keep = item.keepsCollectionOnRetry()
         // 카테고리가 있는 저장물은 다시 정리하는 중이면 409 다([RetryProgress]). 철회로 결과 없이 끝날 남은 작업은 끝내고 받는다.
         val activeRetry = if (keep) jobRepository.findActiveRetry(listOf(itemId)) else emptyList()
-        val retrying = activeRetry.isNotEmpty() && !RetryProgress.endsByWithdrawal(activeRetry, member)
+        val requestedAt = if (keep) {
+            RetryProgress.requestedAt(
+                item,
+                activeRetry,
+                jobRepository.findLatestAnalyze(itemId),
+                jobRepository.existsActiveEmbed(itemId),
+            )
+        } else {
+            null
+        }
+        val retrying = requestedAt != null && RetryProgress.keptConsent(requestedAt, member)
         val failReason = item.failReason()
         val failedAt = if (failReason == ItemFailReason.DAILY_LIMIT) {
             jobRepository.findLatestLlmLimitFailedAt(listOf(itemId))[itemId]
@@ -264,10 +274,22 @@ class ItemWriteService(
      * (동시에 온 다른 메모 수정이 만든 것) 끝내고 만든다. 이 경로만 저장물 행 뒤에 작업 행을 잠근다.
      */
     private fun startMemoClassify(itemId: Long, now: Instant): Long? {
-        // 카테고리가 있는 정리 실패 저장물의 다시 정리가 벡터 단계에 있어도 만들지 않는다. 메모 자동 분류가 가장 최근 정리 작업이 되면
-        // 메모 벡터 작업이 다시 정리를 마무리하지 못해([embedFinishesProcessing]) 성공한 다시 정리가 정리 실패에 남는다.
-        if (jobRepository.findActiveRetry(listOf(itemId)).isNotEmpty()) return null
-        val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status in ACTIVE_STATUSES }
+        // 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이면(벡터 단계 포함, [RetryProgress]) 만들지 않는다. 메모 자동 분류가 가장
+        // 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해([embedFinishesProcessing]) 성공한 다시 정리가 정리 실패에 남는다.
+        val latest = jobRepository.findLatestAnalyze(itemId)
+        val item = savedItemRepository.findById(itemId)
+        if (item != null &&
+            RetryProgress.inProgress(
+                item,
+                jobRepository.findActiveRetry(listOf(itemId)),
+                latest,
+                jobRepository.existsActiveEmbed(itemId),
+                memberRepository.findById(item.memberId),
+            )
+        ) {
+            return null
+        }
+        val active = latest?.takeIf { it.status in ACTIVE_STATUSES }
         if (active != null) {
             if (active.reason != JobReason.MEMO_CLASSIFY) return null
             jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now)

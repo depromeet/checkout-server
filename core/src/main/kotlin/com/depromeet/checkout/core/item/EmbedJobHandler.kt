@@ -69,7 +69,7 @@ class EmbedJobHandler(
             } else if (!stale) {
                 embedding?.let { itemRepository.saveEmbedding(it) }
             }
-            if (!stale && embedFinishesProcessing(job, current, jobRepository)) {
+            if (!stale && embedFinishesProcessing(job, current, jobRepository) && keptRetryConsent(current)) {
                 itemRepository.updateProcessStatus(item.id, ProcessStatus.DONE, null, now)
             }
             null
@@ -84,13 +84,23 @@ class EmbedJobHandler(
             return
         }
         val item = itemRepository.findById(job.savedItemId) ?: return
-        if (!embedFinishesProcessing(job, item, jobRepository)) return
+        if (!embedFinishesProcessing(job, item, jobRepository) || !keptRetryConsent(item)) return
         val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name) {
             ItemFailReason.DAILY_LIMIT
         } else {
             ItemFailReason.TEMPORARY
         }
         itemRepository.updateProcessStatus(item.id!!, ProcessStatus.FAILED, reason, clock.instant())
+    }
+
+    /**
+     * 카테고리가 있는 정리 실패 저장물을 이 작업이 마무리해도 되는가. 가장 최근 정리 작업이 다시 정리이면 그 요청부터 동의를 줄곧 유지했어야
+     * 한다. 다시 정리의 벡터 작업 대신 메모 벡터 작업이 마무리할 때도 철회 뒤 다시 동의한 다시 정리를 이어 가지 않는다(PRD COMMON-03).
+     */
+    private fun keptRetryConsent(item: SavedItem): Boolean {
+        if (!item.keepsCollectionOnRetry()) return true
+        val latest = jobRepository.findLatestAnalyze(item.id!!)?.takeIf { it.reason == JobReason.RETRY } ?: return true
+        return consentService.keptAiTransferConsent(item.memberId, latest.createdAt, null)
     }
 
     /** 컬렉션에 남긴 다시 정리를 요청한 뒤 동의를 줄곧 유지했는지 본다. 철회한 적이 있으면 결과 없이 끝낸다. */

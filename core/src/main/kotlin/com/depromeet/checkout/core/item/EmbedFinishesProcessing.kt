@@ -17,6 +17,7 @@ import com.depromeet.checkout.core.job.ProcessingJobRepository
  * 카테고리가 있는 정리 실패 저장물([SavedItem.keepsCollectionOnRetry])은 정리 중이 아니어도 다시 정리(I-3)의 벡터 작업이 마무리한다.
  * 다시 정리의 벡터 작업이 대기 중인 메모 벡터 작업에 막혀 생기지 않았을 수 있어, 가장 최근 정리 작업이 끝난(DONE) 다시 정리이면 다른
  * 벡터 작업도 마무리한다. 그래서 다시 정리의 벡터가 실패한 뒤 메모를 고쳐 벡터가 만들어지면 정리 완료가 된다.
+ * 다시 정리를 요청한 뒤 동의를 줄곧 유지했는지는 [EmbedJobHandler] 가 따로 본다(PRD COMMON-03, [RetryProgress] 와 같은 기준).
  */
 internal fun embedFinishesProcessing(
     job: ProcessingJob,

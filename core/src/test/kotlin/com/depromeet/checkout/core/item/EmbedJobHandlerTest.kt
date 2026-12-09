@@ -556,6 +556,39 @@ class EmbedJobHandlerTest {
         assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
     }
 
+    @Test
+    fun `다시 정리를 마무리하는 메모 벡터 작업은 다시 정리를 요청한 뒤 철회했으면 다시 동의해도 정리 완료로 바꾸지 않는다`() {
+        val item = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+        clock.advance(Duration.ofSeconds(1))
+        reagree(MEMBER)
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        val saved = items.findById(item.id)!!
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+        assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
+    }
+
+    @Test
+    fun `다시 정리를 마무리하는 메모 벡터 작업이 실패해도 다시 정리를 요청한 뒤 철회했으면 실패 원인을 바꾸지 않는다`() {
+        val item = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+
+        handler.onFailed(
+            jobFor(item, JobReason.MEMO_CHANGED),
+            JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false),
+        )
+
+        assertEquals(ItemFailReason.TEMPORARY, items.findById(item.id)!!.failCode)
+    }
+
     /** 메모 자동 분류로 AI 가 기타로 고른 정리 실패 저장물. 다시 정리 작업이 원문 결과(요약)를 저장한 뒤다. */
     private fun failedWithCategory(memberId: Long = MEMBER): SavedItem = items.put(
         savedItem(

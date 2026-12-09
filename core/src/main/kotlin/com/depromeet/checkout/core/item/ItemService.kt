@@ -166,7 +166,13 @@ class ItemService(
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
             retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
             retryInProgress = keepsCollection &&
-                RetryProgress.inProgress(item, jobRepository.findActiveRetry(listOf(itemId)), member),
+                RetryProgress.inProgress(
+                    item,
+                    jobRepository.findActiveRetry(listOf(itemId)),
+                    latestAnalyze ?: jobRepository.findLatestAnalyze(itemId),
+                    jobRepository.existsActiveEmbed(itemId),
+                    member,
+                ),
         )
     }
 
@@ -377,9 +383,19 @@ class ItemService(
             ?.let { retriedToday(it.memberId, now) >= limitSettings.retryDaily }
             ?: false
         val canSendToExternalAi = member?.canSendToExternalAi() ?: false
-        // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). I-3 응답 · I-5 에 나온다.
-        val keepIds = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { it.id }
-        val activeRetry = if (keepIds.isEmpty()) emptyList() else jobRepository.findActiveRetry(keepIds)
+        // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
+        val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
+            val id = item.id ?: return@mapNotNull null
+            id.takeIf {
+                RetryProgress.inProgress(
+                    item,
+                    jobRepository.findActiveRetry(listOf(id)),
+                    jobRepository.findLatestAnalyze(id),
+                    jobRepository.existsActiveEmbed(id),
+                    member,
+                )
+            }
+        }.toSet()
         return items.map {
             ImportCard.of(
                 it,
@@ -389,7 +405,7 @@ class ItemService(
                 retryFailedToday = it.id in failedToday,
                 retryLimitReached = retryLimitReached,
                 canSendToExternalAi = canSendToExternalAi,
-                retryInProgress = RetryProgress.inProgress(it, activeRetry, member),
+                retryInProgress = it.id in retrying,
             )
         }
     }

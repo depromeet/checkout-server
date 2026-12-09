@@ -66,6 +66,20 @@ class JpaProcessingJobRetryTest : StorageTest() {
     }
 
     @Test
+    fun `진행 중인 벡터 작업이 있는지 사유를 가리지 않고 본다`() {
+        val memoEmbedding = item()
+        val analyzing = item()
+        val embedFinished = item()
+        jobRepository.markQueued(create(memoEmbedding, JobReason.MEMO_CHANGED, type = JobType.EMBED).id!!, NOW)
+        create(analyzing, JobReason.RETRY)
+        failed(create(embedFinished, JobReason.RETRY, type = JobType.EMBED), NOW)
+
+        assertEquals(true, jobRepository.existsActiveEmbed(memoEmbedding))
+        assertEquals(false, jobRepository.existsActiveEmbed(analyzing))
+        assertEquals(false, jobRepository.existsActiveEmbed(embedFinished))
+    }
+
+    @Test
     fun `저장물마다 마지막으로 LLM 사용량 상한으로 실패한 작업이 끝난 시각을 준다`() {
         val retried = item()
         val once = item()

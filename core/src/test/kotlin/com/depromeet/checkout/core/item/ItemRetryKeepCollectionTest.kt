@@ -170,6 +170,54 @@ class ItemRetryKeepCollectionTest {
         assertEquals(retry.id, jobs.findLatestAnalyze(itemId)!!.id)
     }
 
+    @Test
+    fun `다시 정리의 벡터 작업 대신 대기 중인 메모 벡터 작업이 마무리할 때도 다시 정리하는 중이고 409 다`() {
+        // 정리 단계에서 메모를 고쳐 메모 벡터 작업이 대기 중이면 다시 정리의 벡터 작업은 만들어지지 않는다(PRD 4-1 버튼 로딩).
+        val itemId = failedWithCategory()
+        retryAnalyzedWithPendingMemoEmbed(itemId)
+
+        assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
+        assertError(ItemError.ITEM_RETRY_NOT_ALLOWED) { service.retry(memberId, itemId) }
+    }
+
+    @Test
+    fun `메모 벡터 작업이 마무리하는 다시 정리도 철회했다가 다시 동의하면 다시 정리하는 중이 아니다`() {
+        val itemId = failedWithCategory()
+        retryAnalyzedWithPendingMemoEmbed(itemId)
+        withdraw()
+        reagree()
+
+        assertEquals(ItemRetryState.AVAILABLE, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `메모 벡터 작업이 마무리하는 다시 정리 중에 메모를 다시 고쳐도 메모 자동 분류는 만들지 않는다`() {
+        val itemId = failedWithCategory()
+        val retry = retryAnalyzedWithPendingMemoEmbed(itemId)
+
+        service.writeMemo(memberId, itemId, "다시 고친 메모")
+
+        assertEquals(retry.id, jobs.findLatestAnalyze(itemId)!!.id)
+    }
+
+    @Test
+    fun `다시 정리가 끝나 진행 중인 벡터 작업이 없으면 가장 최근 정리 작업이 다시 정리여도 다시 정리하는 중이 아니다`() {
+        val itemId = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
+        jobs.complete(retry.id!!, jobs.start(retry.id!!, NOW, NOW)!!, NOW)
+
+        assertEquals(ItemRetryState.AVAILABLE, service.detail(memberId, itemId).retry)
+    }
+
+    /** 다시 정리의 정리 작업이 끝났고, 대기 중인 메모 벡터 작업 때문에 다시 정리의 벡터 작업이 만들어지지 않은 상태. */
+    private fun retryAnalyzedWithPendingMemoEmbed(itemId: Long): ProcessingJob {
+        val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
+        jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, NOW))!!
+        jobs.complete(retry.id!!, jobs.start(retry.id!!, NOW, NOW)!!, NOW)
+        check(jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.RETRY, NOW)) == null)
+        return retry
+    }
+
     private fun failedWithCategory(source: CategorySource = CategorySource.AI): Long = items.put(
         savedItem(
             memberId = memberId,

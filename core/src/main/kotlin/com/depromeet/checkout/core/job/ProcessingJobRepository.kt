@@ -64,6 +64,9 @@ interface ProcessingJobRepository {
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveAnalyze(savedItemId: Long): Boolean
 
+    /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 벡터(EMBED) 작업이 있는가. 사유는 가리지 않는다. */
+    fun existsActiveEmbed(savedItemId: Long): Boolean
+
     // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
     // 메모 자동 분류(S-6) 작업은 ANALYZE · MEMO_CLASSIFY 다. 화면의 분류 중은 둘을 함께 보고, 하루 재분류 횟수는 재분류만 센다.
 

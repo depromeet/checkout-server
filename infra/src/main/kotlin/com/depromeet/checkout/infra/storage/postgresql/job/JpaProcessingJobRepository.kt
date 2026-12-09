@@ -61,6 +61,8 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
 
     override fun existsActiveAnalyze(savedItemId: Long): Boolean = jobJpaRepository.existsActiveAnalyze(savedItemId)
 
+    override fun existsActiveEmbed(savedItemId: Long): Boolean = jobJpaRepository.existsActiveEmbed(savedItemId)
+
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         if (savedItemIds.isEmpty()) {
             emptyList()
