@@ -86,7 +86,7 @@
   - [x] 백업 버킷 + 수명 주기(보관 30일, 이전 버전 1일)(Terraform `prod/app` 코드). 서버는 없는 이름으로 올리기만(노드 역할, `prod/server`)
   - [x] 백업 스크립트 `deploy/prod/backup.sh`(`set -euo pipefail`, `pg_dump -Fc`, `pg_restore --list`·크기 하한 검증, 날짜·시각 이름 `postgres/<UTC 시각>.dump`, `put-object --if-none-match '*'`, 실패는 Grafana 경보) + 테스트(가짜 docker·aws)
   - [ ] systemd 타이머(매일 18:30 UTC, 자동 스냅샷 18:00 뒤) 설치, 한 번 손으로 돌려 S3 업로드·Grafana에서 로그 확인 → 타이머 설치, 손으로 한 번 실행해 S3 업로드 확인(29,874바이트). Grafana 로그 확인은 관측 PR
-  - [ ] 수동 스냅샷 주 1회 → 12/9 승환: 사람 절차 대신 자동으로. 매주 월요일 Scheduler → Step Functions가 Lightsail API로 날짜 이름 스냅샷을 찍고, 새 스냅샷이 available이 된 뒤에만 available인 weekly 태그 스냅샷 최신 4개를 남기고 지움(error 스냅샷도 지움). 매일 점검으로 30일 넘은 weekly 스냅샷 삭제, 8일 안에 완성된 것이 없으면 알림. 실패는 보안 알림 메일(Terraform `prod/server/snapshots.tf`, Lambda 없음). PR #185 리뷰로 "지우고 찍기"에서 바꿈(인스턴스가 없으면 다 지워지는 문제, Scheduler 신뢰 정책은 스케줄 그룹 ARN). apply 뒤 손으로 한 번 실행해 확인
+  - [ ] 수동 스냅샷 주 1회 → 12/9 승환: 사람 절차 대신 자동으로. 매주 월요일 Scheduler → Step Functions가 Lightsail API로 날짜 이름 스냅샷을 찍고, 새 스냅샷이 available이 된 뒤에만 available인 weekly 태그 스냅샷 최신 4개를 남기고 지움(error 스냅샷도 지움). 매일 점검으로 30일 넘은 weekly 스냅샷 삭제(12/9 승환: 30일 보관 우선. 서버를 잃으면 점검 스케줄을 꺼야 마지막 것이 남음 → 런북), 8일 안에 찍은 available 스냅샷이 없으면 알림, 목록이 여러 페이지면 지우지 않고 알림. 실패는 보안 알림 메일(Terraform `prod/server/snapshots.tf`, Lambda 없음). PR #185 리뷰로 "지우고 찍기"에서 바꿈(인스턴스가 없으면 다 지워지는 문제, Scheduler 신뢰 정책은 스케줄 그룹 ARN). apply 뒤 손으로 한 번 실행해 확인
   - [x] 복원 리허설: 덤프로 앱 기동(12/9 승환: 새 인스턴스 대신 로컬 Docker로) → S3 최신 덤프(`20261208T183008Z`)를 postgres:16에 `pg_restore --exit-on-error`로 복원, 운영과 같은 이미지(digest)를 `prod` 프로필로 붙여 health UP·마이그레이션 10개 검증·ERROR 0. 최신 main 이미지로 V11 적용까지 확인. 운영 데이터가 아직 없어 표는 비어 있음
 - [ ] 문서 (문서)
   - [x] `docs/deployment.md` 7절 "운영 인프라 (Terraform)": 구조, 실행 순서, 계정 보안 표(서울 단가)

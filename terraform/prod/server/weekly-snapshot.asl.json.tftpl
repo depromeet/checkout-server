@@ -142,7 +142,24 @@
           }
         }
       ],
-      "Next": "DeleteOldSnapshots"
+      "Next": "IsListComplete",
+      "Assign": {
+        "partial": "{% $exists($states.result.NextPageToken) %}"
+      }
+    },
+    "IsListComplete": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Condition": "{% $partial %}",
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "ListSnapshots",
+            "failedError": "스냅샷 목록이 한 페이지를 넘어(NextPageToken) 일부만 보고 지우지 않도록 멈춤"
+          }
+        }
+      ],
+      "Default": "DeleteOldSnapshots"
     },
     "DeleteOldSnapshots": {
       "Type": "Map",
@@ -198,7 +215,8 @@
       "Arguments": {},
       "Assign": {
         "expired": "{% ( $ms := function($v) { $type($v) = 'number' ? ($v < 100000000000 ? $v * 1000 : $v) : $toMillis($v) }; $weekly := [$states.result.InstanceSnapshots[$substring(Name, 0, ${prefix_length}) = '${snapshot_prefix}' and Tags[Key = '${tag_key}' and Value = '${tag_value}']]]; $now := $toMillis($states.context.Execution.StartTime); [$weekly[$ms(CreatedAt) < $now - ${retention_days} * 86400000].Name] ) %}",
-        "stale": "{% ( $ms := function($v) { $type($v) = 'number' ? ($v < 100000000000 ? $v * 1000 : $v) : $toMillis($v) }; $weekly := [$states.result.InstanceSnapshots[$substring(Name, 0, ${prefix_length}) = '${snapshot_prefix}' and Tags[Key = '${tag_key}' and Value = '${tag_value}']]]; $now := $toMillis($states.context.Execution.StartTime); $newest := $max([$weekly[State = 'available'].$ms(CreatedAt)]); $exists($newest) ? $newest < $now - ${stale_days} * 86400000 : true ) %}"
+        "stale": "{% ( $ms := function($v) { $type($v) = 'number' ? ($v < 100000000000 ? $v * 1000 : $v) : $toMillis($v) }; $weekly := [$states.result.InstanceSnapshots[$substring(Name, 0, ${prefix_length}) = '${snapshot_prefix}' and Tags[Key = '${tag_key}' and Value = '${tag_value}']]]; $now := $toMillis($states.context.Execution.StartTime); $newest := $max([$weekly[State = 'available'].$ms(CreatedAt)]); $exists($newest) ? $newest < $now - ${stale_days} * 86400000 : true ) %}",
+        "partial": "{% $exists($states.result.NextPageToken) %}"
       },
       "Catch": [
         {
@@ -212,7 +230,21 @@
           }
         }
       ],
-      "Next": "DeleteExpiredSnapshots"
+      "Next": "IsCheckListComplete"
+    },
+    "IsCheckListComplete": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Condition": "{% $partial %}",
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CheckSnapshots",
+            "failedError": "스냅샷 목록이 한 페이지를 넘어(NextPageToken) 일부만 보고 지우지 않도록 멈춤"
+          }
+        }
+      ],
+      "Default": "DeleteExpiredSnapshots"
     },
     "DeleteExpiredSnapshots": {
       "Type": "Map",
