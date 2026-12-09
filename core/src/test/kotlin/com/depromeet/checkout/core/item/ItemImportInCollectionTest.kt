@@ -27,35 +27,45 @@ class ItemImportInCollectionTest {
     fun `이미 저장한 링크가 정리 전이면 컬렉션에 없다`() {
         saved(ProcessStatus.PENDING, category = null)
 
-        assertFalse(saveAgain().inCollection)
+        val card = saveAgain()
+
+        assertFalse(card.inCollection)
     }
 
     @Test
     fun `이미 저장한 링크가 정리 중이면 컬렉션에 없다`() {
         saved(ProcessStatus.PROCESSING, category = null)
 
-        assertFalse(saveAgain().inCollection)
+        val card = saveAgain()
+
+        assertFalse(card.inCollection)
     }
 
     @Test
     fun `이미 저장한 링크가 카테고리 없는 정리 실패면 컬렉션에 없다`() {
         saved(ProcessStatus.FAILED, category = null)
 
-        assertFalse(saveAgain().inCollection)
+        val card = saveAgain()
+
+        assertFalse(card.inCollection)
     }
 
     @Test
     fun `이미 저장한 링크가 카테고리가 있는 정리 완료면 컬렉션에 있다`() {
         saved(ProcessStatus.DONE, category = Category.CONTENT)
 
-        assertTrue(saveAgain().inCollection)
+        val card = saveAgain()
+
+        assertTrue(card.inCollection)
     }
 
     @Test
     fun `이미 저장한 링크가 정리가 끝난 미분류면 컬렉션에 있다`() {
         saved(ProcessStatus.DONE, category = null)
 
-        assertTrue(saveAgain().inCollection)
+        val card = saveAgain()
+
+        assertTrue(card.inCollection)
     }
 
     @Test
@@ -85,7 +95,9 @@ class ItemImportInCollectionTest {
         val itemId = saved(ProcessStatus.FAILED, category = Category.CONTENT)
         service.retry(memberId, itemId)
 
-        assertTrue(saveAgain().inCollection)
+        val card = saveAgain()
+
+        assertTrue(card.inCollection)
     }
 
     @Test
