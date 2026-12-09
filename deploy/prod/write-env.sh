@@ -63,6 +63,7 @@ if ((${#missing[@]} > 0)); then
   exit 1
 fi
 
+# .env 가 없는 새 서버의 자리 값이다. 이 값(옮길 수 있는 태그)으로 앱을 띄우지 않고 deploy.sh 로 digest 를 넣는다(docs/deployment.md 7절 "처음 띄우기").
 tag=production
 if [[ -f $env_file ]]; then
   # 손으로 고친 값도 받는다: 따옴표 없음, 작은따옴표, 큰따옴표.
