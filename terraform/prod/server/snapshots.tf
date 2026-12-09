@@ -69,6 +69,7 @@ resource "aws_scheduler_schedule" "snapshot_check" {
   description                  = "Daily check: expire weekly snapshots older than 30 days, alert when none is recent"
   schedule_expression          = "cron(30 4 * * ? *)"
   schedule_expression_timezone = "Asia/Seoul"
+  state                        = var.snapshot_check_enabled ? "ENABLED" : "DISABLED"
 
   flexible_time_window {
     mode = "OFF"

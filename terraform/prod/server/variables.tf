@@ -58,3 +58,9 @@ locals {
 
   alert_topic_arn = data.terraform_remote_state.account.outputs.security_alerts_topic_arn
 }
+
+variable "snapshot_check_enabled" {
+  description = "매일 스냅샷 점검(30일 만료·미실행 알림)을 켤지. 인스턴스를 잃어 새로 찍지 못할 때 false 로 두면 마지막 주간 스냅샷이 지워지지 않는다(deployment.md \"죽은 서버 조사\")"
+  type        = bool
+  default     = true
+}
