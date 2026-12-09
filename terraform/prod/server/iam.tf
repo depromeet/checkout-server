@@ -29,3 +29,29 @@ resource "aws_iam_user_policy" "app" {
   user   = aws_iam_user.app.name
   policy = data.aws_iam_policy_document.app.json
 }
+
+# Scheduler 가 상태 머신을 시작할 때 쓰는 역할.
+resource "aws_iam_role" "snapshot_scheduler" {
+  name               = "${local.name_prefix}-snapshot-scheduler"
+  description        = "EventBridge Scheduler role that starts the weekly snapshot state machine"
+  assume_role_policy = data.aws_iam_policy_document.snapshot_scheduler_assume_role.json
+}
+
+resource "aws_iam_role_policy" "snapshot_scheduler" {
+  name   = "${local.name_prefix}-snapshot-scheduler"
+  role   = aws_iam_role.snapshot_scheduler.id
+  policy = data.aws_iam_policy_document.snapshot_scheduler.json
+}
+
+# 상태 머신이 Lightsail·SNS 를 부를 때 쓰는 역할.
+resource "aws_iam_role" "weekly_snapshot" {
+  name               = "${local.name_prefix}-weekly-snapshot"
+  description        = "Step Functions role that takes and rotates weekly Lightsail snapshots"
+  assume_role_policy = data.aws_iam_policy_document.weekly_snapshot_assume_role.json
+}
+
+resource "aws_iam_role_policy" "weekly_snapshot" {
+  name   = "${local.name_prefix}-weekly-snapshot"
+  role   = aws_iam_role.weekly_snapshot.id
+  policy = data.aws_iam_policy_document.weekly_snapshot.json
+}

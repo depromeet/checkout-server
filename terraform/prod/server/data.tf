@@ -150,7 +150,7 @@ data "aws_iam_policy_document" "weekly_snapshot_assume_role" {
   }
 }
 
-# 찍기는 운영 인스턴스에서만, 지우기는 weekly 태그가 붙은 스냅샷만. 목록 보기는 자원을 좁힐 수 없어 * 이다.
+# 찍기는 운영 인스턴스에서만, 지우기는 weekly 태그가 붙은 스냅샷만. 스냅샷 보기는 자원을 좁힐 수 없어 * 이다.
 data "aws_iam_policy_document" "weekly_snapshot" {
   statement {
     sid       = "TakeSnapshotOfProdInstance"
@@ -171,8 +171,8 @@ data "aws_iam_policy_document" "weekly_snapshot" {
   }
 
   statement {
-    sid       = "ListSnapshots"
-    actions   = ["lightsail:GetInstanceSnapshots"]
+    sid       = "ReadSnapshots"
+    actions   = ["lightsail:GetInstanceSnapshot", "lightsail:GetInstanceSnapshots"]
     resources = ["*"]
   }
 
