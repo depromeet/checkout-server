@@ -166,7 +166,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
-- 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
+- 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 Gradle 테스트를 돌리지 않는다([ci.md](ci.md) 2장). `terraform/` 아래 스크립트·Lambda 테스트는 문서 검사 잡이 항상 돌린다.
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
@@ -464,7 +464,7 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 
 <!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/ 의 rules.yaml · user-features.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
 
-로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 곳은 S3 `logs/`(원본 보관)뿐이다. 설정 파일은 `deploy/prod/observability/`다.
+로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널(경보 이름·개수·지표 값만, 로그 내용·회원 번호 없음)뿐이다. 설정 파일은 `deploy/prod/observability/`다.
 
 | 구성 | 하는 일 | 보관 |
 | --- | --- | --- |
@@ -507,7 +507,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 - 받을 곳(디스코드·Slack)은 아직 정하지 않았다. 정할 때까지 경보는 Grafana의 Alerting 화면에만 보인다.
 - 서버가 통째로 죽으면 Grafana도 함께 죽는다. 이때는 Lightsail 상태 검사 경보(`checkout-prod-status-check`, 메일)가 알린다. Terraform에 리소스가 없어 CLI로 만들었다(`aws lightsail get-alarms --profile checkout-prod --region ap-northeast-2`로 확인).
 
-**서버 밖 경보(CloudWatch)**: 서버가 죽어도 울리게 작업 큐 경보는 CloudWatch에 둔다(`terraform/prod/app/alarms.tf`). 경보 → SNS `checkout-prod-ops-alerts` → Lambda `checkout-prod-alarm-to-discord` → 디스코드 운영 경보 채널로 간다. 회복(OK)도 보낸다. Lambda는 Grafana와 같은 웹훅 주소(`/checkout/prod/env/DISCORD_WEBHOOK_URL`)를 부를 때마다 읽는다. Terraform은 이 값을 읽지 않는다.
+**서버 밖 경보(CloudWatch)**: 서버가 죽어도 울리게 작업 큐 경보는 CloudWatch에 둔다(`terraform/prod/app/cloudwatch.tf`, 토픽 `sns.tf`, Lambda `lambda.tf`). 경보 → SNS `checkout-prod-ops-alerts` → Lambda `checkout-prod-alarm-to-discord` → 디스코드 운영 경보 채널로 간다. 회복(OK)도 보낸다. Lambda는 Grafana와 같은 웹훅 주소(`/checkout/prod/env/DISCORD_WEBHOOK_URL`)를 부를 때마다 읽는다. Terraform은 이 값을 읽지 않는다.
 
 | 경보 | 조건 |
 | --- | --- |
@@ -515,6 +515,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | `checkout-prod-jobs-dlq-messages` | DLQ 메시지 1개 이상(5분 최댓값) |
 
 - 디스코드에 오지 않으면 Lambda 로그를 본다: `aws logs tail /aws/lambda/checkout-prod-alarm-to-discord --since 1h --profile checkout-prod --region ap-northeast-2`. 웹훅 주소를 바꾸면 `put-param.sh`로 넣기만 하면 된다(Lambda는 다시 만들지 않아도 된다).
+- 처음 apply는 `DISCORD_WEBHOOK_URL`을 `put-param.sh`로 넣은 뒤에 한다. 파라미터가 없으면 Lambda가 실패하고, SNS가 몇 번 다시 시도한 뒤 경보를 버린다. 경보는 ALARM에 머무는 동안 다시 보내지 않는다.
 - 시험: `aws cloudwatch set-alarm-state --alarm-name <경보> --state-value ALARM --state-reason "시험" --profile checkout-prod --region ap-northeast-2`. 다음 평가(5분 안)에 실제 지표로 OK로 돌아온다.
 
 **경보별 대응**
