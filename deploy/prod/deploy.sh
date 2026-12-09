@@ -7,7 +7,7 @@
 # CI 의 deploy-prod 잡이 SSM 명령 문서 checkout-prod-deploy 로 실행한다. 되돌릴 때도 같은 문서에 옛 값을 넣는다
 # (docs/deployment.md 7절 "운영 배포").
 # 순서: 배포 직전 DB 덤프(backup.sh) → 그 이미지 받기 → .env 의 APP_IMAGE_TAG 를 그 값으로 → 앱만 다시 띄우기 → 서버 안 상태 확인.
-# 덤프나 이미지 받기가 실패하면 .env 와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패해도 자동으로 되돌리지 않는다.
+# 스키마가 없는 새 DB 는 덤프하지 않는다. 덤프나 이미지 받기가 실패하면 .env 와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패해도 자동으로 되돌리지 않는다.
 # .env 를 바꾼 뒤 앱 띄우기가 실패하면 .env 만, 앱을 바꾼 뒤 상태 확인 중에 실패하거나 SSM 실행 제한(10분)에 걸리면
 # .env 와 앱이 모두 확인되지 않은 새 값으로 남는다. 그때는 되돌리기 명령을 실행한다.
 # .env 내용은 출력하지 않는다.
@@ -47,12 +47,24 @@ previous=$(sed -n "s/^APP_IMAGE_TAG=//p" "$env_file" | tail -1 | tr -d "'\"")
 if [[ $previous =~ $pattern ]]; then
   rollback="되돌리기: deploy.sh $previous"
 else
-  rollback="되돌릴 이전 배포가 없다(이전 값이 배포 형식이 아님). docs/deployment.md 7절 \"운영 배포\"의 처음 전환을 본다"
+  rollback="되돌릴 이전 배포가 없다(이전 값이 배포 형식이 아님: 새 서버이거나 자동 배포 전). docs/deployment.md 7절 \"운영 배포\"의 되돌리기·처음 전환을 본다"
 fi
 echo "배포 시작: $previous → $tag"
 
 # 앱을 바꾸기 전에 덤프해 S3 에 올린다. DB 가 깨졌을 때 복구용이다. 되돌리기는 DB 를 복원하지 않는다(docs/deployment.md 7절 "운영 배포").
-"$dir/backup.sh"
+# 새 서버는 앱이 한 번도 뜨지 않아 스키마가 없다. 덤프할 것이 없고 backup.sh 의 크기 하한에 걸리므로, 그때만 건너뛴다.
+# 스키마가 있는지는 Flyway 이력 표로 본다. 확인이 실패하면(postgres 가 안 뜸 등) 멈춘다.
+for _ in $(seq 1 60); do
+  docker compose exec -T postgres pg_isready -q </dev/null && break
+  sleep 5
+done
+schema_missing=$(docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' \
+  <<<"select to_regclass('public.flyway_schema_history') is null;")
+case $schema_missing in
+  t) echo "덤프 건너뜀: 스키마가 없는 새 DB(Flyway 이력 표 없음)" ;;
+  f) "$dir/backup.sh" ;;
+  *) echo "배포 중단: DB 스키마 확인 결과를 알 수 없음 ($schema_missing)" >&2; exit 1 ;;
+esac
 
 # 셸의 APP_IMAGE_TAG 가 .env 보다 먼저 쓰인다. .env 를 바꾸기 전에 받아 두어, 받지 못하면 아무것도 바뀌지 않는다.
 APP_IMAGE_TAG="$tag" docker compose pull app </dev/null

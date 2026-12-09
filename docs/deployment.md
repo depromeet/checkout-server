@@ -369,7 +369,9 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
 
 - `.env`가 없는 새 서버에서는 `write-env.sh`가 `APP_IMAGE_TAG`를 `production`(태그)으로 둔다. 이 값으로 앱을 띄우지 않는다. 앱은 운영 비밀값을 받으므로, 누구나 옮길 수 있는 태그로 받지 않고 처음부터 `deploy.sh`로 digest로 띄운다(아래 "운영 배포"의 "digest로 받는 이유").
   - `caddy`는 `app`에 의존하게 묶여 있어 `--no-deps` 없이 올리면 앱이 태그로 함께 뜬다. `deploy.sh`는 caddy 컨테이너 안에서 상태를 확인하므로 caddy를 먼저 올린다.
-  - 마지막 운영 배포 값은 아래 "되돌리기"에서 찾는다. 처음 운영을 여는 서버라 배포한 적이 없으면 `production` 실행을 한 번 돌려 그 값을 쓴다.
+  - 마지막 운영 배포 값은 가장 최근에 성공한 배포의 값이다. 그 배포의 `deploy.sh` 출력 "배포 완료: <값>"이나, 아래 "되돌리기"의 성공한 배포 명령 목록에서 가장 최근 것을 쓴다.
+  - 운영을 처음 여는 서버라 성공한 배포가 없으면 `production` 실행을 한 번 돌리고, 그 실행의 `release-image` 잡 요약 "배포 값"을 쓴다. 이때 `deploy-prod`는 실패할 수 있지만(노드 ID·`.env`가 아직 없음), 값은 그 실행이 직접 빌드한 이미지다. 잡 요약 값을 쓰는 건 이 경우뿐이다.
+  - 앱이 한 번도 뜨지 않은 새 DB는 스키마가 없어 `deploy.sh`가 덤프를 건너뛴다(덤프할 것이 없다). 스키마는 앱이 뜨면서 Flyway로 만든다.
 - 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
 - `write-env.sh`는 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
@@ -428,9 +430,10 @@ GitHub Environment `production` (레포 관리자가 만든다)
 
 이전 배포 값(`<이력 태그>@<digest>`)으로 같은 명령을 보낸다. 값은 실제로 배포에 성공한 것에서 고른다. 잡 요약의 값은 그 실행이 빌드하거나 보낸 이미지라, 빌드는 성공하고 배포는 실패한 실행의 값일 수 있다. 아래에서 찾는다.
 
-- 직전 배포의 `deploy.sh` 출력 "배포 완료: <값> (상태 UP). 되돌리기: deploy.sh <이전 값>"의 `<이전 값>`. 이전 값은 서버 `.env`에서 읽은 것이다.
-- 성공한 배포 명령 목록: `aws ssm list-commands --profile checkout-prod --region ap-northeast-2 --filters key=DocumentName,value=checkout-prod-deploy key=Status,value=Success --query 'Commands[].[RequestedDateTime,Parameters.ImageTag[0]]' --output text`. 요청 시각으로 직전 것을 고른다. 서버에서 `deploy.sh`를 직접 실행한 배포는 여기에 없고, SSM은 명령 기록을 30일만 남긴다.
- GHCR 화면의 태그로 digest를 찾지 않는다. 태그는 누구나 옮길 수 있다(위 "digest로 받는 이유"). `production` 태그나 이력 태그가 붙은 이미지는 정리에서 지우지 않는다([ci.md](ci.md) 4장 "보관"). 누가 그 태그를 다른 이미지로 옮기면 원래 이미지가 정리 대상이 될 수 있다. 그때는 받기가 실패해 아무것도 바뀌지 않고 멈춘다.
+- 성공한 배포 명령 목록: `aws ssm list-commands --profile checkout-prod --region ap-northeast-2 --filters key=DocumentName,value=checkout-prod-deploy key=Status,value=Success --query 'Commands[].[RequestedDateTime,Parameters.ImageTag[0]]' --output text`. 요청 시각으로 가장 최근 것이 지금 떠 있는 값이고, 되돌릴 값은 그 바로 앞 것이다. 서버에서 `deploy.sh`를 직접 실행한 배포는 여기에 없고, SSM은 명령 기록을 30일만 남긴다.
+- 지금 배포의 `deploy.sh` 출력 "배포 완료: <값> (상태 UP). 되돌리기: deploy.sh <이전 값>"의 `<이전 값>`. 이전 값은 서버 `.env`에서 읽은 것이라, 그 앞 배포가 상태 확인에 실패한 채 남아 있었다면 실패한 값일 수 있다. 위 목록에서 성공한 값인지 확인한다.
+
+GHCR 화면의 태그로 digest를 찾지 않는다. 태그는 누구나 옮길 수 있다(위 "digest로 받는 이유"). `production` 태그나 이력 태그가 붙은 이미지는 정리에서 지우지 않는다([ci.md](ci.md) 4장 "보관"). 누가 그 태그를 다른 이미지로 옮기면 원래 이미지가 정리 대상이 될 수 있다. 그때는 받기가 실패해 아무것도 바뀌지 않고 멈춘다.
 
 ```bash
 # 내 터미널에서

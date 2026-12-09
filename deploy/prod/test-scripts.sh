@@ -42,12 +42,17 @@ FAKE
 #   compose pull app: 받은 태그(셸의 APP_IMAGE_TAG)를 $FAKE/pulled-tag 에 남김. $FAKE/pull-fail 이 있으면 실패
 #   compose up: 그때 .env 의 APP_IMAGE_TAG 줄을 $FAKE/up-env 에 남김
 #   caddy 안의 wget(앱 상태 확인): $FAKE/health-down 이 있으면 DOWN
+#   postgres 안의 psql(스키마 확인, SQL 은 표준 입력): $FAKE/db-empty 면 t, $FAKE/db-check-fail 이면 실패, 아니면 f
 cat >"$work/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE/docker-args"
 case "$*" in
   *pg_dump*) cat "$FAKE/dump" ;;
   *pg_isready*) true ;;
+  *"exec -T postgres sh -c psql"*)
+    cat >"$FAKE/psql-stdin"
+    [[ -f $FAKE/db-check-fail ]] && { echo "psql: 접속 실패" >&2; exit 2; }
+    if [[ -f $FAKE/db-empty ]]; then echo t; else echo f; fi ;;
   *pg_restore*) cat >/dev/null; [[ ! -f $FAKE/restore-fail ]] ;;
   "compose pull app") [[ ! -f $FAKE/pull-fail ]] && echo "$APP_IMAGE_TAG" >"$FAKE/pulled-tag" ;;
   "compose up -d --no-deps app") grep '^APP_IMAGE_TAG=' .env >"$FAKE/up-env" ;;
@@ -270,11 +275,12 @@ for bad in "" main production "production-20261212-010203-abc1234" "production@$
   [[ ! -f $work/backup-called && ! -f $work/docker-args ]] || fail "deploy: 잘못된 값이면 덤프·docker 를 부르지 않음 ('$bad')"
 done
 
-# 덤프가 실패하면 이미지도 .env 도 바꾸지 않는다.
+# 덤프가 실패하면 이미지도 .env 도 바꾸지 않는다. (덤프 전 스키마 확인으로 docker 는 불리므로, 받기·띄우기가 없는지 본다)
 touch "$work/backup-fail"
 run deploy.sh "$new_ref"
 [[ $status -ne 0 ]] || fail "deploy: 덤프가 실패하면 실패"
-[[ ! -f $work/docker-args ]] || fail "deploy: 덤프가 실패하면 docker 를 부르지 않음"
+lacks "$work/docker-args" "compose pull" "deploy: 덤프가 실패하면 이미지를 받지 않음"
+lacks "$work/docker-args" "compose up" "deploy: 덤프가 실패하면 앱을 다시 띄우지 않음"
 cmp -s "$work/srv/.env" "$work/env-deploy-before" || fail "deploy: 덤프가 실패하면 .env 를 그대로 둠"
 rm -f "$work/backup-fail"
 
@@ -302,6 +308,32 @@ contains "$work/docker-args" "http://app:8080/actuator/health" "deploy: 서버 �
 contains "$work/out" "deploy.sh $old_ref" "deploy: 되돌릴 때 쓸 이전 값을 알림"
 lacks "$work/out" "JWT_SECRET" "deploy: .env 내용을 출력하지 않음"
 [[ -z $(find "$work/srv" -maxdepth 1 -name '.env.*') ]] || fail "deploy: 임시 파일을 남기지 않음"
+
+contains "$work/psql-stdin" "flyway_schema_history" "deploy: 덤프 전에 Flyway 이력 표로 스키마를 확인함"
+
+# 스키마가 없는 새 DB 는 덤프를 건너뛰고 배포한다(빈 DB 덤프는 backup.sh 의 크기 하한에 걸린다).
+touch "$work/db-empty"
+rm -f "$work/backup-called"
+cp "$work/env-deploy-before" "$work/srv/.env"
+run deploy.sh "$new_ref"
+[[ $status -eq 0 ]] || fail "deploy: 빈 DB 에서도 배포 ($(cat "$work/out"))"
+[[ ! -f $work/backup-called ]] || fail "deploy: 빈 DB 는 덤프하지 않음"
+contains "$work/out" "덤프 건너뜀" "deploy: 덤프를 건너뛴 것을 알림"
+contains "$work/srv/.env" "APP_IMAGE_TAG='$new_ref'" "deploy: 빈 DB 에서도 .env 를 새 값으로"
+rm -f "$work/db-empty"
+
+# 스키마 확인이 실패하면 덤프를 건너뛰지 않고 아무것도 바꾸지 않은 채 멈춘다.
+touch "$work/db-check-fail"
+rm -f "$work/backup-called"
+cp "$work/env-deploy-before" "$work/srv/.env"
+run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 스키마 확인이 실패하면 실패"
+[[ ! -f $work/backup-called ]] || fail "deploy: 스키마 확인이 실패하면 덤프도 하지 않음"
+lacks "$work/docker-args" "compose pull" "deploy: 스키마 확인이 실패하면 이미지를 받지 않음"
+cmp -s "$work/srv/.env" "$work/env-deploy-before" || fail "deploy: 스키마 확인이 실패하면 .env 를 그대로 둠"
+rm -f "$work/db-check-fail"
+cp "$work/env-deploy-before" "$work/srv/.env"
+run deploy.sh "$new_ref"
 
 # 상태 확인이 UP 이 아니면 실패한다. 자동으로 되돌리지 않는다.
 touch "$work/health-down"
