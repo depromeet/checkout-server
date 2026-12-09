@@ -33,6 +33,7 @@
   - [x] `release-image` 다음, `environment: production`, `id-token: write`, concurrency `deploy-prod`(취소 안 함), timeout
   - [x] OIDC로 역할 받기 → `send-command`(전달 대기 60초) → 명령 끝날 때까지 기다리며 결과 확인(조회 오류는 바로 실패) → 바깥 주소 `/actuator/health` UP 확인
   - [x] 기다리다 끝나거나 잡이 실패·취소되면 아직 실행되지 않은 명령(Pending·Delayed)만 취소
+  - [x] PR 리뷰 반영: `release-image`·`deploy-prod`는 그 실행이 `production` 끝 커밋일 때만 진행(다시 돌린 옛 실행 막기), `deploy.sh` 배포 잠금(`flock`), `write-env.sh`가 이력 태그@digest 유지(테스트 먼저)
 - [ ] 서버 전환 (사람과 함께) (반영 확인)
   - [ ] `install.sh`로 `deploy.sh`를 서버에 올리기
   - [ ] 지금 떠 있는 이미지 digest 적기(docs/deployment.md "처음 전환")

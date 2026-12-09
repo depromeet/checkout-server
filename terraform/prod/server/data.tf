@@ -231,8 +231,9 @@ data "aws_iam_policy_document" "deploy" {
     ]
   }
 
-  # 명령 결과 읽기와 취소는 자원을 지정할 수 없다. 취소는 기다리다 끝났거나 잡이 취소됐을 때, 아직 남은 명령이
-  # 나중에 실행돼 옛 이미지로 바뀌지 않게 하는 데 쓴다.
+  # 명령 결과 읽기와 취소는 자원을 좁히지 않았다. 이 역할로 운영 계정의 다른 Run Command 결과도 읽거나 취소할 수 있다
+  # (운영 계정의 다른 Run Command 는 사람이 쓰는 파일 올리기·조사뿐이다). 취소는 기다리다 끝났거나 잡이 실패·취소됐을 때
+  # 아직 실행되지 않은 명령이 나중에 실행돼 옛 이미지로 바뀌지 않게 하는 데 쓴다.
   statement {
     sid       = "ReadOrCancelCommand"
     actions   = ["ssm:GetCommandInvocation", "ssm:CancelCommand"]

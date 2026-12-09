@@ -76,7 +76,13 @@ done <"$FAKE/journal"
 [[ -n $last && -n $file ]] && echo "$last" >"$file"
 true
 FAKE
-chmod +x "$work/bin/aws" "$work/bin/docker" "$work/bin/journalctl"
+# 가짜 flock. deploy.sh 의 배포 잠금. $FAKE/lock-busy 가 있으면 다른 배포가 잠금을 쥔 것으로 보고 실패한다.
+cat >"$work/bin/flock" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE/flock-args"
+[[ ! -f $FAKE/lock-busy ]]
+FAKE
+chmod +x "$work/bin/aws" "$work/bin/docker" "$work/bin/journalctl" "$work/bin/flock"
 
 export FAKE="$work"
 run() { # 스크립트 이름, 나머지 인자. 출력은 $work/out, 종료 코드는 $status
@@ -131,6 +137,12 @@ contains "$env" "APP_IMAGE_TAG='main-20261208T0000Z-abc1234'" "write-env: 이전
 sed -i.bak 's/^APP_IMAGE_TAG=.*/APP_IMAGE_TAG="main-rollback"/' "$env" && rm -f "$env.bak"
 run write-env.sh
 contains "$env" "APP_IMAGE_TAG='main-rollback'" "write-env: 큰따옴표로 고친 APP_IMAGE_TAG 도 유지"
+# deploy.sh 가 넣는 이력 태그@digest 도 유지한다(배포 뒤에 SSM 값을 바꿔 다시 실행할 때).
+deployed="production-20261212-010203-abc1234@sha256:$(printf 'd%.0s' {1..64})"
+sed -i.bak "s/^APP_IMAGE_TAG=.*/APP_IMAGE_TAG='$deployed'/" "$env" && rm -f "$env.bak"
+run write-env.sh
+[[ $status -eq 0 ]] || fail "write-env: 이력 태그@digest 인 .env 도 다시 만듦 ($(cat "$work/out"))"
+contains "$env" "APP_IMAGE_TAG='$deployed'" "write-env: 이력 태그@digest 를 유지"
 [[ $(grep -c '^APP_IMAGE_TAG=' "$env") -eq 1 ]] || fail "write-env: APP_IMAGE_TAG 는 한 줄"
 
 # 필수 값이 빠지면 실패하고 기존 .env 를 바꾸지 않는다.
@@ -310,6 +322,21 @@ printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='main'\n" >"$work/srv/.env"
 run deploy.sh "$new_ref"
 lacks "$work/out" "deploy.sh main" "deploy: 실패해도 받지 않는 이전 값으로 되돌리기를 알리지 않음"
 rm -f "$work/health-down"
+
+# 다른 배포(CI 배포와 손으로 보낸 되돌리기 등)가 잠금을 쥐고 있으면 덤프도 docker 도 부르지 않고 바로 실패한다.
+printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='%s'\n" "$old_ref" >"$work/srv/.env"
+cp "$work/srv/.env" "$work/env-lock-before"
+touch "$work/lock-busy"
+rm -f "$work/backup-called" "$work/flock-args"
+run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 다른 배포가 진행 중이면 실패"
+[[ ! -f $work/backup-called && ! -f $work/docker-args ]] || fail "deploy: 다른 배포가 진행 중이면 덤프·docker 를 부르지 않음"
+cmp -s "$work/srv/.env" "$work/env-lock-before" || fail "deploy: 다른 배포가 진행 중이면 .env 를 그대로 둠"
+contains "$work/out" "다른 배포가 진행 중" "deploy: 다른 배포가 진행 중임을 알림"
+rm -f "$work/lock-busy"
+run deploy.sh "$new_ref"
+[[ $status -eq 0 ]] || fail "deploy: 잠금이 비면 배포 ($(cat "$work/out"))"
+contains "$work/flock-args" "-n 9" "deploy: 기다리지 않고 잠금을 시도함"
 
 # SSM Run Command 로 실행하면 HOME 이 없다. 서버 AWS CLI(snap)가 설정 폴더를 찾도록 덤프 전에 /root 로 둔다.
 rm -f "$work/docker-args" "$work/backup-home"

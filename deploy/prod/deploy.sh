@@ -32,6 +32,13 @@ if [[ $EUID -ne 0 && -z ${CHECKOUT_ALLOW_NONROOT:-} ]]; then
 fi
 
 cd "$dir"
+# 배포는 한 번에 하나만. CI 배포가 서버에서 도는 중에 손으로 되돌리기를 보내면 두 실행이 .env 교체와 앱 띄우기를 섞어
+# .env 와 떠 있는 앱이 달라진다. 기다리지 않고 바로 실패해, 앞 배포가 끝난 뒤 다시 보내게 한다. 잠금은 프로세스가 끝나면 풀린다.
+exec 9>"$dir/.deploy.lock"
+if ! flock -n 9; then
+  echo "다른 배포가 진행 중이다. 끝난 뒤 다시 실행한다(SSM 명령 결과로 확인)" >&2
+  exit 1
+fi
 env_file="$dir/.env"
 [[ -f $env_file ]] || { echo ".env 가 없습니다. write-env.sh 를 먼저 실행하세요" >&2; exit 1; }
 previous=$(sed -n "s/^APP_IMAGE_TAG=//p" "$env_file" | tail -1 | tr -d "'\"")

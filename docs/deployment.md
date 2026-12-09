@@ -336,6 +336,7 @@ docker stats --no-stream                            # 메모리 확인
 ├── backup.sh             DB 덤프 → S3 postgres/
 ├── log-archive.sh        journald 로그 → S3 logs/
 ├── deploy.sh             배포·되돌리기 (아래 "운영 배포")
+├── .deploy.lock          배포를 한 번에 하나만 돌리는 잠금 파일(deploy.sh 가 만든다)
 ├── observability/        deploy/prod/observability (Alloy·Loki·Prometheus·Grafana 설정)
 ├── DEPLOYED_REF          파일을 받은 커밋
 ├── .env                  write-env.sh 가 만듦 (root 600)
@@ -388,11 +389,12 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 
 1. `release-image` 잡: 머지 커밋의 두 번째 부모(`main` 커밋)가 `main`에 있고 트리가 `production`과 같은지 확인한다. 그 커밋의 `main` CI(`main` 푸시 실행, 전체 테스트)가 성공했는지 GitHub Actions API로 보고, 진행 중이면 20분까지 기다린다. 성공했으면 그 트리로 jar와 이미지를 직접 빌드해 `production`·`production-<UTC 시각>-<커밋 7자리>` 태그로 올리고, 올린 digest를 다음 잡에 넘긴다.
 2. `deploy-prod` 잡(GitHub Environment `production`): OIDC로 운영 계정의 배포 역할을 받아, 배포 명령 문서 `checkout-prod-deploy`에 1번의 `<이력 태그>@<digest>`를 넣어 운영 노드에 보낸다. 명령이 끝날 때까지 기다리고 출력을 잡 로그에 남긴다.
-3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
+3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
 4. `deploy-prod` 잡이 바깥 주소(`PROD_HEALTH_URL`)도 2분 안에 UP인지 본다.
 
 - **digest로 받는 이유**: GHCR 태그는 이 레포의 어느 브랜치 워크플로든(`packages: write`) 붙이거나 다른 이미지로 옮길 수 있다. 그래서 운영 이미지는 태그로 찾지 않는다. `production` 실행이 직접 빌드하고, 서버는 그 실행이 올린 digest로 받는다. 배포를 정한 뒤 누가 태그를 옮겨도 서버가 받는 이미지는 바뀌지 않는다. `태그@digest`로 받으면 태그는 무시되고 digest만 쓰인다. 태그는 사람이 이력을 읽고 정리(보관)에 쓰는 이름이다.
 - 테스트는 다시 돌리지 않는다. 같은 트리를 `main` CI가 전체 테스트했다. jar는 같은 코드면 바이트 단위로 같다([ci.md](ci.md) 4장).
+- 다시 돌린 옛 실행이 새 릴리스 위에 옛 코드를 배포하지 않게, `release-image`와 `deploy-prod`는 그 실행의 커밋이 지금 `production` 끝 커밋일 때만 진행한다. 연속으로 머지하면 앞 실행은 이 확인에서 실패하고 뒤 실행이 배포한다.
 - `main` CI가 실패·취소로 끝났으면 바로 실패한다. 그 실행을 다시 돌려 성공한 뒤 `release-image`를 다시 돌리거나, `main` 끝 커밋으로 릴리스 PR을 다시 올린다.
 - 덤프나 이미지 받기가 실패하면 `.env`와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패하면 잡이 실패하고, 자동으로 되돌리지 않는다. `deploy.sh` 출력에 되돌릴 이전 값이 남는다.
 - `.env`를 바꾼 뒤 앱 띄우기가 실패하거나 명령이 실행 제한(10분)에 걸려 멈추면 `.env`만 새 값으로 남는다. 그때는 아래 되돌리기를 실행한다. 이 상태에서 `docker compose up -d`를 그대로 실행하면 확인되지 않은 새 이미지가 뜬다.
@@ -404,7 +406,7 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 **권한**
 
 - GitHub에는 AWS 키가 없다. 배포 역할 `checkout-prod-deploy`는 OIDC 토큰의 `sub`가 `repo:depromeet@18240792/checkout-server@1452686604:environment:production`일 때만 받을 수 있다. 이 레포 토큰의 `sub`는 숫자 ID가 붙는 형식이다([ci.md](ci.md) 6장). Environment `production`은 `production` 브랜치에서만 쓸 수 있게 막는다.
-- 역할은 운영 노드 하나에 배포 명령 문서 하나만 보내고, 그 결과를 읽거나 취소한다. 기본 문서(`AWS-RunShellScript`)는 보낼 수 없다. 문서는 `ImageTag`를 `^production-[0-9]{8}-[0-9]{6}-[0-9a-f]{7}@sha256:[0-9a-f]{64}$`로 막고 10분 넘게 돌지 않는다. `deploy.sh`도 같은 형식을 다시 검사한다.
+- 역할은 운영 노드 하나에 배포 명령 문서 하나만 보내고, 그 결과를 읽거나 취소한다. 보내기는 문서와 노드로 좁혔지만 결과 읽기와 취소는 자원을 좁히지 않아 운영 계정의 다른 Run Command에도 할 수 있다. 기본 문서(`AWS-RunShellScript`)는 보낼 수 없다. 문서는 `ImageTag`를 `^production-[0-9]{8}-[0-9]{6}-[0-9a-f]{7}@sha256:[0-9a-f]{64}$`로 막고 10분 넘게 돌지 않는다. `deploy.sh`도 같은 형식을 다시 검사한다.
 
 GitHub Environment `production` (레포 관리자가 만든다)
 
@@ -429,6 +431,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 ```
 
 - 이 명령도 되돌리기 직전에 DB를 덤프한다.
+- 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
 - 되돌린 버전보다 새 마이그레이션이 이미 적용됐으면 옛 앱이 새 스키마로 뜬다. 옛 앱이 새 스키마에서 돌지 않으면 DB도 되돌린다. 배포 직전 덤프(S3 `postgres/`에서 그 배포 시각 바로 앞의 것)로 복원한 뒤 앱을 되돌린다. 복원하면 그 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회·탈퇴·저장물 삭제·메모 지우기가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋나므로, 복원하기 전에 그 사이의 철회·탈퇴·삭제를 확인해 두고 복원한 뒤 다시 반영한다.
 - 다음 `production` 푸시는 다시 그 커밋을 빌드해 배포한다. 되돌린 원인을 고친 커밋을 `main`에 넣고 릴리스한다.
 
