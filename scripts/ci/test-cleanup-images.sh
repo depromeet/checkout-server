@@ -80,6 +80,23 @@ if VERSIONS_JSON="$work/none.json" DRY_RUN=true "$script" >/dev/null 2>&1; then
   fail "남길 것이 없으면 실패해야 함"
 fi
 
+# 7. production 이미지는 release-image 잡이 따로 빌드한다(fp-·main 태그 없음). production 태그나 production 이력 태그가
+#    하나라도 붙은 버전은 개수와 관계없이 지우지 않는다(운영 되돌리기에 쓴다. 다시 돌린 빌드·실패한 배포가 늘어도 밀려나지 않게).
+#    main 최근 2: 6, 5 → main 쪽 1, 4 를 지운다. production 버전 11~14 는 모두 남긴다.
+cat >"$work/production.json" <<'JSON'
+[
+  {"id":1,"tags":["fp-a","main-20261101-000000-aaaaaaa"]},
+  {"id":4,"tags":["fp-d","main-20261104-000000-ddddddd"]},
+  {"id":5,"tags":["fp-e","main-20261105-000000-eeeeeee"]},
+  {"id":6,"tags":["fp-f","main-20261106-000000-fffffff","main"]},
+  {"id":11,"tags":["production-20261101-010000-1aaaaaa"]},
+  {"id":12,"tags":["production-20261102-010000-1bbbbbb"]},
+  {"id":13,"tags":["production-20261103-010000-1cccccc"]},
+  {"id":14,"tags":["production-20261104-010000-1dddddd","production"]}
+]
+JSON
+expect_deleted "$work/production.json" "1 4" 2 "production 버전은 모두 남김"
+
 # 가짜 gh. 호출을 기록하고, 버전 하나를 읽으면 CURRENT_JSON(지우기 직전 GHCR 상태)에서 그 버전을 돌려준다.
 mkdir -p "$work/bin"
 cat >"$work/bin/gh" <<SH
@@ -92,7 +109,7 @@ SH
 chmod +x "$work/bin/gh"
 deletes() { grep -- '--method DELETE' "$work/gh-calls.txt" | sed 's|.*/||' | sort -n | tr '\n' ' ' | sed 's/ $//'; }
 
-# 7. DRY_RUN=false 면 지울 버전마다 DELETE 를 부른다. DRY_RUN 이 기본(true)이면 gh 를 부르지 않는다.
+# 8. DRY_RUN=false 면 지울 버전마다 DELETE 를 부른다. DRY_RUN 이 기본(true)이면 gh 를 부르지 않는다.
 : >"$work/gh-calls.txt"
 PATH="$work/bin:$PATH" CURRENT_JSON="$work/seven.json" VERSIONS_JSON="$work/seven.json" DRY_RUN=false "$script" >/dev/null
 grep -qx -- 'api --method DELETE orgs/depromeet/packages/container/checkout-server/versions/1' "$work/gh-calls.txt" \
@@ -102,7 +119,7 @@ grep -qx -- 'api --method DELETE orgs/depromeet/packages/container/checkout-serv
 PATH="$work/bin:$PATH" CURRENT_JSON="$work/seven.json" VERSIONS_JSON="$work/seven.json" "$script" >/dev/null
 [[ ! -s "$work/gh-calls.txt" ]] || fail "기본값(DRY_RUN)인데 gh 를 부름"
 
-# 8. 목록을 읽은 뒤 다른 잡이 태그를 옮긴 버전(2)과 이미 사라진 버전(1)은 지우지 않는다.
+# 9. 목록을 읽은 뒤 다른 잡이 태그를 옮긴 버전(2)과 이미 사라진 버전(1)은 지우지 않는다.
 jq '(.[] | select(.id == 2) | .tags) += ["develop", "develop-20261121-000000-bbbbbbb"] | map(select(.id != 1))' \
   "$work/seven.json" >"$work/seven-retagged.json"
 : >"$work/gh-calls.txt"

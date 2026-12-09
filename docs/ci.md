@@ -7,19 +7,22 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 | 이벤트 | 테스트 | 이미지 |
 | --- | --- | --- |
 | `main` 대상 PR | 전체 | 없음 |
-| `main` 푸시 (PR 머지) | 전체 | `main` 태그 (운영 서버용) |
+| `main` 푸시 (PR 머지) | 전체 | `main` 태그 (운영에 나갈 후보) |
+| `production` 푸시 (릴리스 PR 머지) | 없음 | 같은 트리의 `main` CI가 성공했으면 그 실행이 직접 빌드해 `production` 태그와 이력 태그로 올린다(지문 재사용 없음). 올린 digest로 운영 서버에 반영 |
 | `develop` 푸시 | 영향받는 모듈의 테스트 | `develop` 태그 (개발 서버용). 올린 뒤 개발 서버에 반영 |
 | 기능 브랜치 푸시 | 영향받는 모듈의 테스트 | 없음 |
 | 수동 실행 | 전체 | 없음 |
 
-- 브랜치 보호의 필수 검사는 CI 워크플로의 `ci-result`와 Convention 워크플로의 `convention`이다. `ci-result`는 CI의 검사 잡(`test`, `docs`) 결과를 모은 잡이다. 검사 잡을 추가하면 이 잡과 `image` 잡의 `needs`에 더한다.
-- 이미지는 검사 잡이 모두 통과해야 올린다. CI가 실패한 커밋은 이미지도 개발 서버 반영도 나가지 않는다.
+- 브랜치 보호의 필수 검사는 CI 워크플로의 `ci-result`와 Convention 워크플로의 `convention`이다. `ci-result`는 CI의 검사 잡(`test`, `docs`) 결과를 모은 잡이다. 검사 잡을 추가하면 이 잡과 `image` 잡의 `needs`에 더하고, `test`·`docs`처럼 `production` 푸시에서는 돌지 않게 한다(`if: github.event_name != 'push' || github.ref != 'refs/heads/production'`). `production`을 골라 수동 실행하면 돈다.
+- `develop`·`main` 이미지는 검사 잡이 모두 통과해야 올린다. CI가 실패한 커밋은 이미지도 개발 서버 반영도 나가지 않는다. `production` 이미지의 관문은 같은 트리의 `main` CI 결과다(아래).
 - `ci-result`라는 이름은 `main` 대상 PR 실행(전체 테스트)에만 붙는다. 브랜치 푸시 실행은 `ci-result (push)`로 남아 필수 검사가 아니다. 같은 커밋에 두 실행이 같은 이름을 남기면 GitHub이 어느 결과로 머지를 허락할지 문서에 정해져 있지 않기 때문이다.
-- `docs` 잡은 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`, `terraform/scripts/test-put-param.sh`, `deploy/prod/test-scripts.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
+- `docs` 잡은 `production` 푸시가 아니면 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/test-check-convention.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`, `terraform/scripts/test-put-param.sh`, `deploy/prod/test-scripts.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
 - `develop` 이미지를 올리면 `deploy-dev` 잡이 개발 서버에 반영하고 상태 확인(`/actuator/health`)이 UP인지 본다. 접속 정보와 서버에서 실행하는 명령은 [deployment.md](deployment.md) 7절에 있다.
+- `production` 푸시는 테스트를 돌리지 않는다. `release-image` 잡이 머지 커밋의 트리가 `main` 커밋(두 번째 부모)과 같고, 그 커밋이 `main`에 있고, 그 커밋의 `main` CI가 성공했는지 확인한다. 같은 트리를 `main`에서 이미 전체 테스트했기 때문이다. 확인이 끝나면 이미지를 직접 빌드하고, `deploy-prod` 잡이 운영 서버에 반영한다.
+- `production` 이미지는 `main` 이미지나 `fp-` 이미지를 다시 쓰지 않는다. GHCR 태그는 어느 브랜치의 워크플로든 붙이거나 옮길 수 있어서, 태그로 찾은 이미지는 브랜치에서 미리 올린 것일 수 있다. 개발 서버는 이 위험을 받아들이고 지문 재사용을 유지한다. 흐름과 권한, 되돌리기는 [deployment.md](deployment.md) 7절 "운영 배포"에 있다.
 - PR이 열린 기능 브랜치에 푸시하면 선택 실행(푸시)과 전체 실행(PR)이 함께 돈다. 선택 실행은 빠른 확인, 전체 실행은 머지 관문이다.
-- 같은 PR이나 기능 브랜치에 새로 푸시하면 진행 중인 이전 실행을 취소한다. `main`·`develop` 푸시는 취소하지 않고 앞 실행이 끝나기를 기다린다. 이미지를 올리거나 개발 서버에 반영하는 도중에 끊기지 않게 하기 위해서다. 기다리는 실행이 여럿이면 GitHub이 가장 최신 것 하나만 남기고 나머지를 취소한다.
-  - 실행을 다시 돌릴 때는 그 브랜치의 최신 실행을 고른다. 옛 실행을 다시 돌리면 브랜치 태그가 옛 커밋의 이미지로 돌아간다.
+- 같은 PR이나 기능 브랜치에 새로 푸시하면 진행 중인 이전 실행을 취소한다. `main`·`develop`·`production` 푸시는 취소하지 않고 앞 실행이 끝나기를 기다린다. 이미지를 올리거나 서버에 반영하는 도중에 끊기지 않게 하기 위해서다. 기다리는 실행이 여럿이면 GitHub이 가장 최신 것 하나만 남기고 나머지를 취소한다.
+  - `main`·`develop` 실행을 다시 돌릴 때는 그 브랜치의 최신 실행을 고른다. 옛 실행을 다시 돌리면 브랜치 태그가 옛 커밋의 이미지로 돌아간다. `production`은 옛 실행을 다시 돌리면 "`production` 끝 커밋이 아니다"로 빌드 전에 실패해 태그도 배포도 바뀌지 않는다.
 
 ## 2. 영향받는 테스트 고르기
 
@@ -40,7 +43,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 | `scripts/check-docs.sh`, `scripts/test-check-docs.sh`, `scripts/claude/**` | Gradle 테스트 없음. `docs` 잡이 항상 테스트한다 |
 | 루트 빌드 파일, `gradle/**`, `gradle.properties`, `gradlew*`, `.github/workflows/**`, `scripts/ci/**` | 전체 |
 | 모듈 안의 파일 (코드, 테스트, 리소스, 마이그레이션, 모듈의 `build.gradle.kts`, `.md`를 포함한 모든 파일) | 그 모듈과 그 모듈에 의존하는 모듈 |
-| 모듈 밖의 `*.md`, `docs/**`, `.claude/**`, `.github/ISSUE_TEMPLATE/**`, `compose.yaml`, `.env.example`, `Dockerfile`, `.dockerignore`, `.editorconfig`, `.gitignore`, `.gitattributes`, `scripts/git-hooks/**`, `scripts/check-convention.sh`, `scripts/llm-eval/**`, `terraform/**` | 없음 |
+| 모듈 밖의 `*.md`, `docs/**`, `.claude/**`, `.github/ISSUE_TEMPLATE/**`, `compose.yaml`, `.env.example`, `Dockerfile`, `.dockerignore`, `.editorconfig`, `.gitignore`, `.gitattributes`, `scripts/git-hooks/**`, `scripts/check-convention.sh`, `scripts/test-check-convention.sh`, `scripts/llm-eval/**`, `terraform/**` | 없음 |
 | 그 밖에 모듈 밖의 파일 | 전체 |
 
 지금 모듈 의존은 `core ← infra, worker ← api`다. 그래서 `core`가 바뀌면 모든 모듈, `infra`·`worker`가 바뀌면 그 모듈과 `api`, `api`가 바뀌면 `api`만 돈다.
@@ -73,25 +76,26 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 | --- | --- |
 | 위치 | `ghcr.io/depromeet/checkout-server` |
 | 내용 | `api` 실행 jar 하나. `api`가 의존하는 `core`·`infra`·`worker` 모듈이 함께 들어간다 |
-| 태그 | `fp-<지문>`(jar, `Dockerfile`, `.dockerignore` 내용), `<브랜치>-<UTC 시각>-<커밋 7자리>`(브랜치 이력, 예: `develop-20261120-153000-abc1234`), `develop`·`main`(각 서버가 받는 최신) |
+| 태그 | `fp-<지문>`(jar, `Dockerfile`, `.dockerignore` 내용), `<브랜치>-<UTC 시각>-<커밋 7자리>`(브랜치 이력, 예: `develop-20261120-153000-abc1234`), `develop`·`main`·`production`(각 브랜치의 최신). `production` 이미지는 `production` 푸시에서 따로 빌드하고 `fp-` 태그를 붙이지 않는다 |
 | 권한 | `GITHUB_TOKEN` + `packages: write`. 따로 넣는 비밀값은 없다 |
 
-**새 이미지를 만드는 조건**: 지문이 처음 보는 값일 때만 만든다.
+**새 이미지를 만드는 조건**: `develop`·`main`은 지문이 처음 보는 값일 때만 만든다. `production`은 매번 만든다(1장).
 
 - 지문은 실행 jar(`./gradlew :api:bootJar`)와 `Dockerfile`·`.dockerignore`의 `sha256`을 합친 값이다. 같은 코드로 다시 빌드하면 jar가 바이트 단위로 같다(Gradle의 재현 가능한 아카이브 설정).
 - `fp-<지문>` 태그가 이미 있으면 빌드하지 않고, 브랜치 태그와 이력 태그만 그 이미지로 옮긴다. 이미지 라벨 `org.opencontainers.image.revision`은 처음 빌드한 커밋으로 남는다. 어느 커밋에 배포됐는지는 이력 태그로 본다.
 - 빌드 증명(provenance)은 첨부하지 않는다. 첨부하면 이미지 하나가 레지스트리에 여러 조각으로 저장돼 정리가 복잡해진다.
 - 실행 jar에 빌드 시각이 들어가면(`springBoot { buildInfo() }`의 `build-info.properties` 등) 커밋마다 지문이 달라져 새 이미지가 생긴다. 넣으려면 지문 계산에서 그 항목을 빼야 한다.
-- 코드와 `Dockerfile`·`.dockerignore`가 그대로인 커밋(문서, 워크플로만 바뀜 등)은 지문이 같아 새 이미지를 만들지 않는다. 브랜치 태그와 이력 태그를 이미 있는 이미지로 옮긴다.
+- `develop`·`main`에서 코드와 `Dockerfile`·`.dockerignore`가 그대로인 커밋(문서, 워크플로만 바뀜 등)은 지문이 같아 새 이미지를 만들지 않는다. 브랜치 태그와 이력 태그를 이미 있는 이미지로 옮긴다.
 - 주석이나 포맷만 바꿨어도 줄 수가 달라져 뒤쪽 코드의 줄 번호가 밀리면 클래스 파일이 달라져 새 이미지가 생긴다. 한 줄 안에서 주석만 고치면 클래스 파일은 그대로다. 줄 번호를 지우고 비교(정규화)하면 막을 수 있지만 하지 않는다.
   - 지우지 말아야 할 정보를 지우면 동작이 바뀐 코드도 지문이 같아 배포가 조용히 빠진다. 정규화하지 않으면 틀려도 이미지가 한 번 더 생기는 쪽으로만 틀린다.
   - 새로 빌드하지 않은 이미지는 옛 커밋의 줄 번호를 가져서 운영 로그의 줄 번호가 최신 소스와 어긋난다.
   - 클래스 파일을 읽는 라이브러리(ASM)를 JDK를 올릴 때마다 함께 올려야 한다.
 
-**보관**: 이미지를 올린 뒤 같은 잡에서 오래된 이미지를 정리한다(`scripts/ci/cleanup-images.sh`). 푸시마다 이미지가 쌓이므로, 올릴 때마다 오래된 것을 밀어내 브랜치별 개수를 일정하게 둔다.
+**보관**: `develop`·`main` 이미지를 올린 뒤 같은 잡에서 오래된 이미지를 정리한다(`scripts/ci/cleanup-images.sh`). `release-image` 잡에는 정리 단계가 없다. 푸시마다 이미지가 쌓이므로, 올릴 때마다 오래된 것을 밀어내 브랜치별 개수를 일정하게 둔다.
 
 - 브랜치(`main`, `develop`)마다 이력 태그를 최신순으로 훑어 서로 다른 이미지 5개를 남긴다. 태그만 옮긴 푸시로 한 이미지에 이력 태그가 여러 개 붙어 있으면 1개로 센다.
-- 지금 `main`·`develop` 태그가 붙은 이미지와, 두 브랜치 중 한쪽에라도 남는 이미지는 지우지 않는다. 나머지 버전(태그 없는 버전 포함)을 지운다.
+- `production` 태그나 `production` 이력 태그가 하나라도 붙은 이미지는 개수와 관계없이 지우지 않는다. 운영 되돌리기에 쓴다. 개수로 자르면 다시 돌린 빌드나 실패한 배포가 늘 때 마지막으로 성공한 운영 이미지가 밀려날 수 있다. 릴리스마다 하나라 많이 쌓이지 않는다.
+- 지금 `main`·`develop` 태그가 붙은 이미지와, 브랜치 중 한쪽에라도 남는 이미지는 지우지 않는다. 나머지 버전(태그 없는 버전 포함)을 지운다.
 - 이미지가 만들어진 시각이 아니라 이력 태그로 순서를 정한다. `develop`에서 만든 이미지를 `main`이 태그만 옮겨 받으면, `main`에서는 최신이어도 만들어진 시각은 오래됐기 때문이다.
 - 정리 단계의 `DRY_RUN`이 `"true"`면 지울 목록만 실행 요약(Summary)에 출력하고 지우지 않는다.
 - 지운 버전은 30일 안에 GHCR 패키지 설정에서 복구할 수 있다.
@@ -100,7 +104,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
   - 정리가 먼저 지운 이미지로 태그를 옮기려 하면 그 잡이 실패한다. 다시 실행하면 이미지를 새로 빌드한다.
   - 두 잡을 같은 concurrency 그룹으로 묶지 않는다. GitHub은 그룹마다 대기 실행을 하나만 두어, 기다리던 `main` 이미지 잡이 뒤에 온 실행에 밀려 취소될 수 있다.
 
-**develop과 main 이미지를 따로 두는 이유**: "한 번 빌드해 여러 환경에 승격"은 같은 커밋이 개발에서 운영으로 넘어갈 때의 원칙이다. 이 레포는 `develop`을 `main`으로 머지하지 않고, 기능 브랜치가 각각 들어간다([conventions.md](conventions.md)). 두 브랜치의 코드가 다르므로 이미지도 다르다. 지문이 같으면 같은 이미지를 쓴다.
+**develop과 main 이미지를 따로 두는 이유**: "한 번 빌드해 여러 환경에 승격"은 같은 커밋이 개발에서 운영으로 넘어갈 때의 원칙이다. 이 레포는 `develop`을 `main`으로 머지하지 않고, 기능 브랜치가 각각 들어간다([conventions.md](conventions.md)). 두 브랜치의 코드가 다르므로 이미지도 다르다. 지문이 같으면 같은 이미지를 쓴다. `main` → `production`은 같은 코드가 넘어가지만 승격하지 않고 다시 빌드한다. 승격하려면 태그로 `main` 이미지를 찾아야 하는데, 태그는 어느 브랜치에서나 옮길 수 있기 때문이다(1장).
 
 서버에서 쓰는 방법은 [deployment.md](deployment.md)에 있다.
 
@@ -263,6 +267,6 @@ Claude 리뷰어나 CI 자체를 고치는 PR처럼 AI 검사가 의미 없는 P
 
 ## 7. 검사를 추가할 자리
 
-머지를 막는 새 검사는 `ci.yml`에 잡으로 추가하고 `ci-result`와 `image`의 `needs`에 더한다. 브랜치 보호 설정은 바꾸지 않아도 된다.
+머지를 막는 새 검사는 `ci.yml`에 잡으로 추가하고 `ci-result`와 `image`의 `needs`에 더한다. `production` 푸시에서는 돌지 않게 한다(1장). 브랜치 보호 설정은 바꾸지 않아도 된다.
 
 결과만 남기고 머지를 막지 않는 검사는 5장의 `Doc review`처럼 별도 워크플로로 두고 `needs`에 넣지 않는다. 검사가 실패하거나 느려도 이미지 빌드가 기다리지 않게 하기 위해서다.

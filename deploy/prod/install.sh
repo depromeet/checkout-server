@@ -51,7 +51,7 @@ fi
 
 mkdir -p "$dir"
 install -m 644 "$src/compose.yaml" "$src/Caddyfile" "$dir/"
-install -m 700 "$src/write-env.sh" "$src/backup.sh" "$src/log-archive.sh" "$dir/"
+install -m 700 "$src/write-env.sh" "$src/backup.sh" "$src/log-archive.sh" "$src/deploy.sh" "$dir/"
 # 관측 설정 파일(설정·경보 규칙·대시보드)을 그 자리에서 덮어쓴다. 쌓인 로그·지표는 Docker 볼륨에 있어 건드리지 않는다.
 # 폴더를 지우고 새로 만들면 떠 있는 컨테이너가 지워진 빈 폴더를 계속 보므로(Grafana 는 대시보드가 사라진다) 폴더는 그대로 둔다.
 # 레포에서 지운 파일만 서버에서도 지운다.

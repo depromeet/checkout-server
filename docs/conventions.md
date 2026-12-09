@@ -9,7 +9,8 @@ flowchart LR
     issue["이슈 생성"] --> branch["main 에서<br/>기능 브랜치 생성"]
     branch --> work["작업 · 커밋"]
     work -- "직접 머지 (PR 없음)" --> develop["develop<br/>개발 서버"]
-    work -- "PR · squash 머지" --> main["main<br/>운영 서버"]
+    work -- "PR · squash 머지" --> main["main"]
+    main -- "릴리스 PR · 머지 커밋" --> production["production<br/>운영 서버"]
 ```
 
 1. **이슈**를 만든다. 할 일 하나에 이슈 하나.
@@ -17,12 +18,14 @@ flowchart LR
 3. 작업하고 커밋한다.
 4. 개발 서버에서 확인이 필요하면 기능 브랜치를 **`develop`에 직접 머지**해 푸시한다.
 5. 완료되면 **`main`으로 PR**을 올리고, 리뷰와 검사를 거쳐 **squash 머지**한다.
+6. 운영에 내보낼 때 **`main` → `production` 릴리스 PR**을 올리고 **머지 커밋**으로 머지한다(4절 "릴리스 PR").
 
 ## 2. 브랜치
 
 | 브랜치 | 역할 | 들어오는 방법 | 배포 |
 | --- | --- | --- | --- |
-| `main` | 운영에 나가는 코드 | 기능 브랜치의 PR을 squash 머지. 직접 푸시 금지 | 운영 서버 |
+| `main` | 운영에 나갈 코드 | 기능 브랜치의 PR을 squash 머지. 직접 푸시 금지 | 없음(이미지만 만든다) |
+| `production` | 운영에 나간 코드 | `main`의 릴리스 PR을 머지 커밋으로 머지. 직접 푸시 금지 | 운영 서버 |
 | `develop` | 여러 기능을 합쳐 개발 서버에서 확인하는 곳 | 기능 브랜치를 로컬에서 머지해 푸시. PR 없음 | 개발 서버 |
 | 기능 브랜치 | 이슈 하나의 작업 | — | — |
 
@@ -76,11 +79,23 @@ squash 머지하면 PR 제목이 `main`의 커밋 메시지가 된다. `main` �
 
 ## 4. PR
 
-- 대상 브랜치는 `main`이다.
+- 대상 브랜치는 `main`이다. 운영 배포는 아래 "릴리스 PR"이다.
 - 본문에 `Closes #이슈번호`를 적는다. 머지되면 이슈가 자동으로 닫힌다. 이슈를 닫지 않는 PR은 `Refs #이슈번호`를 적는다. `Closes`로 닫는 이슈의 스토리 파일(`docs/plan/stories/`)은 그 PR에서 지운다.
 - 이슈·PR을 열면 담당자가 비어 있을 때 작성자가 담당자로 자동 지정된다(`Auto assign` 워크플로). PR 리뷰어는 `.github/CODEOWNERS`에 따라 자동으로 요청된다.
 - 검사(`ci-result`, `convention`)가 통과하면 squash 머지한다. 리뷰 승인은 아직 필수로 걸지 않았다.
 - 머지된 기능 브랜치는 삭제한다.
+
+### 릴리스 PR
+
+운영 배포는 `main` → `production` PR로 한다. 머지하면 CI가 운영 서버에 반영한다([deployment.md](deployment.md) 7절 "운영 배포").
+
+- head는 이 레포의 `main`, base는 `production`이다. `Convention` 검사는 head만 본다. 제목·브랜치 이름·본문 형식은 검사하지 않는다. 들어가는 커밋은 `main`에서 이미 검사를 받았고, 커밋 메시지 검사는 그대로 돈다.
+- 제목은 `release: <날짜>`처럼 자유롭게 쓰고, 본문에 들어가는 PR을 적는다. `Closes`는 기본 브랜치(`main`)에 머지될 때만 이슈를 닫으므로 쓰지 않는다.
+- **머지 커밋**으로 머지한다. squash하면 `production`이 `main`과 다른 커밋을 가져 다음 릴리스부터 두 브랜치가 갈라진다. `main`은 그대로 squash 머지만 받는다.
+- `production`에서 커밋을 만들지 않는다. 배포는 머지 커밋의 트리가 `main` 커밋과 같을 때만 나간다.
+- `Convention` 검사는 PR에 든 워크플로 파일로 돌아 PR에서 바꿀 수 있다. `main`에 없는 내용이 `production`에 들어가는 것은 브랜치 규칙(머지할 수 있는 사람)이 막는다. 들어가더라도 배포는 트리 검사에서 멈추지만, 그 뒤 모든 릴리스가 실패해 관리자가 `production`을 바로잡아야 한다.
+- 릴리스 PR은 새벽에 머지한다. 서버가 한 대라 배포하는 동안 앱이 잠깐 내려간다([deployment.md](deployment.md) 7절 "운영 배포").
+- 릴리스 PR을 머지하기 전에 `main`의 CI(이미지)가 끝났는지 본다. 끝나지 않았으면 배포가 20분까지 기다린다.
 
 ### 본문 작성
 
@@ -151,12 +166,13 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 | 커밋할 때: `commit-msg` 훅 | 브랜치 이름에서 이슈 번호를 읽어 메시지에 붙이고, 형식이 틀리면 커밋을 거부한다 | `--no-verify`로 건너뛸 수 있다 |
 | Claude Code가 커밋할 때: 커밋 직전 훅(`.claude/settings.json`) | 문서 검사(`scripts/check-docs.sh`). 실패하면 커밋을 막는다 | 세션을 시작한 폴더만 검사한다. 다른 워크트리에서 한 커밋은 검사하지 않는다 |
 | 푸시할 때: `pre-push` 훅 | 문서 검사(`scripts/check-docs.sh`): 문서 안 상대 링크, roadmap 이슈 번호, 지운 표기, 코드에서 쓰는 환경변수가 `docs/deployment.md` 표와 `.env.example`에 있는지 | `--no-verify`로 건너뛸 수 있다 |
-| PR을 올리거나 수정할 때: `Convention` 워크플로 | PR 제목, 브랜치 이름, PR에 든 커밋 메시지, PR 본문(`Closes`·`Refs`, 닫는 이슈의 스토리 파일)을 검사한다 | 통과해야 머지할 수 있다 |
+| PR을 올리거나 수정할 때: `Convention` 워크플로 | PR 제목, 브랜치 이름, PR에 든 커밋 메시지, PR 본문(`Closes`·`Refs`, 닫는 이슈의 스토리 파일)을 검사한다. `production` 대상 PR은 제목·브랜치 이름·본문 대신 head가 이 레포의 `main`인지 본다 | 통과해야 머지할 수 있다 |
 | 기능 브랜치·`develop`에 푸시할 때: `CI` 워크플로 | 바뀐 모듈과 그 모듈에 의존하는 모듈의 테스트, 구조 테스트, 포맷 검사 ([ci.md](ci.md)), 문서 검사 | 머지를 막지 않는다. `develop`은 통과해야 이미지를 올리고 개발 서버에 반영한다 |
 | `main`에 푸시될 때(머지 후): `CI` 워크플로 | `./gradlew ktlintCheck build` (포맷 검사, 전체 테스트), 문서 검사 | 통과해야 이미지를 올린다 |
+| `production`에 푸시될 때(릴리스 PR 머지 후): `CI` 워크플로 | 테스트 없이 트리가 `main` 커밋과 같고 그 커밋의 `main` CI가 성공했는지 확인한 뒤, 이미지를 빌드해 운영 서버에 반영한다 ([ci.md](ci.md)) | 확인이나 빌드가 실패하면 운영에 나가지 않는다. 서버에 반영한 뒤 상태 확인이 실패하면 잡은 실패하지만 새 이미지가 남는다(자동으로 되돌리지 않음, [deployment.md](deployment.md) 7절 "운영 배포") |
 | `main` 대상 PR을 올리거나 새 커밋을 푸시할 때: `CI` 워크플로 | `./gradlew ktlintCheck build` (포맷 검사, 전체 테스트), 문서 검사. 결과는 `ci-result` 검사 하나로 모인다 | 통과해야 머지할 수 있다 |
 | `main`·`develop` 대상 PR이 열리거나 draft에서 ready로 바뀔 때(PR마다 한 번), PR에 `/doc-review` 댓글을 쓸 때, `develop`에 푸시할 때: `Doc review` 워크플로 | Codex가 변경을 서버 문서(`CLAUDE.md`, `.claude/rules/`, `docs/`)와 spec 레포의 `PRD.md`, `be/*.md`에 대조한다. PR이면 검사마다 PR 댓글로, `develop` 푸시면 실행 요약에 남긴다. `/doc-review` 다시 검사는 이전 지적을 빼고 새 어긋남만 적는다 ([ci.md](ci.md) 5장) | 머지를 막지 않는다. PR에 `skip-ai-review` 라벨이 있으면 자동 검사가 돌지 않는다 |
 | `main`·`develop` 대상 PR이 열리거나 ready가 될 때, PR에 `/claude-review` 댓글을 쓸 때: `Claude review` 워크플로 | Claude가 변경이 깨지는 경우를 찾아 반드시 수정 · 권장 · 확인 필요로 나눠 PR 댓글로 남긴다. 시작하면 "리뷰 중" 댓글을 달고 끝나면 결과로 고쳐 쓴다. 자동 리뷰는 PR마다 한 번이고, 다시 리뷰는 이전에 지적한 것을 빼고 새 문제만 남긴다 ([ci.md](ci.md) 6장) | 머지를 막지 않는다. PR을 만들 때 `skip-ai-review` 라벨을 붙이면 자동 리뷰를 건너뛴다 |
-| 머지할 때: 브랜치 규칙 | `main`은 PR과 두 검사 통과가 있어야 하고 squash 머지만 허용한다. 직접 푸시, 강제 푸시, 삭제는 막혀 있다 | 불가 |
+| 머지할 때: 브랜치 규칙 | `main`은 PR과 두 검사 통과가 있어야 하고 squash 머지만 허용한다. `production`은 PR과 `convention` 통과가 있어야 하고 머지 커밋만 허용한다. 둘 다 직접 푸시, 강제 푸시, 삭제는 막혀 있다 | 불가 |
 
 훅은 레포의 `scripts/git-hooks/`와 ktlint 플러그인이 제공하고, 로컬에서 `./gradlew`로 처음 빌드할 때 `.git/hooks`에 자동으로 설치된다. `Merge`, `Revert`, `fixup!`처럼 git이 만드는 메시지는 검사하지 않는다.
