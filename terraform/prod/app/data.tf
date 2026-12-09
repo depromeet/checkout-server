@@ -62,3 +62,68 @@ data "aws_iam_policy_document" "backup_bucket" {
     }
   }
 }
+
+# 운영 경보 토픽: 이 스택의 CloudWatch 경보만 발행한다.
+data "aws_iam_policy_document" "ops_alerts_topic" {
+  statement {
+    sid       = "AllowCloudWatchAlarms"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.ops_alerts.arn]
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com"]
+    }
+
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values = [
+        aws_cloudwatch_metric_alarm.jobs_oldest_age.arn,
+        aws_cloudwatch_metric_alarm.jobs_dlq_messages.arn,
+      ]
+    }
+  }
+
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.ops_alerts.arn]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "alarm_to_discord_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+# 자기 로그 그룹에 쓰기, 웹훅 주소 파라미터 하나 읽기만 연다.
+data "aws_iam_policy_document" "alarm_to_discord" {
+  statement {
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.alarm_to_discord.arn}:*"]
+  }
+
+  statement {
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter${local.discord_webhook_parameter}"]
+  }
+}

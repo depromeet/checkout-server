@@ -2,12 +2,18 @@ package com.depromeet.checkout.core.llm
 
 import com.depromeet.checkout.core.common.error.AppException
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class LlmUsageGuardTest {
     private val repository = FakeLlmUsageRepository()
     private val settings = LlmUsageSettings(memberDailyTokenLimit = 1_000, globalDailyTokenLimit = 3_000)
@@ -49,6 +55,24 @@ class LlmUsageGuardTest {
 
         assertEquals(LlmError.LLM_LIMIT_EXCEEDED, e.errorCode)
         assertEquals("scope=GLOBAL", e.detail)
+    }
+
+    @Test
+    fun `전체 상한에 걸리면 사용자별 상한과 구분되는 로그를 남긴다`(output: CapturedOutput) {
+        record(memberId = 2, tokens = 3_000)
+
+        assertFailsWith<AppException> { guard.check(1) }
+
+        assertTrue(output.out.contains("하루 전체 토큰 상한에 걸렸다: used=3000, limit=3000"))
+    }
+
+    @Test
+    fun `사용자별 상한에 걸리면 전체 상한 로그를 남기지 않는다`(output: CapturedOutput) {
+        record(memberId = 1, tokens = 1_000)
+
+        assertFailsWith<AppException> { guard.check(1) }
+
+        assertFalse(output.out.contains("하루 전체 토큰 상한"))
     }
 
     @Test

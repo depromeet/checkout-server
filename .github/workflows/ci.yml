@@ -109,6 +109,8 @@ jobs:
         run: scripts/ci/test-claude-review.sh
       - name: 운영 파라미터 입력 스크립트 테스트
         run: terraform/scripts/test-put-param.sh
+      - name: 운영 경보 디스코드 전송 Lambda 테스트
+        run: terraform/prod/app/lambda/test-alarm-to-discord.sh
       - name: 운영 서버 스크립트 테스트
         run: deploy/prod/test-scripts.sh
 

@@ -422,7 +422,7 @@ contains "$work/out" "GRAFANA_ADMIN_PASSWORD" "install: 없는 값의 이름을 
 cp "$work/env-keep" "$work/srv/.env"
 run_install "$ref"
 [[ $status -eq 0 ]] || fail "install: 성공 ($(cat "$work/out"))"
-for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh deploy.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml; do
+for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh deploy.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml observability/grafana/provisioning/alerting/user-features.yaml; do
   [[ -f $work/srv/$f ]] || fail "install: $f 를 둠"
 done
 [[ $(file_mode "$work/srv/backup.sh") == 700 ]] || fail "install: 스크립트는 700"
