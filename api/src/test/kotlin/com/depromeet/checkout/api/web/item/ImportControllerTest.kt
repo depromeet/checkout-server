@@ -71,6 +71,7 @@ class ImportControllerTest {
             .andExpect(jsonPath("$.data.item.retryable").value(false))
             .andExpect(jsonPath("$.data.item.memoNeeded").value(false))
             .andExpect(jsonPath("$.data.item.reclassifying").value(false))
+            .andExpect(jsonPath("$.data.item.inCollection").value(false))
             .andExpect(jsonPath("$.data.item.requestedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.item.savedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.saveLimit.used").value(4))
@@ -84,7 +85,7 @@ class ImportControllerTest {
             .willReturn(
                 ItemSaveResult(
                     alreadySaved = true,
-                    card = card(chip = null),
+                    card = card(chip = null, inCollection = true),
                     saveLimit = ItemDailyLimit(3, 20, RESET_AT),
                 ),
             )
@@ -93,6 +94,7 @@ class ImportControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.alreadySaved").value(true))
             .andExpect(jsonPath("$.data.item.chip").value(null as Any?))
+            .andExpect(jsonPath("$.data.item.inCollection").value(true))
             .andExpect(jsonPath("$.data.saveLimit.used").value(3))
     }
 
@@ -266,7 +268,7 @@ class ImportControllerTest {
 
     private fun MockHttpServletRequestBuilder.json(body: String) = contentType(MediaType.APPLICATION_JSON).content(body)
 
-    private fun card(chip: ImportChip? = ImportChip.PENDING) = ImportCard(
+    private fun card(chip: ImportChip? = ImportChip.PENDING, inCollection: Boolean = false) = ImportCard(
         itemId = 41,
         originalUrl = "https://www.coupang.com/vp/1",
         title = "쿠팡",
@@ -277,6 +279,7 @@ class ImportControllerTest {
         retryable = false,
         memoNeeded = false,
         reclassifying = false,
+        inCollection = inCollection,
         requestedAt = SAVED_AT,
         savedAt = SAVED_AT,
     )
