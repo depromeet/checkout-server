@@ -50,7 +50,7 @@ else
 fi
 echo "배포 시작: $previous → $tag"
 
-# 마이그레이션이 든 배포를 DB 까지 되돌릴 수 있게, 앱을 바꾸기 전에 덤프해 S3 에 올린다.
+# 앱을 바꾸기 전에 덤프해 S3 에 올린다. DB 가 깨졌을 때 복구용이다. 되돌리기는 DB 를 복원하지 않는다(docs/deployment.md 7절 "운영 배포").
 "$dir/backup.sh"
 
 # 셸의 APP_IMAGE_TAG 가 .env 보다 먼저 쓰인다. .env 를 바꾸기 전에 받아 두어, 받지 못하면 아무것도 바뀌지 않는다.
@@ -79,5 +79,5 @@ while true; do
   sleep 5
 done
 echo "배포 실패: ${health_timeout}초 안에 상태가 UP 이 되지 않음 ($tag). 자동으로 되돌리지 않는다" >&2
-echo "$rollback (마이그레이션이 들어갔으면 배포 직전 덤프로 DB 도 되돌린다)" >&2
+echo "$rollback (DB 는 복원하지 않는다)" >&2
 exit 1
