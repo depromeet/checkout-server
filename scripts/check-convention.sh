@@ -11,6 +11,9 @@ BRANCH_PATTERN="^(${TYPES})/[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$"
 ISSUE_SUFFIX_PATTERN=" \(#[0-9]+\)$"
 # git 이 만드는 메시지는 검사하지 않는다.
 SKIP_PATTERN="^(Merge |Revert |fixup! |squash! |amend! )"
+# 운영 릴리스 PR(base production)의 head. 이 레포의 main 만 받는다(docs/conventions.md 4절 "릴리스 PR").
+RELEASE_REPO="depromeet/checkout-server"
+RELEASE_BRANCH="main"
 
 usage() {
   cat >&2 <<USAGE
@@ -19,6 +22,7 @@ usage() {
   $0 branch <브랜치 이름>          브랜치 이름 검사
   $0 issue-from-branch <브랜치>    브랜치 이름에서 이슈 번호 출력 (없으면 실패)
   $0 needs-issue <메시지 첫 줄>    메시지 끝에 (#번호)가 없으면 성공
+  $0 release-head <head 레포> <head 브랜치>   production 대상 PR 의 head 가 이 레포의 main 인지 검사
 USAGE
   exit 2
 }
@@ -62,6 +66,23 @@ needs_issue() {
   [[ "$subject" =~ $ISSUE_SUFFIX_PATTERN ]] && return 1
   return 0
 }
+
+check_release_head() {
+  local repo="$1" branch="$2"
+  # GitHub 레포 이름은 대소문자를 가리지 않는다. 커밋 훅이 macOS 기본 bash 3.2 로도 돌아 ${var,,} 를 쓰지 않는다.
+  [[ "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" == "$RELEASE_REPO" && "$branch" == "$RELEASE_BRANCH" ]] && return 0
+  cat >&2 <<ERR
+production 으로는 $RELEASE_REPO 의 $RELEASE_BRANCH 에서만 PR 을 엽니다: $repo:$branch
+자세한 규칙: docs/conventions.md
+ERR
+  return 1
+}
+
+if [[ "${1:-}" == release-head ]]; then
+  [[ $# -eq 3 ]] || usage
+  check_release_head "$2" "$3"
+  exit
+fi
 
 [[ $# -eq 2 ]] || usage
 case "$1" in

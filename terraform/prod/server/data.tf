@@ -94,3 +94,150 @@ data "aws_iam_policy_document" "app" {
     }
   }
 }
+
+# 주간 스냅샷(snapshots.tf). Scheduler 는 이 스케줄 그룹에서만 역할을 받는다(aws:SourceArn 은 스케줄 그룹 ARN이다).
+data "aws_iam_policy_document" "snapshot_scheduler_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [var.account_id]
+    }
+
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [aws_scheduler_schedule_group.snapshots.arn]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "snapshot_scheduler" {
+  statement {
+    sid       = "StartWeeklySnapshot"
+    actions   = ["states:StartExecution"]
+    resources = [aws_sfn_state_machine.weekly_snapshot.arn]
+  }
+}
+
+data "aws_iam_policy_document" "weekly_snapshot_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["states.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [var.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:states:${var.aws_region}:${var.account_id}:stateMachine:${local.name_prefix}-weekly-snapshot"]
+    }
+  }
+}
+
+# 찍기는 운영 인스턴스에서만, 지우기는 weekly 태그가 붙은 스냅샷만. 스냅샷 보기는 자원을 좁힐 수 없어 * 이다.
+data "aws_iam_policy_document" "weekly_snapshot" {
+  statement {
+    sid       = "TakeSnapshotOfProdInstance"
+    actions   = ["lightsail:CreateInstanceSnapshot"]
+    resources = [aws_lightsail_instance.main.arn]
+  }
+
+  statement {
+    sid       = "TagNewWeeklySnapshot"
+    actions   = ["lightsail:TagResource"]
+    resources = ["arn:aws:lightsail:${var.aws_region}:${var.account_id}:InstanceSnapshot/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/${local.weekly_snapshot_tag.key}"
+      values   = [local.weekly_snapshot_tag.value]
+    }
+  }
+
+  statement {
+    sid       = "ReadSnapshots"
+    actions   = ["lightsail:GetInstanceSnapshot", "lightsail:GetInstanceSnapshots"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "DeleteWeeklySnapshotsOnly"
+    actions   = ["lightsail:DeleteInstanceSnapshot"]
+    resources = ["arn:aws:lightsail:${var.aws_region}:${var.account_id}:InstanceSnapshot/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.weekly_snapshot_tag.key}"
+      values   = [local.weekly_snapshot_tag.value]
+    }
+  }
+
+  statement {
+    sid       = "NotifyFailure"
+    actions   = ["sns:Publish"]
+    resources = [local.alert_topic_arn]
+  }
+}
+
+# 배포 역할을 받을 수 있는 토큰: 이 레포의 GitHub Environment production 에서 도는 잡.
+# production 환경은 production 브랜치에서만 쓸 수 있게 GitHub 에서 막는다(배포 브랜치 규칙).
+data "aws_iam_policy_document" "deploy_assume_role" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [local.deploy_oidc_sub]
+    }
+  }
+}
+
+# 배포 역할: 운영 노드 하나에 배포 문서 하나만 보낸다. SendCommand 는 문서와 대상 노드를 함께 검사한다.
+# deploy_node_id 가 없으면(새 서버 등록 전) 노드 자원이 빠져 어디에도 보낼 수 없다.
+data "aws_iam_policy_document" "deploy" {
+  statement {
+    sid     = "SendDeployCommand"
+    actions = ["ssm:SendCommand"]
+    resources = compact([
+      aws_ssm_document.deploy.arn,
+      var.deploy_node_id == null ? null : "arn:aws:ssm:${var.aws_region}:${var.account_id}:managed-instance/${var.deploy_node_id}",
+    ])
+  }
+
+  # 명령 결과 읽기와 취소는 자원을 좁히지 않았다. 이 역할로 운영 계정의 다른 Run Command 결과도 읽거나 취소할 수 있다
+  # (운영 계정의 다른 Run Command 는 사람이 쓰는 파일 올리기·조사뿐이다). 취소는 기다리다 끝났거나 잡이 실패·취소됐을 때
+  # 아직 실행되지 않은 명령이 나중에 실행돼 옛 이미지로 바뀌지 않게 하는 데 쓴다.
+  statement {
+    sid       = "ReadOrCancelCommand"
+    actions   = ["ssm:GetCommandInvocation", "ssm:CancelCommand"]
+    resources = ["*"]
+  }
+}

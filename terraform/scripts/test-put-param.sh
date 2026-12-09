@@ -54,6 +54,11 @@ grep -qx -- "--cli-input-json" "$work/args" || fail "aws 에 --cli-input-json �
 [[ "$(cat "$work/input-mode")" == "600" ]] || fail "값을 담은 임시 파일은 본인만 읽을 수 있어야 함(600)"
 [[ -e "$(cat "$work/input-path")" ]] && fail "값을 담은 임시 파일은 끝나면 지워야 함"
 
+# Grafana 경보를 보낼 디스코드 웹훅도 비밀값이다(URL 을 가진 사람은 그 채널에 글을 올릴 수 있다).
+run DISCORD_WEBHOOK_URL "https://discord.com/api/webhooks/1/test-token"
+[[ $status -eq 0 ]] || fail "디스코드 웹훅 저장이 성공해야 함"
+[[ "$(json_field Type)" == "SecureString" ]] || fail "DISCORD_WEBHOOK_URL 은 SecureString 이어야 함"
+
 # 2. 비밀이 아닌 설정은 String.
 run KAKAO_ALLOWED_REDIRECT_URIS "https://example.com/callback"
 [[ $status -eq 0 ]] || fail "설정 저장이 성공해야 함"

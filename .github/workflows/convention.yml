@@ -19,12 +19,22 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      # 운영 릴리스 PR(main → production)은 이슈 하나에 묶이지 않는다. 제목·브랜치 이름·본문 검사 대신 head 가 이 레포의 main 인지만 본다.
+      # 들어가는 커밋은 main 에서 이미 검사를 받았고, 커밋 메시지 검사는 그대로 돈다(docs/conventions.md 4절 "릴리스 PR").
+      - name: 릴리스 PR head
+        if: github.event.pull_request.base.ref == 'production'
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: scripts/check-convention.sh release-head "$HEAD_REPO" "$HEAD_REF"
       # PR 제목·브랜치 이름은 환경변수로 넘긴다. run 에 직접 넣으면 제목에 쓴 문자열이 명령으로 실행될 수 있다.
       - name: PR 제목
+        if: github.event.pull_request.base.ref != 'production'
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: scripts/check-convention.sh message "$TITLE"
       - name: 브랜치 이름
+        if: github.event.pull_request.base.ref != 'production'
         env:
           BRANCH: ${{ github.head_ref }}
         run: scripts/check-convention.sh branch "$BRANCH"
@@ -40,6 +50,7 @@ jobs:
           exit "$fail"
       # PR 본문의 Closes·Refs, 닫는 이슈의 스토리 파일이 지워졌는지. 본문을 고쳐도(edited) 다시 돈다.
       - name: PR 본문
+        if: github.event.pull_request.base.ref != 'production'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: scripts/check-docs.sh pr

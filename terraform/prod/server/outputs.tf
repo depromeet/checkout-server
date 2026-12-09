@@ -17,3 +17,13 @@ output "app_user_name" {
   description = "앱 SQS IAM 사용자. 액세스 키는 CLI 로 발급한다"
   value       = aws_iam_user.app.name
 }
+
+output "deploy_role_arn" {
+  description = "deploy-prod 잡이 받는 역할. GitHub Environment production 의 Secret AWS_DEPLOY_ROLE_ARN 에 넣는다(계정 ID 가 들어 있어 Variable 이 아니다)"
+  value       = aws_iam_role.deploy.arn
+}
+
+output "deploy_document_name" {
+  description = "운영 배포 명령 문서"
+  value       = aws_ssm_document.deploy.name
+}

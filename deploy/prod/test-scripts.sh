@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, log-archive.sh, install.sh)를 가짜 aws·docker·journalctl 로 검사한다.
+# deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, log-archive.sh, deploy.sh, install.sh)를 가짜 aws·docker·journalctl 로 검사한다.
 # 실행: deploy/prod/test-scripts.sh
 set -euo pipefail
 
@@ -39,13 +39,24 @@ esac
 FAKE
 
 # 가짜 docker. compose exec 로 오는 pg_dump 는 $FAKE/dump 를 출력, pg_restore 는 $FAKE/restore-fail 이 있으면 실패.
+#   compose pull app: 받은 태그(셸의 APP_IMAGE_TAG)를 $FAKE/pulled-tag 에 남김. $FAKE/pull-fail 이 있으면 실패
+#   compose up: 그때 .env 의 APP_IMAGE_TAG 줄을 $FAKE/up-env 에 남김
+#   caddy 안의 wget(앱 상태 확인): $FAKE/health-down 이 있으면 DOWN
+#   postgres 안의 psql(스키마 확인, SQL 은 표준 입력): $FAKE/db-empty 면 t, $FAKE/db-check-fail 이면 실패, 아니면 f
 cat >"$work/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE/docker-args"
 case "$*" in
   *pg_dump*) cat "$FAKE/dump" ;;
   *pg_isready*) true ;;
+  *"exec -T postgres sh -c psql"*)
+    cat >"$FAKE/psql-stdin"
+    [[ -f $FAKE/db-check-fail ]] && { echo "psql: 접속 실패" >&2; exit 2; }
+    if [[ -f $FAKE/db-empty ]]; then echo t; else echo f; fi ;;
   *pg_restore*) cat >/dev/null; [[ ! -f $FAKE/restore-fail ]] ;;
+  "compose pull app") [[ ! -f $FAKE/pull-fail ]] && echo "$APP_IMAGE_TAG" >"$FAKE/pulled-tag" ;;
+  "compose up -d --no-deps app") grep '^APP_IMAGE_TAG=' .env >"$FAKE/up-env" ;;
+  *"exec -T caddy wget"*) if [[ -f $FAKE/health-down ]]; then echo '{"status":"DOWN"}'; else echo '{"status":"UP"}'; fi ;;
   *) echo "fake docker: 모르는 명령 $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -70,12 +81,18 @@ done <"$FAKE/journal"
 [[ -n $last && -n $file ]] && echo "$last" >"$file"
 true
 FAKE
-chmod +x "$work/bin/aws" "$work/bin/docker" "$work/bin/journalctl"
+# 가짜 flock. deploy.sh 의 배포 잠금. $FAKE/lock-busy 가 있으면 다른 배포가 잠금을 쥔 것으로 보고 실패한다.
+cat >"$work/bin/flock" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE/flock-args"
+[[ ! -f $FAKE/lock-busy ]]
+FAKE
+chmod +x "$work/bin/aws" "$work/bin/docker" "$work/bin/journalctl" "$work/bin/flock"
 
 export FAKE="$work"
 run() { # 스크립트 이름, 나머지 인자. 출력은 $work/out, 종료 코드는 $status
   local script=$1; shift
-  rm -f "$work/aws-args" "$work/docker-args" "$work/journalctl-args" "$work/uploaded"
+  rm -f "$work/aws-args" "$work/docker-args" "$work/journalctl-args" "$work/uploaded" "$work/pulled-tag" "$work/up-env"
   set +e
   PATH="$work/bin:$PATH" CHECKOUT_DIR="$work/srv" "$here/$script" "$@" >"$work/out" 2>&1
   status=$?
@@ -87,7 +104,7 @@ file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 ### write-env.sh
 mkdir -p "$work/srv"
 tab=$'\t'
-required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD"
+required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD DISCORD_WEBHOOK_URL"
 : >"$work/params"
 for name in $required; do
   echo "/checkout/prod/env/$name${tab}value-of-$name" >>"$work/params"
@@ -99,7 +116,7 @@ run write-env.sh
 env="$work/srv/.env"
 contains "$env" "JWT_SECRET='value-of-JWT_SECRET'" "write-env: 값을 작은따옴표로 감싸 씀"
 contains "$env" "DB_PASSWORD='pa\$\$word'" "write-env: \$ 가 든 값을 그대로 씀"
-contains "$env" "APP_IMAGE_TAG='main'" "write-env: .env 가 없으면 APP_IMAGE_TAG 는 main"
+contains "$env" "APP_IMAGE_TAG='production'" "write-env: .env 가 없으면 APP_IMAGE_TAG 는 production"
 [[ $(file_mode "$env") == 600 ]] || fail "write-env: .env 권한은 600"
 lacks "$work/out" "value-of-" "write-env: 값을 화면에 출력하지 않음"
 contains "$work/out" "KAKAO_CLIENT_ID" "write-env: 없는 선택 값은 이름을 알림"
@@ -125,7 +142,23 @@ contains "$env" "APP_IMAGE_TAG='main-20261208T0000Z-abc1234'" "write-env: 이전
 sed -i.bak 's/^APP_IMAGE_TAG=.*/APP_IMAGE_TAG="main-rollback"/' "$env" && rm -f "$env.bak"
 run write-env.sh
 contains "$env" "APP_IMAGE_TAG='main-rollback'" "write-env: 큰따옴표로 고친 APP_IMAGE_TAG 도 유지"
+# deploy.sh 가 넣는 이력 태그@digest 도 유지한다(배포 뒤에 SSM 값을 바꿔 다시 실행할 때).
+deployed="production-20261212-010203-abc1234@sha256:$(printf 'd%.0s' {1..64})"
+sed -i.bak "s/^APP_IMAGE_TAG=.*/APP_IMAGE_TAG='$deployed'/" "$env" && rm -f "$env.bak"
+run write-env.sh
+[[ $status -eq 0 ]] || fail "write-env: 이력 태그@digest 인 .env 도 다시 만듦 ($(cat "$work/out"))"
+contains "$env" "APP_IMAGE_TAG='$deployed'" "write-env: 이력 태그@digest 를 유지"
 [[ $(grep -c '^APP_IMAGE_TAG=' "$env") -eq 1 ]] || fail "write-env: APP_IMAGE_TAG 는 한 줄"
+
+# 배포가 잠금을 쥐고 있으면 .env 를 읽거나 바꾸지 않고 바로 실패한다(배포한 값을 옛 값으로 덮지 않게).
+cp "$env" "$work/env-before"
+touch "$work/lock-busy"
+run write-env.sh
+[[ $status -ne 0 ]] || fail "write-env: 배포가 진행 중이면 실패"
+[[ ! -f $work/aws-args ]] || fail "write-env: 배포가 진행 중이면 SSM 을 읽지 않음"
+cmp -s "$env" "$work/env-before" || fail "write-env: 배포가 진행 중이면 .env 를 그대로 둠"
+contains "$work/out" "배포가 진행 중" "write-env: 배포가 진행 중임을 알림"
+rm -f "$work/lock-busy"
 
 # 필수 값이 빠지면 실패하고 기존 .env 를 바꾸지 않는다.
 cp "$env" "$work/env-before"
@@ -135,6 +168,13 @@ run write-env.sh
 contains "$work/out" "JWT_SECRET" "write-env: 없는 필수 값의 이름을 알림"
 cmp -s "$env" "$work/env-before" || fail "write-env: 실패하면 기존 .env 를 그대로 둠"
 mv "$work/params-full" "$work/params"
+
+# compose 가 ${이름:?} 로 필수로 읽는 값은 모두 write-env.sh 의 필수 목록에 있어야 한다(APP_IMAGE_TAG 는 write-env.sh 가 직접 쓴다).
+# 하나라도 빠지면 write-env.sh 가 성공한 뒤에도 배포의 docker compose pull·up 이 보간 오류로 멈춘다.
+we_required=" $(sed -nE 's/^required=\((.*)\)$/\1/p' "$here/write-env.sh") APP_IMAGE_TAG "
+while read -r name; do
+  [[ $we_required == *" $name "* ]] || fail "write-env: compose 필수 값 $name 이 write-env.sh 필수 목록에 없음"
+done < <(grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' "$here/compose.yaml" | sed -E 's/^\$\{//; s/:\?$//' | sort -u)
 
 # 작은따옴표가 든 값은 받지 않는다.
 echo "/checkout/prod/env/GEMINI_API_KEY${tab}it's" >>"$work/params"
@@ -221,6 +261,142 @@ rm -f "$work/put-fail"
 run log-archive.sh
 gzip -dc "$work/uploaded" | grep -q '"MESSAGE":"fourth"' || fail "log-archive: 실패한 구간을 다음 실행에서 올림"
 
+### deploy.sh
+rm -rf "$work/srv" && mkdir -p "$work/srv"
+# 배포 직전 덤프는 서버의 backup.sh 를 부른다. 가짜는 불렸음과 그때의 HOME 을 남기고, $FAKE/backup-fail 이 있으면 실패한다.
+cat >"$work/srv/backup.sh" <<'FAKE'
+#!/usr/bin/env bash
+[[ -f $FAKE/backup-fail ]] && { echo "백업 실패: 가짜" >&2; exit 1; }
+echo "${HOME-}" >"$FAKE/backup-home"
+touch "$FAKE/backup-called"
+FAKE
+chmod +x "$work/srv/backup.sh"
+# 배포 값은 이력 태그@digest 다. 서버는 digest 로 받으므로 배포 뒤에 태그가 다른 이미지로 바뀌어도 영향이 없다.
+digest_a="sha256:$(printf 'a%.0s' {1..64})"
+digest_b="sha256:$(printf 'b%.0s' {1..64})"
+digest_c="sha256:$(printf 'c%.0s' {1..64})"
+old_ref="production-20261210-000000-aaaaaaa@$digest_a"
+new_ref="production-20261212-010203-abc1234@$digest_b"
+printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='%s'\nJWT_SECRET='s'\n" "$old_ref" >"$work/srv/.env"
+chmod 600 "$work/srv/.env"
+cp "$work/srv/.env" "$work/env-deploy-before"
+export CHECKOUT_HEALTH_TIMEOUT=0
+
+# production 이력 태그@digest 만 받는다. 다른 값이면 아무것도 하지 않는다.
+for bad in "" main production "production-20261212-010203-abc1234" "production@$digest_b" \
+  "production-20261212-010203-abc1234@sha256:abc" "production-20261212-010203-abc1234@sha256:$(printf 'B%.0s' {1..64})" \
+  "$new_ref;id" "main-20261212-010203-abc1234@$digest_b" "production-20261212-010203-ABC1234@$digest_b"; do
+  rm -f "$work/backup-called"
+  run deploy.sh "$bad"
+  [[ $status -ne 0 ]] || fail "deploy: '$bad' 는 받지 않음"
+  [[ ! -f $work/backup-called && ! -f $work/docker-args ]] || fail "deploy: 잘못된 값이면 덤프·docker 를 부르지 않음 ('$bad')"
+done
+
+# 덤프가 실패하면 이미지도 .env 도 바꾸지 않는다. (덤프 전 스키마 확인으로 docker 는 불리므로, 받기·띄우기가 없는지 본다)
+touch "$work/backup-fail"
+run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 덤프가 실패하면 실패"
+lacks "$work/docker-args" "compose pull" "deploy: 덤프가 실패하면 이미지를 받지 않음"
+lacks "$work/docker-args" "compose up" "deploy: 덤프가 실패하면 앱을 다시 띄우지 않음"
+cmp -s "$work/srv/.env" "$work/env-deploy-before" || fail "deploy: 덤프가 실패하면 .env 를 그대로 둠"
+rm -f "$work/backup-fail"
+
+# 이미지를 받지 못하면 .env 를 바꾸지 않고 앱을 다시 띄우지 않는다.
+touch "$work/pull-fail"
+run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 이미지를 받지 못하면 실패"
+cmp -s "$work/srv/.env" "$work/env-deploy-before" || fail "deploy: 이미지를 받지 못하면 .env 를 그대로 둠"
+lacks "$work/docker-args" "compose up" "deploy: 이미지를 받지 못하면 앱을 다시 띄우지 않음"
+rm -f "$work/pull-fail"
+
+# 성공: 덤프 → 새 값으로 받기 → .env 의 APP_IMAGE_TAG 만 바꿈 → 앱만 다시 띄움 → 상태 확인.
+rm -f "$work/backup-called"
+run deploy.sh "$new_ref"
+[[ $status -eq 0 ]] || fail "deploy: 성공 ($(cat "$work/out"))"
+[[ -f $work/backup-called ]] || fail "deploy: 배포 직전에 덤프함"
+[[ $(cat "$work/pulled-tag" 2>/dev/null) == "$new_ref" ]] || fail "deploy: 새 태그@digest 로 이미지를 받음"
+[[ $(cat "$work/up-env" 2>/dev/null) == "APP_IMAGE_TAG='$new_ref'" ]] || fail "deploy: .env 를 바꾼 뒤 앱을 다시 띄움"
+contains "$work/srv/.env" "APP_IMAGE_TAG='$new_ref'" "deploy: .env 의 APP_IMAGE_TAG 를 새 값으로"
+[[ $(grep -c '^APP_IMAGE_TAG=' "$work/srv/.env") -eq 1 ]] || fail "deploy: APP_IMAGE_TAG 는 한 줄"
+[[ $(grep -v '^APP_IMAGE_TAG=' "$work/srv/.env") == "$(grep -v '^APP_IMAGE_TAG=' "$work/env-deploy-before")" ]] || fail "deploy: 다른 값은 그대로 둠"
+[[ $(file_mode "$work/srv/.env") == 600 ]] || fail "deploy: .env 권한은 600"
+contains "$work/docker-args" "compose up -d --no-deps app" "deploy: 앱만 다시 띄움"
+contains "$work/docker-args" "http://app:8080/actuator/health" "deploy: 서버 안에서 앱 상태를 봄"
+contains "$work/out" "deploy.sh $old_ref" "deploy: 되돌릴 때 쓸 이전 값을 알림"
+lacks "$work/out" "JWT_SECRET" "deploy: .env 내용을 출력하지 않음"
+[[ -z $(find "$work/srv" -maxdepth 1 -name '.env.*') ]] || fail "deploy: 임시 파일을 남기지 않음"
+
+contains "$work/psql-stdin" "flyway_schema_history" "deploy: 덤프 전에 Flyway 이력 표로 스키마를 확인함"
+
+# 스키마가 없는 새 DB 는 덤프를 건너뛰고 배포한다(빈 DB 덤프는 backup.sh 의 크기 하한에 걸린다).
+touch "$work/db-empty"
+rm -f "$work/backup-called"
+cp "$work/env-deploy-before" "$work/srv/.env"
+run deploy.sh "$new_ref"
+[[ $status -eq 0 ]] || fail "deploy: 빈 DB 에서도 배포 ($(cat "$work/out"))"
+[[ ! -f $work/backup-called ]] || fail "deploy: 빈 DB 는 덤프하지 않음"
+contains "$work/out" "덤프 건너뜀" "deploy: 덤프를 건너뛴 것을 알림"
+contains "$work/srv/.env" "APP_IMAGE_TAG='$new_ref'" "deploy: 빈 DB 에서도 .env 를 새 값으로"
+rm -f "$work/db-empty"
+
+# 스키마 확인이 실패하면 덤프를 건너뛰지 않고 아무것도 바꾸지 않은 채 멈춘다.
+touch "$work/db-check-fail"
+rm -f "$work/backup-called"
+cp "$work/env-deploy-before" "$work/srv/.env"
+run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 스키마 확인이 실패하면 실패"
+[[ ! -f $work/backup-called ]] || fail "deploy: 스키마 확인이 실패하면 덤프도 하지 않음"
+lacks "$work/docker-args" "compose pull" "deploy: 스키마 확인이 실패하면 이미지를 받지 않음"
+cmp -s "$work/srv/.env" "$work/env-deploy-before" || fail "deploy: 스키마 확인이 실패하면 .env 를 그대로 둠"
+rm -f "$work/db-check-fail"
+cp "$work/env-deploy-before" "$work/srv/.env"
+run deploy.sh "$new_ref"
+
+# 상태 확인이 UP 이 아니면 실패한다. 자동으로 되돌리지 않는다.
+touch "$work/health-down"
+run deploy.sh "production-20261213-000000-bbbbbbb@$digest_c"
+[[ $status -ne 0 ]] || fail "deploy: 상태가 UP 이 아니면 실패"
+contains "$work/srv/.env" "APP_IMAGE_TAG='production-20261213-000000-bbbbbbb@$digest_c'" "deploy: 상태 확인이 실패해도 자동으로 되돌리지 않음"
+contains "$work/out" "deploy.sh $new_ref" "deploy: 실패하면 되돌릴 값을 알림"
+rm -f "$work/health-down"
+
+# 이전 값이 배포 형식이 아니면(처음 전환 전의 main·production) 되돌리기 명령을 알리지 않는다. deploy.sh 가 받지 않는 값이다.
+printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='main'\n" >"$work/srv/.env"
+run deploy.sh "$new_ref"
+[[ $status -eq 0 ]] || fail "deploy: 이전 값이 main 이어도 배포 ($(cat "$work/out"))"
+lacks "$work/out" "deploy.sh main" "deploy: 받지 않는 이전 값으로 되돌리기를 알리지 않음"
+contains "$work/out" "되돌릴 이전 배포가 없다" "deploy: 이전 배포가 없음을 알림"
+touch "$work/health-down"
+printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='main'\n" >"$work/srv/.env"
+run deploy.sh "$new_ref"
+lacks "$work/out" "deploy.sh main" "deploy: 실패해도 받지 않는 이전 값으로 되돌리기를 알리지 않음"
+rm -f "$work/health-down"
+
+# 다른 배포(CI 배포와 손으로 보낸 되돌리기 등)가 잠금을 쥐고 있으면 덤프도 docker 도 부르지 않고 바로 실패한다.
+printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='%s'\n" "$old_ref" >"$work/srv/.env"
+cp "$work/srv/.env" "$work/env-lock-before"
+touch "$work/lock-busy"
+rm -f "$work/backup-called" "$work/flock-args"
+run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 다른 배포가 진행 중이면 실패"
+[[ ! -f $work/backup-called && ! -f $work/docker-args ]] || fail "deploy: 다른 배포가 진행 중이면 덤프·docker 를 부르지 않음"
+cmp -s "$work/srv/.env" "$work/env-lock-before" || fail "deploy: 다른 배포가 진행 중이면 .env 를 그대로 둠"
+contains "$work/out" "다른 배포가 진행 중" "deploy: 다른 배포가 진행 중임을 알림"
+rm -f "$work/lock-busy"
+run deploy.sh "$new_ref"
+[[ $status -eq 0 ]] || fail "deploy: 잠금이 비면 배포 ($(cat "$work/out"))"
+contains "$work/flock-args" "-n 9" "deploy: 기다리지 않고 잠금을 시도함"
+
+# SSM Run Command 로 실행하면 HOME 이 없다. 서버 AWS CLI(snap)가 설정 폴더를 찾도록 덤프 전에 /root 로 둔다.
+rm -f "$work/docker-args" "$work/backup-home"
+set +e
+env -u HOME PATH="$work/bin:$PATH" CHECKOUT_DIR="$work/srv" "$here/deploy.sh" "$new_ref" >"$work/out" 2>&1
+status=$?
+set -e
+[[ $status -eq 0 ]] || fail "deploy: HOME 이 없어도 배포 ($(cat "$work/out"))"
+[[ $(cat "$work/backup-home" 2>/dev/null) == /root ]] || fail "deploy: HOME 이 없으면 /root 로 덤프"
+unset CHECKOUT_HEALTH_TIMEOUT
+
 ### install.sh
 repo_root="$(cd "$here/../.." && pwd)"
 mkdir -p "$work/tar/checkout-server-x/deploy"
@@ -253,10 +429,11 @@ contains "$work/out" "GRAFANA_ADMIN_PASSWORD" "install: 없는 값의 이름을 
 cp "$work/env-keep" "$work/srv/.env"
 run_install "$ref"
 [[ $status -eq 0 ]] || fail "install: 성공 ($(cat "$work/out"))"
-for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml; do
+for f in compose.yaml Caddyfile write-env.sh backup.sh log-archive.sh deploy.sh observability/alloy/config.alloy observability/grafana/provisioning/alerting/rules.yaml observability/grafana/provisioning/alerting/user-features.yaml observability/grafana/provisioning/alerting/contact-points.yaml; do
   [[ -f $work/srv/$f ]] || fail "install: $f 를 둠"
 done
 [[ $(file_mode "$work/srv/backup.sh") == 700 ]] || fail "install: 스크립트는 700"
+[[ $(file_mode "$work/srv/deploy.sh") == 700 ]] || fail "install: 배포 스크립트는 700"
 [[ -f $work/units/checkout-backup.timer ]] || fail "install: 백업 타이머를 둠"
 [[ -f $work/units/checkout-log-archive.timer ]] || fail "install: 로그 보관 타이머를 둠"
 [[ ! -e $work/srv/observability/grafana/removed-rule.yaml ]] || fail "install: 레포에서 지운 관측 설정은 서버에서도 지움"

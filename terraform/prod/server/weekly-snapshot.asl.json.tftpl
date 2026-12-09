@@ -1,0 +1,301 @@
+{
+  "Comment": "mode=take (weekly): take a snapshot, wait until available, keep the newest ${keep_count}. mode=check (daily): delete weekly snapshots older than ${retention_days} days and alert if none became available in ${stale_days} days.",
+  "QueryLanguage": "JSONata",
+  "StartAt": "Route",
+  "States": {
+    "Route": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Condition": "{% $states.input.mode = 'check' %}",
+          "Next": "CheckSnapshots"
+        }
+      ],
+      "Default": "NameSnapshot"
+    },
+    "NameSnapshot": {
+      "Type": "Pass",
+      "Assign": {
+        "snapshotName": "{% '${snapshot_prefix}' & $fromMillis($toMillis($states.context.Execution.StartTime), '[Y0001]-[M01]-[D01]', '+0900') %}"
+      },
+      "Next": "CreateSnapshot"
+    },
+    "CreateSnapshot": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:lightsail:createInstanceSnapshot",
+      "Arguments": {
+        "InstanceName": "${instance_name}",
+        "InstanceSnapshotName": "{% $snapshotName %}",
+        "Tags": [
+          {
+            "Key": "${tag_key}",
+            "Value": "${tag_value}"
+          }
+        ]
+      },
+      "Assign": {
+        "checks": 0
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 60,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CreateSnapshot",
+            "failedError": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "Next": "WaitForSnapshot"
+    },
+    "WaitForSnapshot": {
+      "Type": "Wait",
+      "Seconds": ${check_interval_seconds},
+      "Next": "CheckSnapshot"
+    },
+    "CheckSnapshot": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:lightsail:getInstanceSnapshot",
+      "Arguments": {
+        "InstanceSnapshotName": "{% $snapshotName %}"
+      },
+      "Assign": {
+        "checks": "{% $checks + 1 %}",
+        "snapshotState": "{% $states.result.InstanceSnapshot.State %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CheckSnapshot",
+            "failedError": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "Next": "IsSnapshotReady"
+    },
+    "IsSnapshotReady": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Condition": "{% $snapshotState = 'available' %}",
+          "Next": "ListSnapshots"
+        },
+        {
+          "Condition": "{% $snapshotState = 'error' %}",
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CheckSnapshot",
+            "failedError": "{% $snapshotName & ' 이 error 상태가 됨' %}"
+          }
+        },
+        {
+          "Condition": "{% $checks >= ${max_checks} %}",
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CheckSnapshot",
+            "failedError": "{% $snapshotName & ' 이 ' & $string($checks) & '번 확인할 동안 available 이 되지 않음(상태: ' & $snapshotState & ')' %}"
+          }
+        }
+      ],
+      "Default": "WaitForSnapshot"
+    },
+    "ListSnapshots": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:lightsail:getInstanceSnapshots",
+      "Arguments": {},
+      "Output": "{% ( $weekly := [$states.result.InstanceSnapshots[$substring(Name, 0, ${prefix_length}) = '${snapshot_prefix}' and Tags[Key = '${tag_key}' and Value = '${tag_value}']]]; $available := $sort([$weekly[State = 'available']], function($a, $b) { $a.CreatedAt < $b.CreatedAt }); $old := $count($available) > ${keep_count} ? [$available[[${keep_count}..($count($available) - 1)]].Name] : []; $failed := [$weekly[State = 'error'].Name]; $append($old, $failed) ) %}",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "ListSnapshots",
+            "failedError": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "Next": "IsListComplete",
+      "Assign": {
+        "partial": "{% $exists($states.result.NextPageToken) %}"
+      }
+    },
+    "IsListComplete": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Condition": "{% $partial %}",
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "ListSnapshots",
+            "failedError": "스냅샷 목록이 한 페이지를 넘어(NextPageToken) 일부만 보고 지우지 않도록 멈춤"
+          }
+        }
+      ],
+      "Default": "DeleteOldSnapshots"
+    },
+    "DeleteOldSnapshots": {
+      "Type": "Map",
+      "Items": "{% $states.input %}",
+      "MaxConcurrency": 1,
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "DeleteSnapshot",
+        "States": {
+          "DeleteSnapshot": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::aws-sdk:lightsail:deleteInstanceSnapshot",
+            "Arguments": {
+              "InstanceSnapshotName": "{% $states.input %}"
+            },
+            "End": true
+          }
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "DeleteOldSnapshots",
+            "failedError": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "End": true
+    },
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Arguments": {
+        "TopicArn": "${alert_topic_arn}",
+        "Subject": "checkout-prod weekly snapshot failed",
+        "Message": "{% '운영 서버 주간 스냅샷 실패. 단계: ' & $failedStep & ' / 오류: ' & $string($failedError) & ' / 실행: ' & $states.context.Execution.Id %}"
+      },
+      "Next": "Failed"
+    },
+    "Failed": {
+      "Type": "Fail",
+      "Error": "WeeklySnapshotFailed"
+    },
+    "CheckSnapshots": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:lightsail:getInstanceSnapshots",
+      "Arguments": {},
+      "Assign": {
+        "expired": "{% ( $ms := function($v) { $type($v) = 'number' ? ($v < 100000000000 ? $v * 1000 : $v) : $toMillis($v) }; $weekly := [$states.result.InstanceSnapshots[$substring(Name, 0, ${prefix_length}) = '${snapshot_prefix}' and Tags[Key = '${tag_key}' and Value = '${tag_value}']]]; $now := $toMillis($states.context.Execution.StartTime); [$weekly[$ms(CreatedAt) < $now - ${retention_days} * 86400000].Name] ) %}",
+        "stale": "{% ( $ms := function($v) { $type($v) = 'number' ? ($v < 100000000000 ? $v * 1000 : $v) : $toMillis($v) }; $weekly := [$states.result.InstanceSnapshots[$substring(Name, 0, ${prefix_length}) = '${snapshot_prefix}' and Tags[Key = '${tag_key}' and Value = '${tag_value}']]]; $now := $toMillis($states.context.Execution.StartTime); $newest := $max([$weekly[State = 'available'].$ms(CreatedAt)]); $exists($newest) ? $newest < $now - ${stale_days} * 86400000 : true ) %}",
+        "partial": "{% $exists($states.result.NextPageToken) %}"
+      },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CheckSnapshots",
+            "failedError": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "Next": "IsCheckListComplete"
+    },
+    "IsCheckListComplete": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Condition": "{% $partial %}",
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CheckSnapshots",
+            "failedError": "스냅샷 목록이 한 페이지를 넘어(NextPageToken) 일부만 보고 지우지 않도록 멈춤"
+          }
+        }
+      ],
+      "Default": "DeleteExpiredSnapshots"
+    },
+    "DeleteExpiredSnapshots": {
+      "Type": "Map",
+      "Items": "{% $expired %}",
+      "MaxConcurrency": 1,
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "DeleteExpiredSnapshot",
+        "States": {
+          "DeleteExpiredSnapshot": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::aws-sdk:lightsail:deleteInstanceSnapshot",
+            "Arguments": {
+              "InstanceSnapshotName": "{% $states.input %}"
+            },
+            "End": true
+          }
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "DeleteExpiredSnapshots",
+            "failedError": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "Next": "IsStale"
+    },
+    "IsStale": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Condition": "{% $stale %}",
+          "Next": "NotifyFailure",
+          "Assign": {
+            "failedStep": "CheckSnapshots",
+            "failedError": "최근 ${stale_days}일 안에 완성된 주간 스냅샷이 없음. 주간 실행이 돌지 않았거나 실패했다"
+          }
+        }
+      ],
+      "Default": "Done"
+    },
+    "Done": {
+      "Type": "Succeed"
+    }
+  }
+}

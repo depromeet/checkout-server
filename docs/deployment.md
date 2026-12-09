@@ -22,12 +22,14 @@
 
 ## 3. 이미지
 
-CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. 만드는 조건과 태그 규칙은 [ci.md](ci.md)에 있다.
+CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR에 올린다. `production`은 다른 실행이 올린 이미지를 쓰지 않고 그 푸시에서 직접 빌드한다. 만드는 조건과 태그 규칙은 [ci.md](ci.md)에 있다.
 
 | 이미지 | 용도 |
 | --- | --- |
 | `ghcr.io/depromeet/checkout-server:develop` | 개발 서버용 (`develop`의 최신) |
-| `ghcr.io/depromeet/checkout-server:main` | 운영 서버용 (`main`의 최신) |
+| `ghcr.io/depromeet/checkout-server:main` | `main`의 최신. 운영에 나갈 후보 |
+| `ghcr.io/depromeet/checkout-server:production` | `production`의 최신. 사람이 읽는 이름이고, 운영 서버는 이 태그로 받지 않는다(7절 "운영 배포"의 "digest로 받는 이유") |
+| `ghcr.io/depromeet/checkout-server:production-<UTC 시각>-<커밋 7자리>` | 운영 서버용. `production`에 올라온 커밋마다 하나. 운영 서버는 이 태그에 digest를 붙인 값(`<이력 태그>@sha256:…`)으로 받는다(7절 "운영 배포") |
 
 - 개발 서버용과 운영 서버용 이미지는 같은 패키지에 태그로 나뉜다. 컨테이너 안에서 `java org.springframework.boot.loader.launch.JarLauncher`로 실행하고, `app` 사용자(root 아님)로 돈다. 포트는 8080이다.
 - 직접 만들 때: `./gradlew :api:bootJar && docker build -t checkout-server .`
@@ -38,7 +40,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
   docker compose pull app && docker compose up -d --no-deps app
   ```
 
-  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `.env`의 `APP_IMAGE_TAG=main`(`write-env.sh`가 채움)으로 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
+  서비스의 이미지를 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`으로 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `develop-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 운영 서버는 배포 스크립트가 `.env`의 `APP_IMAGE_TAG`를 `production` 이력 태그@digest로 바꾼다(7절 "운영 배포"). 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
 
 ## 4. 프로필
 
@@ -60,7 +62,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 이름 | 필요한 곳 | 용도 |
 | --- | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | 앱, 서버 | `dev` 또는 `prod`. 비우면 `local` |
-| `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`, 운영 서버는 `main`. 되돌릴 때는 이력 태그(3절) |
+| `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`(되돌릴 때는 이력 태그, 3절). 운영 서버는 `deploy.sh`가 넣는 `production` 이력 태그@digest(7절 "운영 배포") |
 | `SITE_ADDRESS` | 서버 Compose | Caddy가 받는 호스트 이름. 이 이름으로 HTTPS 인증서를 받는다. 개발 서버는 `dev-api.check-out.dev`. 12/7까지는 고정 IP의 임시 sslip.io 주소(실제 값은 팀 디스코드에 공유)도 쉼표로 함께 적어 받고, 이후 뺀다 |
 | `DB_URL` | 앱, 로컬 | JDBC URL (예: `jdbc:postgresql://localhost:5432/DB이름`). 서버는 Compose가 `DB_NAME`으로 만들어 넘기므로 `.env`에 두지 않는다 |
 | `DB_USERNAME`, `DB_PASSWORD` | 앱, Compose | DB 계정. PostgreSQL 컨테이너가 처음 뜰 때 이 계정을 만든다 |
@@ -92,6 +94,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | `LLM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 5,000,000(임시값) |
 | `LINK_FETCH_USER_AGENT` | 앱(선택) | 링크 수집 요청에 싣는 봇 이름. `이름/버전` 형식이고 이름은 영문자·`_`·`-`만 쓴다. 형식이 틀리면 뜨지 않는다. 기본 `TeamOneLinkBot/0.1`(임시값, E4-6 머지 전에 정한다) |
 | `GRAFANA_ADMIN_PASSWORD` | 운영 Compose | Grafana 관리자 비밀번호. Terraform이 SSM에 만들고, Grafana 데이터가 처음 만들어질 때만 쓰인다(7절 "운영 서버 관측") |
+| `DISCORD_WEBHOOK_URL` | 운영 Compose | Grafana 경보를 보낼 디스코드 채널 웹훅 URL(SecureString). 사람이 `put-param.sh`로 넣는다. Compose가 필수로 읽어서 없으면 `write-env.sh`가 실패한다 |
 | `LINK_FETCH_TIMEOUT` | 앱(선택) | 링크 하나를 수집하는 전체 시간 상한(robots.txt, 리다이렉트, 연결 대기 포함). ISO-8601. 기본 20초. `LLM_TIMEOUT`과 합쳐도 `JOB_VISIBILITY_TIMEOUT`보다 짧게 둔다 |
 
 기능이 추가되면 이 표에 함께 추가한다.
@@ -109,7 +112,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 최대 수신 횟수 | 5회. 넘으면 DLQ로 옮긴다 | DB 재시도 상한(기본 3)보다 크게 둔다. 실패 판정은 DB의 시도 횟수로 한다. DLQ는 안전망이다 |
 | 보관 기간 | 작업 큐 4일(기본), DLQ 14일(최대) | DLQ는 원인을 확인할 시간을 둔다 |
 | 암호화 | SSE-SQS (SQS 관리 키) | 추가 비용이 없다 |
-| 경보 | DLQ에 메시지가 생기면 CloudWatch 경보. 아직 만들지 않았다 | 원래 오지 않는 경로다 |
+| 경보 | 운영만. DLQ에 메시지가 생기거나 작업 큐에서 15분 넘게 기다린 메시지가 있으면 CloudWatch 경보(7절 "운영 서버 관측") | DLQ는 원래 오지 않는 경로다. 오래 기다린 메시지는 워커가 멈췄다는 뜻이다 |
 | 권한 | 앱 전용 IAM 사용자에 작업 큐의 발행·받기·삭제(`sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`)만 | 앱이 쓰는 SQS API는 이 셋뿐이다. DLQ는 사람이 콘솔에서 본다 |
 
 개발 환경에 만든 것은 아래와 같다. 리전은 `ap-southeast-2`다. 운영 환경의 큐(`checkout-prod-jobs`, DLQ `checkout-prod-jobs-dlq`, 서울)와 앱 IAM 사용자는 Terraform으로 만들었다(7절 "운영 인프라 (Terraform)").
@@ -160,15 +163,15 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | --- | --- | --- |
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
-| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
+| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 작업 큐 경보(CloudWatch 경보 2개, 운영 경보 SNS 토픽 `checkout-prod-ops-alerts`, 디스코드로 보내는 Lambda `checkout-prod-alarm-to-discord`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
-- 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
+- 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 Gradle 테스트를 돌리지 않는다([ci.md](ci.md) 2장). `terraform/` 아래 스크립트·Lambda 테스트는 문서 검사 잡이 항상 돌린다.
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
-- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
 
 **운영 서버 접속** (`prod/server`)
 
@@ -182,13 +185,13 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):
 
-1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고 apply한다. 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다.
+1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고, `deploy_node_id`는 지운 채로 apply한다(새 노드 ID는 등록한 뒤에 생긴다. 그동안 배포 역할은 명령을 보낼 수 없다). 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다.
 2. 내 터미널에서 활성화를 만든다. 코드는 1회용, 1시간 유효다. state에 남지 않게 Terraform이 아니라 CLI로 만든다.
    `aws ssm create-activation --profile checkout-prod --region ap-northeast-2 --iam-role checkout-prod-node --registration-limit 1 --default-instance-name checkout-prod --expiration-date <1시간 뒤 UTC>`
 3. Lightsail 콘솔의 브라우저 SSH에서 `cloud-init status --long`이 `done`인지 보고 등록한다.
    `sudo snap stop amazon-ssm-agent` → `sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -code "<코드>" -id "<ID>" -region ap-northeast-2 -y` → `sudo snap start amazon-ssm-agent`
 4. `aws ssm describe-instance-information`에서 Online을 확인하고, 다 쓴 활성화를 지운다(`aws ssm delete-activation`). 내 터미널에서 `aws ssm start-session`으로 실제로 들어가지는지 확인한다. 들어가지지 않으면 다음 단계로 가지 않는다(22번을 닫으면 다시 열어야 들어갈 수 있다).
-5. tfvars의 `browser_ssh_enabled`를 지우고 apply해 22번을 닫는다.
+5. tfvars의 `browser_ssh_enabled`를 지우고, 4번의 노드 ID를 `deploy_node_id`에 넣어 apply한다. 22번이 닫히고 배포 역할이 새 노드에 명령을 보낼 수 있게 된다. GitHub Environment `production`의 `DEPLOY_NODE_ID`도 바꾼다(아래 "운영 배포").
 
 앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 사용자당 키는 두 개까지라 교체할 때는 새 키를 만든 뒤 아래 순서로 옛 키를 지운다.
 
@@ -305,9 +308,10 @@ docker stats --no-stream                            # 메모리 확인
 | 주소 | `api.check-out.dev`. Porkbun A 레코드가 고정 IP를 가리킨다(AAAA 레코드는 두지 않는다. 서버를 새로 만들면 IPv6 주소가 바뀐다) |
 | 접속·실행 | SSM으로만 접속한다(위 "운영 서버 접속"). 파일·스크립트·`docker compose`는 root로 실행한다 |
 | `.env` | `write-env.sh`가 SSM Parameter Store에서 만든다(root 600). 서버에서 손으로 고치지 않는다 |
-| 이미지 태그 | `main`. 되돌릴 때만 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾼다. `write-env.sh`는 이 값을 유지한다 |
+| 이미지 태그 | `production` 이력 태그@digest(`production-<UTC 시각>-<커밋 7자리>@sha256:<64자리>`). 배포·되돌리기(`deploy.sh`)가 `.env`의 `APP_IMAGE_TAG`를 바꾸고, `write-env.sh`는 이 값을 유지한다(`.env`가 없을 때만 `production`) |
 | 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
+| 서버 스냅샷 | 자동 스냅샷 매일 18:00 UTC(03:00 KST), 최근 7개. 인스턴스를 지우면 함께 지워져서 주간 수동 스냅샷을 따로 둔다: 매주 월요일 04:10 KST에 Scheduler가 Step Functions(`snapshots.tf`)를 실행해 `checkout-prod-weekly-<KST 날짜>`를 찍고, 새 스냅샷이 available이 된 뒤에만(2분 간격으로 45번, 90분 남짓 확인) available인 weekly 스냅샷 최신 4개를 남기고 지운다. error 상태 weekly 스냅샷도 지운다. 찍지 못하거나 새 스냅샷이 error가 되면 아무것도 지우지 않는다. 매일 04:30 KST에는 같은 상태 머신이 점검으로 돌아(`mode=check`) 만든 지 30일 넘은 weekly 스냅샷을 개수와 상관없이 지우고(백업 보관 30일. 완성 확인 없이 돌아서, 새로 찍지 못하는 상태가 30일 넘게 이어지면 마지막 것도 지워진다. 아래 "죽은 서버 조사" 4), available인 weekly 스냅샷 가운데 최근 8일 안에 찍은 것이 없으면 알린다. 스냅샷 목록이 한 페이지를 넘으면 아무것도 지우지 않고 알린다. 상태 머신 안에서 실패하면 보안 알림 메일로 온다. Scheduler가 상태 머신을 시작하지 못하면 메일이 오지 않는다. 주간 찍기가 시작되지 않은 것은 매일 점검의 8일 알림으로 잡히지만, 매일 점검 자체가 시작되지 않는 것은 잡지 못한다. 지우기는 태그 `checkout-snapshot=weekly`가 붙은 스냅샷만 할 수 있다. 확인은 `aws lightsail get-instance-snapshots`, 손으로 찍기는 `aws stepfunctions start-execution --state-machine-arn <checkout-prod-weekly-snapshot ARN> --input '{"mode":"take"}'`(같은 날 두 번이면 이름이 겹쳐 실패한다), 점검은 `{"mode":"check"}` |
 | 관측 | 서버 안 Alloy·Loki·Prometheus·Grafana. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
 
 | 서비스 | 메모리 상한 | 비고 |
@@ -332,6 +336,8 @@ docker stats --no-stream                            # 메모리 확인
 ├── write-env.sh          SSM → .env
 ├── backup.sh             DB 덤프 → S3 postgres/
 ├── log-archive.sh        journald 로그 → S3 logs/
+├── deploy.sh             배포·되돌리기 (아래 "운영 배포")
+├── .deploy.lock          .env 를 바꾸는 일(deploy.sh, write-env.sh)을 한 번에 하나만 돌리는 잠금 파일
 ├── observability/        deploy/prod/observability (Alloy·Loki·Prometheus·Grafana 설정)
 ├── DEPLOYED_REF          파일을 받은 커밋
 ├── .env                  write-env.sh 가 만듦 (root 600)
@@ -342,7 +348,7 @@ docker stats --no-stream                            # 메모리 확인
 /etc/systemd/system/checkout-log-archive.{service,timer}
 ```
 
-**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). 새 `compose.yaml`이 필수로 읽는 값(`${이름:?}`)이 지금 `.env`에 없으면 아무것도 바꾸지 않고 멈춘다. 그대로 올리면 백업을 포함한 모든 `docker compose` 명령이 실패하기 때문이다. 새 값이 생긴 배포는 Terraform apply → `write-env.sh` → `install.sh` 순서로 한다. `observability/`는 통째로 바꾼다. `.env`·`postgres-data/`·`metrics/`·커서는 건드리지 않고 컨테이너도 다시 띄우지 않는다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
+**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). 새 `compose.yaml`이 필수로 읽는 값(`${이름:?}`)이 지금 `.env`에 없으면 아무것도 바꾸지 않고 멈춘다. 그대로 올리면 백업을 포함한 모든 `docker compose` 명령이 실패하기 때문이다. 새 값이 생긴 배포는 값을 SSM에 넣고(Terraform apply나 `put-param.sh`) `write-env.sh` → `install.sh` 순서로 한다. `observability/`는 통째로 바꾼다. `.env`·`postgres-data/`·`metrics/`·커서는 건드리지 않고 컨테이너도 다시 띄우지 않는다. 운영 자동 배포로 전환한 뒤에는 `production`에 나간 `main` 커밋(`production` 끝 커밋의 두 번째 부모)을 써서, 운영에 나가지 않은 서버 파일이 먼저 올라가지 않게 한다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
 
 ```bash
 # 내 터미널에서. <SHA> 는 main 의 커밋 40자
@@ -351,20 +357,26 @@ aws ssm send-command --profile checkout-prod --region ap-northeast-2 --instance-
   --parameters 'commands=["curl -fsSL https://raw.githubusercontent.com/depromeet/checkout-server/<SHA>/deploy/prod/install.sh | bash -s <SHA>"]'
 ```
 
-**처음 띄우기·배포** (서버에서 root로, `cd /srv/checkout`)
+**처음 띄우기** (서버에서 root로, `cd /srv/checkout`)
 
 ```bash
 ./write-env.sh                                   # SSM 값으로 .env. 비밀값은 출력하지 않는다(이름과 APP_IMAGE_TAG만)
-docker compose pull && docker compose up -d
+docker compose up -d --no-deps postgres caddy    # 앱은 아직 띄우지 않는다
+./deploy.sh '<마지막 운영 배포 값>'                # 앱은 digest로만 띄운다
+docker compose up -d                             # 관측 등 나머지
 curl -fsS https://api.check-out.dev/actuator/health
 journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
 ```
 
-- 새 이미지 배포는 `docker compose pull app && docker compose up -d --no-deps app`이다. 운영 자동 배포는 E1-6에서 만든다.
-- 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾸고 같은 명령을 실행한다. 끝나면 `main`으로 돌려놓는다.
+- `.env`가 없는 새 서버에서는 `write-env.sh`가 `APP_IMAGE_TAG`를 `production`(태그)으로 둔다. 이 값으로 앱을 띄우지 않는다. 앱은 운영 비밀값을 받으므로, 누구나 옮길 수 있는 태그로 받지 않고 처음부터 `deploy.sh`로 digest로 띄운다(아래 "운영 배포"의 "digest로 받는 이유").
+  - `caddy`는 `app`에 의존하게 묶여 있어 `--no-deps` 없이 올리면 앱이 태그로 함께 뜬다. `deploy.sh`는 caddy 컨테이너 안에서 상태를 확인하므로 caddy를 먼저 올린다.
+  - 마지막 운영 배포 값은 가장 최근에 성공한 배포의 값이다. 그 배포의 `deploy.sh` 출력 "배포 완료: <값>"이나, 아래 "되돌리기"의 성공한 배포 명령 목록에서 가장 최근 것을 쓴다.
+  - 운영을 처음 여는 서버라 성공한 배포가 없으면 `production` 실행을 한 번 돌리고, 그 실행의 `release-image` 잡 요약 "배포 값"을 쓴다. 이때 `deploy-prod`는 실패할 수 있지만(노드 ID·`.env`가 아직 없음), 값은 그 실행이 직접 빌드한 이미지다. 잡 요약 값을 쓰는 건 이 경우뿐이다.
+  - 앱이 한 번도 뜨지 않은 새 DB는 스키마가 없어 `deploy.sh`가 덤프를 건너뛴다(덤프할 것이 없다). 스키마는 앱이 뜨면서 Flyway로 만든다.
+- 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
-- `write-env.sh`는 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
-- 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등).
+- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
+- 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 `install.sh`와 다시 만들기를 한 명령으로 이어서 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다.
 
 **DB 백업 확인**
 
@@ -376,20 +388,91 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 
 - 덤프가 하한(10KB)보다 작거나 `pg_restore`가 끝까지 읽지 못하면 올리지 않고 실패한다. 부팅 직후 실행되면 postgres가 준비될 때까지 5분까지 기다린다. 성공하면 `metrics/backup.prom`에 시각을 남기고, 26시간 넘게 성공이 없으면 Grafana 경보가 울린다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 덮어쓰거나 지울 수 없다.
 - 덤프 목록은 내 터미널에서 `aws s3 ls s3://checkout-prod-backup-<계정 ID>/postgres/ --profile checkout-prod`로 본다.
-- 스크립트 테스트는 `deploy/prod/test-scripts.sh`이고 CI `docs` 잡이 돌린다. 스크립트의 `CHECKOUT_DIR`, `CHECKOUT_UNIT_DIR`, `CHECKOUT_REPO`, `CHECKOUT_TARBALL`, `CHECKOUT_SKIP_SYSTEMCTL`, `CHECKOUT_ALLOW_NONROOT`는 테스트에서 경로와 실행 조건을 바꾸는 값이다. 앱 환경변수가 아니라 `.env`·`.env.example`에 두지 않고, 서버에서는 쓰지 않는다.
+- 스크립트 테스트는 `deploy/prod/test-scripts.sh`이고 CI `docs` 잡이 돌린다. 스크립트의 `CHECKOUT_DIR`, `CHECKOUT_UNIT_DIR`, `CHECKOUT_REPO`, `CHECKOUT_TARBALL`, `CHECKOUT_SKIP_SYSTEMCTL`, `CHECKOUT_ALLOW_NONROOT`, `CHECKOUT_HEALTH_TIMEOUT`은 테스트에서 경로와 실행 조건을 바꾸는 값이다. 앱 환경변수가 아니라 `.env`·`.env.example`에 두지 않고, 서버에서는 쓰지 않는다.
+
+### 운영 배포
+
+`main` → `production` 릴리스 PR을 머지 커밋으로 머지하면 CI가 운영 서버에 반영한다([ci.md](ci.md) 1장, 릴리스 PR은 [conventions.md](conventions.md) 4절).
+
+1. `release-image` 잡: 머지 커밋의 두 번째 부모(`main` 커밋)가 `main`에 있고 트리가 `production`과 같은지 확인한다. 그 커밋의 `main` CI(`main` 푸시 실행, 전체 테스트)가 성공했는지 GitHub Actions API로 보고, 진행 중이면 20분까지 기다린다. 성공했으면 그 트리로 jar와 이미지를 직접 빌드해 `production`·`production-<UTC 시각>-<커밋 7자리>` 태그로 올리고, 올린 digest를 다음 잡에 넘긴다.
+2. `deploy-prod` 잡(GitHub Environment `production`): OIDC로 운영 계정의 배포 역할을 받아, 배포 명령 문서 `checkout-prod-deploy`에 1번의 `<이력 태그>@<digest>`를 넣어 운영 노드에 보낸다. 명령이 끝날 때까지 기다리고 출력을 잡 로그에 남긴다.
+3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포나 `write-env.sh`가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`. 스키마가 없는 새 DB는 건너뜀) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
+4. `deploy-prod` 잡이 바깥 주소(`PROD_HEALTH_URL`)도 2분 안에 UP인지 본다.
+
+- 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. 그때 만들던 채팅 답변은 재시작으로 사라져 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
+- **digest로 받는 이유**: GHCR 태그는 이 레포의 어느 브랜치 워크플로든(`packages: write`) 붙이거나 다른 이미지로 옮길 수 있다. 그래서 운영 이미지는 태그로 찾지 않는다. `production` 실행이 직접 빌드하고, 서버는 그 실행이 올린 digest로 받는다. 배포를 정한 뒤 누가 태그를 옮겨도 서버가 받는 이미지는 바뀌지 않는다. `태그@digest`로 받으면 태그는 무시되고 digest만 쓰인다. 태그는 사람이 이력을 읽고 정리(보관)에 쓰는 이름이다.
+- 테스트는 다시 돌리지 않는다. 같은 트리를 `main` CI가 전체 테스트했다. jar는 같은 코드면 바이트 단위로 같다([ci.md](ci.md) 4장).
+- 다시 돌린 옛 실행이 새 릴리스 위에 옛 코드를 배포하지 않게, `release-image`와 `deploy-prod`는 그 실행의 커밋이 지금 `production` 끝 커밋일 때만 진행한다. 연속으로 머지하면 앞 실행은 이 확인에서 실패하고 뒤 실행이 배포한다.
+- `main` CI가 실패·취소로 끝났으면 바로 실패한다. 그 실행을 다시 돌려 성공한 뒤 `release-image`를 다시 돌리거나, `main` 끝 커밋으로 릴리스 PR을 다시 올린다.
+- 덤프나 이미지 받기가 실패하면 `.env`와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패하면 잡이 실패하고, 자동으로 되돌리지 않는다. `deploy.sh` 출력에 되돌릴 이전 값이 남는다.
+- `.env`를 바꾼 뒤 앱 띄우기가 실패하면 `.env`만 새 값으로 남는다. 앱을 바꾼 뒤 상태 확인 중에 실패하거나 명령이 실행 제한(10분)에 걸려 멈추면 `.env`와 앱 컨테이너가 모두 확인되지 않은 새 값으로 남는다. 그때는 아래 되돌리기를 실행한다. 이 상태에서 `docker compose up -d`를 그대로 실행하면 확인되지 않은 새 이미지가 뜬다.
+- 명령은 노드에 660초(전달 대기 60초 + 문서의 실행 제한 600초) 안에 전달되지 않으면 실행되지 않는다. SSM이 두 값을 더한 시간까지 전달을 시도하기 때문이다. `deploy-prod`는 그보다 긴 720초를 기다린다. 기다리다 끝나거나 잡이 실패·취소됐을 때 아직 실행되지 않은 명령(Pending·Delayed)은 `deploy-prod`가 취소한다. 노드가 늦게 다시 연결돼 옛 명령이 실행되는 일을 막는다. 이미 실행 중인 명령은 끊지 않는다. `.env` 교체와 앱 띄우기 사이에서 끊으면 앱이 멈출 수 있어서다. 실행 중인 명령은 10분 안에 스스로 끝나므로, 잡 요약에 "실행 중이라 취소하지 않았다"나 "상태를 읽지 못해 취소하지 않았다"가 남으면 SSM에서 결과를 본다(`get-command-invocation`, 아래 "되돌리기"). 상태를 읽은 뒤 취소를 보내기 전의 짧은 사이에 명령이 실행을 시작하면 실행 중인 명령이 취소될 수 있다. SSM의 취소는 "전달 전일 때만"을 지정할 수 없어 이 경우는 막지 못한다. 앞 단계가 실패·취소됐을 때만 일어나므로, 그때는 SSM 결과와 서버 `.env`·앱을 확인하고 필요하면 되돌린다.
+- SSM으로 실행한 스크립트에는 `HOME`이 없어 `deploy.sh`가 `/root`로 둔다. `backup.sh`의 AWS CLI(snap)가 설정 폴더를 찾게 하기 위해서다(systemd 서비스의 `Environment=HOME=/root`와 같은 이유).
+- 배포 순서는 `deploy.sh`에 있고 `install.sh`로 서버에 올린다. 명령 문서는 `deploy.sh`에 값 하나만 넘기므로, 순서를 바꿔도 Terraform을 다시 apply하지 않는다. `deploy.sh`를 바꾼 PR은 머지한 뒤 `install.sh`로 서버에 올려야 다음 배포부터 쓰인다.
+- 배포 실패 알림은 GitHub의 잡 실패 알림뿐이다. 앱이 내려가 있으면 Grafana의 앱 상태 경보도 울린다.
+
+**권한**
+
+- GitHub에는 AWS 키가 없다. 배포 역할 `checkout-prod-deploy`는 OIDC 토큰의 `sub`가 `repo:depromeet@18240792/checkout-server@1452686604:environment:production`일 때만 받을 수 있다. 이 레포 토큰의 `sub`는 숫자 ID가 붙는 형식이다([ci.md](ci.md) 6장). Environment `production`은 `production` 브랜치에서만 쓸 수 있게 막는다.
+- 역할은 운영 노드 하나에 배포 명령 문서 하나만 보내고, 그 결과를 읽거나 취소한다. 보내기는 문서와 노드로 좁혔지만 결과 읽기와 취소는 자원을 좁히지 않아 운영 계정의 다른 Run Command에도 할 수 있다. 기본 문서(`AWS-RunShellScript`)는 보낼 수 없다. 문서는 `ImageTag`를 `^production-[0-9]{8}-[0-9]{6}-[0-9a-f]{7}@sha256:[0-9a-f]{64}$`로 막고 10분 넘게 돌지 않는다. `deploy.sh`도 같은 형식을 다시 검사한다.
+
+GitHub Environment `production` (레포 관리자가 만든다)
+
+| 종류 | 이름 | 값 |
+| --- | --- | --- |
+| 배포 브랜치 | — | `production` 하나 |
+| Secret | `AWS_DEPLOY_ROLE_ARN` | `terraform/prod/server`의 output `deploy_role_arn`. 계정 ID가 들어 있어 공개 실행 로그에 남지 않게 Secret으로 둔다 |
+| Variable | `DEPLOY_NODE_ID` | 운영 SSM 노드 ID(`mi-…`). `terraform.tfvars`의 `deploy_node_id`와 같다 |
+| Variable | `PROD_HEALTH_URL` | `https://api.check-out.dev/actuator/health` |
+
+- 서버를 SSM에 다시 등록해 노드 ID가 바뀌면 `deploy_node_id`를 고쳐 apply하고 `DEPLOY_NODE_ID`도 바꾼다.
+
+**되돌리기**
+
+이전 배포 값(`<이력 태그>@<digest>`)으로 같은 명령을 보낸다. 값은 실제로 배포에 성공한 것에서 고른다. 잡 요약의 값은 그 실행이 빌드하거나 보낸 이미지라, 빌드는 성공하고 배포는 실패한 실행의 값일 수 있다. 아래에서 찾는다.
+
+- 성공한 배포 명령 목록: `aws ssm list-commands --profile checkout-prod --region ap-northeast-2 --filters key=DocumentName,value=checkout-prod-deploy key=Status,value=Success --query 'Commands[].[RequestedDateTime,Parameters.ImageTag[0]]' --output text`. 요청 시각으로 고른다. 성공한 배포를 되돌릴 때는 가장 최근 것(지금 떠 있는 값)의 바로 앞 것을 쓴다. 배포가 실패해 확인되지 않은 값이 떠 있을 때는 이 목록에 그 값이 없으므로, 가장 최근 것(마지막 성공 값)을 쓴다. 마이그레이션은 마지막 운영 앱과만 호환되게 만들므로 그보다 앞 값은 뜨지 않을 수 있다. 서버에서 `deploy.sh`를 직접 실행한 배포는 여기에 없고, SSM은 명령 기록을 30일만 남긴다.
+- 지금 배포의 `deploy.sh` 출력 "배포 완료: <값> (상태 UP). 되돌리기: deploy.sh <이전 값>"의 `<이전 값>`. 이전 값은 서버 `.env`에서 읽은 것이라, 그 앞 배포가 상태 확인에 실패한 채 남아 있었다면 실패한 값일 수 있다. 위 목록에서 성공한 값인지 확인한다.
+
+GHCR 화면의 태그로 digest를 찾지 않는다. 태그는 누구나 옮길 수 있다(위 "digest로 받는 이유"). `production` 태그나 이력 태그가 붙은 이미지는 정리에서 지우지 않는다([ci.md](ci.md) 4장 "보관"). 누가 그 태그를 다른 이미지로 옮기면 원래 이미지가 정리 대상이 될 수 있다. 그때는 받기가 실패해 아무것도 바뀌지 않고 멈춘다.
+
+```bash
+# 내 터미널에서
+aws ssm send-command --profile checkout-prod --region ap-northeast-2 --instance-ids <노드 ID> \
+  --document-name checkout-prod-deploy --parameters 'ImageTag=production-<UTC 시각>-<커밋 7자리>@sha256:<64자리>'
+aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 --command-id <명령 ID> --instance-id <노드 ID>
+```
+
+- 이 명령도 되돌리기 직전에 DB를 덤프한다.
+- 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
+- 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
+- 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.
+- 배포 직전 덤프는 DB가 깨졌을 때 복구하는 데만 쓴다. 그때도 복원하기 전에 지금 DB에서 덤프 뒤의 철회·탈퇴(회원의 `terms_agreements`·`status`·`withdrawn_at`, 로그인 수단의 `revoked_at`)와 저장물·대화 삭제(`deleted_at`)를 뽑아 두고, 복원한 뒤 다시 반영하고 탈퇴 회원의 리프레시 토큰을 지운다. 지금 DB를 읽을 수 없으면 덤프 뒤의 철회·탈퇴를 알 수 없어, 복원한 뒤 서비스를 열기 전에 사람에게 확인한다.
+- 다음 `production` 푸시는 다시 그 커밋을 빌드해 배포한다. 되돌린 원인을 고친 커밋을 `main`에 넣고 릴리스한다.
+
+**처음 전환**
+
+자동 배포 전의 운영 서버는 `.env`의 `APP_IMAGE_TAG`가 `main`이라 `deploy.sh`가 되돌릴 값으로 받지 않는다. 첫 릴리스 전에 지금 떠 있는 이미지의 digest를 적어 둔다.
+
+```bash
+# 서버에서 (root)
+cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker compose images -q app)" | cut -d@ -f2   # sha256:… 만
+```
+
+첫 배포를 되돌릴 때는 `production-<UTC 시각>-<그 이미지의 커밋 7자리>@<적어 둔 sha256:…>`를 넣는다. 태그 부분은 형식만 맞으면 되고(`태그@digest`는 digest로 받는다) GHCR에 없어도 된다.
 
 ### 운영 서버 관측
 
-<!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/rules.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
+<!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/ 의 rules.yaml · user-features.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
 
-로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 곳은 S3 `logs/`(원본 보관)뿐이다. 설정 파일은 `deploy/prod/observability/`다.
+로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널뿐이다. 디스코드에는 Grafana 기본 메시지(경보 이름·라벨·설명·지표 값, Grafana 링크)가 가고, 규칙의 라벨·설명에는 로그 내용이나 회원 번호를 넣지 않는다. 설정 파일은 `deploy/prod/observability/`다.
 
 | 구성 | 하는 일 | 보관 |
 | --- | --- | --- |
 | Alloy | journald 로그(컨테이너는 `container`, 서버 서비스는 `unit` 라벨), 서버 지표(node exporter), 컨테이너 지표(cAdvisor), 상태 검사(서버 안 `app:8080`, 바깥 주소 `https://api.check-out.dev`), `metrics/*.prom`을 모은다. 앱 로그는 `log.level`을 `level` 라벨로 꺼낸다 | 없음 |
 | Loki | 로그 검색 | 15일 |
 | Prometheus | 지표 | 15일(2GB 넘으면 오래된 것부터 지움) |
-| Grafana | 대시보드 "운영 서버 한눈에"와 경보. 데이터 소스·대시보드·경보 규칙은 파일로 두고 화면에서 고칠 수 없다 | |
+| Grafana | 대시보드 "운영 서버 한눈에"와 경보. 데이터 소스·대시보드·경보 규칙·받을 곳(디스코드)·알림 정책은 파일로 두고 화면에서 고칠 수 없다 | |
 | `log-archive.sh` | 30분마다 journald 로그를 S3 `logs/<UTC 날짜>/<UTC 시각>.jsonl.gz`로 올린다. 올리기가 성공한 뒤에만 커서를 옮겨, 실패한 구간은 다음 실행이 다시 올린다 | 90일(PRD COMMON-07 이용 기록 90일) |
 
 **Grafana 접속**: 서버의 `127.0.0.1:3000`에만 열려 있고 SSM 포트 포워딩으로 들어간다. 팀원 그룹도 포트 포워딩 권한이 있다.
@@ -403,7 +486,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 - 계정은 사람마다 따로 둔다. 관리자 비밀번호는 관리자만 자기 터미널에서 읽는다(`aws ssm get-parameter --name /checkout/prod/env/GRAFANA_ADMIN_PASSWORD --with-decryption --profile checkout-prod`). 관리자로 들어가 Administration → Users에서 팀원 계정을 만든다(역할 Viewer, 경보를 다룰 사람은 Editor).
 - 관리자 비밀번호는 Grafana 데이터가 처음 만들어질 때만 쓰인다. 그 뒤에 SSM 값을 바꿔도 Grafana 비밀번호는 바뀌지 않는다.
 
-**경보**: 규칙은 `observability/grafana/provisioning/alerting/rules.yaml`에 있다.
+**경보**: 서버 상태 규칙은 `observability/grafana/provisioning/alerting/rules.yaml`, 사용자 기능 규칙은 같은 폴더의 `user-features.yaml`에 있다.
 
 | 경보 | 조건 |
 | --- | --- |
@@ -417,10 +500,34 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과 |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
+| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
+| Claude 크레딧·지출 한도 소진 | 5분 안에 앱 로그 `Claude 크레딧·지출 한도 소진` 1건 이상 |
+| 하루 전체 토큰 상한 도달 | 5분 안에 앱 로그 `하루 전체 토큰 상한에 걸렸다` 1건 이상 |
 
 - 관측을 처음 띄운 뒤에는 `systemctl start checkout-backup checkout-log-archive`로 한 번씩 실행해 성공 기록을 남긴다. 기록이 없으면 백업·로그 보관 경보가 바로 울린다.
-- 받을 곳(디스코드·Slack)은 아직 정하지 않았다. 정할 때까지 경보는 Grafana의 Alerting 화면에만 보인다.
+- 경보는 디스코드 운영 경보 채널로 온다(`provisioning/alerting/contact-points.yaml`, 웹훅 URL은 `DISCORD_WEBHOOK_URL`). 처음 울리면 30초 모아 보내고, 계속 울리면 4시간마다 다시 보내고, 풀리면 풀렸다고 보낸다. 웹훅을 바꾸려면 디스코드 채널 설정 → 연동 → 웹후크에서 새로 만들고 `put-param.sh DISCORD_WEBHOOK_URL` → `write-env.sh` → `docker compose up -d --force-recreate grafana` → Grafana Alerting → Contact points → 디스코드 View → Test로 시험 메시지가 채널에 오는지 본다. 값이 틀려도 Grafana는 그대로 뜨고 보내기만 실패하므로 이 확인을 빼지 않는다. 보안·예산·스냅샷 알림은 메일(SNS)로 따로 온다.
 - 서버가 통째로 죽으면 Grafana도 함께 죽는다. 이때는 Lightsail 상태 검사 경보(`checkout-prod-status-check`, 메일)가 알린다. Terraform에 리소스가 없어 CLI로 만들었다(`aws lightsail get-alarms --profile checkout-prod --region ap-northeast-2`로 확인).
+
+**서버 밖 경보(CloudWatch)**: 서버가 죽어도 울리게 작업 큐 경보는 CloudWatch에 둔다(`terraform/prod/app/cloudwatch.tf`, 토픽 `sns.tf`, Lambda `lambda.tf`). 경보 → SNS `checkout-prod-ops-alerts` → Lambda `checkout-prod-alarm-to-discord` → 디스코드 운영 경보 채널로 간다. 회복(OK)도 보낸다. Lambda는 Grafana와 같은 웹훅 주소(`/checkout/prod/env/DISCORD_WEBHOOK_URL`)를 부를 때마다 읽는다. Terraform은 이 값을 읽지 않는다.
+
+| 경보 | 조건 |
+| --- | --- |
+| `checkout-prod-jobs-oldest-age` | 작업 큐에서 가장 오래 기다린 메시지가 15분 넘음(5분 최댓값) |
+| `checkout-prod-jobs-dlq-messages` | DLQ 메시지 1개 이상(5분 최댓값) |
+
+- 디스코드에 오지 않으면 Lambda 로그를 본다: `aws logs tail /aws/lambda/checkout-prod-alarm-to-discord --since 1h --profile checkout-prod --region ap-northeast-2`. 웹훅 주소를 바꾸면 `put-param.sh`로 넣기만 하면 된다(Lambda는 다시 만들지 않아도 된다).
+- 처음 apply는 `DISCORD_WEBHOOK_URL`을 `put-param.sh`로 넣은 뒤에 한다. 파라미터가 없으면 Lambda가 실패하고, SNS가 몇 번 다시 시도한 뒤 경보를 버린다. 경보는 ALARM에 머무는 동안 다시 보내지 않는다.
+- 시험: `aws cloudwatch set-alarm-state --alarm-name <경보> --state-value ALARM --state-reason "시험" --profile checkout-prod --region ap-northeast-2`. 다음 평가(5분 안)에 실제 지표로 OK로 돌아온다.
+
+**경보별 대응**
+
+| 경보 | 대응 |
+| --- | --- |
+| 작업이 실패로 끝남 | Explore에서 `{container="checkout-app-1"} \|= "작업 실패로 끝낸다"`로 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 시각의 ERROR 로그를 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
+| Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
+| 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
+| `checkout-prod-jobs-oldest-age` | 앱이 떠 있는지(`docker compose ps`), 워커가 켜져 있는지, 앱 로그에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
+| `checkout-prod-jobs-dlq-messages` | 앱이 작업 메시지를 받은 뒤 지우지 못하고 5번 넘게 다시 받았다. 콘솔에서 DLQ 메시지를 열어 작업 번호를 보고 DB의 `processing_job` 상태를 확인한다. 원인을 고친 뒤 메시지는 지운다(작업은 DB 기준으로 다시 발행된다) |
 
 **로그 찾기**
 
@@ -441,6 +548,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 1. `aws ssm start-session`으로 들어가지는지 본다. 들어가지면 `docker compose ps`, `journalctl -b -1 -p warning`(재부팅 전 로그), `free -m`, `df -h`를 본다.
 2. 컨테이너만 문제면 `docker compose up -d`로 다시 띄운다(`down`은 쓰지 않는다).
 3. 세션이 안 되면 Lightsail 콘솔에서 재부팅(`aws lightsail reboot-instance`)하고, 켜지지 않으면 최근 스냅샷으로 새 인스턴스를 만든다.
+4. 인스턴스를 잃어 바로 살리지 못하면 스냅샷 점검 스케줄을 끈다. `terraform/prod/server`에서 `terraform apply -var snapshot_check_enabled=false -target=aws_scheduler_schedule.snapshot_check`로 이 스케줄만 바꾼다(전체 apply는 없는 인스턴스를 새로 만들려 한다). CLI `update-schedule`은 설정 전체를 다시 넣어야 하고, 나중에 apply하면 되켜지므로 쓰지 않는다. 끄지 않으면 만든 지 30일 넘은 주간 스냅샷이 매일 지워져, 새로 찍지 못하는 동안 마지막 것까지 사라진다. 살린 뒤 변수를 빼고 다시 apply해 켠다.
 
 ## 8. 로컬 실행
 

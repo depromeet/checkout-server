@@ -3,8 +3,9 @@
 # root 로 실행한다. 서버의 AWS 자격 증명(SSM 노드 역할)은 root 에만 있다.
 #   sudo /srv/checkout/write-env.sh
 # 값은 화면·로그에 남기지 않고 이름만 출력한다. .env 는 root 600 이고, 다 쓴 뒤 한 번에 바꿔 넣는다.
-# APP_IMAGE_TAG 는 SSM 에 없고 서버에서 정한다(되돌리기). 이전 .env 의 값을 그대로 두고, 없으면 main 이다.
-# 바뀐 값은 그 값을 쓰는 컨테이너를 다시 만들어야 반영된다(docker compose up -d --force-recreate app).
+# APP_IMAGE_TAG 는 SSM 에 없고 배포(deploy.sh)가 정한다(이력 태그@digest). 이전 .env 의 값을 그대로 두고, 없으면 production 이다.
+# 바뀐 값은 그 값을 쓰는 컨테이너를 다시 만들어야 반영된다(앱 값은 docker compose up -d --force-recreate app,
+# DISCORD_WEBHOOK_URL 은 grafana).
 set -euo pipefail
 umask 077
 
@@ -13,8 +14,9 @@ param_path=/checkout/prod/env
 region=ap-northeast-2
 env_file="$dir/.env"
 
-# Terraform 이 만드는 값과 SQS 키. 하나라도 없으면 .env 를 만들지 않는다.
-required=(SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD)
+# Terraform 이 만드는 값, SQS 키, Grafana 경보를 보낼 디스코드 웹훅. 하나라도 없으면 .env 를 만들지 않는다.
+# compose.yaml 이 ${이름:?} 로 필수로 읽는 값은 모두 여기 둔다. 없는 채로 .env 를 만들면 배포의 docker compose pull·up 이 멈춘다.
+required=(SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD DISCORD_WEBHOOK_URL)
 # 사람이 put-param.sh 로 넣는 값. 없어도 .env 는 만들고 이름만 알린다.
 # 이 중 카카오 앱 정보 셋이 없거나 LLM 키가 하나도 없으면 운영 프로필 앱은 뜨지 않는다(KakaoConfiguration, LlmClientConfiguration).
 startup=(KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS)
@@ -22,6 +24,14 @@ optional=(KAKAO_ADMIN_KEY ANTHROPIC_API_KEY GEMINI_API_KEY)
 
 if [[ $EUID -ne 0 && -z ${CHECKOUT_ALLOW_NONROOT:-} ]]; then
   echo "root 로 실행하세요: sudo $0" >&2
+  exit 1
+fi
+
+# deploy.sh 와 같은 잠금을 잡는다. 배포가 .env 의 APP_IMAGE_TAG 를 바꾸는 사이에 이 스크립트가 옛 값을 읽어 다시 쓰면
+# 배포한 값이 옛 값으로 덮인다. 기다리지 않고 바로 실패해, 배포가 끝난 뒤 다시 실행하게 한다.
+exec 9>"$dir/.deploy.lock"
+if ! flock -n 9; then
+  echo "배포가 진행 중이다. 끝난 뒤 다시 실행한다" >&2
   exit 1
 fi
 
@@ -63,13 +73,14 @@ if ((${#missing[@]} > 0)); then
   exit 1
 fi
 
-tag=main
+# .env 가 없는 새 서버의 자리 값이다. 이 값(옮길 수 있는 태그)으로 앱을 띄우지 않고 deploy.sh 로 digest 를 넣는다(docs/deployment.md 7절 "처음 띄우기").
+tag=production
 if [[ -f $env_file ]]; then
   # 손으로 고친 값도 받는다: 따옴표 없음, 작은따옴표, 큰따옴표.
   previous=$(sed -n "s/^APP_IMAGE_TAG=//p" "$env_file" | tail -1 | tr -d "'\"")
   [[ -n $previous ]] && tag=$previous
 fi
-if [[ ! $tag =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+if [[ ! $tag =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(@sha256:[0-9a-f]{64})?$ ]]; then
   echo "APP_IMAGE_TAG 형식이 아님: $tag" >&2
   exit 1
 fi
