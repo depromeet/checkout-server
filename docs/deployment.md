@@ -161,7 +161,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
 | `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주 1회 수동 스냅샷 스케줄(EventBridge Scheduler), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
 - 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
@@ -308,6 +308,7 @@ docker stats --no-stream                            # 메모리 확인
 | 이미지 태그 | `main`. 되돌릴 때만 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾼다. `write-env.sh`는 이 값을 유지한다 |
 | 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
+| 서버 스냅샷 | 자동 스냅샷 매일 18:00 UTC(03:00 KST), 최근 7개. 인스턴스를 지우면 함께 지워져서 수동 스냅샷 4개를 따로 둔다: EventBridge Scheduler(`snapshots.tf`)가 매달 n번째 월요일(n=1~4) 04:00 KST에 `checkout-prod-weekly-n`을 지우고 04:10에 다시 찍는다. 다섯째 월요일은 건너뛴다. 확인은 `aws lightsail get-instance-snapshots` |
 | 관측 | 서버 안 Alloy·Loki·Prometheus·Grafana. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
 
 | 서비스 | 메모리 상한 | 비고 |
