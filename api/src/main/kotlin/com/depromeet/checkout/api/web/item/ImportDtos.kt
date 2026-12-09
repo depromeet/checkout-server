@@ -73,6 +73,12 @@ data class ImportCardResponse(
             "S-3 reclassify 가 IN_PROGRESS 일 때와 같다. 재분류 문구가 메모 안내보다 먼저다",
     )
     val reclassifying: Boolean,
+    @Schema(
+        description = "참이면 컬렉션(S-1 · S-2)에 들어가 있다. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다" +
+            "(재분류 중이라 chip 이 PROCESSING 이어도 같다). 이미 저장한 링크(I-1)의 [보러 가기]는 참이면 상세로, " +
+            "거짓이면 가져오기 탭 정리 상태 목록(전체)으로 간다",
+    )
+    val inCollection: Boolean,
 ) {
     companion object {
         fun from(card: ImportCard) = ImportCardResponse(
@@ -88,6 +94,7 @@ data class ImportCardResponse(
             savedAt = card.savedAt,
             memoNeeded = card.memoNeeded,
             reclassifying = card.reclassifying,
+            inCollection = card.inCollection,
         )
     }
 }

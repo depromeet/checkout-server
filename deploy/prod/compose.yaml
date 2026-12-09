@@ -151,6 +151,8 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # 경보를 보낼 디스코드 웹훅. provisioning/alerting/contact-points.yaml 이 읽는다.
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:?.env 에 DISCORD_WEBHOOK_URL 이 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}
     mem_limit: 224m
     memswap_limit: 224m
     ports:

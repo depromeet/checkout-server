@@ -44,6 +44,9 @@ locals {
   # 서버는 이 경로 아래 파라미터를 모두 읽어 .env 를 만든다. 파라미터 이름 = 환경변수 이름.
   env_path = "/checkout/prod/env"
 
+  # 디스코드 웹훅 주소 파라미터. 디스코드 전송 Lambda 가 실행할 때 읽는다(lambda.tf).
+  discord_webhook_parameter = "${local.env_path}/DISCORD_WEBHOOK_URL"
+
   backup_bucket_name = "${local.name_prefix}-backup-${var.account_id}"
 
   # 비밀이 아닌 설정. 값이 레포에 있어도 되는 것만 둔다.
