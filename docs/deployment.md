@@ -94,6 +94,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `LLM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 5,000,000(임시값) |
 | `LINK_FETCH_USER_AGENT` | 앱(선택) | 링크 수집 요청에 싣는 봇 이름. `이름/버전` 형식이고 이름은 영문자·`_`·`-`만 쓴다. 형식이 틀리면 뜨지 않는다. 기본 `TeamOneLinkBot/0.1`(임시값, E4-6 머지 전에 정한다) |
 | `GRAFANA_ADMIN_PASSWORD` | 운영 Compose | Grafana 관리자 비밀번호. Terraform이 SSM에 만들고, Grafana 데이터가 처음 만들어질 때만 쓰인다(7절 "운영 서버 관측") |
+| `DISCORD_WEBHOOK_URL` | 운영 Compose | Grafana 경보를 보낼 디스코드 채널 웹훅 URL(SecureString). 사람이 `put-param.sh`로 넣는다. Compose가 필수로 읽어서 없으면 `write-env.sh`가 실패한다 |
 | `LINK_FETCH_TIMEOUT` | 앱(선택) | 링크 하나를 수집하는 전체 시간 상한(robots.txt, 리다이렉트, 연결 대기 포함). ISO-8601. 기본 20초. `LLM_TIMEOUT`과 합쳐도 `JOB_VISIBILITY_TIMEOUT`보다 짧게 둔다 |
 
 기능이 추가되면 이 표에 함께 추가한다.
@@ -170,7 +171,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
-- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
 
 **운영 서버 접속** (`prod/server`)
 
@@ -347,7 +348,7 @@ docker stats --no-stream                            # 메모리 확인
 /etc/systemd/system/checkout-log-archive.{service,timer}
 ```
 
-**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). 새 `compose.yaml`이 필수로 읽는 값(`${이름:?}`)이 지금 `.env`에 없으면 아무것도 바꾸지 않고 멈춘다. 그대로 올리면 백업을 포함한 모든 `docker compose` 명령이 실패하기 때문이다. 새 값이 생긴 배포는 Terraform apply → `write-env.sh` → `install.sh` 순서로 한다. `observability/`는 통째로 바꾼다. `.env`·`postgres-data/`·`metrics/`·커서는 건드리지 않고 컨테이너도 다시 띄우지 않는다. 운영 자동 배포로 전환한 뒤에는 `production`에 나간 `main` 커밋(`production` 끝 커밋의 두 번째 부모)을 써서, 운영에 나가지 않은 서버 파일이 먼저 올라가지 않게 한다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
+**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). 새 `compose.yaml`이 필수로 읽는 값(`${이름:?}`)이 지금 `.env`에 없으면 아무것도 바꾸지 않고 멈춘다. 그대로 올리면 백업을 포함한 모든 `docker compose` 명령이 실패하기 때문이다. 새 값이 생긴 배포는 값을 SSM에 넣고(Terraform apply나 `put-param.sh`) `write-env.sh` → `install.sh` 순서로 한다. `observability/`는 통째로 바꾼다. `.env`·`postgres-data/`·`metrics/`·커서는 건드리지 않고 컨테이너도 다시 띄우지 않는다. 운영 자동 배포로 전환한 뒤에는 `production`에 나간 `main` 커밋(`production` 끝 커밋의 두 번째 부모)을 써서, 운영에 나가지 않은 서버 파일이 먼저 올라가지 않게 한다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
 
 ```bash
 # 내 터미널에서. <SHA> 는 main 의 커밋 40자
@@ -374,8 +375,8 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
   - 앱이 한 번도 뜨지 않은 새 DB는 스키마가 없어 `deploy.sh`가 덤프를 건너뛴다(덤프할 것이 없다). 스키마는 앱이 뜨면서 Flyway로 만든다.
 - 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
-- `write-env.sh`는 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
-- 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등).
+- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
+- 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 `install.sh`와 다시 만들기를 한 명령으로 이어서 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다.
 
 **DB 백업 확인**
 
@@ -471,7 +472,7 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 | Alloy | journald 로그(컨테이너는 `container`, 서버 서비스는 `unit` 라벨), 서버 지표(node exporter), 컨테이너 지표(cAdvisor), 상태 검사(서버 안 `app:8080`, 바깥 주소 `https://api.check-out.dev`), `metrics/*.prom`을 모은다. 앱 로그는 `log.level`을 `level` 라벨로 꺼낸다 | 없음 |
 | Loki | 로그 검색 | 15일 |
 | Prometheus | 지표 | 15일(2GB 넘으면 오래된 것부터 지움) |
-| Grafana | 대시보드 "운영 서버 한눈에"와 경보. 데이터 소스·대시보드·경보 규칙은 파일로 두고 화면에서 고칠 수 없다 | |
+| Grafana | 대시보드 "운영 서버 한눈에"와 경보. 데이터 소스·대시보드·경보 규칙·받을 곳(디스코드)·알림 정책은 파일로 두고 화면에서 고칠 수 없다 | |
 | `log-archive.sh` | 30분마다 journald 로그를 S3 `logs/<UTC 날짜>/<UTC 시각>.jsonl.gz`로 올린다. 올리기가 성공한 뒤에만 커서를 옮겨, 실패한 구간은 다음 실행이 다시 올린다 | 90일(PRD COMMON-07 이용 기록 90일) |
 
 **Grafana 접속**: 서버의 `127.0.0.1:3000`에만 열려 있고 SSM 포트 포워딩으로 들어간다. 팀원 그룹도 포트 포워딩 권한이 있다.
@@ -504,7 +505,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 하루 전체 토큰 상한 도달 | 5분 안에 앱 로그 `하루 전체 토큰 상한에 걸렸다` 1건 이상 |
 
 - 관측을 처음 띄운 뒤에는 `systemctl start checkout-backup checkout-log-archive`로 한 번씩 실행해 성공 기록을 남긴다. 기록이 없으면 백업·로그 보관 경보가 바로 울린다.
-- 받을 곳(디스코드·Slack)은 아직 정하지 않았다. 정할 때까지 경보는 Grafana의 Alerting 화면에만 보인다.
+- 경보는 디스코드 운영 경보 채널로 온다(`provisioning/alerting/contact-points.yaml`, 웹훅 URL은 `DISCORD_WEBHOOK_URL`). 처음 울리면 30초 모아 보내고, 계속 울리면 4시간마다 다시 보내고, 풀리면 풀렸다고 보낸다. 웹훅을 바꾸려면 디스코드 채널 설정 → 연동 → 웹후크에서 새로 만들고 `put-param.sh DISCORD_WEBHOOK_URL` → `write-env.sh` → `docker compose up -d --force-recreate grafana` → Grafana Alerting → Contact points → 디스코드 View → Test로 시험 메시지가 채널에 오는지 본다. 값이 틀려도 Grafana는 그대로 뜨고 보내기만 실패하므로 이 확인을 빼지 않는다. 보안·예산·스냅샷 알림은 메일(SNS)로 따로 온다.
 - 서버가 통째로 죽으면 Grafana도 함께 죽는다. 이때는 Lightsail 상태 검사 경보(`checkout-prod-status-check`, 메일)가 알린다. Terraform에 리소스가 없어 CLI로 만들었다(`aws lightsail get-alarms --profile checkout-prod --region ap-northeast-2`로 확인).
 
 **서버 밖 경보(CloudWatch)**: 서버가 죽어도 울리게 작업 큐 경보는 CloudWatch에 둔다(`terraform/prod/app/cloudwatch.tf`, 토픽 `sns.tf`, Lambda `lambda.tf`). 경보 → SNS `checkout-prod-ops-alerts` → Lambda `checkout-prod-alarm-to-discord` → 디스코드 운영 경보 채널로 간다. 회복(OK)도 보낸다. Lambda는 Grafana와 같은 웹훅 주소(`/checkout/prod/env/DISCORD_WEBHOOK_URL`)를 부를 때마다 읽는다. Terraform은 이 값을 읽지 않는다.

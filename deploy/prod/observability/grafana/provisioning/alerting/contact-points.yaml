@@ -1,0 +1,25 @@
+# 경보 받을 곳과 보내는 규칙. Grafana 가 뜰 때 읽는다. 화면에서는 고칠 수 없고 이 파일을 고쳐 배포한다.
+# 디스코드 채널 웹훅 URL 은 SSM(/checkout/prod/env/DISCORD_WEBHOOK_URL, SecureString)에 두고 .env 로 받는다.
+apiVersion: 1
+contactPoints:
+- orgId: 1
+  name: 디스코드
+  receivers:
+  - uid: discord
+    type: discord
+    settings:
+      url: $DISCORD_WEBHOOK_URL
+      use_discord_username: false
+    disableResolveMessage: false
+policies:
+- orgId: 1
+  receiver: 디스코드
+  # 조회가 실패한 규칙은 모두 alertname 이 DatasourceError 가 되므로, 원래 규칙 이름(rulename)으로도 나눠 메시지 하나가 디스코드 2000자 제한을 넘지 않게 한다.
+  group_by:
+  - grafana_folder
+  - alertname
+  - rulename
+  # 처음 울린 뒤 30초 모아서 보내고, 계속 울리면 4시간마다 다시 보낸다. 풀리면 풀렸다고 보낸다.
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h

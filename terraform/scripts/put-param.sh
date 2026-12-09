@@ -19,6 +19,7 @@ type_of() {
     KAKAO_CLIENT_ID | KAKAO_CLIENT_SECRET | KAKAO_ADMIN_KEY) echo SecureString ;;
     ANTHROPIC_API_KEY | GEMINI_API_KEY) echo SecureString ;;
     AWS_ACCESS_KEY_ID | AWS_SECRET_ACCESS_KEY) echo SecureString ;;
+    DISCORD_WEBHOOK_URL) echo SecureString ;;
     KAKAO_ALLOWED_REDIRECT_URIS) echo String ;;
     *) return 1 ;;
   esac
@@ -28,6 +29,7 @@ usage() {
   echo "사용: $0 <이름>" >&2
   echo "이름: KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ADMIN_KEY KAKAO_ALLOWED_REDIRECT_URIS" >&2
   echo "      ANTHROPIC_API_KEY GEMINI_API_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY" >&2
+  echo "      DISCORD_WEBHOOK_URL" >&2
   exit 2
 }
 

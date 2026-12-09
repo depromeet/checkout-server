@@ -1,5 +1,5 @@
 # 운영 경보 규칙. Grafana 가 뜰 때 읽는다. Grafana 화면에서는 고칠 수 없고 이 파일을 고쳐 배포한다.
-# 받을 곳(contact point)은 아직 정하지 않았다. 정할 때까지 경보는 Grafana 의 Alerting 화면에만 보인다.
+# 받을 곳은 contact-points.yaml(디스코드)이다.
 # runbook_url 은 docs/deployment.md 의 "운영 서버 관측" 제목 앵커다. 그 제목을 바꾸면 여기도 고친다.
 apiVersion: 1
 groups:
