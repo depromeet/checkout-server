@@ -3,9 +3,11 @@ name: CI
 # 테스트 범위 (규칙과 이유: docs/ci.md)
 #   - main 대상 PR, main 푸시, 수동 실행: 전체 테스트
 #   - 그 밖의 브랜치 푸시(기능 브랜치, develop): 바뀐 모듈과 그 모듈에 의존하는 모듈의 테스트. 구조 테스트는 항상
+#   - production 푸시: 테스트를 돌리지 않는다. 트리가 같은 main 커밋의 CI 가 성공했는지 본다(release-image)
 # 이미지: develop·main 에 푸시되고 검사(test, docs)를 통과하면 GHCR 에 올린다. 지문(실행 jar, Dockerfile, .dockerignore 의 sha256)이 같은 이미지가 있으면 새로 만들지 않고 태그만 옮긴다.
-#   올린 뒤 브랜치별 최근 5개를 넘는 오래된 이미지를 정리한다(scripts/ci/cleanup-images.sh).
-# 배포: develop 이미지를 올리면 개발 서버에 반영하고 상태 확인(/actuator/health)이 UP 인지 본다. 운영 서버 배포는 없다.
+#   올린 뒤 브랜치별 최근 5개를 넘는 오래된 이미지를 정리한다(scripts/ci/cleanup-images.sh). production 이미지는 지우지 않는다.
+# 배포: develop 이미지를 올리면 개발 서버에 반영하고 상태 확인(/actuator/health)이 UP 인지 본다.
+#   production 에 푸시되면 main CI 가 성공한 같은 트리를 그 실행이 직접 빌드해 올리고, 올린 digest 로 운영 서버에 SSM 으로 반영한다.
 on:
   pull_request:
     branches: [main]
@@ -17,14 +19,16 @@ permissions:
   contents: read
 
 # 같은 PR·같은 기능 브랜치에 새로 푸시하면 진행 중인 이전 실행을 취소한다. 결과가 쓰이는 것은 마지막 커밋의 검사뿐이다.
-# main·develop 푸시는 취소하지 않고 앞 실행이 끝나기를 기다린다. 이미지를 올리거나 개발 서버에 반영하는 도중에 끊기지 않게 한다.
+# main·develop·production 푸시는 취소하지 않고 앞 실행이 끝나기를 기다린다. 이미지를 올리거나 서버에 반영하는 도중에 끊기지 않게 한다.
 # (PR 실행의 github.ref 는 refs/pull/<번호>/merge 라 취소 쪽에 든다.)
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/production' }}
 
 jobs:
   test:
+    # production 은 main 에서 검사한 트리를 그대로 받는다(release-image 가 확인). 같은 검사를 다시 돌리지 않는다.
+    if: github.ref != 'refs/heads/production'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -76,6 +80,7 @@ jobs:
 
   # 문서 검사와 Gradle 밖의 스크립트 테스트. 바뀐 파일과 관계없이 항상 돈다(몇 초 걸린다).
   docs:
+    if: github.ref != 'refs/heads/production'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,6 +94,8 @@ jobs:
         run: scripts/check-docs.sh
       - name: 문서 검사 스크립트 테스트
         run: scripts/test-check-docs.sh
+      - name: 커밋·브랜치 규칙 스크립트 테스트
+        run: scripts/test-check-convention.sh
       - name: 다음 스토리 고르기 테스트
         run: scripts/claude/test-next-story.sh
       - name: PRD 받기 테스트
@@ -186,7 +193,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             team1.fingerprint=${{ steps.fingerprint.outputs.value }}
 
-      # 브랜치(main, develop)별 최근 5개 이미지만 남긴다. DRY_RUN 이 true 면 지울 목록만 요약(Summary)에 출력한다.
+      # 브랜치(main, develop, production)별 최근 5개 이미지만 남긴다. DRY_RUN 이 true 면 지울 목록만 요약(Summary)에 출력한다.
       - name: 오래된 이미지 정리
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -241,8 +248,242 @@ jobs:
           echo "2분 안에 UP 이 되지 않았다: $HEALTH_URL" >&2
           exit 1
 
+  # production 푸시: main 에서 검사(전체 테스트)를 통과한 커밋을 이 실행이 직접 빌드해 올리고, 올린 digest 로 배포한다.
+  # 다른 실행이 올린 이미지나 태그는 쓰지 않는다. GHCR 태그는 어느 브랜치의 워크플로든(packages: write) 붙이거나 덮어쓸 수 있어서,
+  # 태그로 main 이미지를 찾거나 지문(fp-) 이미지를 다시 쓰면 브랜치에서 미리 올린 이미지가 운영에 나갈 수 있다.
+  # 릴리스 PR(main → production)은 머지 커밋으로 들어와, 머지 커밋의 두 번째 부모가 main 의 커밋이다.
+  # 그 커밋이 main 에 있고, 트리가 production 과 같고, 그 커밋의 main CI 가 성공했을 때만 빌드한다. main CI 가 진행 중이면 기다린다.
+  release-image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      # main 커밋의 CI 결과를 조회한다.
+      actions: read
+    timeout-minutes: 40
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # 머지 커밋과 두 부모를 받는다.
+          fetch-depth: 2
+
+      - name: main 커밋 확인
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # 머지 커밋이면 두 번째 부모, 아니면(production 을 main 에서 처음 만든 푸시 등) 그 커밋 자체.
+          if source=$(git rev-parse --verify --quiet HEAD^2); then :; else source=$(git rev-parse HEAD); fi
+          # main 에 있는 커밋인지: main 과 같거나 main 보다 뒤에 있어야 한다.
+          status=$(gh api "repos/$REPOSITORY/compare/main...$source" --jq .status)
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "main 에 없는 커밋이라 배포하지 않는다: $source (compare: $status)" >&2
+            exit 1
+          fi
+          # production 에만 있는 변경이 섞이면 main 에서 검사한 코드와 다르다.
+          if [[ "$(git rev-parse "HEAD^{tree}")" != "$(git rev-parse "$source^{tree}")" ]]; then
+            echo "production 트리가 main 커밋 $source 와 다르다. 릴리스는 main 을 그대로 머지한다(docs/conventions.md)" >&2
+            exit 1
+          fi
+          echo "sha=$source" >> "$GITHUB_OUTPUT"
+          echo "main 커밋: $source" >> "$GITHUB_STEP_SUMMARY"
+
+      # 테스트는 다시 돌리지 않는다. 트리가 같은 main 커밋의 CI(main 푸시 실행, 전체 테스트)가 성공했는지 본다.
+      # 실행 결과는 GitHub 이 기록하는 값이라 브랜치에서 바꿀 수 없다. 릴리스 PR 을 main CI 가 끝나기 전에 머지했을 수 있어 20분까지 기다린다.
+      - name: main CI 결과 기다리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE: ${{ steps.source.outputs.sha }}
+        run: |
+          deadline=$((SECONDS + 1200))
+          id=""
+          while true; do
+            # 그 커밋의 main 푸시 실행 중 가장 최근 것. 조회 자체가 실패하면(권한 등) 기다리지 않고 바로 실패한다.
+            run=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$SOURCE&per_page=1" \
+                    --jq '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion)"')
+            read -r id run_status conclusion <<< "$run" || true
+            if [[ "${run_status:-}" == completed ]]; then
+              if [[ "$conclusion" == success ]]; then
+                echo "main CI 성공: $GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              echo "main 커밋 $SOURCE 의 CI 가 $conclusion 로 끝났다($GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$id)." >&2
+              echo "main 끝 커밋으로 릴리스 PR 을 다시 올린다. 그 커밋이 main 끝이면 그 실행을 다시 돌려 성공한 뒤 이 잡을 다시 돌려도 된다" >&2
+              echo "(옛 main 실행을 다시 돌리면 main 태그가 옛 이미지로 돌아간다. docs/ci.md)" >&2
+              exit 1
+            fi
+            ((SECONDS < deadline)) || break
+            sleep 30
+          done
+          echo "20분 안에 main 커밋 $SOURCE 의 CI 가 끝나지 않았다(실행: ${id:-없음}). 끝난 뒤 이 잡을 다시 돌린다" >&2
+          exit 1
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: 실행 jar
+        run: ./gradlew :api:bootJar
+
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 이미지 이름과 태그
+        id: tags
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          image="ghcr.io/${REPOSITORY,,}"
+          # 이력 태그: production 에 언제 어느 커밋으로 나갔는지 남긴다. 보관(cleanup-images.sh)과 사람이 이력을 찾는 데 쓴다.
+          history="production-$(date -u +%Y%m%d-%H%M%S)-${SHA::7}"
+          {
+            echo "history=$history"
+            echo "tags<<EOF"
+            echo "$image:production"
+            echo "$image:$history"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # 지문(fp-) 태그를 보지 않고 늘 새로 빌드한다(위 설명). 같은 코드면 jar 는 main 이미지와 바이트 단위로 같다.
+      - name: 이미지 빌드·푸시
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      # 서버는 이 digest 로 받는다. 배포를 정한 뒤 누가 태그를 다른 이미지로 옮겨도 서버가 받는 이미지는 바뀌지 않는다.
+      - name: 배포 값
+        id: ref
+        env:
+          HISTORY: ${{ steps.tags.outputs.history }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "빌드 결과에서 digest 를 받지 못했다: '$DIGEST'" >&2
+            exit 1
+          fi
+          echo "ref=$HISTORY@$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "배포 값: \`$HISTORY@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # 운영 서버 반영. GitHub Environment production(배포 브랜치는 production 하나)에서 OIDC 로 운영 계정의 배포 역할을 받는다.
+  # GitHub 에는 AWS 키가 없다. 역할은 운영 노드 하나에 배포 명령 문서(checkout-prod-deploy) 하나만 보낼 수 있다.
+  # 서버의 deploy.sh 가 배포 직전 DB 덤프 → 이미지 받기 → 앱 다시 띄우기 → 서버 안 상태 확인을 한다(docs/deployment.md 7절 "운영 배포").
+  deploy-prod:
+    needs: release-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+    timeout-minutes: 20
+    # 배포가 겹치지 않게 한다. 진행 중인 배포는 취소하지 않는다.
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          # 역할 ARN 에 계정 ID 가 들어 있어 Secret 으로 둔다(공개 레포의 실행 로그에 남지 않게).
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: deploy-prod-${{ github.run_id }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+
+      # SSM 명령이 끝날 때까지 기다린다. 문서의 실행 제한은 10분이다.
+      # 노드가 끊겨 있으면 명령은 전달을 기다리며 남는다. 그 명령이 나중에 실행돼 옛 이미지로 바뀌지 않게 전달 대기는 60초로 두고,
+      # 기다리다 끝나거나 잡이 실패·취소됐을 때 아직 전달되지 않은 명령은 아래 단계에서 취소한다.
+      - name: 서버에 배포 명령 보내기
+        id: send
+        env:
+          NODE_ID: ${{ vars.DEPLOY_NODE_ID }}
+          REF: ${{ needs.release-image.outputs.ref }}
+        run: |
+          command_id=$(aws ssm send-command --document-name checkout-prod-deploy --instance-ids "$NODE_ID" \
+            --timeout-seconds 60 --parameters "{\"ImageTag\":[\"$REF\"]}" --comment "deploy-prod run $GITHUB_RUN_ID" \
+            --query Command.CommandId --output text)
+          echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
+          echo "명령 $command_id: $REF" >> "$GITHUB_STEP_SUMMARY"
+          deadline=$((SECONDS + 720))
+          status=Pending
+          while ((SECONDS < deadline)); do
+            sleep 10
+            # 보낸 직후에는 결과가 아직 없다(InvocationDoesNotExist). 그 오류만 기다리고 다른 오류(권한 등)는 그대로 내고 멈춘다.
+            if result=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$NODE_ID" \
+                  --query Status --output text 2> "$RUNNER_TEMP/ssm-error"); then
+              status=$result
+            elif grep -q InvocationDoesNotExist "$RUNNER_TEMP/ssm-error"; then
+              status=Pending
+            else
+              cat "$RUNNER_TEMP/ssm-error" >&2
+              exit 1
+            fi
+            case "$status" in
+              Pending | InProgress | Delayed) ;;
+              *) break ;;
+            esac
+          done
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$NODE_ID" \
+            --query StandardOutputContent --output text || true
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$NODE_ID" \
+            --query StandardErrorContent --output text >&2 || true
+          echo "명령 결과: $status" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$status" == Success ]]
+
+      # 아직 실행되지 않은 명령(Pending·Delayed)만 취소한다. 실행 중인 명령은 끊지 않는다. deploy.sh 를 .env 교체와 앱 띄우기 사이에서
+      # 끊으면 앱이 멈추거나 .env 만 바뀐 채 남는다. 실행 중인 명령은 문서의 실행 제한(10분) 안에 스스로 끝난다.
+      - name: 남은 배포 명령 취소
+        if: (failure() || cancelled()) && steps.send.outputs.command_id != ''
+        env:
+          NODE_ID: ${{ vars.DEPLOY_NODE_ID }}
+          COMMAND_ID: ${{ steps.send.outputs.command_id }}
+        run: |
+          status=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$NODE_ID" \
+            --query Status --output text 2>/dev/null || echo Pending)
+          case "$status" in
+            Pending | Delayed)
+              aws ssm cancel-command --command-id "$COMMAND_ID"
+              echo "실행되지 않은 배포 명령을 취소했다: $COMMAND_ID ($status)" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            InProgress)
+              echo "배포 명령이 서버에서 실행 중이라 취소하지 않았다: $COMMAND_ID. 결과는 SSM 에서 확인한다(docs/deployment.md 7절 \"운영 배포\")" \
+                | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "명령은 이미 끝났다: $status" ;;
+          esac
+
+      # 서버 안 상태 확인(deploy.sh)에 더해 바깥 주소(Caddy·인증서·DNS 포함)로도 본다.
+      - name: 상태 확인
+        env:
+          HEALTH_URL: ${{ vars.PROD_HEALTH_URL }}
+        run: |
+          deadline=$((SECONDS + 120))
+          while ((SECONDS < deadline)); do
+            if curl -fsS --max-time 5 "$HEALTH_URL" | grep -q '"status":"UP"'; then
+              echo "운영 서버 UP" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "2분 안에 UP 이 되지 않았다: $HEALTH_URL" >&2
+          exit 1
+
   # CI 의 검사 잡(test, docs) 결과를 이 잡 하나로 모은다. 머지 뒤에 도는 image 잡은 넣지 않는다. 브랜치 보호는 이 잡과 Convention 워크플로의 convention 을 필수 검사로 둔다.
-  # 검사 잡을 추가하면(예: SDD 스펙 검사) 이 잡과 image 잡의 needs 에 더한다.
+  # 검사 잡을 추가하면(예: SDD 스펙 검사) 이 잡과 image 잡의 needs 에 더하고, test·docs 처럼 production 푸시에서는 돌지 않게 한다.
   # 필수 검사 이름 `ci-result` 는 main 대상 PR 실행(전체 테스트)에만 붙인다. 같은 커밋의 브랜치 푸시 실행(선택 테스트)도
   # 같은 이름을 남기면 GitHub 이 어느 결과로 머지를 허락할지 문서에 정해져 있지 않다. 그래서 다른 이벤트는 이름 뒤에 이벤트를 붙인다.
   ci-result:

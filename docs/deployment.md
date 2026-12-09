@@ -22,12 +22,14 @@
 
 ## 3. 이미지
 
-CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. 만드는 조건과 태그 규칙은 [ci.md](ci.md)에 있다.
+CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR에 올린다. `production`은 다른 실행이 올린 이미지를 쓰지 않고 그 푸시에서 직접 빌드한다. 만드는 조건과 태그 규칙은 [ci.md](ci.md)에 있다.
 
 | 이미지 | 용도 |
 | --- | --- |
 | `ghcr.io/depromeet/checkout-server:develop` | 개발 서버용 (`develop`의 최신) |
-| `ghcr.io/depromeet/checkout-server:main` | 운영 서버용 (`main`의 최신) |
+| `ghcr.io/depromeet/checkout-server:main` | `main`의 최신. 운영에 나갈 후보 |
+| `ghcr.io/depromeet/checkout-server:production` | `production`의 최신. 새 서버를 처음 띄울 때만 쓴다(7절 "처음 띄우기") |
+| `ghcr.io/depromeet/checkout-server:production-<UTC 시각>-<커밋 7자리>` | 운영 서버용. `production`에 올라온 커밋마다 하나. 운영 서버는 이 태그에 digest를 붙인 값(`<이력 태그>@sha256:…`)으로 받는다(7절 "운영 배포") |
 
 - 개발 서버용과 운영 서버용 이미지는 같은 패키지에 태그로 나뉜다. 컨테이너 안에서 `java org.springframework.boot.loader.launch.JarLauncher`로 실행하고, `app` 사용자(root 아님)로 돈다. 포트는 8080이다.
 - 직접 만들 때: `./gradlew :api:bootJar && docker build -t checkout-server .`
@@ -38,7 +40,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
   docker compose pull app && docker compose up -d --no-deps app
   ```
 
-  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `.env`의 `APP_IMAGE_TAG=main`(`write-env.sh`가 채움)으로 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
+  서비스의 이미지를 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`으로 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `develop-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 운영 서버는 배포 스크립트가 `.env`의 `APP_IMAGE_TAG`를 `production` 이력 태그@digest로 바꾼다(7절 "운영 배포"). 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
 
 ## 4. 프로필
 
@@ -60,7 +62,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 이름 | 필요한 곳 | 용도 |
 | --- | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | 앱, 서버 | `dev` 또는 `prod`. 비우면 `local` |
-| `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`, 운영 서버는 `main`. 되돌릴 때는 이력 태그(3절) |
+| `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`(되돌릴 때는 이력 태그, 3절). 운영 서버는 `deploy.sh`가 넣는 `production` 이력 태그@digest(7절 "운영 배포") |
 | `SITE_ADDRESS` | 서버 Compose | Caddy가 받는 호스트 이름. 이 이름으로 HTTPS 인증서를 받는다. 개발 서버는 `dev-api.check-out.dev`. 12/7까지는 고정 IP의 임시 sslip.io 주소(실제 값은 팀 디스코드에 공유)도 쉼표로 함께 적어 받고, 이후 뺀다 |
 | `DB_URL` | 앱, 로컬 | JDBC URL (예: `jdbc:postgresql://localhost:5432/DB이름`). 서버는 Compose가 `DB_NAME`으로 만들어 넘기므로 `.env`에 두지 않는다 |
 | `DB_USERNAME`, `DB_PASSWORD` | 앱, Compose | DB 계정. PostgreSQL 컨테이너가 처음 뜰 때 이 계정을 만든다 |
@@ -161,7 +163,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
 | `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
 - 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
@@ -305,7 +307,7 @@ docker stats --no-stream                            # 메모리 확인
 | 주소 | `api.check-out.dev`. Porkbun A 레코드가 고정 IP를 가리킨다(AAAA 레코드는 두지 않는다. 서버를 새로 만들면 IPv6 주소가 바뀐다) |
 | 접속·실행 | SSM으로만 접속한다(위 "운영 서버 접속"). 파일·스크립트·`docker compose`는 root로 실행한다 |
 | `.env` | `write-env.sh`가 SSM Parameter Store에서 만든다(root 600). 서버에서 손으로 고치지 않는다 |
-| 이미지 태그 | `main`. 되돌릴 때만 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾼다. `write-env.sh`는 이 값을 유지한다 |
+| 이미지 태그 | `production` 이력 태그@digest(`production-<UTC 시각>-<커밋 7자리>@sha256:<64자리>`). 배포·되돌리기(`deploy.sh`)가 `.env`의 `APP_IMAGE_TAG`를 바꾸고, `write-env.sh`는 이 값을 유지한다(`.env`가 없을 때만 `production`) |
 | 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
 | 서버 스냅샷 | 자동 스냅샷 매일 18:00 UTC(03:00 KST), 최근 7개. 인스턴스를 지우면 함께 지워져서 주간 수동 스냅샷을 따로 둔다: 매주 월요일 04:10 KST에 Scheduler가 Step Functions(`snapshots.tf`)를 실행해 `checkout-prod-weekly-<KST 날짜>`를 찍고, 새 스냅샷이 available이 된 뒤에만(2분 간격으로 45번, 90분 남짓 확인) available인 weekly 스냅샷 최신 4개를 남기고 지운다. error 상태 weekly 스냅샷도 지운다. 찍지 못하거나 새 스냅샷이 error가 되면 아무것도 지우지 않는다. 매일 04:30 KST에는 같은 상태 머신이 점검으로 돌아(`mode=check`) 만든 지 30일 넘은 weekly 스냅샷을 개수와 상관없이 지우고(백업 보관 30일. 완성 확인 없이 돌아서, 새로 찍지 못하는 상태가 30일 넘게 이어지면 마지막 것도 지워진다. 아래 "죽은 서버 조사" 4), available인 weekly 스냅샷 가운데 최근 8일 안에 찍은 것이 없으면 알린다. 스냅샷 목록이 한 페이지를 넘으면 아무것도 지우지 않고 알린다. 상태 머신 안에서 실패하면 보안 알림 메일로 온다. Scheduler가 상태 머신을 시작하지 못하면 메일이 오지 않는다. 주간 찍기가 시작되지 않은 것은 매일 점검의 8일 알림으로 잡히지만, 매일 점검 자체가 시작되지 않는 것은 잡지 못한다. 지우기는 태그 `checkout-snapshot=weekly`가 붙은 스냅샷만 할 수 있다. 확인은 `aws lightsail get-instance-snapshots`, 손으로 찍기는 `aws stepfunctions start-execution --state-machine-arn <checkout-prod-weekly-snapshot ARN> --input '{"mode":"take"}'`(같은 날 두 번이면 이름이 겹쳐 실패한다), 점검은 `{"mode":"check"}` |
@@ -333,6 +335,7 @@ docker stats --no-stream                            # 메모리 확인
 ├── write-env.sh          SSM → .env
 ├── backup.sh             DB 덤프 → S3 postgres/
 ├── log-archive.sh        journald 로그 → S3 logs/
+├── deploy.sh             배포·되돌리기 (아래 "운영 배포")
 ├── observability/        deploy/prod/observability (Alloy·Loki·Prometheus·Grafana 설정)
 ├── DEPLOYED_REF          파일을 받은 커밋
 ├── .env                  write-env.sh 가 만듦 (root 600)
@@ -343,7 +346,7 @@ docker stats --no-stream                            # 메모리 확인
 /etc/systemd/system/checkout-log-archive.{service,timer}
 ```
 
-**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). 새 `compose.yaml`이 필수로 읽는 값(`${이름:?}`)이 지금 `.env`에 없으면 아무것도 바꾸지 않고 멈춘다. 그대로 올리면 백업을 포함한 모든 `docker compose` 명령이 실패하기 때문이다. 새 값이 생긴 배포는 Terraform apply → `write-env.sh` → `install.sh` 순서로 한다. `observability/`는 통째로 바꾼다. `.env`·`postgres-data/`·`metrics/`·커서는 건드리지 않고 컨테이너도 다시 띄우지 않는다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
+**파일 올리기**: 서버가 레포의 커밋 하나에서 `deploy/prod/`를 받아 둔다(`install.sh`). 새 `compose.yaml`이 필수로 읽는 값(`${이름:?}`)이 지금 `.env`에 없으면 아무것도 바꾸지 않고 멈춘다. 그대로 올리면 백업을 포함한 모든 `docker compose` 명령이 실패하기 때문이다. 새 값이 생긴 배포는 Terraform apply → `write-env.sh` → `install.sh` 순서로 한다. `observability/`는 통째로 바꾼다. `.env`·`postgres-data/`·`metrics/`·커서는 건드리지 않고 컨테이너도 다시 띄우지 않는다. 운영 자동 배포로 전환한 뒤에는 `production`에 나간 `main` 커밋(`production` 끝 커밋의 두 번째 부모)을 써서, 운영에 나가지 않은 서버 파일이 먼저 올라가지 않게 한다. GitHub는 포크의 커밋도 이 레포 주소로 내주므로, 보내기 전에 `gh api repos/depromeet/checkout-server/compare/main...<SHA> --jq .status`가 `identical`이나 `behind`인지(main에 있는 커밋인지) 확인한다.
 
 ```bash
 # 내 터미널에서. <SHA> 는 main 의 커밋 40자
@@ -352,7 +355,7 @@ aws ssm send-command --profile checkout-prod --region ap-northeast-2 --instance-
   --parameters 'commands=["curl -fsSL https://raw.githubusercontent.com/depromeet/checkout-server/<SHA>/deploy/prod/install.sh | bash -s <SHA>"]'
 ```
 
-**처음 띄우기·배포** (서버에서 root로, `cd /srv/checkout`)
+**처음 띄우기** (서버에서 root로, `cd /srv/checkout`)
 
 ```bash
 ./write-env.sh                                   # SSM 값으로 .env. 비밀값은 출력하지 않는다(이름과 APP_IMAGE_TAG만)
@@ -361,8 +364,8 @@ curl -fsS https://api.check-out.dev/actuator/health
 journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
 ```
 
-- 새 이미지 배포는 `docker compose pull app && docker compose up -d --no-deps app`이다. 운영 자동 배포는 E1-6에서 만든다.
-- 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾸고 같은 명령을 실행한다. 끝나면 `main`으로 돌려놓는다.
+- `.env`가 없는 새 서버에서는 `write-env.sh`가 `APP_IMAGE_TAG`를 `production`(태그)으로 두어 처음 한 번은 태그로 받는다. 띄운 뒤 바로 마지막 운영 배포 값으로 `deploy.sh`를 실행해 digest로 바꾼다(아래 "운영 배포"의 "digest로 받는 이유").
+- 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
 - `write-env.sh`는 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
 - 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등).
@@ -377,7 +380,68 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 
 - 덤프가 하한(10KB)보다 작거나 `pg_restore`가 끝까지 읽지 못하면 올리지 않고 실패한다. 부팅 직후 실행되면 postgres가 준비될 때까지 5분까지 기다린다. 성공하면 `metrics/backup.prom`에 시각을 남기고, 26시간 넘게 성공이 없으면 Grafana 경보가 울린다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 덮어쓰거나 지울 수 없다.
 - 덤프 목록은 내 터미널에서 `aws s3 ls s3://checkout-prod-backup-<계정 ID>/postgres/ --profile checkout-prod`로 본다.
-- 스크립트 테스트는 `deploy/prod/test-scripts.sh`이고 CI `docs` 잡이 돌린다. 스크립트의 `CHECKOUT_DIR`, `CHECKOUT_UNIT_DIR`, `CHECKOUT_REPO`, `CHECKOUT_TARBALL`, `CHECKOUT_SKIP_SYSTEMCTL`, `CHECKOUT_ALLOW_NONROOT`는 테스트에서 경로와 실행 조건을 바꾸는 값이다. 앱 환경변수가 아니라 `.env`·`.env.example`에 두지 않고, 서버에서는 쓰지 않는다.
+- 스크립트 테스트는 `deploy/prod/test-scripts.sh`이고 CI `docs` 잡이 돌린다. 스크립트의 `CHECKOUT_DIR`, `CHECKOUT_UNIT_DIR`, `CHECKOUT_REPO`, `CHECKOUT_TARBALL`, `CHECKOUT_SKIP_SYSTEMCTL`, `CHECKOUT_ALLOW_NONROOT`, `CHECKOUT_HEALTH_TIMEOUT`은 테스트에서 경로와 실행 조건을 바꾸는 값이다. 앱 환경변수가 아니라 `.env`·`.env.example`에 두지 않고, 서버에서는 쓰지 않는다.
+
+### 운영 배포
+
+`main` → `production` 릴리스 PR을 머지 커밋으로 머지하면 CI가 운영 서버에 반영한다([ci.md](ci.md) 1장, 릴리스 PR은 [conventions.md](conventions.md) 4절).
+
+1. `release-image` 잡: 머지 커밋의 두 번째 부모(`main` 커밋)가 `main`에 있고 트리가 `production`과 같은지 확인한다. 그 커밋의 `main` CI(`main` 푸시 실행, 전체 테스트)가 성공했는지 GitHub Actions API로 보고, 진행 중이면 20분까지 기다린다. 성공했으면 그 트리로 jar와 이미지를 직접 빌드해 `production`·`production-<UTC 시각>-<커밋 7자리>` 태그로 올리고, 올린 digest를 다음 잡에 넘긴다.
+2. `deploy-prod` 잡(GitHub Environment `production`): OIDC로 운영 계정의 배포 역할을 받아, 배포 명령 문서 `checkout-prod-deploy`에 1번의 `<이력 태그>@<digest>`를 넣어 운영 노드에 보낸다. 명령이 끝날 때까지 기다리고 출력을 잡 로그에 남긴다.
+3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
+4. `deploy-prod` 잡이 바깥 주소(`PROD_HEALTH_URL`)도 2분 안에 UP인지 본다.
+
+- **digest로 받는 이유**: GHCR 태그는 이 레포의 어느 브랜치 워크플로든(`packages: write`) 붙이거나 다른 이미지로 옮길 수 있다. 그래서 운영 이미지는 태그로 찾지 않는다. `production` 실행이 직접 빌드하고, 서버는 그 실행이 올린 digest로 받는다. 배포를 정한 뒤 누가 태그를 옮겨도 서버가 받는 이미지는 바뀌지 않는다. `태그@digest`로 받으면 태그는 무시되고 digest만 쓰인다. 태그는 사람이 이력을 읽고 정리(보관)에 쓰는 이름이다.
+- 테스트는 다시 돌리지 않는다. 같은 트리를 `main` CI가 전체 테스트했다. jar는 같은 코드면 바이트 단위로 같다([ci.md](ci.md) 4장).
+- `main` CI가 실패·취소로 끝났으면 바로 실패한다. 그 실행을 다시 돌려 성공한 뒤 `release-image`를 다시 돌리거나, `main` 끝 커밋으로 릴리스 PR을 다시 올린다.
+- 덤프나 이미지 받기가 실패하면 `.env`와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패하면 잡이 실패하고, 자동으로 되돌리지 않는다. `deploy.sh` 출력에 되돌릴 이전 값이 남는다.
+- `.env`를 바꾼 뒤 앱 띄우기가 실패하거나 명령이 실행 제한(10분)에 걸려 멈추면 `.env`만 새 값으로 남는다. 그때는 아래 되돌리기를 실행한다. 이 상태에서 `docker compose up -d`를 그대로 실행하면 확인되지 않은 새 이미지가 뜬다.
+- 명령은 노드에 60초 안에 전달되지 않으면 실행되지 않는다. 기다리다 끝나거나 잡이 실패·취소됐을 때 아직 실행되지 않은 명령(Pending·Delayed)은 `deploy-prod`가 취소한다. 노드가 늦게 다시 연결돼 옛 명령이 실행되는 일을 막는다. 이미 실행 중인 명령은 끊지 않는다. `.env` 교체와 앱 띄우기 사이에서 끊으면 앱이 멈출 수 있어서다. 실행 중인 명령은 10분 안에 스스로 끝나므로, 잡 요약에 "실행 중이라 취소하지 않았다"가 남으면 SSM에서 결과를 본다(`get-command-invocation`, 아래 "되돌리기").
+- SSM으로 실행한 스크립트에는 `HOME`이 없어 `deploy.sh`가 `/root`로 둔다. `backup.sh`의 AWS CLI(snap)가 설정 폴더를 찾게 하기 위해서다(systemd 서비스의 `Environment=HOME=/root`와 같은 이유).
+- 배포 순서는 `deploy.sh`에 있고 `install.sh`로 서버에 올린다. 명령 문서는 `deploy.sh`에 값 하나만 넘기므로, 순서를 바꿔도 Terraform을 다시 apply하지 않는다. `deploy.sh`를 바꾼 PR은 머지한 뒤 `install.sh`로 서버에 올려야 다음 배포부터 쓰인다.
+- 배포 실패 알림은 GitHub의 잡 실패 알림뿐이다. 앱이 내려가 있으면 Grafana의 앱 상태 경보도 울린다.
+
+**권한**
+
+- GitHub에는 AWS 키가 없다. 배포 역할 `checkout-prod-deploy`는 OIDC 토큰의 `sub`가 `repo:depromeet@18240792/checkout-server@1452686604:environment:production`일 때만 받을 수 있다. 이 레포 토큰의 `sub`는 숫자 ID가 붙는 형식이다([ci.md](ci.md) 6장). Environment `production`은 `production` 브랜치에서만 쓸 수 있게 막는다.
+- 역할은 운영 노드 하나에 배포 명령 문서 하나만 보내고, 그 결과를 읽거나 취소한다. 기본 문서(`AWS-RunShellScript`)는 보낼 수 없다. 문서는 `ImageTag`를 `^production-[0-9]{8}-[0-9]{6}-[0-9a-f]{7}@sha256:[0-9a-f]{64}$`로 막고 10분 넘게 돌지 않는다. `deploy.sh`도 같은 형식을 다시 검사한다.
+
+GitHub Environment `production` (레포 관리자가 만든다)
+
+| 종류 | 이름 | 값 |
+| --- | --- | --- |
+| 배포 브랜치 | — | `production` 하나 |
+| Secret | `AWS_DEPLOY_ROLE_ARN` | `terraform/prod/server`의 output `deploy_role_arn`. 계정 ID가 들어 있어 공개 실행 로그에 남지 않게 Secret으로 둔다 |
+| Variable | `DEPLOY_NODE_ID` | 운영 SSM 노드 ID(`mi-…`). `terraform.tfvars`의 `deploy_node_id`와 같다 |
+| Variable | `PROD_HEALTH_URL` | `https://api.check-out.dev/actuator/health` |
+
+- 서버를 SSM에 다시 등록해 노드 ID가 바뀌면 `deploy_node_id`를 고쳐 apply하고 `DEPLOY_NODE_ID`도 바꾼다.
+
+**되돌리기**
+
+이전 배포 값(`<이력 태그>@<digest>`)으로 같은 명령을 보낸다. 값은 `release-image`·`deploy-prod` 잡 요약이나 `deploy.sh` 출력("되돌리기: deploy.sh <값>")에서 본다. GHCR 화면의 태그로 digest를 찾지 않는다. 태그는 누구나 옮길 수 있다(위 "digest로 받는 이유"). `production` 태그나 이력 태그가 붙은 이미지는 정리에서 지우지 않는다([ci.md](ci.md) 4장 "보관"). 누가 그 태그를 다른 이미지로 옮기면 원래 이미지가 정리 대상이 될 수 있다. 그때는 받기가 실패해 아무것도 바뀌지 않고 멈춘다.
+
+```bash
+# 내 터미널에서
+aws ssm send-command --profile checkout-prod --region ap-northeast-2 --instance-ids <노드 ID> \
+  --document-name checkout-prod-deploy --parameters 'ImageTag=production-<UTC 시각>-<커밋 7자리>@sha256:<64자리>'
+aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 --command-id <명령 ID> --instance-id <노드 ID>
+```
+
+- 이 명령도 되돌리기 직전에 DB를 덤프한다.
+- 되돌린 버전보다 새 마이그레이션이 이미 적용됐으면 옛 앱이 새 스키마로 뜬다. 옛 앱이 새 스키마에서 돌지 않으면 DB도 되돌린다. 배포 직전 덤프(S3 `postgres/`에서 그 배포 시각 바로 앞의 것)로 복원한 뒤 앱을 되돌린다. 복원하면 그 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회·탈퇴·저장물 삭제·메모 지우기가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋나므로, 복원하기 전에 그 사이의 철회·탈퇴·삭제를 확인해 두고 복원한 뒤 다시 반영한다.
+- 다음 `production` 푸시는 다시 그 커밋을 빌드해 배포한다. 되돌린 원인을 고친 커밋을 `main`에 넣고 릴리스한다.
+
+**처음 전환**
+
+자동 배포 전의 운영 서버는 `.env`의 `APP_IMAGE_TAG`가 `main`이라 `deploy.sh`가 되돌릴 값으로 받지 않는다. 첫 릴리스 전에 지금 떠 있는 이미지의 digest를 적어 둔다.
+
+```bash
+# 서버에서 (root)
+cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker compose images -q app)" | cut -d@ -f2   # sha256:… 만
+```
+
+첫 배포를 되돌릴 때는 `production-<UTC 시각>-<그 이미지의 커밋 7자리>@<적어 둔 sha256:…>`를 넣는다. 태그 부분은 형식만 맞으면 되고(`태그@digest`는 digest로 받는다) GHCR에 없어도 된다.
 
 ### 운영 서버 관측
 

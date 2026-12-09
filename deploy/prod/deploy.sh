@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# 운영 서버의 앱을 이미지 하나로 바꾼다. 배포와 되돌리기가 같은 명령이다. root 로 실행한다.
+#   sudo /srv/checkout/deploy.sh <production 이력 태그>@<digest>
+#   예: production-20261212-010203-abc1234@sha256:<64자리>
+# 이미지는 digest 로 받는다. 태그는 어느 브랜치의 워크플로든 다시 붙일 수 있어서, 배포를 정한 뒤 태그가 다른 이미지로 바뀌어도
+# 서버가 그 이미지를 받지 않게 한다. 태그는 사람이 읽고 이력을 찾는 데만 쓴다.
+# CI 의 deploy-prod 잡이 SSM 명령 문서 checkout-prod-deploy 로 실행한다. 되돌릴 때도 같은 문서에 옛 값을 넣는다
+# (docs/deployment.md 7절 "운영 배포").
+# 순서: 배포 직전 DB 덤프(backup.sh) → 그 이미지 받기 → .env 의 APP_IMAGE_TAG 를 그 값으로 → 앱만 다시 띄우기 → 서버 안 상태 확인.
+# 덤프나 이미지 받기가 실패하면 .env 와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패해도 자동으로 되돌리지 않는다.
+# .env 를 바꾼 뒤 앱 띄우기가 실패하거나 SSM 실행 제한(10분)에 걸려 멈추면 .env 만 새 값으로 남는다. 그때는 되돌리기 명령을 실행한다.
+# .env 내용은 출력하지 않는다.
+set -euo pipefail
+umask 077
+# SSM Run Command 로 실행하면 HOME 이 없다. backup.sh 의 AWS CLI(snap)가 설정 폴더를 찾게 둔다(systemd 서비스와 같은 이유).
+export HOME=${HOME:-/root}
+
+dir=${CHECKOUT_DIR:-/srv/checkout}
+tag=${1:-}
+# 새 컨테이너가 뜨고 UP 이 될 때까지 기다리는 시간(초). 테스트에서만 바꾼다.
+health_timeout=${CHECKOUT_HEALTH_TIMEOUT:-180}
+
+# 형식이 다른 값은 받지 않는다. SSM 명령 문서의 allowedPattern 과 같다(terraform/prod/server/ssm.tf).
+pattern='^production-[0-9]{8}-[0-9]{6}-[0-9a-f]{7}@sha256:[0-9a-f]{64}$'
+if [[ ! $tag =~ $pattern ]]; then
+  echo "사용: $0 <production 이력 태그>@<digest> (production-<UTC yyyymmdd-HHMMSS>-<커밋 7자리>@sha256:<64자리>)" >&2
+  exit 2
+fi
+if [[ $EUID -ne 0 && -z ${CHECKOUT_ALLOW_NONROOT:-} ]]; then
+  echo "root 로 실행하세요: sudo $0 $tag" >&2
+  exit 1
+fi
+
+cd "$dir"
+env_file="$dir/.env"
+[[ -f $env_file ]] || { echo ".env 가 없습니다. write-env.sh 를 먼저 실행하세요" >&2; exit 1; }
+previous=$(sed -n "s/^APP_IMAGE_TAG=//p" "$env_file" | tail -1 | tr -d "'\"")
+# 되돌리기는 이전 값이 이 스크립트가 받는 형식일 때만 알린다. 처음 전환 전의 main·production 은 받지 않는다.
+if [[ $previous =~ $pattern ]]; then
+  rollback="되돌리기: deploy.sh $previous"
+else
+  rollback="되돌릴 이전 배포가 없다(이전 값이 배포 형식이 아님). docs/deployment.md 7절 \"운영 배포\"의 처음 전환을 본다"
+fi
+echo "배포 시작: $previous → $tag"
+
+# 마이그레이션이 든 배포를 DB 까지 되돌릴 수 있게, 앱을 바꾸기 전에 덤프해 S3 에 올린다.
+"$dir/backup.sh"
+
+# 셸의 APP_IMAGE_TAG 가 .env 보다 먼저 쓰인다. .env 를 바꾸기 전에 받아 두어, 받지 못하면 아무것도 바뀌지 않는다.
+APP_IMAGE_TAG="$tag" docker compose pull app </dev/null
+
+# APP_IMAGE_TAG 줄만 바꾸고 다른 값은 그대로 둔다. 다 쓴 뒤 한 번에 바꿔 넣는다(root 600).
+tmp=$(mktemp "$dir/.env.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+grep -v '^APP_IMAGE_TAG=' "$env_file" >"$tmp" || true
+printf "APP_IMAGE_TAG='%s'\n" "$tag" >>"$tmp"
+chmod 600 "$tmp"
+[[ $EUID -eq 0 ]] && chown root:root "$tmp"
+mv -f "$tmp" "$env_file"
+
+docker compose up -d --no-deps app </dev/null
+
+# 앱은 바깥 포트가 없어 같은 네트워크의 caddy 컨테이너(busybox wget)에서 app:8080 을 본다.
+# 요청이 오래 걸려도 정한 시간이 지나면 멈추도록 횟수가 아니라 경과 시간으로 끝낸다.
+deadline=$((SECONDS + health_timeout))
+while true; do
+  if docker compose exec -T caddy wget -qO- -T 5 http://app:8080/actuator/health </dev/null 2>/dev/null | grep -q '"status":"UP"'; then
+    echo "배포 완료: $tag (상태 UP). $rollback"
+    exit 0
+  fi
+  ((SECONDS < deadline)) || break
+  sleep 5
+done
+echo "배포 실패: ${health_timeout}초 안에 상태가 UP 이 되지 않음 ($tag). 자동으로 되돌리지 않는다" >&2
+echo "$rollback (마이그레이션이 들어갔으면 배포 직전 덤프로 DB 도 되돌린다)" >&2
+exit 1

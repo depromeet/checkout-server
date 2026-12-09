@@ -50,6 +50,7 @@
 - **환경**: `local`(각자 PC, Docker Compose) / `dev`(개발 서버) / `prod`(운영 서버). 운영 서버는 별도 AWS 계정의 서울 Lightsail 한 대(4GB)이고, 구성은 개발 서버와 같다(앱·PostgreSQL·Caddy Compose). 운영 AWS 자원은 Terraform(`terraform/`)으로 관리한다([deployment.md](deployment.md) 7절).
 - **개발 서버**: AWS Lightsail 서버 한 대(2GB)에 앱·PostgreSQL·Caddy(HTTPS) 컨테이너를 Docker Compose로 띄운다. 구성은 [deployment.md](deployment.md) 7절에 있다.
 - **도메인**: 웹과 API를 `check-out.dev`(Porkbun, DNS도 Porkbun) 한 도메인 아래에 둔다. API는 서브도메인이고, 웹은 루트 도메인이나 서브도메인이다. 개발 서버 API는 `dev-api.check-out.dev`다. 운영 API는 `api.check-out.dev`이고, 운영 웹의 호스트 이름은 웹팀 확인 전이다(11장).
+- **운영 배포**: `production` 브랜치에 올라온 것만 운영에 나간다. `main`에서 검사를 통과한 트리를 `production` 푸시에서 빌드하고, 서버는 그 digest로 받는다. 배포 직전에 DB를 덤프한다. GitHub에는 AWS 키를 두지 않고 OIDC로 배포 명령 하나만 보낼 수 있는 역할을 받는다([deployment.md](deployment.md) 7절 "운영 배포").
 - **배포 중 끊김 허용**: 무중단 배포는 하지 않는다. 배포로 중단된 처리 작업은 가시성 제한 시간 뒤 SQS가 다시 보낸다(8장).
 - **DB 위치**: 개발 서버는 PostgreSQL을 앱과 같은 서버에 컨테이너로 띄운다. 관리형 DB는 서버 한 대 분의 비용이 더 든다.
 - **DB 백업**: 운영 서버는 하루 한 번 덤프를 S3 백업 버킷에 30일 보관하고, Lightsail 자동 스냅샷(최근 7개)과 인스턴스를 지워도 남는 주간 수동 스냅샷(최근 4개. 주간 정리는 새 스냅샷이 다 만들어진 뒤에만 하고, 이와 따로 매일 30일 넘은 것을 지운다)을 함께 둔다. 서버는 새 이름으로만 올릴 수 있어 이미 올린 덤프를 지울 수 없다. 개발 서버는 백업하지 않는다([deployment.md](deployment.md) 7절 "운영 서버").

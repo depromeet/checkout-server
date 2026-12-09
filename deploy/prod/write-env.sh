@@ -3,7 +3,7 @@
 # root 로 실행한다. 서버의 AWS 자격 증명(SSM 노드 역할)은 root 에만 있다.
 #   sudo /srv/checkout/write-env.sh
 # 값은 화면·로그에 남기지 않고 이름만 출력한다. .env 는 root 600 이고, 다 쓴 뒤 한 번에 바꿔 넣는다.
-# APP_IMAGE_TAG 는 SSM 에 없고 서버에서 정한다(되돌리기). 이전 .env 의 값을 그대로 두고, 없으면 main 이다.
+# APP_IMAGE_TAG 는 SSM 에 없고 배포(deploy.sh)가 정한다. 이전 .env 의 값을 그대로 두고, 없으면 production 이다.
 # 바뀐 값은 그 값을 쓰는 컨테이너를 다시 만들어야 반영된다(docker compose up -d --force-recreate app).
 set -euo pipefail
 umask 077
@@ -63,7 +63,7 @@ if ((${#missing[@]} > 0)); then
   exit 1
 fi
 
-tag=main
+tag=production
 if [[ -f $env_file ]]; then
   # 손으로 고친 값도 받는다: 따옴표 없음, 작은따옴표, 큰따옴표.
   previous=$(sed -n "s/^APP_IMAGE_TAG=//p" "$env_file" | tail -1 | tr -d "'\"")

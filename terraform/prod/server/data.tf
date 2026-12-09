@@ -194,3 +194,48 @@ data "aws_iam_policy_document" "weekly_snapshot" {
     resources = [local.alert_topic_arn]
   }
 }
+
+# 배포 역할을 받을 수 있는 토큰: 이 레포의 GitHub Environment production 에서 도는 잡.
+# production 환경은 production 브랜치에서만 쓸 수 있게 GitHub 에서 막는다(배포 브랜치 규칙).
+data "aws_iam_policy_document" "deploy_assume_role" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [local.deploy_oidc_sub]
+    }
+  }
+}
+
+# 배포 역할: 운영 노드 하나에 배포 문서 하나만 보낸다. SendCommand 는 문서와 대상 노드를 함께 검사한다.
+data "aws_iam_policy_document" "deploy" {
+  statement {
+    sid     = "SendDeployCommand"
+    actions = ["ssm:SendCommand"]
+    resources = [
+      aws_ssm_document.deploy.arn,
+      "arn:aws:ssm:${var.aws_region}:${var.account_id}:managed-instance/${var.deploy_node_id}",
+    ]
+  }
+
+  # 명령 결과 읽기와 취소는 자원을 지정할 수 없다. 취소는 기다리다 끝났거나 잡이 취소됐을 때, 아직 남은 명령이
+  # 나중에 실행돼 옛 이미지로 바뀌지 않게 하는 데 쓴다.
+  statement {
+    sid       = "ReadOrCancelCommand"
+    actions   = ["ssm:GetCommandInvocation", "ssm:CancelCommand"]
+    resources = ["*"]
+  }
+}
