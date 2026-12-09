@@ -55,4 +55,6 @@ locals {
   app = data.terraform_remote_state.app.outputs
 
   env_path_arn = "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter${local.app.env_path}"
+
+  alert_topic_arn = data.terraform_remote_state.account.outputs.security_alerts_topic_arn
 }

@@ -1,0 +1,94 @@
+{
+  "Comment": "Take a weekly Lightsail snapshot, then keep only the newest ${keep_count} weekly snapshots. Nothing is deleted unless the new snapshot request succeeds.",
+  "QueryLanguage": "JSONata",
+  "StartAt": "CreateSnapshot",
+  "States": {
+    "CreateSnapshot": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:lightsail:createInstanceSnapshot",
+      "Arguments": {
+        "InstanceName": "${instance_name}",
+        "InstanceSnapshotName": "{% '${snapshot_prefix}' & $fromMillis($toMillis($states.context.Execution.StartTime), '[Y0001]-[M01]-[D01]', '+0900') %}",
+        "Tags": [
+          {
+            "Key": "${tag_key}",
+            "Value": "${tag_value}"
+          }
+        ]
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 60,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "NotifyFailure",
+          "Output": "{% {'step': 'CreateSnapshot', 'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "ListSnapshots"
+    },
+    "ListSnapshots": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:lightsail:getInstanceSnapshots",
+      "Arguments": {},
+      "Output": "{% ( $weekly := [$states.result.InstanceSnapshots[$substring(Name, 0, ${prefix_length}) = '${snapshot_prefix}']]; $newest := $sort($weekly, function($a, $b) { $a.CreatedAt < $b.CreatedAt }); $count($newest) > ${keep_count} ? [$newest[[${keep_count}..($count($newest) - 1)]].Name] : [] ) %}",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "NotifyFailure",
+          "Output": "{% {'step': 'ListSnapshots', 'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "DeleteOldSnapshots"
+    },
+    "DeleteOldSnapshots": {
+      "Type": "Map",
+      "Items": "{% $states.input %}",
+      "MaxConcurrency": 1,
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "DeleteSnapshot",
+        "States": {
+          "DeleteSnapshot": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::aws-sdk:lightsail:deleteInstanceSnapshot",
+            "Arguments": {
+              "InstanceSnapshotName": "{% $states.input %}"
+            },
+            "End": true
+          }
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "NotifyFailure",
+          "Output": "{% {'step': 'DeleteOldSnapshots', 'error': $states.errorOutput} %}"
+        }
+      ],
+      "End": true
+    },
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Arguments": {
+        "TopicArn": "${alert_topic_arn}",
+        "Subject": "checkout-prod weekly snapshot failed",
+        "Message": "{% '운영 서버 주간 스냅샷 실패. 단계: ' & $states.input.step & ' / 오류: ' & $string($states.input.error) & ' / 실행: ' & $states.context.Execution.Id %}"
+      },
+      "Next": "Failed"
+    },
+    "Failed": {
+      "Type": "Fail",
+      "Error": "WeeklySnapshotFailed"
+    }
+  }
+}

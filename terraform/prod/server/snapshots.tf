@@ -1,18 +1,39 @@
-# 주 1회 수동 스냅샷. 자동 스냅샷(add_on, 최근 7개)은 인스턴스를 지우면 함께 지워지고, 수동 스냅샷은 남는다.
-# Lambda 없이 EventBridge Scheduler 가 Lightsail API 를 바로 부른다.
-# 칸 네 개(weekly-1~4)를 돌려 쓴다. 칸 n 은 매달 n번째 월요일 04:00(KST)에 같은 이름의 스냅샷을 지우고, 04:10에 다시 찍는다.
-# 그래서 최근 4주치 4개가 남는다(다섯째 월요일은 건너뛴다). 자동 스냅샷(03:00)·DB 백업(03:30) 뒤에 돈다.
-# 처음 한 달은 지울 스냅샷이 없어 지우기 호출이 실패로 남는다. 정상이다.
+# 주간 수동 스냅샷. 자동 스냅샷(add_on, 최근 7개)은 인스턴스를 지우면 함께 지워지고, 수동 스냅샷은 남는다.
+# 매주 월요일 04:10(KST, 자동 스냅샷 03:00·DB 백업 03:30 뒤)에 Scheduler 가 Step Functions 를 실행한다.
+#   1. 한국 날짜 이름(checkout-prod-weekly-YYYY-MM-DD)으로 스냅샷을 찍는다.
+#   2. 찍기 요청이 성공했을 때만, weekly 스냅샷 가운데 최신 4개를 남기고 지운다. 인스턴스가 없어 찍지 못하면 아무것도 지우지 않는다.
+#   3. 어느 단계든 실패하면 보안 알림 메일(prod/account 의 SNS)로 알린다.
+# Lambda 코드 없이 Step Functions 가 Lightsail API 를 바로 부른다. 정의는 weekly-snapshot.asl.json.tftpl.
 locals {
-  weekly_snapshot_slots = toset(["1", "2", "3", "4"])
+  weekly_snapshot_prefix = "${local.name_prefix}-weekly-"
+  weekly_snapshot_keep   = 4
+  # 지우기 권한은 이 태그가 붙은 스냅샷에만 쓴다. 자동 스냅샷·손으로 찍은 스냅샷은 지울 수 없다.
+  weekly_snapshot_tag = { key = "checkout-snapshot", value = "weekly" }
 }
 
-resource "aws_scheduler_schedule" "snapshot_delete" {
-  for_each = local.weekly_snapshot_slots
+resource "aws_sfn_state_machine" "weekly_snapshot" {
+  name     = "${local.name_prefix}-weekly-snapshot"
+  role_arn = aws_iam_role.weekly_snapshot.arn
+  definition = templatefile("${path.module}/weekly-snapshot.asl.json.tftpl", {
+    instance_name   = aws_lightsail_instance.main.name
+    snapshot_prefix = local.weekly_snapshot_prefix
+    prefix_length   = length(local.weekly_snapshot_prefix)
+    keep_count      = local.weekly_snapshot_keep
+    tag_key         = local.weekly_snapshot_tag.key
+    tag_value       = local.weekly_snapshot_tag.value
+    alert_topic_arn = local.alert_topic_arn
+  })
+}
 
-  name                         = "${local.name_prefix}-snapshot-delete-${each.key}"
-  description                  = "Delete weekly Lightsail snapshot slot ${each.key} before retaking it"
-  schedule_expression          = "cron(0 4 ? * MON#${each.key} *)"
+resource "aws_scheduler_schedule_group" "snapshots" {
+  name = "${local.name_prefix}-snapshots"
+}
+
+resource "aws_scheduler_schedule" "weekly_snapshot" {
+  name                         = "${local.name_prefix}-weekly-snapshot"
+  group_name                   = aws_scheduler_schedule_group.snapshots.name
+  description                  = "Run the weekly Lightsail snapshot state machine"
+  schedule_expression          = "cron(10 4 ? * MON *)"
   schedule_expression_timezone = "Asia/Seoul"
 
   flexible_time_window {
@@ -20,38 +41,8 @@ resource "aws_scheduler_schedule" "snapshot_delete" {
   }
 
   target {
-    arn      = "arn:aws:scheduler:::aws-sdk:lightsail:deleteInstanceSnapshot"
+    arn      = aws_sfn_state_machine.weekly_snapshot.arn
     role_arn = aws_iam_role.snapshot_scheduler.arn
-    # Lightsail API 요청 본문의 이름(camelCase) 그대로 쓴다. Scheduler 는 만들 때 이 값을 검사하지 않는다.
-    input = jsonencode({
-      instanceSnapshotName = "${local.name_prefix}-weekly-${each.key}"
-    })
-
-    retry_policy {
-      maximum_retry_attempts = 0
-    }
-  }
-}
-
-resource "aws_scheduler_schedule" "snapshot_create" {
-  for_each = local.weekly_snapshot_slots
-
-  name                         = "${local.name_prefix}-snapshot-create-${each.key}"
-  description                  = "Take weekly Lightsail snapshot slot ${each.key}"
-  schedule_expression          = "cron(10 4 ? * MON#${each.key} *)"
-  schedule_expression_timezone = "Asia/Seoul"
-
-  flexible_time_window {
-    mode = "OFF"
-  }
-
-  target {
-    arn      = "arn:aws:scheduler:::aws-sdk:lightsail:createInstanceSnapshot"
-    role_arn = aws_iam_role.snapshot_scheduler.arn
-    input = jsonencode({
-      instanceName         = aws_lightsail_instance.main.name
-      instanceSnapshotName = "${local.name_prefix}-weekly-${each.key}"
-    })
 
     retry_policy {
       maximum_retry_attempts       = 3
@@ -60,9 +51,10 @@ resource "aws_scheduler_schedule" "snapshot_create" {
   }
 }
 
+# Scheduler 가 상태 머신을 시작할 때 쓰는 역할.
 resource "aws_iam_role" "snapshot_scheduler" {
   name               = "${local.name_prefix}-snapshot-scheduler"
-  description        = "EventBridge Scheduler role that rotates weekly Lightsail snapshots"
+  description        = "EventBridge Scheduler role that starts the weekly snapshot state machine"
   assume_role_policy = data.aws_iam_policy_document.snapshot_scheduler_assume_role.json
 }
 
@@ -72,34 +64,15 @@ resource "aws_iam_role_policy" "snapshot_scheduler" {
   policy = data.aws_iam_policy_document.snapshot_scheduler.json
 }
 
-data "aws_iam_policy_document" "snapshot_scheduler_assume_role" {
-  statement {
-    actions = ["sts:AssumeRole"]
-
-    principals {
-      type        = "Service"
-      identifiers = ["scheduler.amazonaws.com"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [var.account_id]
-    }
-
-    condition {
-      test     = "ArnLike"
-      variable = "aws:SourceArn"
-      values   = ["arn:aws:scheduler:${var.aws_region}:${var.account_id}:schedule/default/${local.name_prefix}-snapshot-*"]
-    }
-  }
+# 상태 머신이 Lightsail·SNS 를 부를 때 쓰는 역할.
+resource "aws_iam_role" "weekly_snapshot" {
+  name               = "${local.name_prefix}-weekly-snapshot"
+  description        = "Step Functions role that takes and rotates weekly Lightsail snapshots"
+  assume_role_policy = data.aws_iam_policy_document.weekly_snapshot_assume_role.json
 }
 
-# Lightsail 스냅샷 ARN 은 만든 뒤 붙는 ID 로 정해져 미리 좁힐 수 없다. 그래서 자원은 * 이고, 할 수 있는 일은 찍기·지우기 둘뿐이다.
-data "aws_iam_policy_document" "snapshot_scheduler" {
-  statement {
-    sid       = "RotateWeeklySnapshots"
-    actions   = ["lightsail:CreateInstanceSnapshot", "lightsail:DeleteInstanceSnapshot"]
-    resources = ["*"]
-  }
+resource "aws_iam_role_policy" "weekly_snapshot" {
+  name   = "${local.name_prefix}-weekly-snapshot"
+  role   = aws_iam_role.weekly_snapshot.id
+  policy = data.aws_iam_policy_document.weekly_snapshot.json
 }
