@@ -73,10 +73,18 @@ class PostTest(unittest.TestCase):
             alarm_to_discord.post("https://discord.test/hook", {"content": "a"})
 
         request = urlopen.call_args.args[0]
+        self.assertEqual("https://discord.test/hook?wait=true", request.full_url)
         self.assertEqual("application/json", request.get_header("Content-type"))
         self.assertTrue(request.get_header("User-agent"))
         self.assertEqual({"content": "a"}, json.loads(request.data))
         self.assertTrue(urlopen.call_args.kwargs.get("timeout"))
+
+    def test_웹훅_주소의_쿼리를_지키며_wait를_켠다(self):
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.status = 200
+            alarm_to_discord.post("https://discord.test/hook?thread_id=1&wait=false", {"content": "a"})
+
+        self.assertEqual("https://discord.test/hook?thread_id=1&wait=true", urlopen.call_args.args[0].full_url)
 
     def test_거절되면_주소_없이_상태만_담은_예외를_던진다(self):
         import urllib.error

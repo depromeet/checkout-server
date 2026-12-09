@@ -7,6 +7,7 @@
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 DISCORD_CONTENT_MAX = 2000
@@ -41,9 +42,16 @@ def read_parameter(name):
     return boto3.client("ssm").get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
 
 
+def with_wait(url):
+    """wait=true 면 디스코드가 메시지를 저장한 뒤 응답한다. 저장 실패를 성공으로 넘기지 않기 위해서다. 다른 쿼리는 지킨다."""
+    parts = urllib.parse.urlsplit(url)
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query) if k != "wait"] + [("wait", "true")]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
 def post(url, payload):
     request = urllib.request.Request(
-        url,
+        with_wait(url),
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
         method="POST",

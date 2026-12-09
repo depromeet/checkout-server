@@ -18,6 +18,9 @@ resource "aws_cloudwatch_metric_alarm" "jobs_oldest_age" {
 
   alarm_actions = [aws_sns_topic.ops_alerts.arn]
   ok_actions    = [aws_sns_topic.ops_alerts.arn]
+
+  # 처음 apply 때 구독보다 먼저 ALARM 이 되면 그 알림은 사라지고, ALARM 인 동안 다시 보내지 않는다.
+  depends_on = [aws_sns_topic_subscription.ops_alerts_discord, aws_lambda_permission.alarm_to_discord_sns]
 }
 
 # 작업 큐에서 5번 받고도 지워지지 않은 메시지. 앱은 DB 시도 3번에서 작업을 끝내므로 정상이면 DLQ 에 오지 않는다.
@@ -37,6 +40,9 @@ resource "aws_cloudwatch_metric_alarm" "jobs_dlq_messages" {
 
   alarm_actions = [aws_sns_topic.ops_alerts.arn]
   ok_actions    = [aws_sns_topic.ops_alerts.arn]
+
+  # 처음 apply 때 구독보다 먼저 ALARM 이 되면 그 알림은 사라지고, ALARM 인 동안 다시 보내지 않는다.
+  depends_on = [aws_sns_topic_subscription.ops_alerts_discord, aws_lambda_permission.alarm_to_discord_sns]
 }
 
 resource "aws_cloudwatch_log_group" "alarm_to_discord" {
