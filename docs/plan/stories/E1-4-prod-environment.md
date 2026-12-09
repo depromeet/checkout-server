@@ -7,12 +7,12 @@
 - [ ] 계정 (사람, 콘솔)
   - [x] advanced 가입·유료 플랜, IAM 사용자, 로컬 CLI 프로필 `checkout-prod` (계정)
   - [x] 서울 Lightsail 조회, 조직 미가입(SCP 없음) 확인 (서울 확인)
-  - [ ] 루트 MFA (계정)
-  - [ ] 서버 담당 두 사람이 IAM 사용자를 따로 쓰고 키는 공유하지 않음, 콘솔 로그인 MFA (계정)
+  - [x] 루트 MFA (계정)
+  - [x] 서버 담당 두 사람이 IAM 사용자를 따로 쓰고 키는 공유하지 않음, 콘솔 로그인 MFA (계정)
     - [x] 팀원 그룹 `checkout-prod-team`(`/team/`, Terraform 밖 CLI): 관리형 정책 `checkout-prod-team-self-service`(자기 비밀번호·MFA·키, MFA 없으면 MFA 등록 말고 모두 거부), `checkout-prod-team-operate`(서버 접속·명령, `/checkout/prod/` 로그·지표, 큐 보기·DLQ 다시 보내기, Lightsail 보기·수동 스냅샷·재부팅·켜기(장애 대응), 외부 키 넣기, 백업 받기). 정책 시뮬레이터로 확인
-    - [ ] 팀원 사용자 만들어 그룹에 넣기, 콘솔 접근·MFA (사람)
+    - [x] 팀원 사용자 만들어 그룹에 넣기, 콘솔 접근·MFA (사람)
     - [ ] EC2·RDS로 옮기면 그룹 정책에 그 권한 추가
-    - [ ] 승환 관리자 사용자 MFA 확인(사람)
+    - [x] 승환 관리자 사용자 MFA 확인(사람)
 - [ ] Terraform 뼈대 (`terraform/` 뼈대)
   - [x] `.gitignore`에 Terraform 항목(state, `.terraform/`, `*.tfvars`, `*.tfplan`, `backend.hcl`), `terraform.tfvars.example`
   - [x] `terraform/bootstrap`: state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부, `prevent_destroy`). 이 디렉터리만 로컬 state
@@ -39,7 +39,7 @@
   - [x] user_data: Docker(journald 드라이버, live-restore, no-new-privileges), swap 2GB, journald 1GB, 옛 이미지 정리 타이머, 보안 업데이트 자동 적용, SSM 에이전트, AWS CLI. Lightsail이 앞에 자기 스크립트를 붙여 sh(dash)로 돌려서 sh 껍데기 + bash 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`)로 바꿈
   - [x] 지금 서버는 처음 user_data가 `pipefail`에서 멈춰서, 고친 스크립트를 Run Command로 실행(성공). 설치 결과 확인
   - [x] 4GB(`medium_3_0`, 2 vCPU, 80GB, $24)로 다시 만들기 (Terraform PR). 서버가 빈 지금 `bundle_id`만 바꿔 새로 만들고 고정 IP 다시 붙이기, `free -m`으로 쓸 수 있는 메모리 확인. 인스턴스 `prevent_destroy`는 이 PR에서 끄고 운영 compose PR에서 다시 켬. 이름이 같아도 고정 IP 연결·공개 포트를 다시 만들게 `replace_triggered_by`(새 인스턴스는 기본 포트 22가 열려 뜸). SSM은 처음처럼 `browser_ssh_enabled`를 잠깐 켜고 브라우저 SSH로 다시 등록한 뒤 끔, 옛 노드 등록 해제 → 12/8 apply(#166): `medium_3_0` running, 고정 IP 다시 붙음, 새 노드 등록·옛 노드 해제·22 닫음, 다시 plan 차이 없음. `free -m` 전체 3,832MB(추정보다 68 적음)
-  - [ ] 4GB 메모리 실측 (메모리 실측). 관측 도구까지 모두 켠 상태로 30분 부하(저장 반복 + 링크 정리 작업 4개 동시 + 채팅·목록 조회). LLM은 실제로 부르지 않고 가짜 LLM 서버(`baseUrl` 설정)로, 링크 수집도 가짜 페이지 서버로. `docker stats` 최고값, `free -m`, `vmstat` swap 입출력, OOMKilled 확인
+  - [x] 4GB 메모리 실측 (메모리 실측). 관측 도구까지 모두 켠 상태로 30분 부하(저장 반복 + 링크 정리 작업 4개 동시 + 채팅·목록 조회). LLM은 실제로 부르지 않고 가짜 LLM 서버(`baseUrl` 설정)로, 링크 수집도 가짜 페이지 서버로. `docker stats` 최고값, `free -m`, `vmstat` swap 입출력, OOMKilled 확인 → 12/9: 운영 DB에 테스트 데이터가 남지 않게(승환) 운영 app만 멈추고 같은 이미지·같은 상한(1,024MB)의 테스트 app + 빈 postgres(640MB) + 가짜 SQS·카카오·LLM·링크 페이지로 10분. 워커 4개 계속 참(링크 정리 10분 약 1,000건), 조회 초당 약 6건, 채팅 질문 초당 1건. app 최고 506MB / 1,024MB, 서버 사용 최고 1,746MB / 3,832MB, swap 입출력 0, OOM 0. 한계: 채팅 답변은 운영 이미지(V10)에서 LLM 호출 전에 실패해 답변 생성 부하는 빠짐. 운영 DB 건수 변화 없음(회원·저장물·채팅 0) 확인
     - 통과: 컨테이너마다 최고값이 상한의 80% 이하, OOMKilled 없음, 부하 중 swap 입출력 거의 0
     - 떨어지면: 실측에 맞게 상한을 다시 나눔(합은 쓸 수 있는 메모리를 넘지 않음, 여유 768MB 유지)
 - [ ] SQS (SQS, `prod/app`)
@@ -80,14 +80,14 @@
   - [x] 운영 프로필 JSON 로그(`logging.structured.format.console`) (#167, 스택 트레이스 8KB 제한)
 - [ ] 연결 (연결)
   - [ ] Porkbun `api` A 레코드 부탁(팀원, Terraform 밖), 인증서 발급 확인
-  - [ ] Vercel `API_URL`(웹), 카카오 운영 콜백, Gemini 유료 키, Anthropic 운영 한도 (사람)
+  - [ ] Vercel `API_URL`(웹), 카카오 운영 콜백, Gemini 유료 키, Anthropic 운영 한도 (사람) → 카카오 운영 콜백 등록(12/9), Gemini 키는 12/10 받기로
   - API 노출은 개발 서버와 같게 둔다: 주소는 열려 있고 API는 로그인 토큰으로만 막음, CORS 없음(웹은 Vercel 서버가 `rewrites`로 부름). 비밀 헤더는 필요해지면 웹팀과 함께
 - [ ] 백업 (백업, 복원 리허설)
   - [x] 백업 버킷 + 수명 주기(보관 30일, 이전 버전 1일)(Terraform `prod/app` 코드). 서버는 없는 이름으로 올리기만(노드 역할, `prod/server`)
   - [x] 백업 스크립트 `deploy/prod/backup.sh`(`set -euo pipefail`, `pg_dump -Fc`, `pg_restore --list`·크기 하한 검증, 날짜·시각 이름 `postgres/<UTC 시각>.dump`, `put-object --if-none-match '*'`, 실패는 Grafana 경보) + 테스트(가짜 docker·aws)
   - [ ] systemd 타이머(매일 18:30 UTC, 자동 스냅샷 18:00 뒤) 설치, 한 번 손으로 돌려 S3 업로드·Grafana에서 로그 확인 → 타이머 설치, 손으로 한 번 실행해 S3 업로드 확인(29,874바이트). Grafana 로그 확인은 관측 PR
-  - [ ] 수동 스냅샷 주 1회 절차
-  - [ ] 복원 리허설: 새 인스턴스에서 덤프로 앱 기동
+  - [ ] 수동 스냅샷 주 1회 → 12/9 승환: 사람 절차 대신 자동으로. 매주 월요일 Scheduler → Step Functions가 Lightsail API로 날짜 이름 스냅샷을 찍고, 새 스냅샷이 available이 된 뒤에만 available인 weekly 태그 스냅샷 최신 4개를 남기고 지움(error 스냅샷도 지움). 매일 점검으로 30일 넘은 weekly 스냅샷 삭제(12/9 승환: 30일 보관 우선. 서버를 잃으면 점검 스케줄을 꺼야 마지막 것이 남음 → 런북), 8일 안에 찍은 available 스냅샷이 없으면 알림, 목록이 여러 페이지면 지우지 않고 알림. 실패는 보안 알림 메일(Terraform `prod/server/snapshots.tf`, Lambda 없음). PR #185 리뷰로 "지우고 찍기"에서 바꿈(인스턴스가 없으면 다 지워지는 문제, Scheduler 신뢰 정책은 스케줄 그룹 ARN). apply 뒤 손으로 한 번 실행해 확인
+  - [x] 복원 리허설: 덤프로 앱 기동(12/9 승환: 새 인스턴스 대신 로컬 Docker로) → S3 최신 덤프(`20261208T183008Z`)를 postgres:16에 `pg_restore --exit-on-error`로 복원, 운영과 같은 이미지(digest)를 `prod` 프로필로 붙여 health UP·마이그레이션 10개 검증·ERROR 0. 최신 main 이미지로 V11 적용까지 확인. 운영 데이터가 아직 없어 표는 비어 있음
 - [ ] 문서 (문서)
   - [x] `docs/deployment.md` 7절 "운영 인프라 (Terraform)": 구조, 실행 순서, 계정 보안 표(서울 단가)
   - [ ] `docs/deployment.md` 운영 절과 런북(접속, Grafana 접속, 파일 올리기, 손 배포, 되돌리기, 백업 확인, 복원, 수동 스냅샷, S3 로그 찾기, 죽은 서버 조사·장애 대응(세션 → compose 재시작 → Lightsail 재부팅·켜기), 팀원 CLI MFA, 사양 올리기), `docs/ci.md` 스크립트 테스트 목록

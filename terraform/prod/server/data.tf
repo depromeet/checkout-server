@@ -94,3 +94,103 @@ data "aws_iam_policy_document" "app" {
     }
   }
 }
+
+# 주간 스냅샷(snapshots.tf). Scheduler 는 이 스케줄 그룹에서만 역할을 받는다(aws:SourceArn 은 스케줄 그룹 ARN이다).
+data "aws_iam_policy_document" "snapshot_scheduler_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [var.account_id]
+    }
+
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [aws_scheduler_schedule_group.snapshots.arn]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "snapshot_scheduler" {
+  statement {
+    sid       = "StartWeeklySnapshot"
+    actions   = ["states:StartExecution"]
+    resources = [aws_sfn_state_machine.weekly_snapshot.arn]
+  }
+}
+
+data "aws_iam_policy_document" "weekly_snapshot_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["states.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [var.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:states:${var.aws_region}:${var.account_id}:stateMachine:${local.name_prefix}-weekly-snapshot"]
+    }
+  }
+}
+
+# 찍기는 운영 인스턴스에서만, 지우기는 weekly 태그가 붙은 스냅샷만. 스냅샷 보기는 자원을 좁힐 수 없어 * 이다.
+data "aws_iam_policy_document" "weekly_snapshot" {
+  statement {
+    sid       = "TakeSnapshotOfProdInstance"
+    actions   = ["lightsail:CreateInstanceSnapshot"]
+    resources = [aws_lightsail_instance.main.arn]
+  }
+
+  statement {
+    sid       = "TagNewWeeklySnapshot"
+    actions   = ["lightsail:TagResource"]
+    resources = ["arn:aws:lightsail:${var.aws_region}:${var.account_id}:InstanceSnapshot/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/${local.weekly_snapshot_tag.key}"
+      values   = [local.weekly_snapshot_tag.value]
+    }
+  }
+
+  statement {
+    sid       = "ReadSnapshots"
+    actions   = ["lightsail:GetInstanceSnapshot", "lightsail:GetInstanceSnapshots"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "DeleteWeeklySnapshotsOnly"
+    actions   = ["lightsail:DeleteInstanceSnapshot"]
+    resources = ["arn:aws:lightsail:${var.aws_region}:${var.account_id}:InstanceSnapshot/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.weekly_snapshot_tag.key}"
+      values   = [local.weekly_snapshot_tag.value]
+    }
+  }
+
+  statement {
+    sid       = "NotifyFailure"
+    actions   = ["sns:Publish"]
+    resources = [local.alert_topic_arn]
+  }
+}

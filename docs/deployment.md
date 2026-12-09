@@ -161,7 +161,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
 | `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력을 읽는다 |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
 - 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 테스트를 돌리지 않는다([ci.md](ci.md) 2장).
@@ -308,6 +308,7 @@ docker stats --no-stream                            # 메모리 확인
 | 이미지 태그 | `main`. 되돌릴 때만 `.env`의 `APP_IMAGE_TAG`를 이력 태그로 바꾼다. `write-env.sh`는 이 값을 유지한다 |
 | 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
+| 서버 스냅샷 | 자동 스냅샷 매일 18:00 UTC(03:00 KST), 최근 7개. 인스턴스를 지우면 함께 지워져서 주간 수동 스냅샷을 따로 둔다: 매주 월요일 04:10 KST에 Scheduler가 Step Functions(`snapshots.tf`)를 실행해 `checkout-prod-weekly-<KST 날짜>`를 찍고, 새 스냅샷이 available이 된 뒤에만(2분 간격으로 45번, 90분 남짓 확인) available인 weekly 스냅샷 최신 4개를 남기고 지운다. error 상태 weekly 스냅샷도 지운다. 찍지 못하거나 새 스냅샷이 error가 되면 아무것도 지우지 않는다. 매일 04:30 KST에는 같은 상태 머신이 점검으로 돌아(`mode=check`) 만든 지 30일 넘은 weekly 스냅샷을 개수와 상관없이 지우고(백업 보관 30일. 완성 확인 없이 돌아서, 새로 찍지 못하는 상태가 30일 넘게 이어지면 마지막 것도 지워진다. 아래 "죽은 서버 조사" 4), available인 weekly 스냅샷 가운데 최근 8일 안에 찍은 것이 없으면 알린다. 스냅샷 목록이 한 페이지를 넘으면 아무것도 지우지 않고 알린다. 상태 머신 안에서 실패하면 보안 알림 메일로 온다. Scheduler가 상태 머신을 시작하지 못하면 메일이 오지 않는다. 주간 찍기가 시작되지 않은 것은 매일 점검의 8일 알림으로 잡히지만, 매일 점검 자체가 시작되지 않는 것은 잡지 못한다. 지우기는 태그 `checkout-snapshot=weekly`가 붙은 스냅샷만 할 수 있다. 확인은 `aws lightsail get-instance-snapshots`, 손으로 찍기는 `aws stepfunctions start-execution --state-machine-arn <checkout-prod-weekly-snapshot ARN> --input '{"mode":"take"}'`(같은 날 두 번이면 이름이 겹쳐 실패한다), 점검은 `{"mode":"check"}` |
 | 관측 | 서버 안 Alloy·Loki·Prometheus·Grafana. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
 
 | 서비스 | 메모리 상한 | 비고 |
@@ -441,6 +442,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 1. `aws ssm start-session`으로 들어가지는지 본다. 들어가지면 `docker compose ps`, `journalctl -b -1 -p warning`(재부팅 전 로그), `free -m`, `df -h`를 본다.
 2. 컨테이너만 문제면 `docker compose up -d`로 다시 띄운다(`down`은 쓰지 않는다).
 3. 세션이 안 되면 Lightsail 콘솔에서 재부팅(`aws lightsail reboot-instance`)하고, 켜지지 않으면 최근 스냅샷으로 새 인스턴스를 만든다.
+4. 인스턴스를 잃어 바로 살리지 못하면 스냅샷 점검 스케줄을 끈다. `terraform/prod/server`에서 `terraform apply -var snapshot_check_enabled=false -target=aws_scheduler_schedule.snapshot_check`로 이 스케줄만 바꾼다(전체 apply는 없는 인스턴스를 새로 만들려 한다). CLI `update-schedule`은 설정 전체를 다시 넣어야 하고, 나중에 apply하면 되켜지므로 쓰지 않는다. 끄지 않으면 만든 지 30일 넘은 주간 스냅샷이 매일 지워져, 새로 찍지 못하는 동안 마지막 것까지 사라진다. 살린 뒤 변수를 빼고 다시 apply해 켠다.
 
 ## 8. 로컬 실행
 
