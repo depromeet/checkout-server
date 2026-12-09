@@ -15,7 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import kotlin.test.assertEquals
 
-/** 다시 정리(I-3) 작업 조회: 오늘 다시 정리 요청 수, 마지막으로 LLM 사용량 상한으로 실패한 작업이 끝난 시각. 다시 정리 작업은 `ANALYZE` · `RETRY` 다. */
+/** 다시 정리(I-3) 작업 조회: 진행 중인 다시 정리 작업, 오늘 다시 정리 요청 수, 마지막으로 LLM 사용량 상한으로 실패한 작업이 끝난 시각. 다시 정리 작업은 `ANALYZE` · `RETRY` 다. */
 class JpaProcessingJobRetryTest : StorageTest() {
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
@@ -41,6 +41,28 @@ class JpaProcessingJobRetryTest : StorageTest() {
         val count = jobRepository.countRetrySince(MEMBER, TODAY_START)
 
         assertEquals(3, count)
+    }
+
+    @Test
+    fun `진행 중인 다시 정리 작업을 정리 · 벡터 모두 찾는다`() {
+        val analyzing = item()
+        val embedding = item()
+        val finished = item()
+        val other = item()
+        val analyze = create(analyzing, JobReason.RETRY)
+        jobRepository.markQueued(create(embedding, JobReason.RETRY, type = JobType.EMBED).id!!, NOW)
+        failed(create(finished, JobReason.RETRY), NOW)
+        create(other, JobReason.INITIAL)
+        create(other, JobReason.MEMO_CHANGED, type = JobType.EMBED)
+
+        val found = jobRepository.findActiveRetry(listOf(analyzing, embedding, finished, other))
+
+        assertEquals(
+            setOf(analyzing to JobType.ANALYZE, embedding to JobType.EMBED),
+            found.map { it.savedItemId to it.jobType }.toSet(),
+        )
+        assertEquals(analyze.createdAt, found.single { it.savedItemId == analyzing }.createdAt)
+        assertEquals(emptyList(), jobRepository.findActiveRetry(emptyList()))
     }
 
     @Test

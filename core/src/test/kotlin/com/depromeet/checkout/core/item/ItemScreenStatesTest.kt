@@ -87,6 +87,20 @@ class ItemScreenStatesTest {
     }
 
     @Test
+    fun `카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이면 버튼이 로딩이고 다른 상태보다 먼저다`() {
+        assertEquals(ItemRetryState.IN_PROGRESS, retryState(ItemFailReason.TEMPORARY, inProgress = true))
+        assertEquals(
+            ItemRetryState.IN_PROGRESS,
+            retryState(ItemFailReason.DAILY_LIMIT, failedToday = true, limitReached = true, inProgress = true),
+        )
+    }
+
+    @Test
+    fun `정리 실패가 아니면 다시 정리 중이어도 버튼이 없다`() {
+        assertEquals(ItemRetryState.HIDDEN, retryState(failReason = null, inProgress = true))
+    }
+
+    @Test
     fun `실패한 시각이 한국 날짜로 오늘이면 오늘 실패한 것이다`() {
         // 지금은 한국 시간 12/12 12:00, 오늘 시작은 12/11 15:00Z 다.
         val now = Instant.parse("2026-12-12T03:00:00Z")
@@ -169,8 +183,12 @@ class ItemScreenStatesTest {
         assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(item(ProcessStatus.PENDING), limitReached = true))
     }
 
-    private fun retryState(failReason: ItemFailReason?, failedToday: Boolean = false, limitReached: Boolean = false) =
-        ItemRetryState.of(failReason, failedToday, limitReached)
+    private fun retryState(
+        failReason: ItemFailReason?,
+        failedToday: Boolean = false,
+        limitReached: Boolean = false,
+        inProgress: Boolean = false,
+    ) = ItemRetryState.of(failReason, failedToday, limitReached, inProgress)
 
     @Test
     fun `AI 가 고른 카테고리가 있는 정리 실패 저장물도 메모 자동 분류 중이면 분류 중이고 아니면 보이지 않는다`() {

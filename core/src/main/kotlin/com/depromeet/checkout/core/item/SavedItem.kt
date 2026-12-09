@@ -103,6 +103,13 @@ data class SavedItem(
     fun failReason(): ItemFailReason? =
         if (processStatus == ProcessStatus.FAILED) failCode ?: ItemFailReason.TEMPORARY else null
 
+    /**
+     * 다시 정리(I-3)하는 동안 정리 실패 그대로 컬렉션에 남는지. 카테고리가 있는 정리 실패 저장물이다(spec `be/api-import.md` I-3).
+     * 정리 전으로 되돌리지 않고, 정리 워커도 정리 중으로 바꾸지 않는다. 성공하면 정리 완료가 되고 카테고리는 그대로다.
+     * 카테고리가 없는 정리 실패는 정리 전으로 되돌려 정리 상태 목록에서 다시 정리한다.
+     */
+    fun keepsCollectionOnRetry(): Boolean = processStatus == ProcessStatus.FAILED && category != null
+
     /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 상세는 원문만 연다. */
     fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 

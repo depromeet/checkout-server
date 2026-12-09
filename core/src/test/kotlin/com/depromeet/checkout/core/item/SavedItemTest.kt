@@ -313,6 +313,27 @@ class SavedItemTest {
         assertTrue(others.none { it.isInImportList(ImportFilter.UNCLASSIFIED) })
     }
 
+    @Test
+    fun `카테고리가 있는 정리 실패 저장물은 다시 정리하는 동안 정리 실패 그대로 컬렉션에 남는다`() {
+        val chosen = savedItem(processStatus = ProcessStatus.FAILED, categorySource = CategorySource.USER)
+        val byMemo = savedItem(processStatus = ProcessStatus.FAILED, categorySource = CategorySource.AI)
+        val etc = savedItem(processStatus = ProcessStatus.FAILED, category = Category.ETC)
+
+        assertTrue(listOf(chosen, byMemo, etc).all { it.keepsCollectionOnRetry() })
+    }
+
+    @Test
+    fun `카테고리가 없는 정리 실패 저장물과 정리 실패가 아닌 저장물은 다시 정리할 때 컬렉션에 남지 않는다`() {
+        val others = listOf(
+            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null),
+            savedItem(processStatus = ProcessStatus.PENDING, category = null),
+            savedItem(processStatus = ProcessStatus.PROCESSING, category = null),
+            savedItem(processStatus = ProcessStatus.DONE),
+        )
+
+        assertTrue(others.none { it.keepsCollectionOnRetry() })
+    }
+
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")
     }

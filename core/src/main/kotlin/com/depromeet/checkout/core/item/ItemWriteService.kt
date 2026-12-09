@@ -120,17 +120,22 @@ class ItemWriteService(
     }
 
     /**
-     * I-3 정리 실패 저장물을 정리 전으로 되돌리고 다시 정리 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404)
-     * → 다시 정리할 수 없는 저장물(409) → 하루 한도(429). 409 · 429 는 [ItemRetryState] 의 순서를 따라 둘 다 걸리면 409 다.
+     * I-3 정리 실패 저장물의 다시 정리 작업을 만든다. 카테고리가 없으면 정리 전으로 되돌리고, 카테고리가 있으면
+     * ([SavedItem.keepsCollectionOnRetry]) 정리 실패 그대로 두어 컬렉션에 남긴다. 판정 순서: 약관 동의(403) → 내 저장물(404)
+     * → 다시 정리할 수 없는 저장물(409, 다시 정리하는 중 포함) → 하루 한도(429). 409 · 429 는 [ItemRetryState] 의 순서를 따라 둘 다 걸리면 409 다.
      * 회원 행을 잠가 같은 회원의 다시 정리 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않고 같은 저장물은 하나만 받아들인다.
      * 받아들인 요청만 센다. 워커의 자동 재시도는 같은 작업을 다시 시도하므로 세지 않는다.
      */
     @Transactional
     fun retry(memberId: Long, itemId: Long, now: Instant): ItemRetryOutcome {
-        requireTermsAgreed(memberId)
+        val member = requireTermsAgreed(memberId)
         val item = savedItemRepository.findById(itemId)
             ?.takeIf { it.memberId == memberId && it.deletedAt == null }
             ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        val keep = item.keepsCollectionOnRetry()
+        // 카테고리가 있는 저장물은 다시 정리하는 중이면 409 다([RetryProgress]). 철회로 결과 없이 끝날 남은 작업은 끝내고 받는다.
+        val activeRetry = if (keep) jobRepository.findActiveRetry(listOf(itemId)) else emptyList()
+        val retrying = activeRetry.isNotEmpty() && !RetryProgress.endsByWithdrawal(activeRetry, member)
         val failReason = item.failReason()
         val failedAt = if (failReason == ItemFailReason.DAILY_LIMIT) {
             jobRepository.findLatestLlmLimitFailedAt(listOf(itemId))[itemId]
@@ -142,9 +147,17 @@ class ItemWriteService(
             failReason,
             ItemRetryState.failedToday(failedAt, now),
             used >= settings.retryDaily,
+            retrying,
         )
-        if (state == ItemRetryState.HIDDEN || state == ItemRetryState.WAIT_NEXT_DAY) {
+        if (state in NOT_ALLOWED_STATES) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId state=$state failReason=$failReason")
+        }
+        // 0 이면 그사이 워커가 끝냈다. 워커도 철회한 다시 정리는 결과 없이 끝내므로 정리 실패 그대로인지만 다시 본다.
+        activeRetry.forEach {
+            val ended = jobRepository.failUnfinished(it.id!!, AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, null, now)
+            if (ended == 0 && savedItemRepository.findById(itemId)?.keepsCollectionOnRetry() != true) {
+                throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId retried meanwhile")
+            }
         }
         // 메모 자동 분류 중이면 그 분류를 끝내고 받는다(spec `be/api-import.md` I-3 은 분류 중을 409 로 두지 않는다). 정리 작업은
         // 저장물마다 하나만 진행하므로 끝낸 메모 자동 분류는 이어 가지 않는다. 고친 메모로 다시 분류하려면 메모를 다시 고친다.
@@ -158,7 +171,7 @@ class ItemWriteService(
         if (state == ItemRetryState.LIMIT_REACHED) {
             throw AppException(ItemError.ITEM_RETRY_LIMIT_EXCEEDED, "memberId=$memberId used=$used")
         }
-        if (savedItemRepository.resetForRetry(itemId, now) == 0) {
+        if (!keep && savedItemRepository.resetForRetry(itemId, now) == 0) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId not failed")
         }
         // 위에서 진행 중인 작업이 없음을 봤어도 유일 인덱스에 걸리면 409 이고, 되돌리기는 같은 트랜잭션이라 롤백된다.
@@ -189,6 +202,7 @@ class ItemWriteService(
      * 정리 실패 저장물에 메모를 쓰거나 고치면([SavedItem.startsMemoClassify]) 메모 자동 분류 작업도 만든다(PRD PROCESS-02).
      * 진행 중인 메모 자동 분류가 있으면 끝내고([AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED]) 새 메모로 다시 분류한다.
      * 5분이 지나 정리 실패가 됐지만 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 만들지 않는다.
+     * 카테고리가 있는 정리 실패 저장물의 다시 정리가 이어지는 벡터 작업을 진행 중일 때도 만들지 않는다.
      *
      * 검사는 [ItemService.writeMemo] 가 먼저 한다. 그 사이 바뀌어 메모를 바꾸지 못하면 다시 읽어 판단한다.
      * 지워졌으면 404, 정리 상태가 바뀌었으면 409, 그 밖은 같은 메모를 먼저 저장한 요청이 있는 것이라 작업 없이 빈 목록이다.
@@ -250,6 +264,9 @@ class ItemWriteService(
      * (동시에 온 다른 메모 수정이 만든 것) 끝내고 만든다. 이 경로만 저장물 행 뒤에 작업 행을 잠근다.
      */
     private fun startMemoClassify(itemId: Long, now: Instant): Long? {
+        // 카테고리가 있는 정리 실패 저장물의 다시 정리가 벡터 단계에 있어도 만들지 않는다. 메모 자동 분류가 가장 최근 정리 작업이 되면
+        // 메모 벡터 작업이 다시 정리를 마무리하지 못해([embedFinishesProcessing]) 성공한 다시 정리가 정리 실패에 남는다.
+        if (jobRepository.findActiveRetry(listOf(itemId)).isNotEmpty()) return null
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status in ACTIVE_STATUSES }
         if (active != null) {
             if (active.reason != JobReason.MEMO_CLASSIFY) return null
@@ -260,5 +277,7 @@ class ItemWriteService(
 
     companion object {
         private val ACTIVE_STATUSES = setOf(JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING)
+        private val NOT_ALLOWED_STATES =
+            setOf(ItemRetryState.HIDDEN, ItemRetryState.WAIT_NEXT_DAY, ItemRetryState.IN_PROGRESS)
     }
 }

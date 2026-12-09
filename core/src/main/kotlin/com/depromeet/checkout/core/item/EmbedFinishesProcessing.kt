@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
@@ -12,6 +13,10 @@ import com.depromeet.checkout.core.job.ProcessingJobRepository
  * 처음 정리 · 다시 정리(INITIAL · RETRY)의 벡터 작업은 마무리한다. 메모 변경 · 재분류의 벡터 작업은 같은 저장물에 진행 중인 정리 작업이
  * 없을 때만 마무리한다. 진행 중인 정리 작업이 있으면 그 작업이 마무리하고, 없으면 정리의 벡터 작업이 대기 중인 이 작업에 막혀
  * 생기지 않은 것이라 이 작업이 마무리하지 않으면 정리 중에서 멈춘다.
+ *
+ * 카테고리가 있는 정리 실패 저장물([SavedItem.keepsCollectionOnRetry])은 정리 중이 아니어도 다시 정리(I-3)의 벡터 작업이 마무리한다.
+ * 다시 정리의 벡터 작업이 대기 중인 메모 벡터 작업에 막혀 생기지 않았을 수 있어, 가장 최근 정리 작업이 끝난(DONE) 다시 정리이면 다른
+ * 벡터 작업도 마무리한다. 그래서 다시 정리의 벡터가 실패한 뒤 메모를 고쳐 벡터가 만들어지면 정리 완료가 된다.
  */
 internal fun embedFinishesProcessing(
     job: ProcessingJob,
@@ -19,6 +24,11 @@ internal fun embedFinishesProcessing(
     jobRepository: ProcessingJobRepository,
 ): Boolean {
     require(job.jobType == JobType.EMBED) { "벡터 작업이 아니다: ${job.jobType}" }
+    if (item.keepsCollectionOnRetry()) {
+        if (job.reason == JobReason.RETRY) return true
+        val latest = jobRepository.findLatestAnalyze(item.id!!) ?: return false
+        return latest.reason == JobReason.RETRY && latest.status == JobStatus.DONE
+    }
     if (item.processStatus != ProcessStatus.PROCESSING) return false
     if (job.reason == JobReason.INITIAL || job.reason == JobReason.RETRY) return true
     return !jobRepository.existsActiveAnalyze(item.id!!)

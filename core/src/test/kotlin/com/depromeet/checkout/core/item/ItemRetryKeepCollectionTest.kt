@@ -1,0 +1,207 @@
+package com.depromeet.checkout.core.item
+
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.job.FakeJobQueue
+import com.depromeet.checkout.core.job.FakeProcessingJobRepository
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.TermsAction
+import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.agreedMember
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * 카테고리가 있는 정리 실패 저장물의 다시 정리(I-3, spec `be/api-import.md` I-3 · `be/api-collection.md` S-3 `retry`).
+ * 정리 실패 그대로 컬렉션에 남고, 다시 정리 작업(정리 · 벡터)이 진행 중이면 상세 `retry` 가 `IN_PROGRESS` 다.
+ */
+class ItemRetryKeepCollectionTest {
+    private val clock = FixedClock(NOW)
+    private val items = FakeSavedItemRepository()
+    private val members = FakeMemberRepository()
+    private val jobs = FakeProcessingJobRepository { items.findById(it)?.memberId }
+    private val queue = FakeJobQueue()
+    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5)
+    private val service = itemService(items, members, jobs, queue, settings, clock = clock)
+    private val memberId = members.save(agreedMember()).id!!
+
+    @Test
+    fun `카테고리가 있으면 정리 실패 그대로 두고 다시 정리 작업을 만들어 발행한다`() {
+        val itemId = failedWithCategory()
+
+        val result = service.retry(memberId, itemId)
+
+        val item = items.findById(itemId)!!
+        assertEquals(ProcessStatus.FAILED, item.processStatus)
+        assertEquals(ItemFailReason.TEMPORARY, item.failCode)
+        val job = jobs.all().single()
+        assertEquals(Pair(JobType.ANALYZE, JobReason.RETRY), Pair(job.jobType, job.reason))
+        assertEquals(listOf(job.id), queue.published)
+        assertEquals(1, result.retryLimit.used)
+    }
+
+    @Test
+    fun `카테고리가 있으면 응답 카드는 정리 실패 칩이고 다시 정리할 수 없다`() {
+        val itemId = failedWithCategory()
+
+        val card = service.retry(memberId, itemId).card
+
+        assertEquals(ImportChip.FAILED, card.chip)
+        assertFalse(card.retryable)
+    }
+
+    @Test
+    fun `다시 정리하는 동안 컬렉션에 남고 정리 상태 목록에는 나오지 않는다`() {
+        val itemId = failedWithCategory()
+
+        service.retry(memberId, itemId)
+
+        assertTrue(service.list(memberId, ItemFilter.ALL, cursor = null, size = 20).items.any { it.itemId == itemId })
+        assertTrue(
+            service.importList(memberId, ImportFilter.ALL, cursor = null, size = 20).items.none {
+                it.itemId ==
+                    itemId
+            },
+        )
+    }
+
+    @Test
+    fun `다시 정리하는 동안 상세의 다시 정리 버튼은 로딩이다`() {
+        val itemId = failedWithCategory()
+
+        service.retry(memberId, itemId)
+
+        assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
+        assertEquals(ProcessStatus.FAILED, service.detail(memberId, itemId).processStatus)
+    }
+
+    @Test
+    fun `다시 정리의 벡터 작업이 진행 중이어도 다시 정리하는 중이다`() {
+        val itemId = failedWithCategory()
+        jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.RETRY, NOW))
+
+        assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
+        assertError(ItemError.ITEM_RETRY_NOT_ALLOWED) { service.retry(memberId, itemId) }
+    }
+
+    @Test
+    fun `다시 정리하는 중에 다시 보내면 409 이고 횟수를 세지 않는다`() {
+        val itemId = failedWithCategory()
+        service.retry(memberId, itemId)
+
+        assertError(ItemError.ITEM_RETRY_NOT_ALLOWED) { service.retry(memberId, itemId) }
+        assertEquals(1, service.limits(memberId).retry.used)
+    }
+
+    @Test
+    fun `다시 정리하는 중에 동의를 철회하면 다시 정리하는 중이 아니다`() {
+        val itemId = failedWithCategory()
+        service.retry(memberId, itemId)
+
+        withdraw()
+
+        assertEquals(ItemRetryState.AVAILABLE, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `철회했다가 다시 동의하면 이어 가지 않고 남은 다시 정리를 끝낸 뒤 새로 받는다`() {
+        val itemId = failedWithCategory()
+        service.retry(memberId, itemId)
+        val first = jobs.all().single()
+        withdraw()
+        reagree()
+
+        assertEquals(ItemRetryState.AVAILABLE, service.detail(memberId, itemId).retry)
+        service.retry(memberId, itemId)
+
+        assertEquals(JobStatus.FAILED, jobs.findById(first.id!!)!!.status)
+        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, jobs.findById(first.id!!)!!.lastErrorCode)
+        assertEquals(2, service.limits(memberId).retry.used)
+        assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `다시 정리 작업이 끝나면 다시 정리하는 중이 아니다`() {
+        val itemId = failedWithCategory()
+        service.retry(memberId, itemId)
+        val job = jobs.all().single()
+        jobs.failUnfinished(job.id!!, "LINK_TIMEOUT", null, NOW)
+
+        assertEquals(ItemRetryState.AVAILABLE, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `카테고리가 없는 정리 실패 저장물은 상세에서 다시 정리하는 중으로 보지 않는다`() {
+        val itemId = items.put(
+            savedItem(
+                memberId = memberId,
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.TEMPORARY,
+                category = null,
+            ),
+        ).id!!
+        jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.RETRY, NOW))
+
+        assertEquals(ItemRetryState.AVAILABLE, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `다시 정리의 벡터 단계에서 메모를 고치면 메모는 저장하고 메모 자동 분류는 만들지 않는다`() {
+        // 메모 자동 분류가 가장 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해 정리 실패에 남는다.
+        val itemId = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
+        jobs.complete(retry.id!!, jobs.start(retry.id!!, NOW, NOW)!!, NOW)
+        val embed = jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.RETRY, NOW))!!
+        jobs.start(embed.id!!, NOW, NOW)
+
+        service.writeMemo(memberId, itemId, "주말에 갈 카페")
+
+        assertEquals("주말에 갈 카페", items.findById(itemId)!!.memo)
+        assertEquals(retry.id, jobs.findLatestAnalyze(itemId)!!.id)
+    }
+
+    private fun failedWithCategory(source: CategorySource = CategorySource.AI): Long = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.TEMPORARY,
+            category = Category.PLACE,
+            categorySource = source,
+        ),
+    ).id!!
+
+    private fun withdraw() = appendAiTransfer(TermsAction.WITHDRAWN)
+
+    private fun reagree() = appendAiTransfer(TermsAction.AGREED)
+
+    private fun appendAiTransfer(action: TermsAction) {
+        clock.advance(Duration.ofSeconds(1))
+        members.appendTermsAgreements(
+            memberId,
+            listOf(
+                TermsAgreement(TermsType.AI_TRANSFER, TermsType.AI_TRANSFER.currentVersion, action, clock.instant()),
+            ),
+            clock.instant(),
+        )
+    }
+
+    private fun assertError(expected: Any, block: () -> Unit) {
+        val error = assertFailsWith<AppException> { block() }
+        assertEquals(expected, error.errorCode)
+    }
+
+    companion object {
+        // 지금은 한국 시간 12/12 12:00 이다.
+        private val NOW = Instant.parse("2026-12-12T03:00:00Z")
+    }
+}

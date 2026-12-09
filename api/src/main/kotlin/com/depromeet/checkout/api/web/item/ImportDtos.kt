@@ -51,7 +51,8 @@ data class ImportCardResponse(
     val failReason: ItemFailReason?,
     @Schema(
         description = "참이면 [다시 정리]를 누를 수 있다. TEMPORARY 는 오늘 다시 정리 한도가 남았을 때, ACCESS_DENIED 는 항상 거짓, " +
-            "DAILY_LIMIT 는 실패한 날이 지났고 오늘 다시 정리 한도가 남았을 때 참이다. 동의를 철회해도 그대로다",
+            "DAILY_LIMIT 는 실패한 날이 지났고 오늘 다시 정리 한도가 남았을 때 참이다. " +
+            "카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이면 거짓이다. 그 밖에는 동의를 철회해도 그대로다",
     )
     val retryable: Boolean,
     @Schema(

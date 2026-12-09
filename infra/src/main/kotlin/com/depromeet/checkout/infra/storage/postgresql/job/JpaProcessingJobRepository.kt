@@ -70,6 +70,12 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
             }
         }
 
+    override fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob> = if (savedItemIds.isEmpty()) {
+        emptyList()
+    } else {
+        jobJpaRepository.findActiveRetry(savedItemIds).map { it.toDomain() }
+    }
+
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? =
         jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.ANALYZE)
             ?.toDomain()

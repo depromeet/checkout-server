@@ -130,6 +130,11 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }
 
     @Synchronized
+    override fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob> = jobs.values.filter {
+        it.savedItemId in savedItemIds && it.reason == JobReason.RETRY && it.status in ACTIVE
+    }
+
+    @Synchronized
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? = jobs.values.filter {
         it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE
     }.maxByOrNull { it.id!! }

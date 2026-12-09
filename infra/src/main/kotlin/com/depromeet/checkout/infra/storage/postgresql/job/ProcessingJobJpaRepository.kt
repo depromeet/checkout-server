@@ -158,6 +158,15 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun findActiveReclassify(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
 
+    /** 진행 중인 다시 정리 작업(정리 · 벡터). idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    @Query(
+        """
+        select j from ProcessingJobJpaEntity j
+        where j.savedItemId in :savedItemIds and j.reason = 'RETRY' and j.status in ('PENDING', 'QUEUED', 'RUNNING')
+        """,
+    )
+    fun findActiveRetry(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
+
     /**
      * 회원의 재분류 작업 수. 회원의 저장물(idx_saved_item_member_created_all)에서 저장물의 작업(idx_processing_job_saved_item)으로 간다.
      * 지운 저장물도 센다.
