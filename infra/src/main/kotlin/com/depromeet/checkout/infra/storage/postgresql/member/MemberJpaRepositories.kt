@@ -60,4 +60,25 @@ interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntit
         provider: AuthProvider,
         providerUserId: String,
     ): MemberCredentialJpaEntity?
+
+    /**
+     * 같은 제공자 계정의 활성 로그인 수단이 없을 때만 삽입하고 새 ID 를 돌려준다. 있으면 null.
+     * 유일 제약 위반으로 트랜잭션을 깨뜨리지 않아, 같은 트랜잭션에서 이어서 읽고 되돌릴 수 있다.
+     * ON CONFLICT 에는 부분 유일 인덱스의 WHERE 조건까지 적어야 그 인덱스를 고른다.
+     */
+    @Query(
+        value = """
+            insert into member_credential (member_id, provider, provider_user_id, created_at)
+            values (:memberId, :provider, :providerUserId, :createdAt)
+            on conflict (provider, provider_user_id) where revoked_at is null do nothing
+            returning id
+        """,
+        nativeQuery = true,
+    )
+    fun insertActiveIfAbsent(
+        @Param("memberId") memberId: Long,
+        @Param("provider") provider: String,
+        @Param("providerUserId") providerUserId: String,
+        @Param("createdAt") createdAt: Instant,
+    ): Long?
 }

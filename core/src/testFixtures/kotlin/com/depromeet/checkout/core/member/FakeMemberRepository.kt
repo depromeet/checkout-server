@@ -4,7 +4,8 @@ import java.time.Instant
 
 /**
  * 메모리에 저장하는 [MemberRepository]. 번호 발급과 유일 제약(활성 로그인 수단)을 실제 구현처럼 지킨다.
- * 실제 구현은 유일 제약 위반에 Spring 예외를 던지고, 이 구현은 [IllegalStateException] 을 던진다.
+ * 가입([signUp])은 실제 구현처럼 이미 있는 활성 로그인 수단을 [SignUpResult.AlreadySignedUp] 으로 알리고 아무것도 저장하지 않는다.
+ * 로그인 수단 저장([saveCredential])의 유일 제약 위반은 실제 구현이 Spring 예외를 던지고, 이 구현은 [IllegalStateException] 을 던진다.
  */
 class FakeMemberRepository : MemberRepository {
     private val members = mutableMapOf<Long, Member>()
@@ -44,11 +45,11 @@ class FakeMemberRepository : MemberRepository {
     override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
         credentials.find { it.provider == provider && it.providerUserId == providerUserId && it.revokedAt == null }
 
-    override fun signUp(member: Member, provider: AuthProvider, providerUserId: String): Member {
-        check(findActiveCredential(provider, providerUserId) == null) { "활성 로그인 수단 중복" }
+    override fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult {
+        findActiveCredential(provider, providerUserId)?.let { return SignUpResult.AlreadySignedUp(it.memberId) }
         val saved = save(member)
         saveCredential(MemberCredential.create(saved.id!!, provider, providerUserId, saved.createdAt))
-        return saved
+        return SignUpResult.SignedUp(saved)
     }
 
     override fun withdraw(member: Member): Boolean {
