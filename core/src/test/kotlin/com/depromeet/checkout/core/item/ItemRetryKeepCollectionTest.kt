@@ -131,6 +131,38 @@ class ItemRetryKeepCollectionTest {
     }
 
     @Test
+    fun `철회 뒤 남은 다시 정리를 끝내려는데 워커가 먼저 결과 없이 끝냈어도 정리 실패 그대로면 새로 받는다`() {
+        val itemId = failedWithCategory()
+        service.retry(memberId, itemId)
+        withdraw()
+        reagree()
+        jobs.beforeFailUnfinished = { id, now -> endByWorker(id, now) }
+
+        service.retry(memberId, itemId)
+
+        assertEquals(2, jobs.all().count { it.jobType == JobType.ANALYZE && it.reason == JobReason.RETRY })
+        assertEquals(2, service.limits(memberId).retry.used)
+        assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `철회 뒤 남은 다시 정리를 끝내려는데 워커가 먼저 끝내 정리 실패에서 벗어났으면 409 이고 새 작업을 넣지 않는다`() {
+        val itemId = failedWithCategory()
+        service.retry(memberId, itemId)
+        withdraw()
+        reagree()
+        jobs.beforeFailUnfinished = { id, now ->
+            endByWorker(id, now)
+            items.put(items.findById(itemId)!!.copy(processStatus = ProcessStatus.DONE, failCode = null))
+        }
+
+        assertError(ItemError.ITEM_RETRY_NOT_ALLOWED) { service.retry(memberId, itemId) }
+
+        assertEquals(1, jobs.all().count { it.jobType == JobType.ANALYZE })
+        assertEquals(1, service.limits(memberId).retry.used)
+    }
+
+    @Test
     fun `다시 정리 작업이 끝나면 다시 정리하는 중이 아니다`() {
         val itemId = failedWithCategory()
         service.retry(memberId, itemId)
@@ -227,6 +259,12 @@ class ItemRetryKeepCollectionTest {
             categorySource = source,
         ),
     ).id!!
+
+    /** 워커가 작업을 먼저 끝낸다. 철회한 다시 정리를 결과 없이 끝내는 것을 흉내 낸다. */
+    private fun endByWorker(jobId: Long, now: Instant) {
+        val attempt = jobs.start(jobId, now, now) ?: return
+        jobs.fail(jobId, attempt, AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, null, now)
+    }
 
     private fun withdraw() = appendAiTransfer(TermsAction.WITHDRAWN)
 

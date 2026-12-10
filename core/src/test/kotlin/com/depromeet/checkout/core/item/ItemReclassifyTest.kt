@@ -79,6 +79,13 @@ class ItemReclassifyTest {
     }
 
     @Test
+    fun `없는 저장물은 404 다`() {
+        val error = assertFailsWith<AppException> { service.reclassify(memberId, 999) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
     fun `다른 회원의 저장물이나 지운 저장물은 404 다`() {
         val others = items.put(savedItem(memberId = memberId + 100, category = null)).id!!
         val deleted = items.put(savedItem(memberId = memberId, category = null, deletedAt = NOW)).id!!

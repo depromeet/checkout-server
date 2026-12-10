@@ -26,6 +26,7 @@ class ItemMemoClassifyTest {
     private val queue = FakeJobQueue()
     private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 1)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
+    private val writeService = ItemWriteService(members, items, jobs, settings)
     private val memberId = members.save(agreedMember()).id!!
 
     @Test
@@ -85,6 +86,23 @@ class ItemMemoClassifyTest {
         assertEquals(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, old.lastErrorCode)
         assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
         assertEquals(JobStatus.QUEUED, new.status)
+    }
+
+    @Test
+    fun `메모 자동 분류를 끝낸 뒤 같은 메모를 먼저 저장한 요청에 밀려 메모를 바꾸지 못하면 메모 자동 분류를 다시 넣는다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "처음 메모")
+        val first = analyzeJobs(itemId).single()
+        // 앞 분류를 끝내는 사이 같은 메모로 고친 다른 요청이 먼저 저장한다. 그 요청의 메모 자동 분류는 아직 만들어지지 않았다.
+        jobs.beforeFailUnfinished = { _, now -> items.updateMemo(itemId, "고친 메모", now) }
+
+        val jobIds = writeService.changeMemo(itemId, "고친 메모", NOW)
+
+        val (old, new) = analyzeJobs(itemId)
+        assertEquals(first.id, old.id)
+        assertEquals(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, old.lastErrorCode)
+        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+        assertEquals(listOf(new.id), jobIds)
     }
 
     @Test
