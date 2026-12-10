@@ -126,6 +126,19 @@ class AuthTokenTest {
     }
 
     @Test
+    fun `탈취 감지 로그에 폐기된 뒤 지난 시간과 유예 시간을 남긴다`() {
+        val login = login()
+        authService.reissue(login.tokens.refreshToken)
+        val later = authServiceAt(NOW.plusSeconds(95))
+
+        val error = assertFailsWith<AppException> { later.reissue(login.tokens.refreshToken) }
+
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        val detail = assertNotNull(error.detail)
+        assertTrue("폐기 뒤 95초 지나 다시 옴(유예 ${REUSE_GRACE.seconds}초)" in detail, detail)
+    }
+
+    @Test
     fun `탈취 감지로 지울 때 다른 회원의 토큰은 건드리지 않는다`() {
         val login = login()
         authService.reissue(login.tokens.refreshToken)

@@ -18,14 +18,20 @@ import org.springframework.web.ErrorResponse as SpringErrorResponse
 /**
  * 모든 예외를 실패 응답 형식으로 바꾸는 한 곳.
  * 응답 메시지는 에러 코드의 문구만 쓰고, 예외의 상세 내용은 로그에만 남긴다. 500대 응답은 ERROR, 나머지는 WARN 으로 기록한다.
+ * 다만 외부 서비스의 호출 한도 초과([ErrorCategory.UPSTREAM_RATE_LIMITED])는 503 이어도 WARN 이다. 사용자가 너무 자주 시도해 생기는 일이라
+ * 장애 경보(ERROR 로그 수)에 넣지 않는다.
  */
 @RestControllerAdvice
 class GlobalExceptionHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
     @ExceptionHandler(AppException::class)
-    fun handleApp(e: AppException): ResponseEntity<ErrorResponse> =
-        respond(e.errorCode, e.errorCode.category.toHttpStatus(), e)
+    fun handleApp(e: AppException): ResponseEntity<ErrorResponse> {
+        val category = e.errorCode.category
+        val status = category.toHttpStatus()
+        val error = status.is5xxServerError && category != ErrorCategory.UPSTREAM_RATE_LIMITED
+        return respond(e.errorCode, status, e, error)
+    }
 
     @ExceptionHandler(
         MethodArgumentNotValidException::class,
@@ -52,8 +58,13 @@ class GlobalExceptionHandler {
         return respond(errorCode, status, e)
     }
 
-    private fun respond(errorCode: ErrorCode, status: HttpStatus, e: Exception): ResponseEntity<ErrorResponse> {
-        if (status.is5xxServerError) {
+    private fun respond(
+        errorCode: ErrorCode,
+        status: HttpStatus,
+        e: Exception,
+        error: Boolean = status.is5xxServerError,
+    ): ResponseEntity<ErrorResponse> {
+        if (error) {
             log.error("[{}] {}", errorCode.name, e.message, e)
         } else {
             log.warn("[{}] {}", errorCode.name, e.message)
@@ -66,6 +77,8 @@ class GlobalExceptionHandler {
         ErrorCategory.NOT_FOUND -> HttpStatus.NOT_FOUND
         ErrorCategory.CONFLICT -> HttpStatus.CONFLICT
         ErrorCategory.TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS
+        ErrorCategory.UPSTREAM_RATE_LIMITED -> HttpStatus.SERVICE_UNAVAILABLE
+        ErrorCategory.SERVICE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
         ErrorCategory.INTERNAL -> HttpStatus.INTERNAL_SERVER_ERROR
         ErrorCategory.UNAUTHORIZED -> HttpStatus.UNAUTHORIZED
         ErrorCategory.FORBIDDEN -> HttpStatus.FORBIDDEN

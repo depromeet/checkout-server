@@ -1,5 +1,5 @@
 # 개발 서버용. 서버 설정값은 같은 폴더의 .env 로 준다(docs/deployment.md 7절).
-# 서버에서는 /srv/checkout 에 이 파일, Caddyfile, .env 를 두고 그 폴더에서 실행한다.
+# 서버에서는 /srv/checkout 에 이 파일, Caddyfile, observability/, .env 를 두고 그 폴더에서 실행한다.
 #
 # 배포는 `docker compose pull app && docker compose up -d` 만 쓴다. `docker compose down` 은 쓰지 않는다.
 # down 은 모든 컨테이너를 지워 DB·Caddy까지 멈추고, -v 를 붙이면 인증서 볼륨이 지워진다.
@@ -48,10 +48,15 @@ services:
     logging: *logging
 
   # HTTPS 종단. SITE_ADDRESS 로 받은 호스트의 인증서를 자동으로 발급·갱신하고 app:8080 으로 넘긴다.
+  # /loki/api/v1/* 는 운영 Grafana 가 개발 로그를 읽는 길이다(Caddyfile).
   caddy:
     image: caddy:2
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?.env 에 SITE_ADDRESS 를 설정하세요}
+      # 개발 로그를 읽을 수 있는 운영 서버 고정 IP 와 Basic 인증 비밀번호의 bcrypt 해시(docs/deployment.md 7절 "개발 서버 로그").
+      # 값 없이 Caddyfile 을 읽으면 Caddy 가 뜨지 못해 API 까지 멈추므로, 없으면 여기서 먼저 멈춘다.
+      LOKI_READER_IP: ${LOKI_READER_IP:?.env 에 LOKI_READER_IP 를 설정하세요 (운영 서버 고정 IP)}
+      LOKI_READER_PASSWORD_HASH: ${LOKI_READER_PASSWORD_HASH:?.env 에 LOKI_READER_PASSWORD_HASH 를 설정하세요 (작은따옴표로 감싼 bcrypt 해시)}
     ports:
       - "80:80"
       - "443:443"
@@ -64,7 +69,36 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # 개발 앱 로그. 7일 보관하고 바깥 포트는 없다. 운영 Grafana 는 Caddy 를 거쳐 읽는다.
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yaml"]
+    mem_limit: 192m
+    volumes:
+      - ./observability/loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    restart: unless-stopped
+    logging: *logging
+
+  # 앱 컨테이너 로그만 Docker API 로 읽어 Loki 에 넣는다. 지표와 다른 컨테이너 로그는 모으지 않는다.
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data", "--disable-reporting"]
+    mem_limit: 128m
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy/data
+      # 컨테이너 목록과 로그를 Docker API 로 읽는다. 소켓은 :ro 여도 접속은 된다.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+    logging: *logging
+
 volumes:
   # 발급받은 인증서. 지우면 다시 발급받는데, 짧은 시간에 반복하면 발급 횟수 제한에 걸린다.
   caddy-data:
   caddy-config:
+  # 개발 로그(7일)와 Alloy 가 어디까지 읽었는지. 지워도 서버는 돌고, 그동안의 로그만 사라진다.
+  loki-data:
+  alloy-data:

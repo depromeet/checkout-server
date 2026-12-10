@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.member
 
+import com.depromeet.checkout.core.common.error.AppException
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -119,6 +120,51 @@ class MemberTest {
         assertEquals(setOf(TermsType.AI_TRANSFER), member.missingRequiredTerms())
         assertFalse(member.aiTransferAgreed())
         assertFalse(member.canSendToExternalAi())
+    }
+
+    @Test
+    fun `외부 AI 로 보낼 수 없는 이유는 상태에 따라 하나로 정해지고 보낼 수 있으면 없다`() {
+        val base = Member.create("나현", null, NOW)
+        val cases = mapOf(
+            base.copy(termsAgreements = requiredAgreed(NOW)) to null,
+            base.copy(termsAgreements = otherRequiredAgreed(NOW)) to ExternalAiRefusalReason.REQUIRED_TERMS_MISSING,
+            base.copy(termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER)) to
+                ExternalAiRefusalReason.AI_TRANSFER_WITHDRAWN,
+            base.copy(termsAgreements = requiredAgreed(NOW)).withdraw(LATER) to
+                ExternalAiRefusalReason.MEMBER_NOT_ACTIVE,
+        )
+
+        for ((member, reason) in cases) {
+            assertEquals(reason, member.externalAiRefusalReason(), member.termsAgreements.toString())
+            assertEquals(reason == null, member.canSendToExternalAi())
+        }
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원의 거절 상세는 남은 약관이 비어 있어도 철회가 이유라고 남긴다`() {
+        val member = Member.create("나현", null, NOW).copy(
+            id = 7,
+            termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER),
+        )
+
+        val error = assertFailsWith<AppException> { member.requireExternalAiAllowed() }
+
+        assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
+        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=AI_TRANSFER_WITHDRAWN missing=[]", error.detail)
+    }
+
+    @Test
+    fun `필수 약관 동의가 남은 회원의 거절 상세는 이유와 남은 약관을 남긴다`() {
+        val member = Member.create("나현", null, NOW).copy(id = 7, termsAgreements = otherRequiredAgreed(NOW))
+
+        val error = assertFailsWith<AppException> { member.requireExternalAiAllowed() }
+
+        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=REQUIRED_TERMS_MISSING missing=[AI_TRANSFER]", error.detail)
+    }
+
+    @Test
+    fun `외부 AI 로 보낼 수 있는 회원은 거절하지 않는다`() {
+        Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW)).requireExternalAiAllowed()
     }
 
     @Test

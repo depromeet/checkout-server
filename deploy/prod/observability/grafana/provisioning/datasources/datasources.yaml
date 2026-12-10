@@ -15,3 +15,16 @@ datasources:
     access: proxy
     url: http://loki:3100
     editable: false
+
+  # 개발 서버 Loki(7일 보관). 개발 서버 Caddy 가 운영 서버 IP 에서 온 GET 만 Basic 인증을 거쳐 넘긴다(docs/deployment.md 7절 "개발 서버 로그").
+  # 비밀번호(DEV_LOKI_PASSWORD)가 없으면 이 데이터 소스만 401 로 실패한다.
+  - name: Loki (개발)
+    uid: loki-dev
+    type: loki
+    access: proxy
+    url: https://dev-api.check-out.dev
+    basicAuth: true
+    basicAuthUser: grafana
+    secureJsonData:
+      basicAuthPassword: $DEV_LOKI_PASSWORD
+    editable: false

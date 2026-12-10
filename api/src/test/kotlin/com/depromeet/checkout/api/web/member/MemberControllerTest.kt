@@ -228,13 +228,13 @@ class MemberControllerTest {
     }
 
     @Test
-    fun `카카오 연결 끊기에 실패하면 500 AUTH_OAUTH_UNAVAILABLE 로 응답한다`() {
+    fun `카카오 연결 끊기에 실패하면 503 AUTH_OAUTH_UNAVAILABLE 로 응답한다`() {
         willThrow(AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "test"))
             .given(authService).withdraw(42, setOf(WithdrawalReason.OTHER))
 
         mockMvc
             .perform(leave(TestJwt.token(42), """{"reasons":["OTHER"]}"""))
-            .andExpect(status().isInternalServerError)
+            .andExpect(status().isServiceUnavailable)
             .andExpect(jsonPath("$.code").value("AUTH_OAUTH_UNAVAILABLE"))
     }
 
