@@ -120,6 +120,20 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         limit: Limit,
     ): List<ProcessingJobJpaEntity>
 
+    /** 전이 8. 아직 오래 대기 중인 작업만. 동시에 부르면 행 잠금 뒤 조건을 다시 보므로 하나만 갱신한다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update ProcessingJobJpaEntity j set j.status = 'QUEUED', j.statusChangedAt = :now
+        where j.id = :id and j.status in ('PENDING', 'QUEUED') and j.statusChangedAt < :queuedBefore
+        """,
+    )
+    fun markRepublished(
+        @Param("id") id: Long,
+        @Param("queuedBefore") queuedBefore: Instant,
+        @Param("now") now: Instant,
+    ): Int
+
     /**
      * 저장물마다 가장 최근 정리 작업의 생성 시각. 메모 자동 분류 작업은 정리 요청이 아니라 세지 않는다.
      * idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다.

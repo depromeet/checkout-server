@@ -86,23 +86,37 @@ class ProcessingJobService(
         }
     }
 
-    /** 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다. */
+    /**
+     * 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다.
+     *
+     * PENDING·QUEUED 작업은 [ProcessingJobRepository.markRepublished] 로 시각을 올린 작업만 발행한다. 여러 스케줄러가 겹쳐도
+     * 하나만 발행하고, 다음 주기에 같은 작업을 또 발행하지 않는다.
+     *
+     * RUNNING 작업은 시각을 올리지 않고 발행한다. 시각을 올리면 [ProcessingJobRepository.start] 가 멈춘 작업으로 보지 않아
+     * 다시 발행한 메시지로 실행을 잡지 못한다.
+     */
     fun republishStale(): Int {
         val now = clock.instant()
+        val queuedBefore = now.minus(settings.republishAfter)
         val stale = jobRepository.findStale(
-            queuedBefore = now.minus(settings.republishAfter),
+            queuedBefore = queuedBefore,
             runningBefore = now.minus(settings.runningTimeout),
             limit = settings.republishBatchSize,
         )
-        stale.forEach { publish(it.id!!) }
-        if (stale.isNotEmpty()) {
+        val republished = stale.filter { job ->
+            val claimed =
+                job.status == JobStatus.RUNNING || jobRepository.markRepublished(job.id!!, queuedBefore, now) == 1
+            if (claimed) jobQueue.publish(job.id!!)
+            claimed
+        }
+        if (republished.isNotEmpty()) {
             log.info(
                 "멈춘 작업을 다시 발행했다: count={}, jobIds={}",
-                stale.size,
-                stale.take(LOGGED_JOB_IDS_MAX).map { it.id },
+                republished.size,
+                republished.take(LOGGED_JOB_IDS_MAX).map { it.id },
             )
         }
-        return stale.size
+        return republished.size
     }
 
     private fun recordFailure(job: ProcessingJob, attempt: Int, failure: JobFailure, message: JobMessage) {
