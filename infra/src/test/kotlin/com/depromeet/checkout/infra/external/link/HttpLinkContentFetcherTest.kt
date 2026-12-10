@@ -32,6 +32,9 @@ import kotlin.test.assertTrue
 
 private const val MEGABYTE = 1024 * 1024
 
+/** 남은 본문을 받지 않았다면 이 시간 안에 끝난다. 큰 본문을 끝까지 받으면 3초가 넘게 걸린다. */
+private val QUICK: Duration = Duration.ofMillis(1_500)
+
 class HttpLinkContentFetcherTest {
     private val youtube = MockWebServer()
     private val web = MockWebServer()
@@ -602,108 +605,143 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
-    fun `압축한 응답도 HTML이 아니거나 3MB를 넘으면 남은 본문을 받지 않고 끝낸다`() {
-        // 앞부분은 잘 줄어드는 글자라 첫 1MB 안에 다 온다. 뒤는 줄지 않는 글자라 끝까지 받으면 압축된 채로 3초가 넘게 걸린다.
-        val tail = incompressibleText(8 * MEGABYTE)
-        web.enqueue(
-            gzipped(200, "application/pdf", "%PDF-".padEnd(4 * MEGABYTE, 'a') + tail)
-                .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build(),
-        )
-        web.enqueue(
-            gzipped(
-                200,
-                "text/html;charset=UTF-8",
-                "<html><head><title>글 제목</title></head><body>".padEnd(4 * MEGABYTE, 'a') + tail,
-            )
-                .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build(),
-        )
+    fun `압축한 PDF 는 남은 본문을 받지 않고 HTML 아님 누락으로 끝난다`() {
+        web.enqueue(slowGzipped("application/pdf", "%PDF-"))
 
-        val notHtml = timed { fetcher.fetch(web.url("/files/big.pdf").toString()) }
-        val page = timed { fetcher.fetch(web.url("/post/big").toString()) }
+        val (result, elapsed) = timed { fetcher.fetch(web.url("/files/big.pdf").toString()) }
 
-        assertEquals(FetchMiss.NOT_HTML, notHtml.first.miss)
-        assertTrue(notHtml.second < Duration.ofMillis(1_500), "PDF ${notHtml.second}")
-        assertEquals("글 제목", page.first.title)
-        assertTrue(page.second < Duration.ofMillis(1_500), "HTML ${page.second}")
+        assertEquals(FetchMiss.NOT_HTML, result.miss)
+        assertTrue(elapsed < QUICK, "PDF $elapsed")
     }
 
     @Test
-    fun `오류·리다이렉트 응답은 본문이 커도 남은 본문을 받지 않고 상태 코드로 분류한다`() {
-        // 큰 본문을 끝까지 받으면 4초가 걸려 전체 시간 상한(1.5초)을 넘긴다. 넘기면 상태 코드와 상관없이 '받을 수 없음'이 된다.
-        val limited = limitedFetcher(Duration.ofMillis(1_500))
+    fun `압축한 큰 HTML 은 앞 3MB 만 읽고 남은 본문을 받지 않고 제목을 돌려준다`() {
+        web.enqueue(slowGzipped("text/html;charset=UTF-8", "<html><head><title>글 제목</title></head><body>"))
+
+        val (result, elapsed) = timed { fetcher.fetch(web.url("/post/big").toString()) }
+
+        assertEquals("글 제목", result.title)
+        assertTrue(elapsed < QUICK, "HTML $elapsed")
+    }
+
+    // 아래 오류·리다이렉트 테스트의 큰 본문은 끝까지 받으면 4초가 걸려 전체 시간 상한(1.5초)을 넘긴다.
+    // 넘기면 상태 코드와 상관없이 '받을 수 없음'이 된다.
+
+    @Test
+    fun `본문이 큰 404 는 끝까지 받지 않고 LINK_NOT_FOUND 로 끝난다`() {
+        val limited = limitedFetcher()
+        web.enqueue(slowBody(404))
+
+        val (error, elapsed) = timed { assertFailsWith<AppException> { limited.fetch(web.url("/gone").toString()) } }
+
+        assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+        assertTrue(elapsed < QUICK, "404 $elapsed")
+    }
+
+    @Test
+    fun `본문이 큰 403 은 끝까지 받지 않고 LINK_BLOCKED 로 끝난다`() {
+        val limited = limitedFetcher()
+        web.enqueue(slowBody(403))
+
+        val (error, elapsed) = timed { assertFailsWith<AppException> { limited.fetch(web.url("/blocked").toString()) } }
+
+        assertEquals(LinkError.LINK_BLOCKED, error.errorCode)
+        assertTrue(elapsed < QUICK, "403 $elapsed")
+    }
+
+    @Test
+    fun `본문이 큰 429 는 끝까지 받지 않고 LINK_RATE_LIMITED 로 끝난다`() {
+        val limited = limitedFetcher()
+        web.enqueue(slowBody(429))
+
+        val (error, elapsed) = timed { assertFailsWith<AppException> { limited.fetch(web.url("/busy").toString()) } }
+
+        assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
+        assertTrue(elapsed < QUICK, "429 $elapsed")
+    }
+
+    @Test
+    fun `본문이 큰 노션 404 는 끝까지 받지 않고 비공개 누락으로 끝난다`() {
+        val limited = limitedFetcher()
         val notionUrl = "http://www.notion.so:${web.port}/someone/Page-Title-0123456789abcdef0123456789abcdef"
-        val cases = listOf<Pair<String, () -> Unit>>(
-            "404" to {
-                web.enqueue(slowBody(404))
-                val error = assertFailsWith<AppException> { limited.fetch(web.url("/gone").toString()) }
-                assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
-            },
-            "403" to {
-                web.enqueue(slowBody(403))
-                val error = assertFailsWith<AppException> { limited.fetch(web.url("/blocked").toString()) }
-                assertEquals(LinkError.LINK_BLOCKED, error.errorCode)
-            },
-            "429" to {
-                web.enqueue(slowBody(429))
-                val error = assertFailsWith<AppException> { limited.fetch(web.url("/busy").toString()) }
-                assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
-            },
-            "notion 404" to {
-                web.enqueue(slowBody(404))
-                assertEquals(FetchMiss.BLOCKED, limited.fetch(notionUrl).miss)
-            },
-            "redirect" to {
-                web.enqueue(slowBody(301).newBuilder().addHeader("Location", "/moved").build())
-                web.enqueue(html(200, ARTICLE_HTML))
-                assertEquals("글 제목", limited.fetch(web.url("/old").toString()).title)
-            },
-            "304" to {
-                web.enqueue(slowBody(304))
-                val error = assertFailsWith<AppException> { limited.fetch(web.url("/cached").toString()) }
-                assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
-            },
-        )
+        web.enqueue(slowBody(404))
 
-        for ((name, case) in cases) {
-            val elapsed = timed { case() }.second
-            assertTrue(elapsed < Duration.ofMillis(1_500), "$name $elapsed")
-        }
+        val (result, elapsed) = timed { limited.fetch(notionUrl) }
+
+        assertEquals(FetchMiss.BLOCKED, result.miss)
+        assertTrue(elapsed < QUICK, "notion 404 $elapsed")
     }
 
     @Test
-    fun `robots_txt 응답도 본문이 커도 남은 본문을 받지 않는다`() {
-        val limited = limitedFetcher(Duration.ofMillis(1_500))
-        val cases = listOf<Pair<String, () -> Unit>>(
-            // 4xx 는 robots.txt 가 없는 것(모두 허용)이라 페이지를 받는다.
-            "404" to {
-                pages.robotsByHost["notfound.example"] = slowBody(404)
-                web.enqueue(html(200, ARTICLE_HTML))
-                assertEquals("글 제목", limited.fetch(localUrl("notfound.example/post")).title)
-            },
-            "429" to {
-                pages.robotsByHost["busy.example"] = slowBody(429)
-                val error = assertFailsWith<AppException> { limited.fetch(localUrl("busy.example/post")) }
-                assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
-            },
-            "redirect" to {
-                pages.robotsByHost["moved.example"] =
-                    slowBody(301).newBuilder().addHeader("Location", localUrl("rules.example/robots.txt")).build()
-                pages.robotsByHost["rules.example"] = robotsTxt("User-agent: *\nDisallow: /post\n")
-                assertEquals(FetchMiss.ROBOTS_DISALLOWED, limited.fetch(localUrl("moved.example/post")).miss)
-            },
-            // 500KiB 를 넘는 robots.txt 는 앞부분만 읽는다.
-            "big" to {
-                pages.robotsByHost["big.example"] =
-                    robotsTxt("User-agent: *\nDisallow: /post\n# ".padEnd(8 * MEGABYTE, 'a'))
-                        .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build()
-                assertEquals(FetchMiss.ROBOTS_DISALLOWED, limited.fetch(localUrl("big.example/post")).miss)
-            },
-        )
+    fun `본문이 큰 리다이렉트는 끝까지 받지 않고 옮긴 페이지의 제목을 돌려준다`() {
+        val limited = limitedFetcher()
+        web.enqueue(slowBody(301).newBuilder().addHeader("Location", "/moved").build())
+        web.enqueue(html(200, ARTICLE_HTML))
 
-        for ((name, case) in cases) {
-            val elapsed = timed { case() }.second
-            assertTrue(elapsed < Duration.ofMillis(1_500), "$name $elapsed")
-        }
+        val (result, elapsed) = timed { limited.fetch(web.url("/old").toString()) }
+
+        assertEquals("글 제목", result.title)
+        assertTrue(elapsed < QUICK, "redirect $elapsed")
+    }
+
+    @Test
+    fun `본문이 큰 304 는 끝까지 받지 않고 LINK_UNAVAILABLE 로 끝난다`() {
+        val limited = limitedFetcher()
+        web.enqueue(slowBody(304))
+
+        val (error, elapsed) = timed { assertFailsWith<AppException> { limited.fetch(web.url("/cached").toString()) } }
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+        assertTrue(elapsed < QUICK, "304 $elapsed")
+    }
+
+    @Test
+    fun `본문이 큰 robots_txt 404 는 끝까지 받지 않고 모두 허용으로 보고 페이지를 받는다`() {
+        val limited = limitedFetcher()
+        pages.robotsByHost["notfound.example"] = slowBody(404)
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val (result, elapsed) = timed { limited.fetch(localUrl("notfound.example/post")) }
+
+        assertEquals("글 제목", result.title)
+        assertTrue(elapsed < QUICK, "404 $elapsed")
+    }
+
+    @Test
+    fun `본문이 큰 robots_txt 429 는 끝까지 받지 않고 LINK_RATE_LIMITED 로 끝난다`() {
+        val limited = limitedFetcher()
+        pages.robotsByHost["busy.example"] = slowBody(429)
+
+        val (error, elapsed) = timed { assertFailsWith<AppException> { limited.fetch(localUrl("busy.example/post")) } }
+
+        assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
+        assertTrue(elapsed < QUICK, "429 $elapsed")
+    }
+
+    @Test
+    fun `본문이 큰 robots_txt 리다이렉트는 끝까지 받지 않고 옮긴 규칙을 적용한다`() {
+        val limited = limitedFetcher()
+        pages.robotsByHost["moved.example"] =
+            slowBody(301).newBuilder().addHeader("Location", localUrl("rules.example/robots.txt")).build()
+        pages.robotsByHost["rules.example"] = robotsTxt("User-agent: *\nDisallow: /post\n")
+
+        val (result, elapsed) = timed { limited.fetch(localUrl("moved.example/post")) }
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+        assertTrue(elapsed < QUICK, "redirect $elapsed")
+    }
+
+    @Test
+    fun `500KiB 를 넘는 robots_txt 는 앞부분만 읽고 남은 본문을 받지 않고 규칙을 적용한다`() {
+        val limited = limitedFetcher()
+        pages.robotsByHost["big.example"] =
+            robotsTxt("User-agent: *\nDisallow: /post\n# ".padEnd(8 * MEGABYTE, 'a'))
+                .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build()
+
+        val (result, elapsed) = timed { limited.fetch(localUrl("big.example/post")) }
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+        assertTrue(elapsed < QUICK, "big $elapsed")
     }
 
     @Test
@@ -779,7 +817,8 @@ class HttpLinkContentFetcherTest {
         .throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS)
         .build()
 
-    private fun limitedFetcher(totalTimeout: Duration) = HttpLinkContentFetcher(
+    /** 전체 시간 상한을 [totalTimeout] 으로 줄인 수집기. 큰 본문을 끝까지 받으면 상한에 걸려 '받을 수 없음'이 된다. */
+    private fun limitedFetcher(totalTimeout: Duration = QUICK) = HttpLinkContentFetcher(
         LinkFetchProperties(userAgent = TEST_USER_AGENT, totalTimeout = totalTimeout),
         dnsResolver = FakeDnsResolver(),
         localServerPorts = setOf(web.port),
@@ -797,6 +836,14 @@ class HttpLinkContentFetcherTest {
             .body(compressed)
             .build()
     }
+
+    /**
+     * [prefix] 뒤를 채운 4MB 와 줄지 않는 8MB 를 gzip 으로 압축해 1MB씩 0.5초 간격으로 보내는 응답.
+     * 앞부분은 잘 줄어드는 글자라 첫 1MB 안에 다 온다. 뒤는 줄지 않는 글자라 끝까지 받으면 압축된 채로 3초가 넘게 걸린다.
+     */
+    private fun slowGzipped(contentType: String, prefix: String): MockResponse =
+        gzipped(200, contentType, prefix.padEnd(4 * MEGABYTE, 'a') + incompressibleText(8 * MEGABYTE))
+            .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build()
 
     /** zlib 머리를 붙인 deflate 압축. */
     private fun deflate(bytes: ByteArray): ByteArray {
