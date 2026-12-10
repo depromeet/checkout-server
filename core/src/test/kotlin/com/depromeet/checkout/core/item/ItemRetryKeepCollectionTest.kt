@@ -233,6 +233,24 @@ class ItemRetryKeepCollectionTest {
     }
 
     @Test
+    fun `상세가 가장 최근 정리 작업을 읽는 사이 다시 정리가 메모 벡터 작업으로 넘어가도 다시 정리하는 중이다`() {
+        // 직접 고른 카테고리라 자동 분류 대상이 아니어서, 상세는 다시 정리 판정에서만 가장 최근 정리 작업을 읽는다.
+        val itemId = failedWithCategory(source = CategorySource.USER)
+        handOverToMemoEmbedRightAfterReadingLatestAnalyze(itemId)
+
+        assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `AI 가 고른 카테고리여도 상세가 가장 최근 정리 작업을 읽는 사이 다시 정리가 넘어가면 다시 정리하는 중이다`() {
+        // 자동 분류 대상이라 상세가 분류 중 판정을 위해 가장 최근 정리 작업을 먼저 읽는다.
+        val itemId = failedWithCategory(source = CategorySource.AI)
+        handOverToMemoEmbedRightAfterReadingLatestAnalyze(itemId)
+
+        assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
     fun `다시 정리가 끝나 진행 중인 벡터 작업이 없으면 가장 최근 정리 작업이 다시 정리여도 다시 정리하는 중이 아니다`() {
         val itemId = failedWithCategory()
         val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
@@ -248,6 +266,20 @@ class ItemRetryKeepCollectionTest {
         jobs.complete(retry.id!!, jobs.start(retry.id!!, NOW, NOW)!!, NOW)
         check(jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.RETRY, NOW)) == null)
         return retry
+    }
+
+    /**
+     * 다시 정리의 정리 작업이 진행 중이고 메모 벡터 작업이 대기 중인 상태를 만든다. 가장 최근 정리 작업을 처음 읽은 직후에 정리 작업이
+     * 끝나(DONE) 다시 정리가 대기 중인 메모 벡터 작업으로 넘어간다([embedFinishesProcessing]). 처음부터 끝까지 다시 정리하는 중이다.
+     */
+    private fun handOverToMemoEmbedRightAfterReadingLatestAnalyze(itemId: Long) {
+        val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
+        val attempt = jobs.start(retry.id!!, NOW, NOW)!!
+        jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, NOW))!!
+        jobs.afterFindLatestAnalyze = {
+            jobs.afterFindLatestAnalyze = null
+            jobs.complete(retry.id!!, attempt, NOW)
+        }
     }
 
     private fun failedWithCategory(source: CategorySource = CategorySource.AI): Long = items.put(
