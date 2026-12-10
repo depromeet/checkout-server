@@ -90,8 +90,7 @@ class ProcessingJobService(
         val republished = stale.filter { job ->
             val claimed =
                 job.status == JobStatus.RUNNING || jobRepository.markRepublished(job.id!!, queuedBefore, now) == 1
-            if (claimed) jobQueue.publish(job.id!!)
-            claimed
+            claimed && republish(job)
         }
         if (republished.isNotEmpty()) {
             log.info(
@@ -101,6 +100,18 @@ class ProcessingJobService(
             )
         }
         return republished.size
+    }
+
+    /**
+     * 다시 발행한다. 실패해도 나머지 작업은 이어서 발행하고 실패한 작업만 빠진다. 시각을 이미 올린 작업은 [ProcessingJobSettings.republishAfter]
+     * 뒤 다음 재발행에서 다시 잡힌다.
+     */
+    private fun republish(job: ProcessingJob): Boolean = try {
+        jobQueue.publish(job.id!!)
+        true
+    } catch (e: Exception) {
+        log.warn("멈춘 작업을 다시 발행하지 못했다: jobId={}, cause={}", job.id, e.javaClass.simpleName)
+        false
     }
 
     private fun recordFailure(job: ProcessingJob, attempt: Int, failure: JobFailure, message: JobMessage) {

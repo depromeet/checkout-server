@@ -210,6 +210,35 @@ class ProcessingJobServiceTest {
     }
 
     @Test
+    fun `다시 발행하지 못한 작업은 빼고 나머지는 발행해 로그에 남긴다`(output: CapturedOutput) {
+        val failing = publishedJob()
+        val other = publishedJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+        jobQueue.onPublish = { if (it == failing.id) throw RuntimeException("큐 장애") }
+
+        val count = service.republishStale()
+
+        assertEquals(1, count)
+        assertTrue(output.out.contains("멈춘 작업을 다시 발행하지 못했다: jobId=${failing.id}"))
+        assertTrue(output.out.contains("멈춘 작업을 다시 발행했다: count=1, jobs=${other.id}:QUEUED"))
+    }
+
+    @Test
+    fun `다시 발행하지 못한 작업은 재발행 대기 시간이 지나면 다시 발행한다`() {
+        val job = publishedJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+        jobQueue.publishFailure = RuntimeException("큐 장애")
+        service.republishStale()
+        jobQueue.publishFailure = null
+        jobQueue.published.clear()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+
+        service.republishStale()
+
+        assertEquals(listOf(job.id), jobQueue.published)
+    }
+
+    @Test
     fun `대상이 묶음 크기보다 많으면 다음 주기에 뒤의 작업을 발행한다`() {
         val small = processingJobService(
             jobRepository,
