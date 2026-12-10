@@ -13,6 +13,7 @@ import okio.Buffer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -20,6 +21,9 @@ import java.nio.charset.Charset
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -43,7 +47,7 @@ class HttpLinkContentFetcherTest {
         fetcher = HttpLinkContentFetcher(
             LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString(), userAgent = TEST_USER_AGENT),
             dnsResolver = FakeDnsResolver(),
-            allowLocalServer = true,
+            localServerPorts = setOf(web.port),
             clock = clock,
         )
     }
@@ -597,6 +601,194 @@ class HttpLinkContentFetcherTest {
         assertTrue(page.second < Duration.ofMillis(1_500), "HTML ${page.second}")
     }
 
+    @Test
+    fun `압축한 응답도 HTML이 아니거나 3MB를 넘으면 남은 본문을 받지 않고 끝낸다`() {
+        // 앞부분은 잘 줄어드는 글자라 첫 1MB 안에 다 온다. 뒤는 줄지 않는 글자라 끝까지 받으면 압축된 채로 3초가 넘게 걸린다.
+        val tail = incompressibleText(8 * MEGABYTE)
+        web.enqueue(
+            gzipped(200, "application/pdf", "%PDF-".padEnd(4 * MEGABYTE, 'a') + tail)
+                .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build(),
+        )
+        web.enqueue(
+            gzipped(
+                200,
+                "text/html;charset=UTF-8",
+                "<html><head><title>글 제목</title></head><body>".padEnd(4 * MEGABYTE, 'a') + tail,
+            )
+                .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build(),
+        )
+
+        val notHtml = timed { fetcher.fetch(web.url("/files/big.pdf").toString()) }
+        val page = timed { fetcher.fetch(web.url("/post/big").toString()) }
+
+        assertEquals(FetchMiss.NOT_HTML, notHtml.first.miss)
+        assertTrue(notHtml.second < Duration.ofMillis(1_500), "PDF ${notHtml.second}")
+        assertEquals("글 제목", page.first.title)
+        assertTrue(page.second < Duration.ofMillis(1_500), "HTML ${page.second}")
+    }
+
+    @Test
+    fun `오류·리다이렉트 응답은 본문이 커도 남은 본문을 받지 않고 상태 코드로 분류한다`() {
+        // 큰 본문을 끝까지 받으면 4초가 걸려 전체 시간 상한(1.5초)을 넘긴다. 넘기면 상태 코드와 상관없이 '받을 수 없음'이 된다.
+        val limited = limitedFetcher(Duration.ofMillis(1_500))
+        val notionUrl = "http://www.notion.so:${web.port}/someone/Page-Title-0123456789abcdef0123456789abcdef"
+        val cases = listOf<Pair<String, () -> Unit>>(
+            "404" to {
+                web.enqueue(slowBody(404))
+                val error = assertFailsWith<AppException> { limited.fetch(web.url("/gone").toString()) }
+                assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+            },
+            "403" to {
+                web.enqueue(slowBody(403))
+                val error = assertFailsWith<AppException> { limited.fetch(web.url("/blocked").toString()) }
+                assertEquals(LinkError.LINK_BLOCKED, error.errorCode)
+            },
+            "429" to {
+                web.enqueue(slowBody(429))
+                val error = assertFailsWith<AppException> { limited.fetch(web.url("/busy").toString()) }
+                assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
+            },
+            "notion 404" to {
+                web.enqueue(slowBody(404))
+                assertEquals(FetchMiss.BLOCKED, limited.fetch(notionUrl).miss)
+            },
+            "redirect" to {
+                web.enqueue(slowBody(301).newBuilder().addHeader("Location", "/moved").build())
+                web.enqueue(html(200, ARTICLE_HTML))
+                assertEquals("글 제목", limited.fetch(web.url("/old").toString()).title)
+            },
+            "304" to {
+                web.enqueue(slowBody(304))
+                val error = assertFailsWith<AppException> { limited.fetch(web.url("/cached").toString()) }
+                assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+            },
+        )
+
+        for ((name, case) in cases) {
+            val elapsed = timed { case() }.second
+            assertTrue(elapsed < Duration.ofMillis(1_500), "$name $elapsed")
+        }
+    }
+
+    @Test
+    fun `robots_txt 응답도 본문이 커도 남은 본문을 받지 않는다`() {
+        val limited = limitedFetcher(Duration.ofMillis(1_500))
+        val cases = listOf<Pair<String, () -> Unit>>(
+            // 4xx 는 robots.txt 가 없는 것(모두 허용)이라 페이지를 받는다.
+            "404" to {
+                pages.robotsByHost["notfound.example"] = slowBody(404)
+                web.enqueue(html(200, ARTICLE_HTML))
+                assertEquals("글 제목", limited.fetch(localUrl("notfound.example/post")).title)
+            },
+            "429" to {
+                pages.robotsByHost["busy.example"] = slowBody(429)
+                val error = assertFailsWith<AppException> { limited.fetch(localUrl("busy.example/post")) }
+                assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
+            },
+            "redirect" to {
+                pages.robotsByHost["moved.example"] =
+                    slowBody(301).newBuilder().addHeader("Location", localUrl("rules.example/robots.txt")).build()
+                pages.robotsByHost["rules.example"] = robotsTxt("User-agent: *\nDisallow: /post\n")
+                assertEquals(FetchMiss.ROBOTS_DISALLOWED, limited.fetch(localUrl("moved.example/post")).miss)
+            },
+            // 500KiB 를 넘는 robots.txt 는 앞부분만 읽는다.
+            "big" to {
+                pages.robotsByHost["big.example"] =
+                    robotsTxt("User-agent: *\nDisallow: /post\n# ".padEnd(8 * MEGABYTE, 'a'))
+                        .newBuilder().throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS).build()
+                assertEquals(FetchMiss.ROBOTS_DISALLOWED, limited.fetch(localUrl("big.example/post")).miss)
+            },
+        )
+
+        for ((name, case) in cases) {
+            val elapsed = timed { case() }.second
+            assertTrue(elapsed < Duration.ofMillis(1_500), "$name $elapsed")
+        }
+    }
+
+    @Test
+    fun `gzip·deflate로 압축한 페이지를 풀어 읽는다`() {
+        web.enqueue(gzipped(200, "text/html;charset=UTF-8", ARTICLE_HTML))
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .addHeader("Content-Encoding", "deflate")
+                .body(Buffer().write(deflate(ARTICLE_HTML.toByteArray(Charsets.UTF_8))))
+                .build(),
+        )
+
+        val gzip = fetcher.fetch(web.url("/gzip").toString())
+        val deflate = fetcher.fetch(web.url("/deflate").toString())
+
+        assertEquals("글 제목", gzip.title)
+        assertEquals("글 제목", deflate.title)
+        assertEquals("gzip, deflate", assertNotNull(takePageRequest()).headers["Accept-Encoding"])
+    }
+
+    @Test
+    fun `요청에 적지 않은 인코딩으로 압축한 응답은 '받을 수 없음' 예외를 던진다`() {
+        web.enqueue(html(200, ARTICLE_HTML).newBuilder().addHeader("Content-Encoding", "br").build())
+
+        val error = assertFailsWith<AppException> { fetcher.fetch(web.url("/brotli").toString()) }
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+    }
+
+    @Test
+    fun `압축한 웹 페이지도 푼 바이트로 앞 3MB까지만 읽는다`() {
+        val head = """<html><head><title>글 제목</title><script>"""
+        val padding = "a".repeat(3 * MEGABYTE - head.length)
+        val afterLimit = """</script><meta property="og:image" content="https://cdn.example/cover.jpg"></head></html>"""
+        web.enqueue(gzipped(200, "text/html;charset=UTF-8", head + padding + afterLimit))
+
+        val result = fetcher.fetch(web.url("/post/13").toString())
+
+        assertEquals("글 제목", result.title)
+        assertNull(result.ogImageUrl)
+    }
+
+    /** 8MB 본문을 1MB씩 0.5초 간격으로 보내는 응답. 끝까지 받으면 4초가 걸린다. */
+    private fun slowBody(code: Int): MockResponse = MockResponse.Builder()
+        .code(code)
+        .addHeader("Content-Type", "text/html;charset=UTF-8")
+        .body("<html>".padEnd(8 * MEGABYTE, 'a'))
+        .throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS)
+        .build()
+
+    private fun limitedFetcher(totalTimeout: Duration) = HttpLinkContentFetcher(
+        LinkFetchProperties(userAgent = TEST_USER_AGENT, totalTimeout = totalTimeout),
+        dnsResolver = FakeDnsResolver(),
+        localServerPorts = setOf(web.port),
+        clock = clock,
+    )
+
+    /** gzip 으로 압축한 본문과 `Content-Encoding: gzip` 을 단 응답. */
+    private fun gzipped(code: Int, contentType: String, body: String): MockResponse {
+        val compressed = Buffer()
+        GZIPOutputStream(compressed.outputStream()).use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        return MockResponse.Builder()
+            .code(code)
+            .addHeader("Content-Type", contentType)
+            .addHeader("Content-Encoding", "gzip")
+            .body(compressed)
+            .build()
+    }
+
+    /** zlib 머리를 붙인 deflate 압축. */
+    private fun deflate(bytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        DeflaterOutputStream(out).use { it.write(bytes) }
+        return out.toByteArray()
+    }
+
+    /** 압축해도 거의 줄지 않는 [length] 자 영숫자. */
+    private fun incompressibleText(length: Int): String {
+        val random = Random(214)
+        val alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        return String(CharArray(length) { alphabet[random.nextInt(alphabet.length)] })
+    }
+
     private fun <T> timed(block: () -> T): Pair<T, Duration> {
         val started = System.nanoTime()
         val result = block()
@@ -657,7 +849,7 @@ class HttpLinkContentFetcherTest {
         val limited = HttpLinkContentFetcher(
             LinkFetchProperties(userAgent = TEST_USER_AGENT, totalTimeout = Duration.ofMillis(500)),
             dnsResolver = FakeDnsResolver(),
-            allowLocalServer = true,
+            localServerPorts = setOf(web.port),
             clock = clock,
         )
 
@@ -757,16 +949,16 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `웹 페이지가 제때 응답하지 않거나 연결되지 않으면 '받을 수 없음' 예외를 던진다`() {
+        val closedPort = ServerSocket(0).use { it.localPort }
         val quickFetcher = HttpLinkContentFetcher(
             LinkFetchProperties(
                 youtubeOembedUrl = youtube.url("/oembed").toString(),
                 readTimeout = Duration.ofMillis(200),
             ),
             dnsResolver = FakeDnsResolver(),
-            allowLocalServer = true,
+            localServerPorts = setOf(web.port, closedPort),
         )
         web.enqueue(html(200, ARTICLE_HTML).newBuilder().headersDelay(2, TimeUnit.SECONDS).build())
-        val closedPort = ServerSocket(0).use { it.localPort }
 
         val slow = assertFailsWith<AppException> { quickFetcher.fetch(web.url("/slow").toString()) }
         val refused = assertFailsWith<AppException> { quickFetcher.fetch("http://closed.example:$closedPort/post") }
@@ -816,7 +1008,7 @@ class HttpLinkContentFetcherTest {
         val fetcher = HttpLinkContentFetcher(
             LinkFetchProperties(youtubeOembedUrl = "http://oembed.invalid/oembed", userAgent = TEST_USER_AGENT),
             dnsResolver = FakeDnsResolver(),
-            allowLocalServer = true,
+            localServerPorts = setOf(web.port),
         )
 
         val error = assertFailsWith<AppException> { fetcher.fetch("https://www.youtube.com/watch?v=abc123def45") }
@@ -827,7 +1019,7 @@ class HttpLinkContentFetcherTest {
     private fun fetcherWith(dns: FakeDnsResolver) = HttpLinkContentFetcher(
         LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString(), userAgent = TEST_USER_AGENT),
         dnsResolver = dns,
-        allowLocalServer = true,
+        localServerPorts = setOf(web.port),
         clock = clock,
     )
 
@@ -1340,7 +1532,7 @@ class HttpLinkContentFetcherTest {
         val guarded = HttpLinkContentFetcher(
             LinkFetchProperties(userAgent = TEST_USER_AGENT),
             dnsResolver = FakeDnsResolver().apply { register("internal.example", InetAddress.getByName("10.0.0.5")) },
-            allowLocalServer = true,
+            localServerPorts = setOf(web.port),
         )
         pages.robotsByHost["myblog.example"] = redirect(localUrl("internal.example/robots.txt"))
         web.enqueue(html(200, ARTICLE_HTML))
@@ -1559,7 +1751,7 @@ class HttpLinkContentFetcherTest {
             dnsResolver = FakeDnsResolver(
                 listOf(InetAddress.getLoopbackAddress(), InetAddress.getByName("64:ff9b::cb00:710a")),
             ),
-            allowLocalServer = true,
+            localServerPorts = setOf(web.port),
         )
         web.enqueue(html(200, ARTICLE_HTML))
 
@@ -1578,6 +1770,69 @@ class HttpLinkContentFetcherTest {
         val result = guarded.fetch("http://blog.example/post")
 
         assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+    }
+
+    @Test
+    fun `페이지가 내부 IP로 해석되는 호스트로 넘기면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
+        val dns = FakeDnsResolver().apply { register("internal.example", InetAddress.getByName("10.0.0.5")) }
+        val target = localUrl("internal.example/admin")
+        web.enqueue(redirect(target))
+
+        val result = fetcherWith(dns).fetch(localUrl("short.example/abc"))
+
+        assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+        assertEquals(target, result.finalUrl)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `해석한 IP에 공인 IP와 내부 IP가 섞여 있으면 순서와 상관없이 요청하지 않는다`() {
+        // 연결하기 전에 막히므로 문서용 공인 IP(203.0.113.10)로 실제 연결하지 않는다.
+        val public = InetAddress.getByName("203.0.113.10")
+        val internal = InetAddress.getByName("10.0.0.5")
+        val dns = FakeDnsResolver().apply {
+            register("public-first.example", public, internal)
+            register("internal-first.example", internal, public)
+        }
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = dns)
+
+        for (host in listOf("public-first.example", "internal-first.example")) {
+            val result = guarded.fetch("http://$host/post")
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, host)
+        }
+    }
+
+    @Test
+    fun `같은 호스트가 robots_txt 때는 공인 IP로, 페이지 때는 내부 IP로 해석되면 페이지를 요청하지 않는다`() {
+        // 루프백은 이 테스트에서 공인 IP 자리다. robots.txt 연결을 닫게 해 페이지 요청이 새로 연결하며 다시 해석하게 한다.
+        val dns = FakeDnsResolver().apply {
+            registerSequence(
+                "rebind.example",
+                listOf(InetAddress.getLoopbackAddress()),
+                listOf(InetAddress.getByName("10.0.0.5")),
+            )
+        }
+        pages.robotsByHost["rebind.example"] = MockResponse.Builder().code(404).addHeader("Connection", "close").build()
+
+        val result = fetcherWith(dns).fetch(localUrl("rebind.example/post"))
+
+        assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+        assertEquals(1, pages.robotsRequests)
+        assertEquals(0, pages.pageRequests)
+        assertEquals(2, dns.resolvedHosts.count { it == "rebind.example" })
+    }
+
+    @Test
+    fun `페이지가 80·443이 아닌 포트로 넘기면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
+        val dns = FakeDnsResolver()
+        web.enqueue(redirect("http://other.example:8080/admin"))
+
+        val result = fetcherWith(dns).fetch(localUrl("short.example/abc"))
+
+        assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+        assertEquals("http://other.example:8080/admin", result.finalUrl)
+        assertTrue("other.example" !in dns.resolvedHosts)
     }
 
     /** 웹 가짜 서버가 받은 다음 페이지 요청. robots.txt 요청은 건너뛴다. */

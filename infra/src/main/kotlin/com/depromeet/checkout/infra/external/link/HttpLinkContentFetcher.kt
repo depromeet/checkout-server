@@ -17,6 +17,7 @@ import crawlercommons.robots.SimpleRobotRulesParser
 import org.apache.hc.client5.http.DnsResolver
 import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.config.ConnectionConfig
+import org.apache.hc.client5.http.entity.DeflateInputStream
 import org.apache.hc.client5.http.impl.classic.HttpClients
 import org.apache.hc.client5.http.impl.io.ManagedHttpClientConnectionFactory
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
@@ -47,6 +48,7 @@ import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -62,18 +64,19 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.zip.GZIPInputStream
 
 /**
  * 링크 수집기. 유튜브는 oEmbed(유튜브 공식 미리보기 API)로, 그 외는 웹 페이지 HTML 로 받는다. oEmbed 응답 DTO 는 이 파일 밖으로 내보내지 않는다.
  *
  * 웹 페이지는 [dnsResolver] 가 정한 IP 로 연결한다. 테스트는 모든 호스트를 가짜 서버로 보내는 해석기를 넣는다.
- * [allowLocalServer] 는 루프백의 가짜 서버로 보내는 테스트만 켠다. 켜면 루프백 IP 와 포트 검사만 풀린다(스킴·사용자 정보·다른 내부 IP 는 그대로).
- * 설정 파일로는 켤 수 없게 생성자 인자로만 둔다.
+ * [localServerPorts] 는 루프백의 가짜 서버로 보내는 테스트만 쓴다. 비어 있지 않으면 루프백 IP 와 그 포트들을 더 받는다
+ * (스킴·사용자 정보·다른 내부 IP·그 밖의 포트는 그대로 막는다). 설정 파일로는 켤 수 없게 생성자 인자로만 둔다.
  */
 class HttpLinkContentFetcher(
     private val properties: LinkFetchProperties,
     dnsResolver: DnsResolver = SystemDefaultDnsResolver.INSTANCE,
-    private val allowLocalServer: Boolean = false,
+    private val localServerPorts: Set<Int> = emptySet(),
     private val clock: Clock = Clock.systemUTC(),
 ) : LinkContentFetcher {
     private val oembedClient: RestClient = RestClient.builder()
@@ -91,7 +94,9 @@ class HttpLinkContentFetcher(
                 HttpClients.custom()
                     .setConnectionManager(
                         PoolingHttpClientConnectionManagerBuilder.create()
-                            .setDnsResolver(PublicAddressOnly(dnsResolver, allowLoopback = allowLocalServer))
+                            .setDnsResolver(
+                                PublicAddressOnly(dnsResolver, allowLoopback = localServerPorts.isNotEmpty()),
+                            )
                             // 노션은 8KB 넘는 헤더 한 줄(Content-Security-Policy)을 보낸다. 기본 상한(8,192바이트)이면 받지 못한다.
                             .setConnectionFactory(
                                 ManagedHttpClientConnectionFactory.builder()
@@ -115,11 +120,14 @@ class HttpLinkContentFetcher(
                     .disableAutomaticRetries()
                     // 링크마다 따로 받는 요청이라 쿠키를 남기지 않는다. 남기면 다른 회원의 요청에 실린다.
                     .disableCookieManagement()
+                    // 압축은 직접 푼다([decoded]). Apache 가 풀면 본문이 다른 스트림으로 감싸여 남은 본문을 버리지 못한다([exchangeThenDiscard]).
+                    .disableContentCompression()
                     .build(),
             ),
         )
         // 브라우저나 다른 봇인 척하지 않고 우리 봇 이름을 밝힌다(oEmbed 도 같다). 사이트는 이 이름으로 robots.txt 규칙을 정한다.
         .defaultHeader(HttpHeaders.USER_AGENT, properties.userAgent)
+        .defaultHeader(HttpHeaders.ACCEPT_ENCODING, ACCEPT_ENCODING)
         .build()
 
     /** 링크 하나를 받는 일을 따로 돌려 [LinkFetchProperties.totalTimeout] 에서 멈춘다. 가상 스레드라 링크마다 스레드를 만들어도 된다. */
@@ -234,13 +242,13 @@ class HttpLinkContentFetcher(
     }
 
     /**
-     * http·https 이고 포트가 80·443(생략 포함)이며 사용자 정보(`user:pw@`)가 없는 주소만 받는다. 가짜 서버 테스트는 포트를 묻지 않는다.
+     * http·https 이고 포트가 80·443(생략 포함)이며 사용자 정보(`user:pw@`)가 없는 주소만 받는다. 가짜 서버 테스트는 그 서버의 포트도 받는다.
      * 호스트를 읽지 못한 주소(`a_b.example:8080` 처럼 `_` 가 든 호스트)는 JDK 가 포트·사용자 정보를 비워 두지만 Apache 는 그대로 연결하므로 받지 않는다.
      */
     private fun URI.isAllowedForm(): Boolean = host != null &&
         scheme?.lowercase() in WEB_SCHEMES &&
         rawUserInfo == null &&
-        (allowLocalServer || port in WEB_PORTS)
+        (port in WEB_PORTS || port in localServerPorts)
 
     /** 호스트(스킴·호스트·포트)마다 받은 robots.txt 규칙과 받은 시각. 오래 안 쓴 것부터 [ROBOTS_CACHE_SIZE] 개를 넘으면 버린다. */
     private val robotsCache = object : LinkedHashMap<String, CachedRobots>(16, 0.75f, true) {
@@ -272,14 +280,14 @@ class HttpLinkContentFetcher(
      */
     private fun fetchRobotsRules(robotsUrl: URI, redirectsLeft: Int = MAX_REDIRECTS): BaseRobotRules {
         val outcome = call(unknownHost = LinkError.LINK_NOT_FOUND) {
-            webClient.get().uri(robotsUrl).exchange { _, response ->
+            webClient.get().uri(robotsUrl).exchangeThenDiscard { response, body ->
                 val location = response.redirectLocation()
                 when {
                     location != null -> Redirect(location)
                     response.statusCode.is2xxSuccessful -> RobotsRules(
                         ROBOTS_PARSER.parseContent(
                             robotsUrl.toString(),
-                            response.body.readRobotsTxt(),
+                            body.value.readRobotsTxt(),
                             response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
                             listOf(properties.robotName),
                         ),
@@ -321,7 +329,7 @@ class HttpLinkContentFetcher(
         val url = uri.toString()
         // 응답 변환기를 거치지 않고 바이트로 받는다. 변환기는 Content-Type 의 모르는 charset 에서 예외를 던진다.
         val outcome = call(unknownHost = LinkError.LINK_NOT_FOUND) {
-            webClient.get().uri(uri).exchange { _, response ->
+            webClient.get().uri(uri).exchangeThenDiscard { response, body ->
                 val location = response.redirectLocation()
                 when {
                     // 넘어간 주소는 처음 주소와 같은 길(요청 안 함, 주소 형태 검사, 유튜브, 플랫폼, 네이버 모바일 주소, robots.txt)을 다시 거친다.
@@ -334,16 +342,13 @@ class HttpLinkContentFetcher(
                         "status=${response.statusCode.value()}",
                     )
                     // PDF·이미지 등은 HTML 로 읽으면 깨진 글자가 본문이 된다. 내용을 읽지 않는다.
-                    !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> {
-                        response.body.discardRest()
-                        NotHtml
-                    }
+                    !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> NotHtml
                     // 끝없이 보내는 응답에 메모리를 다 쓰지 않게 앞부분만 읽는다. 제목·설명·대표 이미지는 보통 앞쪽 head 에 있다.
-                    else -> {
-                        val body = response.body
-                        RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), body.readNBytes(PAGE_MAX_BYTES))
-                            .also { body.discardRest() }
-                    }
+                    // 압축한 응답은 푼 바이트로 센다.
+                    else -> RawPage(
+                        response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
+                        body.value.readNBytes(PAGE_MAX_BYTES),
+                    )
                 }
             }
         } ?: return privateNotion(url)
@@ -653,12 +658,50 @@ private class Redirect(val location: String) :
     RobotsResponse
 
 /**
- * 남은 본문을 받지 않고 연결을 버린다. 응답을 닫을 때 Spring 은 연결을 다시 쓰려고 남은 본문을 끝까지 읽는데
- * (`HttpComponentsClientHttpResponse.close`), 큰 파일이면 그동안 전체 시간 상한을 다 쓴다. 끝까지 읽은 본문이면 아무 일도 하지 않는다.
+ * 요청을 보내 [read] 로 응답을 읽고, 어느 분기(리다이렉트·오류·HTML 아님·앞부분만 읽음)로 끝나든 남은 본문은 받지 않고 연결을 버린다.
+ * 응답을 닫을 때 Spring 은 연결을 다시 쓰려고 남은 본문을 끝까지 읽는다(`HttpComponentsClientHttpResponse.close`).
+ * 큰 본문이면 그동안 전체 시간 상한을 다 쓰고, 상태 코드로 정했어야 할 결과가 '받을 수 없음'으로 바뀐다.
+ * [read] 가 받는 본문은 Content-Encoding 대로 푼 것이고, 읽을 때 처음 연다.
+ */
+private fun <T> RestClient.RequestHeadersSpec<*>.exchangeThenDiscard(
+    read: (response: ClientHttpResponse, body: Lazy<InputStream>) -> T,
+): T = exchange { _, response ->
+    val raw = response.body
+    try {
+        read(response, lazy { raw.decoded(response.headers.getFirst(HttpHeaders.CONTENT_ENCODING)) })
+    } finally {
+        raw.discardRest()
+    }
+}
+
+/**
+ * 남은 본문을 받지 않고 연결을 버린다. 끝까지 읽은 본문이면 아무 일도 하지 않아 연결을 다시 쓴다.
+ * 버릴 수 있는 것은 Apache 가 준 본문 스트림([EofSensorInputStream])뿐이다. Apache 의 압축 풀기를 끈 것도 그래서다.
+ * 본문이 없는 응답은 Spring 이 빈 스트림을 줘 버릴 것이 없다.
  */
 private fun InputStream.discardRest() {
     (this as? EofSensorInputStream)?.abort()
 }
+
+/** 요청에 싣는 Accept-Encoding. [decoded] 가 푸는 것만 적는다. */
+private const val ACCEPT_ENCODING = "gzip, deflate"
+
+/**
+ * Content-Encoding 대로 본문을 푼다. 여러 번 압축했으면 적힌 순서의 반대로 푼다.
+ * 요청에 적지 않은 인코딩(br 등)이면 읽을 수 없어 [IOException] 을 던진다. 응답을 받을 수 없는 것으로 끝난다.
+ */
+private fun InputStream.decoded(contentEncoding: String?): InputStream = contentEncoding.orEmpty()
+    .split(',')
+    .map { it.trim().lowercase() }
+    .filter { it.isNotEmpty() && it != "identity" }
+    .foldRight(this) { coding, stream ->
+        when (coding) {
+            "gzip", "x-gzip" -> GZIPInputStream(stream)
+            // 이름은 zlib 형식이지만 zlib 머리 없이 보내는 서버도 있다. Apache 의 것은 둘 다 읽는다.
+            "deflate" -> DeflateInputStream(stream)
+            else -> throw IOException("unsupported Content-Encoding: $coding")
+        }
+    }
 
 /** HTML 이 아닌 응답. 내용은 읽지 않았다. */
 private object NotHtml : WebResponse
