@@ -1,0 +1,11 @@
+# 개발 서버 전용 설정. 공통 설정은 application.yml 에 있다.
+logging:
+  structured:
+    format:
+      # 운영(application-prod.yml)과 같은 JSON 한 줄(ECS)로 남긴다. 개발 서버 Loki 에 모아 운영 Grafana 에서 운영 로그와 같은 질의로 찾는다.
+      console: ecs
+    json:
+      stacktrace:
+        # 운영과 같은 이유로 스택 트레이스를 8KB 로 줄이고 원인 예외를 먼저 적는다. Docker 는 16KB 를 넘는 줄을 잘라 여러 항목으로 남긴다.
+        max-length: 8192
+        root: first

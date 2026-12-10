@@ -177,6 +177,13 @@ while read -r name; do
   [[ $we_required == *" $name "* ]] || fail "write-env: compose 필수 값 $name 이 write-env.sh 필수 목록에 없음"
 done < <(grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' "$here/compose.yaml" | sed -E 's/^\$\{//; s/:\?$//' | sort -u)
 
+# compose 가 ${이름:-} 로 없어도 되게 읽는 값은 write-env.sh 의 선택 목록(startup·optional)에 있어야 한다.
+# 빠지면 SSM 에 넣지 않은 채로 지나가도 write-env.sh 가 이름을 알리지 않아, 그 값을 쓰는 기능만 조용히 동작하지 않는다.
+we_optional=" $(sed -nE 's/^(startup|optional)=\((.*)\)$/\2/p' "$here/write-env.sh" | tr '\n' ' ') "
+while read -r name; do
+  [[ $we_optional == *" $name "* ]] || fail "write-env: compose 선택 값 $name 이 write-env.sh 선택 목록에 없음"
+done < <(grep -oE '\$\{[A-Z_][A-Z0-9_]*:-' "$here/compose.yaml" | sed -E 's/^\$\{//; s/:-$//' | sort -u)
+
 # 작은따옴표가 든 값은 받지 않는다.
 echo "/checkout/prod/env/GEMINI_API_KEY${tab}it's" >>"$work/params"
 run write-env.sh
@@ -439,6 +446,19 @@ lacks "$here/Caddyfile" "grafana:3000" "Caddyfile: Grafana 로 바로 넘기지 
 contains "$work/caddy-grafana" "request>headers delete" "Caddyfile: Grafana 사이트 접속 로그에서도 요청 헤더(로그인 쿠키)를 지움"
 contains "$work/caddy-grafana" 'request>uri regexp \?.*$ ""' "Caddyfile: Grafana 사이트 접속 로그에서도 쿼리 문자열(로그인 코드)을 지움"
 
+### Grafana 대시보드: 폴더(운영·개발)마다 붙인 경로와 가리키는 데이터 소스
+# provisioning 의 대시보드 경로는 compose.yaml 에서 grafana 에 붙어 있어야 한다. 빠지면 그 폴더가 오류 없이 빈 채로 뜬다.
+while read -r path; do
+  src=$(sed -nE "s#^ +- (\./[^:]+):${path}:ro\$#\1#p" "$work/svc-grafana")
+  [[ -n $src ]] || fail "compose: Grafana 대시보드 경로 $path 를 grafana 에 붙임"
+  [[ -z $src || -d $here/${src#./} ]] || fail "compose: $path 에 붙이는 $src 폴더가 레포에 있음"
+done < <(sed -nE 's/^ +path: (.+)$/\1/p' "$here/observability/grafana/provisioning/dashboards/dashboards.yaml")
+# 대시보드가 가리키는 데이터 소스는 datasources.yaml 에 있어야 한다. 틀리면 그 패널만 오류 없이 빈다.
+ds_uids=" $(sed -nE 's/^ +uid: (.+)$/\1/p' "$here/observability/grafana/provisioning/datasources/datasources.yaml" | tr '\n' ' ') "
+while read -r uid; do
+  [[ $ds_uids == *" $uid "* ]] || fail "grafana: 대시보드가 가리키는 데이터 소스 $uid 는 datasources.yaml 에 있음"
+done < <(grep -h -A2 '"datasource": {' "$here"/observability/grafana/dashboards*/*.json | sed -nE 's/^ +"uid": "([^"]+)",?$/\1/p' | sort -u)
+
 ### install.sh
 repo_root="$(cd "$here/../.." && pwd)"
 mkdir -p "$work/tar/checkout-server-x/deploy"
@@ -481,6 +501,7 @@ done
 [[ ! -e $work/srv/observability/grafana/removed-rule.yaml ]] || fail "install: 레포에서 지운 관측 설정은 서버에서도 지움"
 [[ $(inode "$work/srv/observability/grafana/dashboards") == "$obs_inode" ]] || fail "install: 관측 설정 폴더를 지우지 않고 그 자리에서 덮어씀(떠 있는 컨테이너가 계속 봄)"
 [[ -f $work/srv/observability/grafana/dashboards/overview.json ]] || fail "install: 대시보드를 둠"
+[[ -f $work/srv/observability/grafana/dashboards-dev/dev-logs.json ]] || fail "install: 개발 폴더 대시보드를 둠"
 [[ $(file_mode "$work/srv/observability/grafana/provisioning/alerting/rules.yaml") == 644 ]] || fail "install: 관측 설정은 컨테이너가 읽게 644"
 [[ -d $work/srv/metrics ]] || fail "install: 지표 폴더를 만듦"
 [[ ! -e $work/srv/test-scripts.sh ]] || fail "install: 테스트 스크립트는 두지 않음"
