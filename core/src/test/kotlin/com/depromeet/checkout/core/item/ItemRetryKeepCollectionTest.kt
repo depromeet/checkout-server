@@ -203,6 +203,25 @@ class ItemRetryKeepCollectionTest {
     }
 
     @Test
+    fun `메모 자동 분류를 만들기 전 가장 최근 정리 작업을 읽는 사이 다시 정리가 메모 벡터 작업으로 넘어가도 메모 자동 분류는 만들지 않는다`() {
+        // 메모 자동 분류가 가장 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해 정리 실패에 남는다.
+        val itemId = failedWithCategory()
+        val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
+        val attempt = jobs.start(retry.id!!, NOW, NOW)!!
+        // 메모 저장은 가장 최근 정리 작업을 두 번 읽는다(진행 중인 메모 자동 분류 끝내기, 메모 자동 분류 만들기). 두 번째를 읽은 직후
+        // 정리 작업이 끝나 메모 저장이 만든 메모 벡터 작업이 다시 정리를 이어받는다.
+        var reads = 0
+        jobs.afterFindLatestAnalyze = {
+            if (++reads == 2) jobs.complete(retry.id!!, attempt, NOW)
+        }
+
+        service.writeMemo(memberId, itemId, "주말에 갈 카페")
+
+        assertEquals(JobStatus.DONE, jobs.findById(retry.id!!)!!.status)
+        assertEquals(retry.id, jobs.findLatestAnalyze(itemId)!!.id)
+    }
+
+    @Test
     fun `다시 정리의 벡터 작업 대신 대기 중인 메모 벡터 작업이 마무리할 때도 다시 정리하는 중이고 409 다`() {
         // 정리 단계에서 메모를 고쳐 메모 벡터 작업이 대기 중이면 다시 정리의 벡터 작업은 만들어지지 않는다(PRD 4-1 버튼 로딩).
         val itemId = failedWithCategory()
