@@ -715,6 +715,7 @@ class HttpLinkContentFetcherTest {
         val (error, elapsed) = timed { assertFailsWith<AppException> { limited.fetch(localUrl("busy.example/post")) } }
 
         assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
+        assertEquals("robots.txt 를 받지 못했다: status=429", error.detail)
         assertTrue(elapsed < QUICK, "429 $elapsed")
     }
 
@@ -928,6 +929,7 @@ class HttpLinkContentFetcherTest {
         val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
 
         assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+        assertEquals("한 링크에 쓰는 전체 시간을 넘겼다", error.detail)
         assertTrue(elapsed < Duration.ofSeconds(2), "전체 시간 상한에서 멈춰야 한다: $elapsed")
     }
 
@@ -1036,8 +1038,8 @@ class HttpLinkContentFetcherTest {
         assertEquals(LinkError.LINK_UNAVAILABLE, slow.errorCode)
         assertEquals(LinkError.LINK_UNAVAILABLE, refused.errorCode)
         // 상세에는 Spring 이 감싼 예외가 아니라 원인 예외의 종류만 남긴다. 원인의 메시지에는 주소가 들어 있다.
-        assertEquals("SocketTimeoutException", slow.detail)
-        assertEquals("HttpHostConnectException", refused.detail)
+        assertEquals("cause=SocketTimeoutException", slow.detail)
+        assertEquals("cause=HttpHostConnectException", refused.detail)
     }
 
     @Test
@@ -1048,6 +1050,7 @@ class HttpLinkContentFetcherTest {
         val error = assertFailsWith<AppException> { fetcher.fetch(localUrl("nowhere.example/post")) }
 
         assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+        assertEquals("cause=UnknownHostException", error.detail)
         assertEquals(0, pages.pageRequests)
     }
 
