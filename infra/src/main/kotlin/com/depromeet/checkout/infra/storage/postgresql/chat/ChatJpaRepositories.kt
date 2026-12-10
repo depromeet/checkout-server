@@ -110,26 +110,26 @@ interface ChatMessageJpaRepository : JpaRepository<ChatMessageJpaEntity, Long> {
         @Param("error") error: ChatMessageFailCode = ChatMessageFailCode.ERROR,
     ): Int
 
-    /** 시각은 DB 시각(`now()`)이다. 서버마다 시계가 달라도 판정이 같다. */
+    /** 시각은 DB 시각(`now()`)이다. 서버마다 시계가 달라도 판정이 같다. [staleSeconds] 는 `ChatAnswerService.STALE_AFTER` 다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         value = """
             update chat_message set status = 'FAILED', fail_code = 'ERROR', updated_at = now()
-            where status = 'GENERATING' and updated_at < now() - interval '30 seconds'
+            where status = 'GENERATING' and updated_at < now() - make_interval(secs => :staleSeconds)
         """,
         nativeQuery = true,
     )
-    fun failStale(): Int
+    fun failStale(@Param("staleSeconds") staleSeconds: Long): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         value = """
             update chat_message set status = 'FAILED', fail_code = 'ERROR', updated_at = now()
-            where chat_id = :chatId and status = 'GENERATING' and updated_at < now() - interval '30 seconds'
+            where chat_id = :chatId and status = 'GENERATING' and updated_at < now() - make_interval(secs => :staleSeconds)
         """,
         nativeQuery = true,
     )
-    fun failStale(@Param("chatId") chatId: Long): Int
+    fun failStaleInChat(@Param("chatId") chatId: Long, @Param("staleSeconds") staleSeconds: Long): Int
 }
 
 interface ChatMessageReferenceJpaRepository : JpaRepository<ChatMessageReferenceJpaEntity, ChatMessageReferenceId> {

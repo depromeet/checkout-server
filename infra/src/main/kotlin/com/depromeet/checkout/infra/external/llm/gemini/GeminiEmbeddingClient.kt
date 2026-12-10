@@ -16,29 +16,39 @@ import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 import java.net.http.HttpClient
+import java.time.Duration
 
 /**
  * Gemini API(embedContent) 임베딩. `gemini-embedding-2` 는 `taskType` 대신 문장 앞 접두어로 용도를 알린다
  * (저장물 `title: … | text: …`, 질문 `task: search result | query: …`). 형식은 실험(docs/llm-evaluation.md 9절)과 같다.
  *
+ * 응답 타임아웃은 저장물 벡터가 [GeminiProperties.readTimeout], 채팅 질문 벡터가 [GeminiProperties.queryEmbeddingTimeout] 이다.
  * 받은 벡터 차원이 설정과 다르면 실패로 본다. 응답에 토큰 수(`usageMetadata.promptTokenCount`)가 없으면 0 으로 돌려준다.
  * 보낸 문장과 응답 원문은 로그 · 예외 메시지에 남기지 않는다.
  */
 class GeminiEmbeddingClient(
     private val properties: GeminiProperties,
-    observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+    private val observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
 ) : EmbeddingClient {
-    private val restClient: RestClient = RestClient.builder()
+    private val httpClient: HttpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
+
+    /** 저장물 벡터(정리 작업)용. */
+    private val documentClient: RestClient = restClient(properties.readTimeout)
+
+    /** 채팅 질문 벡터용. 답변 하나의 시간 안에 들도록 짧게 둔다([GeminiProperties.queryEmbeddingTimeout]). */
+    private val queryClient: RestClient = restClient(properties.queryEmbeddingTimeout)
+
+    private fun restClient(readTimeout: Duration): RestClient = RestClient.builder()
         .observationRegistry(observationRegistry)
-        .requestFactory(
-            JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),
-            ).apply { setReadTimeout(properties.readTimeout) },
-        )
+        .requestFactory(JdkClientHttpRequestFactory(httpClient).apply { setReadTimeout(readTimeout) })
         .build()
 
     override fun embed(request: EmbeddingRequest): EmbeddingResponse {
         if (!properties.isConfigured()) throw unavailable("키 없음")
+        val restClient = when (request.task) {
+            EmbeddingTask.DOCUMENT -> documentClient
+            EmbeddingTask.QUERY -> queryClient
+        }
         val response = call {
             restClient.post()
                 .uri("${properties.baseUrl}/v1beta/models/{model}:embedContent", properties.embeddingModel)

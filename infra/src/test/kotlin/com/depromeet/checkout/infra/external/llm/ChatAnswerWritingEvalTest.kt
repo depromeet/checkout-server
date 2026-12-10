@@ -209,7 +209,7 @@ class ChatAnswerWritingEvalTest {
         private val SAVED_LONG_AGO: Instant = Instant.parse("2026-03-02T03:00:00Z")
 
         /** 운영의 채팅 답변 타임아웃(`llm.chat-timeout`) 기본값과 같다. */
-        private val CHAT_TIMEOUT: Duration = Duration.ofSeconds(25)
+        private val CHAT_TIMEOUT: Duration = Duration.ofSeconds(12)
         private const val DEFAULT_RUNS = 3
         private const val FORMAT_ERROR_PREFIX = "chat answer format"
         private val EMOJI = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}]")
