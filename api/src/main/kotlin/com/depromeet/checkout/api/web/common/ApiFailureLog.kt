@@ -2,16 +2,24 @@ package com.depromeet.checkout.api.web.common
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.causeName
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
+import org.springframework.validation.BindException
+import org.springframework.web.bind.MissingServletRequestParameterException
+import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import tools.jackson.core.JacksonException
 
 /**
  * API 실패 로그 한 줄의 문구와 값. [GlobalExceptionHandler] · [AuthenticationErrorEntryPoint] 가 같은 형식으로 남긴다.
  *
- * `[<에러 코드>] API 요청이 실패했다: method=…, path=…, memberId=…, detail=…` 모양이다. 머리말은 로그 대시보드가 도메인을 가르는 데 쓴다.
+ * `[<에러 코드>] API 요청이 실패했다: method=…, path=…, memberId=…, detail=… | cause=…, fields=…` 모양이다.
+ * 머리말은 로그 대시보드가 도메인을 가르는 데 쓴다.
  * 경로는 쿼리 문자열을 뺀 `requestURI`다. 회원 번호는 액세스 토큰으로 인증된 요청에만 붙는다.
  * [AppException] 은 상세(`detail`)를, 직접 만들지 않은 예외는 메시지 대신 종류(`cause`)만 남긴다. 그 메시지에 요청 값이 섞일 수 있어서다.
+ * 요청 검증 실패면 틀린 필드 · 파라미터 이름(`fields`)을 붙인다. 값은 남기지 않는다.
  */
 internal class ApiFailureLog(errorCode: ErrorCode, request: HttpServletRequest, e: Exception) {
     val format: String
@@ -31,7 +39,11 @@ internal class ApiFailureLog(errorCode: ErrorCode, request: HttpServletRequest, 
             }
         } else {
             keys += "cause"
-            values += e.javaClass.simpleName
+            values += causeName(e)
+            invalidFields(e).takeIf { it.isNotEmpty() }?.let {
+                keys += "fields"
+                values += it.joinToString(",")
+            }
         }
         format = "[{}] API 요청이 실패했다: " + keys.joinToString(", ") { it + "={}" }
         arguments = values.toTypedArray()
@@ -39,26 +51,32 @@ internal class ApiFailureLog(errorCode: ErrorCode, request: HttpServletRequest, 
 
     private fun currentMemberId(): Long? =
         (SecurityContextHolder.getContext().authentication as? JwtAuthenticationToken)?.token?.subject?.toLongOrNull()
-}
 
-/**
- * 메시지를 뺀 스택. 직접 만들지 않은 예외(DB · HTTP 클라이언트 · 라이브러리)는 메시지에 요청 값이나 주소가 섞일 수 있어,
- * 예외 종류와 프레임만 남긴 사본으로 바꿔 로그에 붙인다. [AppException] 은 메시지가 상세라 그대로 두고 원인만 바꾼다.
- */
-internal fun Throwable.withoutForeignMessages(depth: Int = 0): Throwable {
-    val cause = cause?.takeIf { it !== this && depth < MAX_CAUSE_DEPTH }?.withoutForeignMessages(depth + 1)
-    val copy = if (this is AppException) {
-        if (cause === this.cause) return this
-        AppException(errorCode, detail, cause)
-    } else {
-        MessageRemovedException(javaClass.name, cause)
+    /**
+     * 요청 검증에서 틀린 필드 · 파라미터 이름. 본문 필드는 점으로 이은 경로(`items.url`)다.
+     * 본문을 읽다 실패한 경우 이름이 요청이 보낸 키일 수 있어, 이름 모양([FIELD_NAME])인 것만 최대 [MAX_FIELDS] 개 남긴다.
+     */
+    private fun invalidFields(e: Exception): List<String> {
+        val names = when (e) {
+            is BindException -> e.fieldErrors.map { it.field } + e.globalErrors.map { it.objectName }
+            is MissingServletRequestParameterException -> listOf(e.parameterName)
+            is MethodArgumentTypeMismatchException -> listOf(e.name)
+            is HandlerMethodValidationException -> e.parameterValidationResults.mapNotNull {
+                it.methodParameter.parameterName
+            }
+            else -> generateSequence<Throwable>(e) { it.cause }.take(MAX_CAUSE_DEPTH)
+                .filterIsInstance<JacksonException>()
+                .firstOrNull()
+                ?.path?.mapNotNull { it.propertyName }?.takeIf { it.isNotEmpty() }
+                ?.let { listOf(it.joinToString(".")) }
+                .orEmpty()
+        }
+        return names.filter { FIELD_NAME.matches(it) }.distinct().take(MAX_FIELDS)
     }
-    copy.stackTrace = stackTrace
-    return copy
+
+    private companion object {
+        val FIELD_NAME = Regex("[A-Za-z0-9_.\\[\\]]{1,64}")
+        const val MAX_FIELDS = 10
+        const val MAX_CAUSE_DEPTH = 16
+    }
 }
-
-/** 메시지를 지운 예외의 자리. 문구에는 원래 예외의 클래스 이름만 둔다. */
-internal class MessageRemovedException(originalClassName: String, cause: Throwable?) :
-    RuntimeException(originalClassName, cause, false, true)
-
-private const val MAX_CAUSE_DEPTH = 16

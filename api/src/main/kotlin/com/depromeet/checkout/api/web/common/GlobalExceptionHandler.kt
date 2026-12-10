@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.common.error.ErrorCategory
 import com.depromeet.checkout.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.withoutForeignMessages
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus

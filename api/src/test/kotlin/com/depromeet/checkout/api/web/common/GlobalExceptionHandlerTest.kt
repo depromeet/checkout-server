@@ -4,6 +4,8 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.member.AuthError
+import jakarta.validation.Valid
+import jakarta.validation.constraints.NotBlank
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -22,6 +24,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -197,6 +200,43 @@ class GlobalExceptionHandlerTest {
         assertFalse("body-marker" in output.out, output.out)
     }
 
+    @Test
+    fun `본문 검증 실패는 틀린 필드 이름만 남기고 값은 남기지 않는다`(output: CapturedOutput) {
+        mockMvc.perform(
+            post("/sample/validated").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"title":" ","count":1,"memo":"value-marker"}"""),
+        )
+
+        val line = output.out.lines().single { "[INVALID_INPUT]" in it }
+        assertTrue("cause=MethodArgumentNotValidException, fields=title" in line, line)
+        assertFalse("value-marker" in output.out, output.out)
+    }
+
+    @Test
+    fun `본문 필드의 형식이 틀리면 그 필드 이름만 남기고 값은 남기지 않는다`(output: CapturedOutput) {
+        mockMvc.perform(
+            post("/sample/validated").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"title":"ok","count":"value-marker"}"""),
+        )
+
+        val line = output.out.lines().single { "[INVALID_INPUT]" in it }
+        assertTrue("cause=HttpMessageNotReadableException, fields=count" in line, line)
+        assertFalse("value-marker" in output.out, output.out)
+    }
+
+    @Test
+    fun `쿼리 파라미터가 빠지거나 형식이 틀리면 그 파라미터 이름만 남긴다`(output: CapturedOutput) {
+        mockMvc.perform(get("/sample/param"))
+        mockMvc.perform(get("/sample/param").queryParam("size", "value-marker"))
+
+        val lines = output.out.lines().filter { "[INVALID_INPUT]" in it }
+        assertTrue("cause=MissingServletRequestParameterException, fields=size" in lines[0], lines[0])
+        assertTrue("cause=MethodArgumentTypeMismatchException, fields=size" in lines[1], lines[1])
+        assertFalse("value-marker" in output.out, output.out)
+    }
+
+    data class ValidatedBody(@field:NotBlank val title: String, val count: Int, val memo: String? = null)
+
     @RestController
     class SampleController {
         @GetMapping("/sample/ok")
@@ -227,6 +267,12 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/sample/unexpected")
         fun unexpected(): ApiResponse<Unit> =
             throw IllegalStateException("내부 상태 메시지", IllegalArgumentException("원인 메시지"))
+
+        @PostMapping("/sample/validated")
+        fun validated(@Valid @RequestBody body: ValidatedBody) = ApiResponse(body.title)
+
+        @GetMapping("/sample/param")
+        fun param(@RequestParam size: Int) = ApiResponse(size)
 
         @PostMapping("/sample/body")
         fun body(@RequestBody body: Map<String, String>) = ApiResponse(body)
