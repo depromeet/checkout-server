@@ -16,6 +16,7 @@ import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 import tools.jackson.databind.json.JsonMapper
+import java.io.InputStream
 import java.net.http.HttpClient
 
 /**
@@ -96,15 +97,35 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(form)
                 .retrieve()
-                .onStatus(HttpStatusCode::is4xxClientError) { _, res ->
-                    // 만료·재사용·리다이렉트 URI 불일치처럼 인가 코드를 쓸 수 없는 경우다. 응답 본문은 남기지 않는다.
-                    val status = res.statusCode.value()
-                    log.warn("카카오 인가 코드 거절: status={}", status)
-                    throw AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "kakao token status=$status")
+                .onStatus(HttpStatusCode::isError) { _, res ->
+                    // 본문은 카카오 오류 종류(error)와 오류 코드(error_code)만 읽고 남긴다. 설명 문구 등 나머지는 남기지 않는다.
+                    throw tokenError(res.statusCode.value(), res.body.use { readTokenError(it) })
                 }
                 .body(KakaoTokenResponse::class.java)
         }
         return response?.accessToken ?: throw unavailable("토큰 발급", "빈 응답")
+    }
+
+    /**
+     * 토큰 발급 실패를 내부 예외로 바꾼다.
+     * - 429: 카카오 호출 한도 초과(계정당 토큰 발급 횟수 등). 사용자가 너무 자주 시도한 것이라 경고로만 남긴다.
+     * - 401: 앱 정보(클라이언트 시크릿 등)가 틀렸다. 우리 설정 문제라 인가 코드 탓으로 돌리지 않고 연동 실패로 본다.
+     * - 그 밖의 4xx: 만료·재사용·리다이렉트 URI 불일치처럼 인가 코드를 쓸 수 없는 경우다.
+     * - 5xx: 카카오 장애.
+     */
+    private fun tokenError(status: Int, error: KakaoTokenError): AppException {
+        val reason = "status=$status error=${error.error} error_code=${error.errorCode}"
+        return when {
+            status == 429 -> {
+                log.warn("카카오 토큰 발급 실패: 호출 한도 초과({})", reason)
+                AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "kakao 토큰 발급: $reason")
+            }
+            status == 401 || status >= 500 -> unavailable("토큰 발급", reason)
+            else -> {
+                log.warn("카카오 인가 코드 거절: {}", reason)
+                AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "kakao 토큰 발급: $reason")
+            }
+        }
     }
 
     private fun requestUser(accessToken: String): KakaoUserResponse = call("사용자 조회") {
@@ -141,8 +162,22 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         private const val NOT_LINKED_USER = -101
 
         private val ERROR_JSON: JsonMapper = JsonMapper.builder().build()
+
+        /** 카카오 오류 값으로 받아들이는 모양. 이 모양이 아니면 로그에 남기지 않는다(본문이 엉뚱한 값을 담아도 로그로 새지 않게). */
+        private val ERROR_VALUE = Regex("[A-Za-z0-9_.-]{1,64}")
+
+        /** 토큰 발급 오류 본문(`{"error":"invalid_grant","error_description":"...","error_code":"KOE320"}`)에서 오류 종류와 코드만 읽는다. */
+        private fun readTokenError(body: InputStream): KakaoTokenError {
+            val json = runCatching { ERROR_JSON.readTree(body) }.getOrNull()
+            fun field(name: String): String? =
+                json?.get(name)?.takeIf { it.isString }?.stringValue()?.takeIf { ERROR_VALUE.matches(it) }
+            return KakaoTokenError(field("error"), field("error_code"))
+        }
     }
 }
+
+/** 카카오 토큰 발급 오류의 종류(`error`)와 코드(`error_code`, KOE…). 읽지 못했거나 모양이 다르면 null 이다. */
+private data class KakaoTokenError(val error: String?, val errorCode: String?)
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class KakaoTokenResponse(@JsonProperty("access_token") val accessToken: String?)

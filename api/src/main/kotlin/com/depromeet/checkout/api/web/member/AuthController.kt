@@ -22,7 +22,9 @@ class AuthController(private val authService: AuthService) {
         summary = "카카오 로그인",
         description = "카카오 인가 코드로 로그인한다. 처음 보는 카카오 계정이면 가입시킨다. " +
             "termsAgreementRequired 가 참이면 약관 동의를 받는다. redirectUri 가 서버의 허용 목록에 글자 그대로 없으면 " +
-            "카카오를 부르지 않고 400 AUTH_REDIRECT_URI_NOT_ALLOWED. 인가 코드를 쓸 수 없으면 400 AUTH_INVALID_OAUTH_CODE.",
+            "카카오를 부르지 않고 400 AUTH_REDIRECT_URI_NOT_ALLOWED. 인가 코드를 쓸 수 없으면 400 AUTH_INVALID_OAUTH_CODE. " +
+            "카카오 호출 한도를 넘으면 503 AUTH_OAUTH_RATE_LIMITED, 카카오에 닿지 못했거나 카카오가 실패하면(서버 오류 · 응답 시간 초과 · 앱 정보 오류) " +
+            "503 AUTH_OAUTH_UNAVAILABLE 이고, 둘 다 잠시 뒤 다시 로그인하면 된다.",
     )
     @PostMapping("/kakao/login")
     fun kakaoLogin(@Valid @RequestBody request: KakaoLoginRequest): ApiResponse<LoginResponse> =

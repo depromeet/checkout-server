@@ -9,13 +9,18 @@ import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class KakaoOAuthClientTest {
     private val server = MockWebServer()
     private lateinit var client: KakaoOAuthClient
@@ -101,12 +106,111 @@ class KakaoOAuthClientTest {
     }
 
     @Test
-    fun `카카오가 인가 코드를 거절하면 잘못된 인가 코드로 실패한다`() {
-        server.enqueue(json(400, """{"error":"invalid_grant","error_code":"KOE320"}"""))
+    fun `카카오가 인가 코드를 거절하면 잘못된 인가 코드로 실패하고 카카오 오류 종류와 코드를 남긴다`(output: CapturedOutput) {
+        server.enqueue(
+            json(
+                400,
+                """{"error":"invalid_grant","error_description":"authorization code not found","error_code":"KOE320"}""",
+            ),
+        )
 
         val error = assertFailsWith<AppException> { client.fetchUser("used-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_INVALID_OAUTH_CODE, error.errorCode)
+        val warn = output.out.lines().single { "카카오 인가 코드 거절" in it }
+        assertTrue("WARN" in warn, warn)
+        assertTrue("status=400 error=invalid_grant error_code=KOE320" in warn, warn)
+    }
+
+    @Test
+    fun `토큰 발급 호출 한도를 넘으면 인가 코드 탓으로 돌리지 않고 호출 한도 초과로 바꿔 경고로 남긴다`(output: CapturedOutput) {
+        server.enqueue(json(429, """{"error":"rate_limit_exceeded","error_code":"KOE009"}"""))
+
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
+        val warn = output.out.lines().single { "카카오 토큰 발급 실패" in it }
+        assertTrue("WARN" in warn, warn)
+        assertTrue("status=429 error=rate_limit_exceeded error_code=KOE009" in warn, warn)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `토큰 발급 중 카카오 서버 오류는 연동 실패로 바꾼다`() {
+        server.enqueue(json(503, """{"error":"server_error"}"""))
+
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `토큰 발급이 401 이면 앱 정보 문제라 인가 코드 탓으로 돌리지 않고 연동 실패로 바꾼다`(output: CapturedOutput) {
+        server.enqueue(
+            json(
+                401,
+                """{"error":"invalid_client","error_description":"Bad client credentials","error_code":"KOE010"}""",
+            ),
+        )
+
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+        assertTrue("status=401 error=invalid_client error_code=KOE010" in output.out, output.out)
+    }
+
+    @Test
+    fun `토큰 발급 응답에 토큰이 없으면 연동 실패로 바꾼다`() {
+        server.enqueue(json(200, "{}"))
+
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+    }
+
+    @Test
+    fun `토큰 발급 오류 본문이 JSON 이 아니어도 상태 코드로 판단한다`() {
+        server.enqueue(json(400, "not json"))
+
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals(AuthError.AUTH_INVALID_OAUTH_CODE, error.errorCode)
+    }
+
+    @Test
+    fun `로그인 실패 로그와 예외에 인가 코드 · 앱 시크릿 · 카카오 토큰 · 오류 설명을 남기지 않는다`(output: CapturedOutput) {
+        val code = "auth-code-marker"
+        for (status in listOf(400, 401, 429, 500)) {
+            server.enqueue(
+                json(
+                    status,
+                    """{"error":"has space marker","error_description":"description-marker","error_code":"KOE320"}""",
+                ),
+            )
+            assertFailsWith<AppException> { client.fetchUser(code, REDIRECT_URI) }.also(::assertNoSecretIn)
+        }
+        // 토큰은 받았는데 사용자 조회가 실패한 경우: 받은 카카오 토큰이 남지 않아야 한다.
+        server.enqueue(json(200, """{"access_token":"kakao-access-marker"}"""))
+        server.enqueue(json(401, """{"msg":"description-marker","code":-401}"""))
+        assertFailsWith<AppException> { client.fetchUser(code, REDIRECT_URI) }.also(::assertNoSecretIn)
+
+        for (secret in listOf(
+            code,
+            "test-client-secret",
+            "kakao-access-marker",
+            "description-marker",
+            "has space marker",
+        )) {
+            assertFalse(secret in output.out, "로그에 남았다: $secret")
+        }
+    }
+
+    private fun assertNoSecretIn(error: AppException) {
+        val messages = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.toList()
+        for (secret in listOf("auth-code-marker", "test-client-secret", "kakao-access-marker", "description-marker")) {
+            assertTrue(messages.none { secret in it }, "예외 메시지에 남았다: $secret $messages")
+        }
     }
 
     @Test

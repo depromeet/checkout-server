@@ -5,6 +5,9 @@ import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.member.AuthError
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -16,8 +19,10 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
+import kotlin.test.assertTrue
 
 /** 응답 형식 규약 검사. DB 없이 컨트롤러와 예외 처리기만 띄운다. */
+@ExtendWith(OutputCaptureExtension::class)
 class GlobalExceptionHandlerTest {
     private val mockMvc: MockMvc =
         MockMvcBuilders
@@ -64,6 +69,30 @@ class GlobalExceptionHandlerTest {
             .perform(get("/sample/too-many-requests"))
             .andExpect(status().isTooManyRequests)
             .andExpect(jsonPath("$.code").value("ITEM_SAVE_LIMIT_EXCEEDED"))
+    }
+
+    @Test
+    fun `외부 서비스 연동 실패 분류의 AppException 은 503 으로 응답하고 ERROR 로 남긴다`(output: CapturedOutput) {
+        mockMvc
+            .perform(get("/sample/service-unavailable"))
+            .andExpect(status().isServiceUnavailable)
+            .andExpect(jsonPath("$.code").value("AUTH_OAUTH_UNAVAILABLE"))
+            .andExpect(jsonPath("$.message").value(AuthError.AUTH_OAUTH_UNAVAILABLE.message))
+
+        val line = output.out.lines().single { "[AUTH_OAUTH_UNAVAILABLE]" in it }
+        assertTrue("ERROR" in line, line)
+    }
+
+    @Test
+    fun `외부 서비스 호출 한도 초과 분류의 AppException 은 503 으로 응답하지만 장애가 아니라 WARN 으로 남긴다`(output: CapturedOutput) {
+        mockMvc
+            .perform(get("/sample/upstream-rate-limited"))
+            .andExpect(status().isServiceUnavailable)
+            .andExpect(jsonPath("$.code").value("AUTH_OAUTH_RATE_LIMITED"))
+            .andExpect(jsonPath("$.message").value(AuthError.AUTH_OAUTH_RATE_LIMITED.message))
+
+        val line = output.out.lines().single { "[AUTH_OAUTH_RATE_LIMITED]" in it }
+        assertTrue("WARN" in line && "ERROR" !in line, line)
     }
 
     @Test
@@ -115,6 +144,12 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/sample/too-many-requests")
         fun tooManyRequests(): ApiResponse<Unit> = throw AppException(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, "sample")
+
+        @GetMapping("/sample/service-unavailable")
+        fun serviceUnavailable(): ApiResponse<Unit> = throw AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "sample")
+
+        @GetMapping("/sample/upstream-rate-limited")
+        fun upstreamRateLimited(): ApiResponse<Unit> = throw AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "sample")
 
         @GetMapping("/sample/unexpected")
         fun unexpected(): ApiResponse<Unit> = throw IllegalStateException("내부 상태 메시지")

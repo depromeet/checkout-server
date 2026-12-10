@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -182,9 +183,13 @@ class AuthService(
         val revokedAt = checkNotNull(stored.revokedAt)
         if (now.isAfter(revokedAt.plus(settings.refreshTokenReuseGrace))) {
             val deleted = refreshTokenRepository.deleteAllByFamilyId(stored.familyId)
+            // 폐기 뒤 지난 시간을 남겨 동시 재발급이 유예를 조금 넘긴 것인지, 오래된 토큰이 다시 온 것인지 가른다.
+            val sinceRevoked = Duration.between(revokedAt, now)
             throw AppException(
                 AuthError.AUTH_INVALID_REFRESH_TOKEN,
-                "로테이션된 리프레시 토큰 재사용(탈취 감지) id=${stored.id} memberId=${stored.memberId}, 같은 묶음 토큰 ${deleted}개 삭제",
+                "로테이션된 리프레시 토큰 재사용(탈취 감지) id=${stored.id} memberId=${stored.memberId}, " +
+                    "폐기 뒤 ${sinceRevoked.seconds}초 지나 다시 옴(유예 ${settings.refreshTokenReuseGrace.seconds}초), " +
+                    "같은 묶음 토큰 ${deleted}개 삭제",
             )
         }
         rejectIfExpired(stored, now)

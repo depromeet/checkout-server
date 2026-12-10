@@ -19,12 +19,7 @@ class MemberConsentService(private val memberRepository: MemberRepository) {
     fun requireExternalAiAllowed(memberId: Long) {
         val member = memberRepository.findById(memberId)
             ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        if (!member.canSendToExternalAi()) {
-            throw AppException(
-                AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
-                "외부 AI 로 보낼 수 없는 회원 memberId=$memberId missing=${member.missingRequiredTerms()}",
-            )
-        }
+        member.requireExternalAiAllowed()
     }
 
     /** 외부 AI 를 부르기 전(워커), 또는 정리 상태를 보여 주기 전에 확인한다. 회원이 없으면 거짓이다. */
