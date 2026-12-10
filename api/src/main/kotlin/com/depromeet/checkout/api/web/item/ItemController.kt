@@ -136,7 +136,8 @@ class ItemController(private val itemService: ItemService) {
         description = "고정 8개를 이 순서로 보여 준다. 구성은 PRD PROCESS-02 '구성 논의'가 닫힐 때까지 임시다.",
     )
     @GetMapping("/categories")
-    fun categories(): ApiResponse<CategoryListResponse> =
+    @Suppress("UNUSED_PARAMETER")
+    fun categories(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<CategoryListResponse> =
         ApiResponse(CategoryListResponse(itemService.categories().map(CategoryResponse::from)))
 
     @Operation(

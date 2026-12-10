@@ -59,6 +59,7 @@ class SecurityConfig {
             "/error",
         )
 
-        private val authApi = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/**")
+        /** 토큰 없이 부르는 인증 API(로그인·재발급·로그아웃). 이 밖의 컨트롤러 경로는 모두 `@CurrentMemberId` 를 받는다. */
+        internal val authApi = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/**")
     }
 }
