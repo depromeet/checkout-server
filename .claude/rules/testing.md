@@ -17,6 +17,7 @@ paths:
 
 - 서비스·워커 테스트는 Spring 없이 생성자로 조립하고, 바깥 의존은 직접 만든 가짜 구현으로 바꾼다. 목을 쓰지 않는다.
 - 예외: 워커·스케줄러를 설정 플래그로 켜고 끄는 테스트만 최소 Spring 컨텍스트(`AnnotationConfigApplicationContext`)를 띄운다. 켜고 끄기가 Spring 조건으로만 동작해서다.
+- 예외: 서비스의 `@Transactional` 경계(실패하면 함께 되돌리는지, 잠금이 트랜잭션 끝까지 유지되는지)는 `infra` 저장소 테스트에서 실제 DB 로 확인한다. 서비스를 생성자로 만들고 `transactionalProxy`로 Spring 트랜잭션 프록시를 입혀 부른다. `TransactionTemplate`으로 트랜잭션을 대신 열지 않는다. 그러면 애너테이션을 지워도 통과한다.
 - 목(Mockito)은 컨트롤러 테스트에서 서비스를 대신할 때만 쓴다.
 - 쿼리는 실제 PostgreSQL(`PostgreSqlContainerConfiguration`)에서 실행해 검증한다. `EntityManager`나 Spring Data 리포지토리를 목으로 만들지 않는다. H2를 쓰지 않는다.
 - 외부 연동 클라이언트는 가짜 HTTP 서버로 테스트한다. 실제 LLM을 호출하지 않는다.
