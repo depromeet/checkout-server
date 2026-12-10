@@ -37,7 +37,7 @@ paths:
 - 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 그 detail 을 넘긴다.
 - 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
 - 받는 쪽 실패 로그는 detail 을 함께 남겨(`detail={}`) 한 줄로 원인을 알 수 있게 한다. 처리 작업은 `JobFailure`의 상세, 채팅 답변은 원인 `AppException`의 detail 이다.
-- 예외: 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR` 등)는 실패 WARN 줄(재시도 · 실패로 끝냄)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `messageId`)와 `attempt`를 남겨 서로 잇는다.
+- 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `messageId`)와 `attempt`를 남겨 서로 잇는다.
 
 ## 문구 형식
 
@@ -69,7 +69,7 @@ paths:
 | `refreshTokenId` | 리프레시 토큰 행 번호. `id=`로 쓰지 않는다 |
 | `sqsMessageId` | 작업 큐(SQS) 메시지 ID |
 | `attempt` | 작업 · 답변의 시도 번호 |
-| `code` | 이 줄의 결과로 기록 · 응답하는 에러 코드 이름(작업 실패 코드 포함). `errorCode=`, `failCode=`로 쓰지 않는다 |
+| `code` | 이 줄의 결과로 기록 · 응답하는 코드 이름. API 는 에러 코드, 처리 작업은 작업 실패 코드(`last_error_code`), 채팅 답변은 `ChatMessageFailCode`. `errorCode=`, `failCode=`로 쓰지 않는다. 원인의 에러 코드는 `cause`에 둔다 |
 | `cause` | 원인 예외의 종류. `AppException`이면 에러 코드 이름, 아니면 예외 클래스의 `simpleName` |
 | `detail` | `AppException.detail` |
 | `miss` | 링크 수집 누락 사유(`FetchMiss` 이름) |
@@ -88,12 +88,12 @@ paths:
 
 | 로그 | 반드시 남기는 키 |
 | --- | --- |
-| 처리 작업 경로(작업 핸들러, `ProcessingJobService`, 워커 `job/`) | `jobId`. 저장물 작업이면 `savedItemId` |
+| 처리 작업 한 건에 대한 로그(작업 핸들러, `ProcessingJobService`, 워커 `job/`) | `jobId`, `savedItemId` |
 | 처리 작업 · 채팅 답변 실패 | 위 번호와 `attempt`, `code`, `cause`. 상세가 있으면 `detail` |
 | 채팅 답변 경로 | `messageId`. 대화 단위 처리면 `chatId` |
 | API 실패(`[코드]` 머리말) | `method`, `path`. 회원을 알면 `memberId` |
 | 외부 호출 실패 | `status` 또는 `cause`. 단계가 여럿이면 `step` |
-| 예약 작업 | `count`. 작업 · 메시지를 바꿨으면 번호 목록 |
+| 여러 건을 한 번에 바꾼 요약 로그(예약 작업 등) | `count`. 번호 목록은 아래 흐름 표가 정한 곳만(`jobIds`) |
 
 ## 요청 · 작업을 잇는 번호
 
@@ -107,18 +107,19 @@ paths:
 
 | 흐름 | 지점 | 수준 | 키 |
 | --- | --- | --- | --- |
-| 저장 → 분석 → 임베딩 | 커밋 뒤 작업 발행 실패 | WARN | `jobId`, `cause` |
+| 저장 → 분석 → 임베딩 | 커밋 뒤 작업 발행 실패 | WARN | `jobId`, `savedItemId`, `cause` |
 | | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
 | | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림) | INFO | `jobId`, `savedItemId` |
 | | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss` |
-| | 상태 갱신이 0건(차례가 지난 실행) | INFO | `jobId`, `attempt` |
-| | 재시도 · 실패로 끝냄 | WARN | `jobId`, `attempt`, `code`, `cause`, `detail` |
-| | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 메시지를 뺀 스택 | `jobId`, `attempt`, `code` |
+| | 상태 갱신이 0건(차례가 지난 실행) | INFO | `jobId`, `savedItemId`, `attempt` |
+| | 재시도 · 실패로 끝냄 | WARN | `jobId`, `savedItemId`, `attempt`, `code`, `cause`, `detail` |
+| | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `attempt`, `code` |
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
 | 채팅 답변 | 답변 실패 | WARN | `messageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `messageId`, `attempt` |
 | | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때) | INFO | `count`, 대화 단위면 `chatId` |
-| | 실행기에서 잡은 예상하지 못한 예외 | ERROR + 메시지를 뺀 스택 | `messageId` |
+| | `ChatAnswerService`가 잡은 예상하지 못한 예외(`AppException`이 아닌 것) | 답변 실패 WARN 에 더해 ERROR + 메시지를 뺀 스택 | `messageId`, `attempt`, `code` |
+| | 실패 기록 · 완료 저장까지 실패해 실행기로 올라온 예외 | ERROR + 메시지를 뺀 스택 | `messageId`, `attempt` |
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
@@ -133,7 +134,7 @@ paths:
 - 사용자가 저장 · 입력한 내용: 링크 주소 · 호스트, 제목, 요약, 메모, 채팅 질문 · 답변
 - 비밀값: 토큰(액세스 · 리프레시 · 카카오), 인가 코드, API 키, 비밀번호, 접속 문자열. 환경변수는 이름만 남긴다
 - 개인정보: 이메일, 닉네임, 카카오 사용자 정보
-- 탈퇴 사유. 계정과 연결하지 않고 따로 저장하므로(PRD COMMON-04) `memberId`와 함께 남기지 않는다
+- 탈퇴 사유. PRD COMMON-04 가 탈퇴 사유를 계정과 연결하지 않고 따로 저장하라고 정하므로 `memberId`와 함께 남기지 않는다
 - 요청이 보낸 임의 문자열(커서 등)의 원문. 길이(`length`)만 남긴다
 - 직접 만들지 않은 예외의 메시지(`e.message`). 주소나 사용자 데이터가 섞일 수 있어 종류(`cause`)만 남긴다. `AppException.detail`은 남길 수 있고, detail 에도 위 값을 넣지 않는다
 - 메시지에 위 값을 담을 수 있는 예외를 원인(`cause`)으로 붙여 스택 트레이스로 내보내지 않는다. 직접 만들지 않은 예외(DB 제약 오류, HTTP 클라이언트 I/O 오류, 링크 수집 · LLM 예외 등)는 값 · 주소 · 질문이 메시지에 섞일 수 있어, 경로와 상관없이 스택을 남길 때 메시지를 뺀다
