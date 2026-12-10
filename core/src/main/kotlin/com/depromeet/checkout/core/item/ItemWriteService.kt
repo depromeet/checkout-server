@@ -194,10 +194,7 @@ class ItemWriteService(
     private fun requireTermsAgreed(memberId: Long): Member {
         val member = memberRepository.lockById(memberId)
             ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        val missing = member.missingRequiredTerms()
-        if (!member.canSendToExternalAi()) {
-            throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "memberId=$memberId missing=$missing")
-        }
+        member.requireExternalAiAllowed()
         return member
     }
 

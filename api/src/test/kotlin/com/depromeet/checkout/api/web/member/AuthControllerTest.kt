@@ -11,6 +11,7 @@ import com.depromeet.checkout.core.member.IssuedTokens
 import com.depromeet.checkout.core.member.LoginResult
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.willThrow
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
@@ -94,6 +95,22 @@ class AuthControllerTest {
             .perform(json(post("/api/v1/auth/kakao/login"), """{"code":"used-code","redirectUri":"$REDIRECT_URI"}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("AUTH_INVALID_OAUTH_CODE"))
+    }
+
+    @Test
+    fun `카카오 호출 한도를 넘거나 카카오에 닿지 못하면 503 으로 응답한다`() {
+        for (code in listOf(AuthError.AUTH_OAUTH_RATE_LIMITED, AuthError.AUTH_OAUTH_UNAVAILABLE)) {
+            willThrow(
+                AppException(code, "test"),
+            ).given(authService).login(AuthProvider.KAKAO, "kakao-code", REDIRECT_URI)
+
+            mockMvc
+                .perform(
+                    json(post("/api/v1/auth/kakao/login"), """{"code":"kakao-code","redirectUri":"$REDIRECT_URI"}"""),
+                )
+                .andExpect(status().isServiceUnavailable)
+                .andExpect(jsonPath("$.code").value(code.name))
+        }
     }
 
     @Test
