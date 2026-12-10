@@ -49,6 +49,18 @@ class ItemAiTransferWithdrawalTest {
     }
 
     @Test
+    fun `철회한 회원을 막은 로그에는 저장 · 메모 어느 경로든 철회가 이유라고 남는다`() {
+        val blocked = listOf(
+            assertFailsWith<AppException> { service.save(memberId, "https://example.com/a", null) },
+            assertFailsWith<AppException> { service.writeMemo(memberId, itemId, "메모") },
+        )
+
+        for (error in blocked) {
+            assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=$memberId reason=AI_TRANSFER_WITHDRAWN missing=[]", error.detail)
+        }
+    }
+
+    @Test
     fun `철회한 회원도 현황을 볼 수 있다`() {
         val summary = service.summary(memberId)
 

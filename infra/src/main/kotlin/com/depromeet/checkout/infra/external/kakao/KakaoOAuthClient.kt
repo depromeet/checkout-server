@@ -8,7 +8,6 @@ import com.depromeet.checkout.core.member.OAuthUser
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.slf4j.LoggerFactory
-import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.util.LinkedMultiValueMap
@@ -16,6 +15,8 @@ import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 import tools.jackson.databind.json.JsonMapper
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.net.http.HttpClient
 
 /**
@@ -47,8 +48,8 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
 
     /**
      * 어드민 키로 연결을 끊는다(`POST /v1/user/unlink`). 어드민 키가 없으면(local) 부르지 않고 경고만 남긴다.
-     * 앱과 연결되지 않은 계정(400, 카카오 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다.
-     * 호출 한도 초과(429)는 다른 실패와 구분해 [AuthError.AUTH_OAUTH_RATE_LIMITED] 로 던진다.
+     * 앱과 연결되지 않은 계정(400, 카카오 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다. 오류가 아니라 성공으로 돌려야 해서
+     * [call] 이 아니라 상태 처리기에서 가른다. 그 밖의 실패는 [call] 의 공통 규칙을 따른다(429 는 호출 한도 초과).
      * 연결은 끊었는데 탈퇴 저장이 실패해 다시 요청한 경우가 여기에 걸린다.
      */
     override fun unlink(providerUserId: String) {
@@ -74,10 +75,6 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                     if (code != NOT_LINKED_USER) throw unavailable("연결 끊기", "status=400 code=$code")
                     log.info("카카오 연결 끊기: 이미 앱과 연결되지 않은 계정이다(code={})", code)
                 }
-                .onStatus({ it.value() == 429 }) { _, _ ->
-                    log.warn("카카오 연결 끊기 실패: 호출 한도 초과(status=429)")
-                    throw AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "kakao 연결 끊기: status=429")
-                }
                 .toBodilessEntity()
         }
     }
@@ -90,21 +87,25 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
             add("redirect_uri", redirectUri)
             add("code", authorizationCode)
         }
-        val response = call("토큰 발급") {
+        val response = call("토큰 발급", ::invalidAuthorizationCode) {
             restClient.post()
                 .uri("${properties.authBaseUrl}/oauth/token")
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(form)
                 .retrieve()
-                .onStatus(HttpStatusCode::is4xxClientError) { _, res ->
-                    // 만료·재사용·리다이렉트 URI 불일치처럼 인가 코드를 쓸 수 없는 경우다. 응답 본문은 남기지 않는다.
-                    val status = res.statusCode.value()
-                    log.warn("카카오 인가 코드 거절: status={}", status)
-                    throw AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "kakao token status=$status")
-                }
                 .body(KakaoTokenResponse::class.java)
         }
         return response?.accessToken ?: throw unavailable("토큰 발급", "빈 응답")
+    }
+
+    /**
+     * 토큰 발급에만 있는 규칙. 만료·재사용·리다이렉트 URI 불일치처럼 인가 코드를 쓸 수 없는 4xx 는 [AuthError.AUTH_INVALID_OAUTH_CODE] 다.
+     * 401(클라이언트 시크릿 등 앱 정보 오류)은 우리 설정 문제라 인가 코드 탓으로 돌리지 않는다. 401 · 429 · 5xx 는 null 을 돌려 [call] 의 공통 규칙을 따른다.
+     */
+    private fun invalidAuthorizationCode(status: Int, reason: String): AppException? {
+        if (status !in CLIENT_ERRORS || status == UNAUTHORIZED || status == TOO_MANY_REQUESTS) return null
+        log.warn("카카오 인가 코드 거절: {}", reason)
+        return AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "kakao 토큰 발급: $reason")
     }
 
     private fun requestUser(accessToken: String): KakaoUserResponse = call("사용자 조회") {
@@ -116,17 +117,32 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
     } ?: throw unavailable("사용자 조회", "빈 응답")
 
     /**
-     * 카카오 호출의 오류를 내부 예외로 바꾼다. 이미 바꾼 [AppException] 은 그대로 던진다.
-     * 원인 예외는 붙이지 않고 종류만 남긴다. 원인의 메시지에 카카오 응답 본문이 들어 있어 에러 로그에 그대로 찍히기 때문이다.
+     * 카카오 호출의 오류를 내부 예외로 바꾸는 한 곳. 이미 바꾼 [AppException] 은 그대로 던진다.
+     * 응답 오류는 먼저 그 호출에만 있는 규칙([classify])을 보고, null 이면 공통 규칙을 따른다.
+     * 공통 규칙: 429 는 어느 호출이든 호출 한도 초과([AuthError.AUTH_OAUTH_RATE_LIMITED]), 그 밖의 응답 오류와 응답 시간 초과 · 연결 실패는 연동 실패다.
+     * 원인 예외는 붙이지 않고 상태와 카카오 오류 종류 · 코드만 남긴다. 원인의 메시지에 카카오 응답 본문이 들어 있어 에러 로그에 그대로 찍히기 때문이다.
      */
-    private fun <T> call(step: String, block: () -> T): T = try {
+    private fun <T> call(
+        step: String,
+        classify: (status: Int, reason: String) -> AppException? = { _, _ -> null },
+        block: () -> T,
+    ): T = try {
         block()
     } catch (e: AppException) {
         throw e
     } catch (e: RestClientResponseException) {
-        throw unavailable(step, "status=${e.statusCode.value()} ${e.javaClass.simpleName}")
+        val status = e.statusCode.value()
+        val reason = readKakaoError(ByteArrayInputStream(e.responseBodyAsByteArray)).describe(status)
+        throw classify(status, reason)
+            ?: if (status == TOO_MANY_REQUESTS) rateLimited(step, reason) else unavailable(step, reason)
     } catch (e: RestClientException) {
         throw unavailable(step, e.javaClass.simpleName)
+    }
+
+    /** 카카오 호출 한도 초과. 사용자가 너무 자주 시도한 것이라 경고로만 남긴다(응답은 503, 장애 경보에 넣지 않음). */
+    private fun rateLimited(step: String, reason: String): AppException {
+        log.warn("카카오 {} 실패: 호출 한도 초과({})", step, reason)
+        return AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "kakao $step: $reason")
     }
 
     private fun unavailable(step: String, reason: String): AppException {
@@ -140,8 +156,32 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         /** 카카오 오류 코드: 해당 앱에 카카오계정 연결이 완료되지 않은 사용자. */
         private const val NOT_LINKED_USER = -101
 
+        private const val UNAUTHORIZED = 401
+        private const val TOO_MANY_REQUESTS = 429
+        private val CLIENT_ERRORS = 400..499
+
         private val ERROR_JSON: JsonMapper = JsonMapper.builder().build()
+
+        /** 카카오 오류 값으로 받아들이는 모양. 이 모양이 아니면 로그에 남기지 않는다(본문이 엉뚱한 값을 담아도 로그로 새지 않게). */
+        private val ERROR_VALUE = Regex("[A-Za-z0-9_.-]{1,64}")
+
+        /**
+         * 카카오 오류 본문에서 오류 종류(`error`)와 코드(`error_code`)만 읽는다.
+         * 토큰 발급은 `{"error":"invalid_grant","error_description":"...","error_code":"KOE320"}` 모양이고, 다른 API 는 이 필드가 없으면 null 이다.
+         */
+        private fun readKakaoError(body: InputStream): KakaoError {
+            val json = runCatching { ERROR_JSON.readTree(body) }.getOrNull()
+            fun field(name: String): String? =
+                json?.get(name)?.takeIf { it.isString }?.stringValue()?.takeIf { ERROR_VALUE.matches(it) }
+            return KakaoError(field("error"), field("error_code"))
+        }
     }
+}
+
+/** 카카오 오류의 종류(`error`)와 코드(`error_code`, KOE…). 읽지 못했거나 모양이 다르면 null 이다. */
+private data class KakaoError(val error: String?, val errorCode: String?) {
+    /** 로그 · 예외 상세에 남길 문구. 상태와 오류 종류 · 코드만 담는다. */
+    fun describe(status: Int) = "status=$status error=$error error_code=$errorCode"
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)

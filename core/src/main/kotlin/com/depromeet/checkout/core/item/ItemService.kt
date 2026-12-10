@@ -285,10 +285,7 @@ class ItemService(
     private fun requireTermsAgreed(memberId: Long) {
         val member =
             memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        val missing = member.missingRequiredTerms()
-        if (!member.canSendToExternalAi()) {
-            throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "memberId=$memberId missing=$missing")
-        }
+        member.requireExternalAiAllowed()
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).

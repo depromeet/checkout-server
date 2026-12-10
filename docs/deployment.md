@@ -71,6 +71,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `KAKAO_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 카카오 콘솔에 등록한 값과 같아야 한다. 요청 값이 목록의 값과 글자 그대로 같을 때만 카카오와 교환한다 |
 | `KAKAO_ADMIN_KEY` | 앱, 서버 | 카카오 앱 어드민 키. 탈퇴할 때 카카오 연결 끊기에 쓴다. 비어 있으면 연결 끊기를 건너뛰고 경고를 남기며, `dev`·`prod`는 시작할 때도 경고를 남긴다(기동은 한다) |
 | `JWT_SECRET` | 앱, 서버 | 액세스 토큰 서명 키(HS256). Base64 로 32바이트 이상. 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 임시 키로 뜬다(재시작하면 토큰 무효). 바꾸면 발급한 액세스 토큰이 모두 무효가 된다 |
+| `JWT_ACCESSTOKENVALIDITY` | 앱(선택) | 액세스 토큰 유효 시간(`jwt.access-token-validity`). 기본 `30m`. `24h`처럼 적는다. 개발 서버에서만 늘리려면 개발 서버 `.env`에만 넣는다. 운영 `.env`는 SSM에서 만들어 영향이 없다 |
 | `AUTH_REFRESH_TOKEN_REUSE_GRACE` | 앱(선택) | 재발급으로 폐기된 리프레시 토큰이 이 시간 안에 다시 오면 동시 재발급으로 보고 새 토큰 쌍을 준다. 지나서 오면 탈취로 보고 그 토큰과 같은 로그인 묶음의 리프레시 토큰을 지운다. 기본 `30s` |
 | `SQS_QUEUE_URL` | 앱, 서버 | 작업 큐 URL. 개발 서버는 `team1-dev-jobs`의 URL(6절). 로컬 기본값은 ElasticMQ의 `team1-jobs` |
 | `SQS_REGION` | 앱, 서버 | 작업 큐 리전. 개발 서버는 `ap-southeast-2`. 로컬 기본값도 `ap-southeast-2` |
@@ -95,6 +96,12 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `LINK_FETCH_USER_AGENT` | 앱(선택) | 링크 수집 요청에 싣는 봇 이름. `이름/버전` 형식이고 이름은 영문자·`_`·`-`만 쓴다. 형식이 틀리면 뜨지 않는다. 기본 `TeamOneLinkBot/0.1`(임시값, E4-6 머지 전에 정한다) |
 | `GRAFANA_ADMIN_PASSWORD` | 운영 Compose | Grafana 관리자 비밀번호. Terraform이 SSM에 만들고, Grafana 데이터가 처음 만들어질 때만 쓰인다(7절 "운영 서버 관측") |
 | `DISCORD_WEBHOOK_URL` | 운영 Compose | Grafana 경보를 보낼 디스코드 채널 웹훅 URL(SecureString). 사람이 `put-param.sh`로 넣는다. Compose가 필수로 읽어서 없으면 `write-env.sh`가 실패한다 |
+| `GRAFANA_SITE_ADDRESS` | 운영 Compose | Grafana 공개 주소의 호스트 이름(`grafana.check-out.dev`, String). Caddy가 이 이름으로 인증서를 받고, Grafana 링크와 로그인 뒤 돌아올 주소가 이 이름으로 만들어진다. 아래 Grafana 로그인 값 다섯 개와 함께 사람이 `put-param.sh`로 넣고, Compose가 필수로 읽는다(7절 "운영 서버 관측" Grafana 접속) |
+| `COGNITO_DOMAIN` | 운영 Compose | Grafana 로그인용 Cognito 도메인의 호스트 이름(String). Grafana에서 로그아웃할 때 Cognito 로그인을 끊는 주소에 쓴다 |
+| `OAUTH2_PROXY_OIDC_ISSUER_URL` | 운영 Compose | Cognito 사용자 풀의 발급자 주소 `https://cognito-idp.ap-northeast-2.amazonaws.com/<사용자 풀 ID>`(String) |
+| `OAUTH2_PROXY_CLIENT_ID` | 운영 Compose | Cognito 앱 클라이언트 ID(String) |
+| `OAUTH2_PROXY_CLIENT_SECRET` | 운영 Compose | Cognito 앱 클라이언트 비밀값(SecureString) |
+| `OAUTH2_PROXY_COOKIE_SECRET` | 운영 Compose | oauth2-proxy가 로그인 쿠키를 암호화하는 키(SecureString, 32바이트 무작위 값). 바꾸면 모든 로그인이 끊긴다 |
 | `LINK_FETCH_TIMEOUT` | 앱(선택) | 링크 하나를 수집하는 전체 시간 상한(robots.txt, 리다이렉트, 연결 대기 포함). ISO-8601. 기본 20초. `LLM_TIMEOUT`과 합쳐도 `JOB_VISIBILITY_TIMEOUT`보다 짧게 둔다 |
 
 기능이 추가되면 이 표에 함께 추가한다.
@@ -171,7 +178,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
-- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
 
 **운영 서버 접속** (`prod/server`)
 
@@ -300,19 +307,19 @@ docker stats --no-stream                            # 메모리 확인
 
 ### 운영 서버
 
-운영 서버(`terraform/prod/server`)의 앱·PostgreSQL·Caddy 구성은 개발 서버와 같고, 관측 도구 네 개(Alloy·Loki·Prometheus·Grafana)가 더 있다. 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
+운영 서버(`terraform/prod/server`)의 앱·PostgreSQL·Caddy 구성은 개발 서버와 같고, 관측 도구 네 개(Alloy·Loki·Prometheus·Grafana)와 Grafana 앞 로그인 프록시(oauth2-proxy)가 더 있다. 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
 
 | 항목 | 운영 |
 | --- | --- |
 | 서버 | Lightsail `checkout-prod`, 서울, 4GB 메모리(쓸 수 있는 메모리 3,832MB)·2 vCPU·80GB |
-| 주소 | `api.check-out.dev`. Porkbun A 레코드가 고정 IP를 가리킨다(AAAA 레코드는 두지 않는다. 서버를 새로 만들면 IPv6 주소가 바뀐다) |
+| 주소 | `api.check-out.dev`(API), `grafana.check-out.dev`(Grafana). Porkbun A 레코드 둘이 같은 고정 IP를 가리킨다(AAAA 레코드는 두지 않는다. 서버를 새로 만들면 IPv6 주소가 바뀐다) |
 | 접속·실행 | SSM으로만 접속한다(위 "운영 서버 접속"). 파일·스크립트·`docker compose`는 root로 실행한다 |
 | `.env` | `write-env.sh`가 SSM Parameter Store에서 만든다(root 600). 서버에서 손으로 고치지 않는다 |
 | 이미지 태그 | `production` 이력 태그@digest(`production-<UTC 시각>-<커밋 7자리>@sha256:<64자리>`). 배포·되돌리기(`deploy.sh`)가 `.env`의 `APP_IMAGE_TAG`를 바꾸고, `write-env.sh`는 이 값을 유지한다(`.env`가 없을 때만 `production`) |
 | 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
 | 서버 스냅샷 | 자동 스냅샷 매일 18:00 UTC(03:00 KST), 최근 7개. 인스턴스를 지우면 함께 지워져서 주간 수동 스냅샷을 따로 둔다: 매주 월요일 04:10 KST에 Scheduler가 Step Functions(`snapshots.tf`)를 실행해 `checkout-prod-weekly-<KST 날짜>`를 찍고, 새 스냅샷이 available이 된 뒤에만(2분 간격으로 45번, 90분 남짓 확인) available인 weekly 스냅샷 최신 4개를 남기고 지운다. error 상태 weekly 스냅샷도 지운다. 찍지 못하거나 새 스냅샷이 error가 되면 아무것도 지우지 않는다. 매일 04:30 KST에는 같은 상태 머신이 점검으로 돌아(`mode=check`) 만든 지 30일 넘은 weekly 스냅샷을 개수와 상관없이 지우고(백업 보관 30일. 완성 확인 없이 돌아서, 새로 찍지 못하는 상태가 30일 넘게 이어지면 마지막 것도 지워진다. 아래 "죽은 서버 조사" 4), available인 weekly 스냅샷 가운데 최근 8일 안에 찍은 것이 없으면 알린다. 스냅샷 목록이 한 페이지를 넘으면 아무것도 지우지 않고 알린다. 상태 머신 안에서 실패하면 보안 알림 메일로 온다. Scheduler가 상태 머신을 시작하지 못하면 메일이 오지 않는다. 주간 찍기가 시작되지 않은 것은 매일 점검의 8일 알림으로 잡히지만, 매일 점검 자체가 시작되지 않는 것은 잡지 못한다. 지우기는 태그 `checkout-snapshot=weekly`가 붙은 스냅샷만 할 수 있다. 확인은 `aws lightsail get-instance-snapshots`, 손으로 찍기는 `aws stepfunctions start-execution --state-machine-arn <checkout-prod-weekly-snapshot ARN> --input '{"mode":"take"}'`(같은 날 두 번이면 이름이 겹쳐 실패한다), 점검은 `{"mode":"check"}` |
-| 관측 | 서버 안 Alloy·Loki·Prometheus·Grafana. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
+| 관측 | 서버 안 Alloy·Loki·Prometheus·Grafana. Grafana는 Cognito 로그인을 거쳐 공개 주소로 본다. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
 
 | 서비스 | 메모리 상한 | 비고 |
 | --- | --- | --- |
@@ -324,7 +331,8 @@ docker stats --no-stream                            # 메모리 확인
 | `loki` | 192MB | 로컬 실측 약 65MB |
 | `prometheus` | 192MB | 로컬 실측 약 45MB |
 | `grafana` | 224MB | 12.4. 로컬 실측 약 120MB. 13.x는 처음 뜰 때 330MB 넘게 써서 쓰지 않는다 |
-| 여유 | 700MB | |
+| `oauth2-proxy` | 64MB | Grafana 앞 로그인. 로컬 실측 약 10MB |
+| 여유 | 636MB | |
 
 - 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트 몫이다.
 - 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. 부하 테스트 뒤 다시 나눈다.
@@ -375,8 +383,8 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
   - 앱이 한 번도 뜨지 않은 새 DB는 스키마가 없어 `deploy.sh`가 덤프를 건너뛴다(덤프할 것이 없다). 스키마는 앱이 뜨면서 Flyway로 만든다.
 - 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
-- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
-- 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 `install.sh`와 다시 만들기를 한 명령으로 이어서 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다.
+- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
+- 관측 설정(`observability/`)이나 `compose.yaml`·`Caddyfile`을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 위 `install.sh` 명령 뒤에 `&& cd /srv/checkout && docker compose up -d --no-deps <서비스>`를 붙여 한 명령으로 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다. `Caddyfile`이면 API 사이트까지 함께 뜨지 못한다. `caddy`는 `app`에 묶여 있어 `--no-deps`를 빼면 `.env`가 바뀐 `app`까지 다시 만들어진다.
 
 **DB 백업 확인**
 
@@ -465,7 +473,7 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 
 <!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/ 의 rules.yaml · user-features.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
 
-로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널뿐이다. 디스코드에는 Grafana 기본 메시지(경보 이름·라벨·설명·지표 값, Grafana 링크)가 가고, 규칙의 라벨·설명에는 로그 내용이나 회원 번호를 넣지 않는다. 설정 파일은 `deploy/prod/observability/`다.
+로그와 지표는 서버 안에 모으고, Cognito 로그인을 거친 Grafana 공개 주소로 본다. 관측 데이터를 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널뿐이다(Cognito에는 로그인 정보만 간다). 디스코드에는 Grafana 기본 메시지(경보 이름·라벨·설명·지표 값, Grafana 링크)가 가고, 규칙의 라벨·설명에는 로그 내용이나 회원 번호를 넣지 않는다. 설정 파일은 `deploy/prod/observability/`다.
 
 | 구성 | 하는 일 | 보관 |
 | --- | --- | --- |
@@ -473,9 +481,27 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 | Loki | 로그 검색 | 15일 |
 | Prometheus | 지표 | 15일(2GB 넘으면 오래된 것부터 지움) |
 | Grafana | 대시보드 "운영 서버 한눈에"와 경보. 데이터 소스·대시보드·경보 규칙·받을 곳(디스코드)·알림 정책은 파일로 두고 화면에서 고칠 수 없다 | |
+| oauth2-proxy | Grafana 앞 로그인. Cognito 로그인을 통과한 요청만 Grafana로 넘긴다(아래 "Grafana 접속") | 없음 |
 | `log-archive.sh` | 30분마다 journald 로그를 S3 `logs/<UTC 날짜>/<UTC 시각>.jsonl.gz`로 올린다. 올리기가 성공한 뒤에만 커서를 옮겨, 실패한 구간은 다음 실행이 다시 올린다 | 90일(PRD COMMON-07 이용 기록 90일) |
 
-**Grafana 접속**: 서버의 `127.0.0.1:3000`에만 열려 있고 SSM 포트 포워딩으로 들어간다. 팀원 그룹도 포트 포워딩 권한이 있다.
+**Grafana 접속**: `https://grafana.check-out.dev`. Caddy → oauth2-proxy → Grafana 순서로 간다. oauth2-proxy가 Cognito 로그인(이메일·비밀번호·OTP 앱)을 통과한 요청만 Grafana로 넘기고, Grafana는 oauth2-proxy가 붙인 이메일 헤더(`X-Forwarded-Email`)로 사람을 알아본다.
+
+- Grafana는 oauth2-proxy 주소(`grafana-auth` 망의 `10.250.0.3`)에서 온 이메일 헤더만 믿는다. 다른 컨테이너나 포트 포워딩으로 이 헤더를 보내면 401이다. oauth2-proxy는 클라이언트가 보낸 같은 이름의 헤더를 지우고 붙이고, X-Forwarded-*는 Caddy 주소(`10.250.0.2`)에서 온 것만 믿는다. 세 주소는 `compose.yaml`에 고정돼 있고 `test-scripts.sh`가 서로 맞는지 확인한다.
+- 처음 들어온 사람은 Viewer로 자동 가입된다. 관리자가 Administration → Users and access → Users에서 역할을 올린다.
+- oauth2-proxy는 Cognito 토큰(1시간)을 30분마다 새로 받아 로그인을 잇는다. 다시 로그인하는 주기는 Cognito 갱신 토큰 유효 기간(5일)이다(oauth2-proxy 쿠키는 7일). Grafana에서 로그아웃하면 브라우저가 Cognito 로그아웃 → oauth2-proxy 로그아웃(`/oauth2/sign_out`)으로 옮겨 가며 둘 다 끊는다. 중간에 탭을 닫는 등으로 끊기면 그 브라우저에는 로그인이 남는다. 그때는 Grafana에 다시 들어가 로그아웃한다.
+- 사람 추가: Cognito 콘솔 Users → Create user(초대 메일, 임시 비밀번호 생성, 이메일은 확인됨으로 표시. 확인되지 않은 이메일은 oauth2-proxy가 거절한다). 그 사람이 Grafana 주소에서 임시 비밀번호로 로그인해 새 비밀번호를 정하고 OTP 앱을 등록한다. 들어온 뒤 관리자가 Grafana에서 역할을 정한다.
+- 사람 빼기: Cognito와 Grafana(Administration → Users and access → Users)에서 모두 지운다. 바로 끊어야 하면 `OAUTH2_PROXY_COOKIE_SECRET`을 `put-param.sh`로 바꾸고 `write-env.sh` → `docker compose up -d --force-recreate oauth2-proxy`(모든 로그인이 끊긴다).
+
+Cognito는 콘솔에서 만든다. 사람 2명이 쓰고 한 번 만들면 거의 바뀌지 않아 Terraform에 두지 않는다(앱 클라이언트 비밀값도 state에 남지 않는다). 다시 만들 때는 아래대로 만들고, 새 값을 `put-param.sh`로 넣는다.
+
+| 항목 | 설정 |
+| --- | --- |
+| 사용자 풀 | 서울. 요금제 Essentials(첫 로그인 때 OTP 앱 등록 화면을 띄우는 managed login이 Essentials 이상에만 있다. 월 10,000명까지 무료). 로그인 식별자 이메일. 자가 가입 끔(관리자만 사용자를 만든다) |
+| MFA | 필수(Require MFA), Authenticator apps(OTP 앱)만 |
+| 앱 클라이언트 | Traditional web application(클라이언트 비밀값 있음). Authorization code grant, scope `openid`·`email`. Allowed callback URLs `https://grafana.check-out.dev/oauth2/callback`, Allowed sign out URLs `https://grafana.check-out.dev/oauth2/sign_out`. 토큰 유효 기간 ID·액세스 60분, 갱신 5일 |
+| 도메인 | Cognito 접두사 도메인, Branding version은 managed login |
+
+**Grafana 비상 접속**: Cognito나 oauth2-proxy가 안 될 때는 SSM 포트 포워딩으로 서버의 `127.0.0.1:3000`에 붙어 관리자 계정(`admin`)으로 로그인한다. 팀원 그룹도 포트 포워딩 권한이 있다.
 
 ```bash
 # 내 터미널에서. 켜 둔 동안 http://localhost:3000
@@ -483,7 +509,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
   --document-name AWS-StartPortForwardingSession --parameters 'portNumber=3000,localPortNumber=3000'
 ```
 
-- 계정은 사람마다 따로 둔다. 관리자 비밀번호는 관리자만 자기 터미널에서 읽는다(`aws ssm get-parameter --name /checkout/prod/env/GRAFANA_ADMIN_PASSWORD --with-decryption --profile checkout-prod`). 관리자로 들어가 Administration → Users에서 팀원 계정을 만든다(역할 Viewer, 경보를 다룰 사람은 Editor).
+- 관리자 비밀번호는 관리자만 자기 터미널에서 읽는다(`aws ssm get-parameter --name /checkout/prod/env/GRAFANA_ADMIN_PASSWORD --with-decryption --profile checkout-prod`).
 - 관리자 비밀번호는 Grafana 데이터가 처음 만들어질 때만 쓰인다. 그 뒤에 SSM 값을 바꿔도 Grafana 비밀번호는 바뀌지 않는다.
 
 **경보**: 서버 상태 규칙은 `observability/grafana/provisioning/alerting/rules.yaml`, 사용자 기능 규칙은 같은 폴더의 `user-features.yaml`에 있다.

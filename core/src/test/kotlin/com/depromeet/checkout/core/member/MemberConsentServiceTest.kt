@@ -28,6 +28,7 @@ class MemberConsentServiceTest {
         val error = assertFailsWith<AppException> { service.requireExternalAiAllowed(memberId) }
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
+        assertTrue("reason=AI_TRANSFER_WITHDRAWN missing=[]" in error.detail.orEmpty(), error.detail)
         assertFalse(service.canSendToExternalAi(memberId))
     }
 
