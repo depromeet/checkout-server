@@ -120,6 +120,23 @@ class JpaSavedItemImportTest : StorageTest() {
     }
 
     @Test
+    fun `저장한 시각이 같은 저장물이 페이지 경계에 걸려도 겹치거나 건너뛰지 않고 이어 준다`() {
+        val older = item(savedAt = NOW)
+        val sameTime = (1..3).map { item(savedAt = NOW.plusSeconds(10)) }.reversed()
+        val firstPage = savedItemRepository.findImportItems(MEMBER, ImportFilter.ALL, after = null, limit = 2)
+
+        val secondPage = savedItemRepository.findImportItems(
+            MEMBER,
+            ImportFilter.ALL,
+            firstPage.last().cursor(),
+            limit = 2,
+        )
+
+        assertEquals(sameTime.subList(0, 2), firstPage.ids())
+        assertEquals(listOf(sameTime[2], older), secondPage.ids())
+    }
+
+    @Test
     fun `ID 로 찾으면 지우지 않은 내 저장물만 상태와 관계없이 준다`() {
         val pending = item(status = ProcessStatus.PENDING)
         val classified = item(status = ProcessStatus.DONE, category = Category.PLACE)

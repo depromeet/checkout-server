@@ -107,6 +107,18 @@ class JpaSavedItemCollectionTest : StorageTest() {
     }
 
     @Test
+    fun `저장한 시각이 같은 카드가 페이지 경계에 걸려도 겹치거나 건너뛰지 않고 이어 준다`() {
+        val older = item(savedAt = NOW)
+        val sameTime = (1..3).map { item(savedAt = NOW.plusSeconds(10)) }.reversed()
+        val firstPage = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 2)
+
+        val secondPage = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, firstPage.last().cursor(), limit = 2)
+
+        assertEquals(sameTime.subList(0, 2), firstPage.ids())
+        assertEquals(listOf(sameTime[2], older), secondPage.ids())
+    }
+
+    @Test
     fun `필터마다 컬렉션 기준으로 개수를 센다`() {
         item(confirmed = true, bookmarkedAt = NOW)
         item()
