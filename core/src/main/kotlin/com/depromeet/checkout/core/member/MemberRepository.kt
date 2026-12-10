@@ -22,8 +22,11 @@ interface MemberRepository {
     /** 연결을 끊지 않은 로그인 수단. 로그인할 때 회원을 찾는다. */
     fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential?
 
-    /** 회원과 그 회원의 첫 로그인 수단을 함께 저장한다. 같은 제공자 계정의 활성 로그인 수단이 있으면 둘 다 저장하지 않고 실패한다. */
-    fun signUp(member: Member, provider: AuthProvider, providerUserId: String): Member
+    /**
+     * 회원과 그 회원의 첫 로그인 수단을 함께 저장한다. 같은 제공자 계정의 활성 로그인 수단이 이미 있으면 둘 다 저장하지 않고
+     * [SignUpResult.AlreadySignedUp] 으로 그 회원을 알린다. 유일 제약 위반을 예외로 던지지 않는다.
+     */
+    fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult
 
     /**
      * 탈퇴한 회원([Member.withdraw] 의 결과)의 상태와 탈퇴 시각을 저장하고, 그 회원의 연결을 끊지 않은 로그인 수단을 탈퇴 시각으로 끊는다.
