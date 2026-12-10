@@ -844,7 +844,7 @@ sequenceDiagram
   - 에러 코드는 `ErrorCode`를 구현한 기능별 enum으로 `core`의 해당 기능 패키지에 둔다. 응답의 `code`는 enum 이름이고, 기능 간 겹치지 않게 기능 이름으로 시작한다 (예: `ITEM_NOT_FOUND`). 공통 코드는 `core/common/error/CommonError`.
   - 서비스는 `AppException(에러 코드, 상세)`를 던진다.
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
-  - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 실패를 남기는 로그 수준은 `.claude/rules/logging.md`를 따른다. `UPSTREAM_RATE_LIMITED`는 503이어도 ERROR로 남기지 않는다. 사용자가 너무 자주 시도해 생기는 일이라 장애 경보(ERROR 로그 수)에 넣지 않는다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
+  - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 실패를 남기는 로그 수준은 `.claude/rules/logging.md`를 따른다. 외부 서비스 때문인 503(`UPSTREAM_RATE_LIMITED`, `SERVICE_UNAVAILABLE`)은 ERROR로 남기지 않는다. 재시도로 회복되는 외부 실패라 장애 경보(ERROR 로그 수)에 넣지 않는다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
 - **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: 수준, 문구 형식, 키, 남기면 안 되는 것, 경보가 읽는 문구는 `.claude/rules/logging.md`에 둔다.
