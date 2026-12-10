@@ -106,7 +106,7 @@ class KakaoOAuthClientTest {
     }
 
     @Test
-    fun `카카오가 인가 코드를 거절하면 잘못된 인가 코드로 실패하고 카카오 오류 종류와 코드를 남긴다`(output: CapturedOutput) {
+    fun `카카오가 인가 코드를 거절하면 잘못된 인가 코드로 실패하고 상세에 카카오 오류 종류와 코드를 담는다`() {
         server.enqueue(
             json(
                 400,
@@ -117,34 +117,38 @@ class KakaoOAuthClientTest {
         val error = assertFailsWith<AppException> { client.fetchUser("used-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_INVALID_OAUTH_CODE, error.errorCode)
-        val warn = output.out.lines().single { "카카오 인가 코드 거절" in it }
-        assertTrue("WARN" in warn, warn)
-        assertTrue("status=400 error=invalid_grant error_code=KOE320" in warn, warn)
+        assertEquals(
+            "카카오가 인가 코드를 거절했다: step=토큰 발급, status=400, vendorType=invalid_grant, vendorCode=KOE320",
+            error.detail,
+        )
     }
 
     @Test
-    fun `토큰 발급 호출 한도를 넘으면 인가 코드 탓으로 돌리지 않고 호출 한도 초과로 바꿔 경고로 남긴다`(output: CapturedOutput) {
+    fun `토큰 발급 호출 한도를 넘으면 인가 코드 탓으로 돌리지 않고 호출 한도 초과로 바꾼다`() {
         server.enqueue(json(429, """{"error":"rate_limit_exceeded","error_code":"KOE009"}"""))
 
         val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
-        val warn = output.out.lines().single { "카카오 토큰 발급 실패" in it }
-        assertTrue("WARN" in warn, warn)
-        assertTrue("status=429 error=rate_limit_exceeded error_code=KOE009" in warn, warn)
+        assertEquals(
+            "카카오 호출 한도를 넘었다: step=토큰 발급, status=429, vendorType=rate_limit_exceeded, vendorCode=KOE009",
+            error.detail,
+        )
         assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun `토큰 발급은 됐는데 사용자 조회 호출 한도를 넘으면 호출 한도 초과로 바꿔 경고로 남긴다`(output: CapturedOutput) {
+    fun `토큰 발급은 됐는데 사용자 조회 호출 한도를 넘으면 호출 한도 초과로 바꾼다`(output: CapturedOutput) {
         server.enqueue(json(200, """{"access_token":"kakao-access-marker"}"""))
         server.enqueue(json(429, """{"msg":"API limit has been exceeded.","code":-10}"""))
 
         val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
-        val warn = output.out.lines().single { "카카오 사용자 조회 실패" in it }
-        assertTrue("WARN" in warn && "호출 한도 초과(status=429" in warn, warn)
+        assertEquals(
+            "카카오 호출 한도를 넘었다: step=사용자 조회, status=429, vendorType=null, vendorCode=null",
+            error.detail,
+        )
         assertFalse("kakao-access-marker" in output.out, "받은 카카오 토큰이 로그에 남았다")
         assertFalse("API limit has been exceeded" in output.out, "응답 본문이 로그에 남았다")
     }
@@ -160,7 +164,7 @@ class KakaoOAuthClientTest {
     }
 
     @Test
-    fun `토큰 발급이 401 이면 앱 정보 문제라 인가 코드 탓으로 돌리지 않고 연동 실패로 바꾼다`(output: CapturedOutput) {
+    fun `토큰 발급이 401 이면 앱 정보 문제라 인가 코드 탓으로 돌리지 않고 연동 실패로 바꾼다`() {
         server.enqueue(
             json(
                 401,
@@ -171,7 +175,40 @@ class KakaoOAuthClientTest {
         val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
-        assertTrue("status=401 error=invalid_client error_code=KOE010" in output.out, output.out)
+        assertEquals(
+            "카카오 호출이 실패했다: step=토큰 발급, status=401, vendorType=invalid_client, vendorCode=KOE010",
+            error.detail,
+        )
+    }
+
+    @Test
+    fun `카카오 실패는 로그로 남기지 않고 예외 상세에만 담는다`(output: CapturedOutput) {
+        server.enqueue(json(400, """{"error":"invalid_grant","error_code":"KOE320"}"""))
+        server.enqueue(json(401, """{"error":"invalid_client","error_code":"KOE010"}"""))
+        server.enqueue(json(429, """{"error":"rate_limit_exceeded","error_code":"KOE009"}"""))
+        server.enqueue(json(500, """{"error":"server_error"}"""))
+
+        repeat(4) { assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) } }
+        assertFailsWith<AppException> { client.fetchUser("auth-code", "https://evil.example.com/callback") }
+
+        val clientLines = output.out.lines().filter { "KakaoOAuthClient" in it || "카카오" in it }
+        assertTrue(clientLines.isEmpty(), "받는 쪽(GlobalExceptionHandler)이 한 줄로 남겨야 한다: $clientLines")
+    }
+
+    @Test
+    fun `응답 시간을 넘긴 실패는 상세에 단계와 원인 종류를 담는다`() {
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .headersDelay(2, TimeUnit.SECONDS)
+                .body("""{"access_token":"kakao-access"}""")
+                .build(),
+        )
+        val impatientClient = clientWithReadTimeout(Duration.ofMillis(300))
+
+        val error = assertFailsWith<AppException> { impatientClient.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals("카카오 호출이 실패했다: step=토큰 발급, cause=ResourceAccessException", error.detail)
     }
 
     @Test

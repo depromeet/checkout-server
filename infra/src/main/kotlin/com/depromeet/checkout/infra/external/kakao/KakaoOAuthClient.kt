@@ -22,6 +22,8 @@ import java.net.http.HttpClient
 /**
  * 카카오 로그인. 인가 코드 → 카카오 토큰 → 사용자 정보 순서로 호출한다. 탈퇴할 때는 어드민 키로 연결을 끊는다.
  * 카카오 응답 DTO 는 이 파일 밖으로 내보내지 않고 [OAuthUser] 로 바꿔 돌려준다.
+ * 실패는 로그로 남기지 않고 사유(단계 · 상태 · 카카오 오류 종류 · 코드)를 [AppException.detail] 에 담는다.
+ * 받는 쪽(API 의 GlobalExceptionHandler)이 요청 정보와 함께 한 줄로 남긴다.
  */
 class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
     override val provider = AuthProvider.KAKAO
@@ -36,11 +38,15 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
 
     override fun fetchUser(authorizationCode: String, redirectUri: String): OAuthUser {
         // local 에서는 앱 정보 없이도 뜬다(KakaoConfiguration). 이때는 카카오를 부르지 않고 실패시킨다.
-        if (!properties.isConfigured()) throw unavailable("로그인", "앱 정보 없음")
+        if (!properties.isConfigured()) {
+            throw AppException(
+                AuthError.AUTH_OAUTH_UNAVAILABLE,
+                "카카오 앱 정보가 비어 있어 로그인할 수 없다(KAKAO_CLIENT_ID, KAKAO_CLIENT_SECRET, KAKAO_ALLOWED_REDIRECT_URIS)",
+            )
+        }
         if (!properties.isAllowedRedirectUri(redirectUri)) {
-            // 요청 값은 남기지 않는다. 사용자가 보낸 값이라 로그에 무엇이 들어올지 모른다.
-            log.warn("허용 목록에 없는 카카오 리다이렉트 URI 로 로그인 요청")
-            throw AppException(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, "kakao redirect uri not allowed")
+            // 요청 값은 상세에 넣지 않는다. 사용자가 보낸 값이라 로그에 무엇이 들어올지 모른다.
+            throw AppException(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, "카카오 리다이렉트 URI 가 허용 목록에 없다")
         }
         val accessToken = requestToken(authorizationCode, redirectUri)
         return requestUser(accessToken).toOAuthUser()
@@ -72,8 +78,8 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                     // 본문은 오류 코드만 읽고 남기지 않는다. 핸들러가 예외 없이 끝나면 정상 응답으로 처리된다.
                     val code = runCatching { res.body.use { ERROR_JSON.readTree(it).get("code")?.asInt() } }
                         .getOrNull()
-                    if (code != NOT_LINKED_USER) throw unavailable("연결 끊기", "status=400 code=$code")
-                    log.info("카카오 연결 끊기: 이미 앱과 연결되지 않은 계정이다(code={})", code)
+                    if (code != NOT_LINKED_USER) throw unavailable("연결 끊기", "status=400, vendorCode=$code")
+                    log.info("카카오 연결 끊기를 이미 앱과 연결되지 않은 계정이라 성공으로 끝낸다: vendorCode={}", code)
                 }
                 .toBodilessEntity()
         }
@@ -95,7 +101,7 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                 .retrieve()
                 .body(KakaoTokenResponse::class.java)
         }
-        return response?.accessToken ?: throw unavailable("토큰 발급", "빈 응답")
+        return response?.accessToken ?: throw emptyResponse("토큰 발급")
     }
 
     /**
@@ -104,8 +110,7 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
      */
     private fun invalidAuthorizationCode(status: Int, reason: String): AppException? {
         if (status !in CLIENT_ERRORS || status == UNAUTHORIZED || status == TOO_MANY_REQUESTS) return null
-        log.warn("카카오 인가 코드 거절: {}", reason)
-        return AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "kakao 토큰 발급: $reason")
+        return AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "카카오가 인가 코드를 거절했다: step=토큰 발급, $reason")
     }
 
     private fun requestUser(accessToken: String): KakaoUserResponse = call("사용자 조회") {
@@ -114,7 +119,7 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
             .header("Authorization", "Bearer $accessToken")
             .retrieve()
             .body(KakaoUserResponse::class.java)
-    } ?: throw unavailable("사용자 조회", "빈 응답")
+    } ?: throw emptyResponse("사용자 조회")
 
     /**
      * 카카오 호출의 오류를 내부 예외로 바꾸는 한 곳. 이미 바꾼 [AppException] 은 그대로 던진다.
@@ -136,19 +141,18 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         throw classify(status, reason)
             ?: if (status == TOO_MANY_REQUESTS) rateLimited(step, reason) else unavailable(step, reason)
     } catch (e: RestClientException) {
-        throw unavailable(step, e.javaClass.simpleName)
+        throw unavailable(step, "cause=${e.javaClass.simpleName}")
     }
 
-    /** 카카오 호출 한도 초과. 사용자가 너무 자주 시도한 것이라 경고로만 남긴다(응답은 503, 장애 경보에 넣지 않음). */
-    private fun rateLimited(step: String, reason: String): AppException {
-        log.warn("카카오 {} 실패: 호출 한도 초과({})", step, reason)
-        return AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "kakao $step: $reason")
-    }
+    /** 카카오 호출 한도 초과. 사용자가 너무 자주 시도한 것이라 응답은 503 이어도 받는 쪽이 경고로만 남긴다(장애 경보에 넣지 않음). */
+    private fun rateLimited(step: String, reason: String) =
+        AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "카카오 호출 한도를 넘었다: step=$step, $reason")
 
-    private fun unavailable(step: String, reason: String): AppException {
-        log.warn("카카오 {} 실패: {}", step, reason)
-        return AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "kakao $step: $reason")
-    }
+    private fun unavailable(step: String, reason: String) =
+        AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 호출이 실패했다: step=$step, $reason")
+
+    private fun emptyResponse(step: String) =
+        AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 응답에 값이 없다: step=$step")
 
     companion object {
         private val log = LoggerFactory.getLogger(KakaoOAuthClient::class.java)
@@ -180,8 +184,8 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
 
 /** 카카오 오류의 종류(`error`)와 코드(`error_code`, KOE…). 읽지 못했거나 모양이 다르면 null 이다. */
 private data class KakaoError(val error: String?, val errorCode: String?) {
-    /** 로그 · 예외 상세에 남길 문구. 상태와 오류 종류 · 코드만 담는다. */
-    fun describe(status: Int) = "status=$status error=$error error_code=$errorCode"
+    /** 예외 상세에 남길 문구. 상태와 오류 종류 · 코드만 담는다. */
+    fun describe(status: Int) = "status=$status, vendorType=$error, vendorCode=$errorCode"
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
