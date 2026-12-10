@@ -325,13 +325,13 @@ docker stats --no-stream                            # 메모리 확인
 - 운영 경보는 운영 `Loki`만 보므로 개발 서버 오류로는 울리지 않는다.
 
 - `alloy`가 앱 컨테이너(`checkout-app-1`) 로그만 Docker API로 읽어 `loki`에 넣는다. DB·Caddy 등 다른 컨테이너 로그는 모으지 않는다. 필요하면 서버에서 `docker compose logs <서비스>`로 본다.
-- 라벨은 `env`(늘 `dev`), `container`, `level`이다. 앱은 `dev` 프로필에서도 운영과 같은 JSON 한 줄(ECS)로 남긴다(`application-dev.yml`). 그래서 서버에서 `docker compose logs app`으로 보면 JSON이다.
+- 라벨은 `env`(늘 `dev`), `container`, `level`, `job`(늘 `docker`)이다. 앱은 `dev` 프로필에서도 운영과 같은 JSON 한 줄(ECS)로 남긴다(`application-dev.yml`). 그래서 서버에서 `docker compose logs app`으로 보면 JSON이다.
 - 7일 보관한다. 개발 서버는 백업하지 않으므로 `loki-data` 볼륨을 지우면 그때까지의 로그가 사라진다.
 - 개발 로그는 개발 서버에만 있다. 운영 Grafana가 개발 서버 Caddy의 `/loki/api/v1/*`로 읽으러 오고, 운영 서버로 들어가는 길은 없다.
 - Caddy는 이 경로로 온 요청을 아래 순서로 검사한다. 그 밖의 경로는 앱으로 가므로 Loki의 다른 경로(`/ready`, `/config`, `/flush` 등)는 바깥에서 닿지 않는다.
   1. `LOKI_READER_IP`(운영 서버 고정 IP)에서 온 요청이 아니면 403이다. IP를 먼저 봐서, 다른 곳에서 온 요청에는 비밀번호 해시를 계산하지 않는다(틀린 비밀번호 한 번에 로컬 실측 약 0.8초).
   2. GET이 아니면 405다. 로그 쓰기(push)와 삭제가 여기서 막힌다. Grafana의 질의·라벨·로그 양·실시간 보기는 모두 GET이다.
-  3. Basic 인증이다. 사용자는 `grafana`다. 비밀번호 원문은 운영 SSM의 `DEV_LOKI_PASSWORD`에만 있고, 개발 서버에는 bcrypt 해시(`LOKI_READER_PASSWORD_HASH`)만 둔다.
+  3. Basic 인증이다. 사용자는 `grafana`다. 비밀번호 원문은 운영 쪽에만 있다. SSM의 `DEV_LOKI_PASSWORD`를 `write-env.sh`가 운영 서버 `.env`로 꺼내 Grafana에 넘긴다. 개발 서버에는 bcrypt 해시(`LOKI_READER_PASSWORD_HASH`)만 둔다.
 - 운영 Grafana는 `DEV_LOKI_PASSWORD`가 없어도 뜬다. 그때는 `Loki (개발)`만 401로 실패한다.
 - 개발 로그는 운영 Grafana 계정이 있는 사람만 본다. Grafana 무료판에는 데이터 소스별 권한이 없어서, 개발 로그만 보게 할 수 없다.
 
@@ -359,7 +359,7 @@ pbcopy </dev/null
 
 ### 운영 서버
 
-운영 서버(`terraform/prod/server`)의 앱·PostgreSQL·Caddy 구성은 개발 서버와 같고, 관측 도구 네 개(Alloy·Loki·Prometheus·Grafana)와 Grafana 앞 로그인 프록시(oauth2-proxy)가 더 있다. 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
+운영 서버(`terraform/prod/server`)의 앱·PostgreSQL·Caddy 구성은 개발 서버와 같다. 관측 도구는 개발 서버에 로그용 Alloy·Loki만 있고, 운영 서버에는 Prometheus·Grafana까지 네 개와 Grafana 앞 로그인 프록시(oauth2-proxy)가 있다. 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
 
 | 항목 | 운영 |
 | --- | --- |
