@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.ErrorCode
 import com.depromeet.checkout.core.common.error.causeName
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
 import org.springframework.validation.BindException
@@ -64,12 +65,14 @@ internal class ApiFailureLog(errorCode: ErrorCode, request: HttpServletRequest, 
             is HandlerMethodValidationException -> e.parameterValidationResults.mapNotNull {
                 it.methodParameter.parameterName
             }
-            else -> generateSequence<Throwable>(e) { it.cause }.take(MAX_CAUSE_DEPTH)
+            // 요청 본문을 읽다 난 실패만 본다. 응답 직렬화 · 내부 JSON 실패의 경로는 요청 필드가 아니다.
+            is HttpMessageNotReadableException -> generateSequence<Throwable>(e) { it.cause }.take(MAX_CAUSE_DEPTH)
                 .filterIsInstance<JacksonException>()
                 .firstOrNull()
                 ?.path?.mapNotNull { it.propertyName }?.takeIf { it.isNotEmpty() }
                 ?.let { listOf(it.joinToString(".")) }
                 .orEmpty()
+            else -> emptyList()
         }
         return names.filter { FIELD_NAME.matches(it) }.distinct().take(MAX_FIELDS)
     }

@@ -1,6 +1,7 @@
 package com.depromeet.checkout.infra.external.kakao
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.OAuthClient
@@ -141,7 +142,7 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         throw classify(status, reason)
             ?: if (status == TOO_MANY_REQUESTS) rateLimited(step, reason) else unavailable(step, reason)
     } catch (e: RestClientException) {
-        throw unavailable(step, "cause=${e.javaClass.simpleName}")
+        throw unavailable(step, "cause=${causeName(e)}")
     }
 
     /** 카카오 호출 한도 초과. 사용자가 너무 자주 시도한 것이라 응답은 503 이어도 받는 쪽이 경고로만 남긴다(장애 경보에 넣지 않음). */
