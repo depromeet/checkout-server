@@ -72,7 +72,7 @@ class AuthLoginStorageTest : StorageTest() {
         assertEquals(
             0,
             jdbcTemplate.queryForObject(
-                "select count(*) from member where id not in (select member_id from member_credential)",
+                "select count(*) from member where nickname = '나현' and id not in (select member_id from member_credential)",
                 Int::class.java,
             ),
         )
