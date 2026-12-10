@@ -73,9 +73,7 @@ class ItemWriteService(
     @Transactional
     fun reclassify(memberId: Long, itemId: Long, now: Instant): ItemReclassifyOutcome {
         val member = requireTermsAgreed(memberId)
-        val item = savedItemRepository.findById(itemId)
-            ?.takeIf { it.memberId == memberId && it.deletedAt == null }
-            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        val item = savedItemRepository.getMine(memberId, itemId)
         val lastClassifiedAt =
             ReclassifyTimeLimit.lastClassifiedAt(jobRepository.findLatestAnalyze(itemId), member, now)
         if (!item.canRequestReclassify(lastClassifiedAt)) {
@@ -129,22 +127,11 @@ class ItemWriteService(
     @Transactional
     fun retry(memberId: Long, itemId: Long, now: Instant): ItemRetryOutcome {
         val member = requireTermsAgreed(memberId)
-        val item = savedItemRepository.findById(itemId)
-            ?.takeIf { it.memberId == memberId && it.deletedAt == null }
-            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        val item = savedItemRepository.getMine(memberId, itemId)
         val keep = item.keepsCollectionOnRetry()
         // 카테고리가 있는 저장물은 다시 정리하는 중이면 409 다([RetryProgress]). 철회로 결과 없이 끝날 남은 작업은 끝내고 받는다.
         val activeRetry = if (keep) jobRepository.findActiveRetry(listOf(itemId)) else emptyList()
-        val requestedAt = if (keep) {
-            RetryProgress.requestedAt(
-                item,
-                activeRetry,
-                jobRepository.findLatestAnalyze(itemId),
-                jobRepository.existsActiveEmbed(itemId),
-            )
-        } else {
-            null
-        }
+        val requestedAt = if (keep) jobRepository.findRetryRequestedAt(item, activeRetry = activeRetry) else null
         val retrying = requestedAt != null && RetryProgress.keptConsent(requestedAt, member)
         val failReason = item.failReason()
         val failedAt = if (failReason == ItemFailReason.DAILY_LIMIT) {
@@ -225,6 +212,7 @@ class ItemWriteService(
                 before.startsMemoClassify(memo) &&
                 endActiveMemoClassify(itemId, now)
         if (savedItemRepository.updateMemo(itemId, memo, now) == 0) {
+            // 내 저장물인지는 [ItemService.writeMemo] 가 봤다. 그사이 바뀔 수 있는 것은 삭제와 정리 상태다.
             val current = savedItemRepository.findById(itemId)?.takeIf { it.deletedAt == null }
                 ?: throw AppException(ItemError.ITEM_NOT_FOUND, "itemId=$itemId")
             if (!current.canEditMemo()) {
@@ -276,13 +264,7 @@ class ItemWriteService(
         val latest = jobRepository.findLatestAnalyze(itemId)
         val item = savedItemRepository.findById(itemId)
         if (item != null &&
-            RetryProgress.inProgress(
-                item,
-                jobRepository.findActiveRetry(listOf(itemId)),
-                latest,
-                jobRepository.existsActiveEmbed(itemId),
-                memberRepository.findById(item.memberId),
-            )
+            jobRepository.isRetryInProgress(item, memberRepository.findById(item.memberId), latestAnalyze = latest)
         ) {
             return null
         }
@@ -300,3 +282,33 @@ class ItemWriteService(
             setOf(ItemRetryState.HIDDEN, ItemRetryState.WAIT_NEXT_DAY, ItemRetryState.IN_PROGRESS)
     }
 }
+
+/**
+ * [memberId] 의 지우지 않은 저장물. 없거나 다른 회원의 것이거나 지웠으면 null 이다.
+ * 사용자 요청으로 저장물을 읽는 곳은 이 판정을 쓴다. 지운 저장물도 다루는 [ItemService.delete] 와
+ * 내 저장물인지 이미 확인한 뒤 다시 읽는 [ItemWriteService.changeMemo] 는 쓰지 않는다.
+ */
+internal fun SavedItemRepository.findMine(memberId: Long, itemId: Long): SavedItem? =
+    findById(itemId)?.takeIf { it.memberId == memberId && it.deletedAt == null }
+
+/** [findMine] 이 없으면 [ItemError.ITEM_NOT_FOUND] 다. */
+internal fun SavedItemRepository.getMine(memberId: Long, itemId: Long): SavedItem =
+    findMine(memberId, itemId) ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+
+/**
+ * [RetryProgress.requestedAt] 의 재료(진행 중인 다시 정리 작업, 가장 최근 정리 작업, 진행 중인 벡터 작업)를 읽어 이어지는 다시 정리를
+ * 처음 요청한 시각을 준다. 부르는 쪽이 이미 읽은 재료는 넘기고, 넘기지 않은 재료만 읽는다. 동의는 보지 않는다.
+ */
+internal fun ProcessingJobRepository.findRetryRequestedAt(
+    item: SavedItem,
+    activeRetry: List<ProcessingJob> = findActiveRetry(listOf(item.id!!)),
+    latestAnalyze: ProcessingJob? = findLatestAnalyze(item.id!!),
+): Instant? = RetryProgress.requestedAt(item, activeRetry, latestAnalyze, existsActiveEmbed(item.id!!))
+
+/** [findRetryRequestedAt] 과 같은 재료를 읽어 [RetryProgress.inProgress] 로 판정한다. [member] 가 없으면 아니다. */
+internal fun ProcessingJobRepository.isRetryInProgress(
+    item: SavedItem,
+    member: Member?,
+    activeRetry: List<ProcessingJob> = findActiveRetry(listOf(item.id!!)),
+    latestAnalyze: ProcessingJob? = findLatestAnalyze(item.id!!),
+): Boolean = RetryProgress.inProgress(item, activeRetry, latestAnalyze, existsActiveEmbed(item.id!!), member)
