@@ -1,0 +1,96 @@
+package com.depromeet.checkout.infra.storage.postgresql.member
+
+import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.AuthSettings
+import com.depromeet.checkout.core.member.FakeAccessTokenIssuer
+import com.depromeet.checkout.core.member.LoginResult
+import com.depromeet.checkout.core.member.MemberCredential
+import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberWithdrawalService
+import com.depromeet.checkout.core.member.OAuthClient
+import com.depromeet.checkout.core.member.OAuthUser
+import com.depromeet.checkout.core.member.RefreshTokenRepository
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import java.time.Clock
+import java.time.Duration
+import java.time.ZoneOffset
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+
+/**
+ * 로그인(A-1)의 가입이 실제 DB 의 유일 제약과 어떻게 맞물리는지. 저장소 테스트에는 core 서비스가 올라오지 않아
+ * [AuthService] 를 직접 만든다. 회원 저장소와 리프레시 토큰 저장소는 실제 구현을 쓴다.
+ */
+class AuthLoginStorageTest : StorageTest() {
+    @Autowired
+    private lateinit var memberRepository: MemberRepository
+
+    @Autowired
+    private lateinit var refreshTokenRepository: RefreshTokenRepository
+
+    @Test
+    fun `같은 카카오 계정의 첫 로그인이 겹치면 두 요청 모두 같은 회원으로 로그인한다`() {
+        // 두 요청이 모두 "로그인 수단 없음"을 본 뒤에야 가입으로 넘어가게 해, 가입이 겹치는 순서를 매번 만든다.
+        val bothSawNoCredential = CyclicBarrier(2)
+        val members = object : MemberRepository by memberRepository {
+            override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
+                memberRepository.findActiveCredential(provider, providerUserId).also {
+                    if (it == null) bothSawNoCredential.await(10, TimeUnit.SECONDS)
+                }
+        }
+        val authService = authService(members)
+        val executor = Executors.newFixedThreadPool(2)
+
+        val results: List<LoginResult> = try {
+            listOf("code-tab-1", "code-tab-2")
+                .map { code -> executor.submit(Callable { authService.login(AuthProvider.KAKAO, code, REDIRECT_URI) }) }
+                .map { it.get(20, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        val winner = memberRepository.findActiveCredential(AuthProvider.KAKAO, KAKAO_USER_ID)?.memberId
+        assertEquals(listOf(winner, winner), results.map { it.memberId })
+        assertEquals(1, results.count { it.newMember })
+        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from member", Int::class.java))
+    }
+
+    private fun authService(members: MemberRepository): AuthService {
+        val clock = Clock.fixed(NOW, ZoneOffset.UTC)
+        return AuthService(
+            listOf(SameUserOAuthClient),
+            members,
+            refreshTokenRepository,
+            FakeAccessTokenIssuer(),
+            AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+            itemService(),
+            clock,
+            BehaviorEventService(FakeBehaviorEventRepository(), clock),
+            MemberWithdrawalService(members, refreshTokenRepository),
+        )
+    }
+
+    /** 어떤 인가 코드든 같은 카카오 사용자로 답한다. 두 탭에서 각자 받은 인가 코드가 같은 계정인 상황이다. */
+    private object SameUserOAuthClient : OAuthClient {
+        override val provider = AuthProvider.KAKAO
+
+        override fun fetchUser(authorizationCode: String, redirectUri: String) =
+            OAuthUser(AuthProvider.KAKAO, KAKAO_USER_ID, "나현", null)
+
+        override fun unlink(providerUserId: String) = Unit
+    }
+
+    companion object {
+        private const val KAKAO_USER_ID = "kakao-concurrent-first-login"
+        private const val REDIRECT_URI = "http://localhost:3000/auth/kakao/callback"
+    }
+}
