@@ -44,3 +44,6 @@ fun aiTransferWithdrawnMember(id: Long? = null, now: Instant = FIXTURE_NOW): Mem
             TermsAgreement(TermsType.AI_TRANSFER, TermsType.AI_TRANSFER.currentVersion, TermsAction.WITHDRAWN, now),
     )
 }
+
+/** 새로 가입한 회원. 가입이 겹쳐 [SignUpResult.AlreadySignedUp] 이면 실패한다. 가입이 겹치지 않는 준비 단계에서 쓴다. */
+fun SignUpResult.signedUpMember(): Member = (this as? SignUpResult.SignedUp)?.member ?: error("새 가입이 아니다: $this")

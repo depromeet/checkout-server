@@ -14,7 +14,11 @@ class MemberWithdrawalServiceTest {
 
     @Test
     fun `탈퇴를 저장하면 회원의 리프레시 토큰을 모두 지우고 참을 돌려준다`() {
-        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-1")
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-1",
+        ).signedUpMember()
         refreshTokenRepository.save(RefreshToken.create(member.id!!, "a".repeat(64), UUID.randomUUID(), NOW))
         refreshTokenRepository.save(RefreshToken.create(member.id!!, "b".repeat(64), UUID.randomUUID(), NOW))
 
@@ -27,7 +31,11 @@ class MemberWithdrawalServiceTest {
 
     @Test
     fun `이미 탈퇴한 회원이면 토큰을 지우지 않고 거짓을 돌려준다`() {
-        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-1")
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-1",
+        ).signedUpMember()
         memberRepository.withdraw(member.withdraw(NOW))
         refreshTokenRepository.save(RefreshToken.create(member.id!!, "a".repeat(64), UUID.randomUUID(), NOW))
 
