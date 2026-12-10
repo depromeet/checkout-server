@@ -50,6 +50,7 @@ import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URI
@@ -688,20 +689,28 @@ private const val ACCEPT_ENCODING = "gzip, deflate"
 
 /**
  * Content-Encoding 대로 본문을 푼다. 여러 번 압축했으면 적힌 순서의 반대로 푼다.
+ * 압축했다고 밝혔어도 본문이 비어 있으면 풀지 않는다(빈 robots.txt·페이지). 풀려고 하면 머리가 없어 예외가 난다.
  * 요청에 적지 않은 인코딩(br 등)이면 읽을 수 없어 [IOException] 을 던진다. 응답을 받을 수 없는 것으로 끝난다.
  */
-private fun InputStream.decoded(contentEncoding: String?): InputStream = contentEncoding.orEmpty()
-    .split(',')
-    .map { it.trim().lowercase() }
-    .filter { it.isNotEmpty() && it != "identity" }
-    .foldRight(this) { coding, stream ->
+private fun InputStream.decoded(contentEncoding: String?): InputStream {
+    val codings = contentEncoding.orEmpty()
+        .split(',')
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() && it != "identity" }
+    if (codings.isEmpty()) return this
+    val stream = PushbackInputStream(this)
+    val first = stream.read()
+    if (first == -1) return stream
+    stream.unread(first)
+    return codings.foldRight<String, InputStream>(stream) { coding, encoded ->
         when (coding) {
-            "gzip", "x-gzip" -> GZIPInputStream(stream)
+            "gzip", "x-gzip" -> GZIPInputStream(encoded)
             // 이름은 zlib 형식이지만 zlib 머리 없이 보내는 서버도 있다. Apache 의 것은 둘 다 읽는다.
-            "deflate" -> DeflateInputStream(stream)
+            "deflate" -> DeflateInputStream(encoded)
             else -> throw IOException("unsupported Content-Encoding: $coding")
         }
     }
+}
 
 /** HTML 이 아닌 응답. 내용은 읽지 않았다. */
 private object NotHtml : WebResponse

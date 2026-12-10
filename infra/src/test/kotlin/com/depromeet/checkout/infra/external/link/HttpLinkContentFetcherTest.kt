@@ -727,6 +727,29 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `압축했다고 밝혔지만 본문이 비어 있으면 빈 본문으로 읽는다`() {
+        val emptyGzip = MockResponse.Builder()
+            .code(200)
+            .addHeader("Content-Type", "text/plain")
+            .addHeader("Content-Encoding", "gzip")
+            .build()
+        pages.robotsByHost["myblog.example"] = emptyGzip
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .addHeader("Content-Encoding", "deflate")
+                .build(),
+        )
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertNull(result.miss)
+        assertNull(result.title)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
     fun `요청에 적지 않은 인코딩으로 압축한 응답은 '받을 수 없음' 예외를 던진다`() {
         web.enqueue(html(200, ARTICLE_HTML).newBuilder().addHeader("Content-Encoding", "br").build())
 
