@@ -14,7 +14,8 @@ x-logging: &logging
 # 메모리 상한(MB). 4GB 서버에서 쓸 수 있는 메모리 3,832 를 상한 합으로 나눈다(docs/deployment.md 7절 "운영 서버").
 # memswap_limit 을 mem_limit 과 같게 둬 컨테이너가 swap 을 쓰지 못하게 한다. 상한을 넘으면 그 컨테이너만 OOM 으로 죽고 다시 뜬다.
 # 두지 않으면 Docker 가 상한만큼 swap 을 더 허용해(서버 swap 2GB), 넘쳐도 죽지 않고 서버 전체가 느려진다.
-# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 768(alloy 160, loki 192, prometheus 192, grafana 224) + 여유 700 = 3,832.
+# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 768(alloy 160, loki 192, prometheus 192, grafana 224)
+# + oauth2-proxy 64 + 여유 636 = 3,832.
 services:
   app:
     image: ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 가 없습니다. write-env.sh 를 실행하세요}
@@ -54,11 +55,13 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # HTTPS 종단. SITE_ADDRESS 의 인증서를 자동으로 발급·갱신하고 app:8080 으로 넘긴다.
+  # HTTPS 종단. SITE_ADDRESS(API)와 GRAFANA_SITE_ADDRESS(Grafana)의 인증서를 자동으로 발급·갱신하고
+  # API 는 app:8080, Grafana 는 로그인 프록시 oauth2-proxy:4180 으로 넘긴다.
   caddy:
     image: caddy:2
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?.env 에 SITE_ADDRESS 가 없습니다}
+      GRAFANA_SITE_ADDRESS: ${GRAFANA_SITE_ADDRESS:?.env 에 GRAFANA_SITE_ADDRESS 가 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}
     mem_limit: 128m
     memswap_limit: 128m
     ports:
@@ -68,13 +71,18 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      default: {}
+      grafana-auth:
+        ipv4_address: 10.250.0.2
     depends_on:
       - app
     restart: unless-stopped
     logging: *logging
 
   # ── 관측 ── 서버 안에서 로그·지표를 모아 Grafana 로 본다(docs/deployment.md 7절 "운영 서버 관측").
-  # 바깥으로 여는 포트는 없다. Grafana 는 서버의 127.0.0.1:3000 에만 열고 SSM 포트 포워딩으로 접속한다.
+  # Grafana 는 공개 주소(GRAFANA_SITE_ADDRESS)에서 Cognito 로그인(oauth2-proxy)을 거쳐서만 닿는다.
+  # 서버의 127.0.0.1:3000 은 비상 접속(SSM 포트 포워딩 + 관리자 비밀번호)용이다.
 
   # 수집: journald 로그, 서버·컨테이너 지표, 앱 상태 검사, 스크립트가 남긴 성공 시각(metrics/).
   alloy:
@@ -144,9 +152,21 @@ services:
     environment:
       # 관리자 비밀번호는 Grafana 데이터가 처음 만들어질 때만 쓰인다. 그 뒤에 바꾸려면 Grafana 안에서 바꾼다.
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env 에 GRAFANA_ADMIN_PASSWORD 가 없습니다}
-      GF_SERVER_ROOT_URL: http://localhost:3000
+      # 경보 메시지의 Grafana 링크가 이 주소로 만들어진다.
+      GF_SERVER_ROOT_URL: https://${GRAFANA_SITE_ADDRESS:?.env 에 GRAFANA_SITE_ADDRESS 가 없습니다}/
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # 로그인은 oauth2-proxy(Cognito)가 하고, Grafana 는 oauth2-proxy 가 붙인 이메일 헤더로 사람을 알아본다.
+      # 이 헤더는 oauth2-proxy 주소에서 온 것만 믿는다. 포트 포워딩(비상 접속)으로 온 요청은 관리자 비밀번호로 로그인한다.
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_HEADER_NAME: X-Forwarded-Email
+      GF_AUTH_PROXY_HEADER_PROPERTY: email
+      GF_AUTH_PROXY_AUTO_SIGN_UP: "true"
+      GF_AUTH_PROXY_WHITELIST: 10.250.0.3
+      # 처음 들어온 사람은 Viewer 다. 관리자가 Administration → Users and access → Users 에서 역할을 올린다.
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
+      # 로그아웃하면 Cognito 로그인을 끊고(/logout), 돌아와 oauth2-proxy 로그인도 끊는다(/oauth2/sign_out).
+      GF_AUTH_SIGNOUT_REDIRECT_URL: https://${COGNITO_DOMAIN:?.env 에 COGNITO_DOMAIN 가 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}/logout?client_id=${OAUTH2_PROXY_CLIENT_ID:?.env 에 OAUTH2_PROXY_CLIENT_ID 가 없습니다}&logout_uri=https%3A%2F%2F${GRAFANA_SITE_ADDRESS:?.env 에 GRAFANA_SITE_ADDRESS 가 없습니다}%2Foauth2%2Fsign_out
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
@@ -161,9 +181,51 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
+    networks:
+      default: {}
+      grafana-auth:
+        ipv4_address: 10.250.0.4
     depends_on:
       - loki
       - prometheus
+    restart: unless-stopped
+    logging: *logging
+
+  # ── Grafana 로그인 ── Caddy(GRAFANA_SITE_ADDRESS) → oauth2-proxy → Grafana.
+  # Cognito 로그인(MFA 필수)을 통과한 요청만 Grafana 로 넘기고 사용자 이메일을 X-Forwarded-Email 헤더로 붙인다.
+  # 클라이언트가 보낸 같은 이름의 헤더는 지우고 붙인다. Grafana 로 가는 출발 주소가 하나가 되게 grafana-auth 망에만 둔다.
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    command:
+      - --provider=oidc
+      - --http-address=0.0.0.0:4180
+      - --upstream=http://grafana:3000
+      - --redirect-url=https://${GRAFANA_SITE_ADDRESS:?.env 에 GRAFANA_SITE_ADDRESS 가 없습니다}/oauth2/callback
+      # Cognito 앱 클라이언트에 허용한 scope 만 요청한다.
+      - --scope=openid email
+      - --code-challenge-method=S256
+      # 풀에는 관리자가 만든 사람만 있어서 이메일 도메인은 가리지 않는다.
+      - --email-domain=*
+      # 로그인 버튼 화면 없이 바로 Cognito 로그인으로 보낸다.
+      - --skip-provider-button=true
+      # 로그인은 Cognito 토큰(1시간)이 끝나면 함께 끝난다. 30분마다 갱신 토큰으로 새로 받아 잇는다(갱신 토큰은 5일).
+      - --cookie-refresh=30m
+      - --reverse-proxy=true
+      - --trusted-proxy-ip=10.250.0.2
+      # 접속 로그는 Caddy 가 쿼리·헤더를 지우고 남긴다. 요청 로그는 쿼리 문자열이 남아 끈다(로그인 기록은 남는다).
+      - --request-logging=false
+    environment:
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${OAUTH2_PROXY_OIDC_ISSUER_URL:?.env 에 OAUTH2_PROXY_OIDC_ISSUER_URL 가 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}
+      OAUTH2_PROXY_CLIENT_ID: ${OAUTH2_PROXY_CLIENT_ID:?.env 에 OAUTH2_PROXY_CLIENT_ID 가 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:?.env 에 OAUTH2_PROXY_CLIENT_SECRET 가 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:?.env 에 OAUTH2_PROXY_COOKIE_SECRET 가 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}
+    mem_limit: 64m
+    memswap_limit: 64m
+    networks:
+      grafana-auth:
+        ipv4_address: 10.250.0.3
+    depends_on:
+      - grafana
     restart: unless-stopped
     logging: *logging
 
@@ -176,3 +238,11 @@ volumes:
   loki-data:
   prometheus-data:
   grafana-data:
+
+networks:
+  # Grafana 로그인 경로(Caddy → oauth2-proxy → Grafana)만 쓰는 망. 누구의 헤더를 믿을지 주소로 정하려고 주소를 고정한다.
+  # Caddy 10.250.0.2, oauth2-proxy 10.250.0.3, Grafana 10.250.0.4. Docker 가 새 망에 스스로 주는 대역과 겹치지 않게 10.x 를 쓴다.
+  grafana-auth:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/29

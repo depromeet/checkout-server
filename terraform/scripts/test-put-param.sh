@@ -59,10 +59,24 @@ run DISCORD_WEBHOOK_URL "https://discord.com/api/webhooks/1/test-token"
 [[ $status -eq 0 ]] || fail "디스코드 웹훅 저장이 성공해야 함"
 [[ "$(json_field Type)" == "SecureString" ]] || fail "DISCORD_WEBHOOK_URL 은 SecureString 이어야 함"
 
+# Grafana 로그인(oauth2-proxy)의 클라이언트 비밀값과 쿠키 서명 키도 비밀값이다(쿠키 서명 키가 있으면 로그인 쿠키를 만들 수 있다).
+for name in OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET; do
+  run "$name" "test-value"
+  [[ $status -eq 0 ]] || fail "$name 저장이 성공해야 함"
+  [[ "$(json_field Type)" == "SecureString" ]] || fail "$name 은 SecureString 이어야 함"
+done
+
 # 2. 비밀이 아닌 설정은 String.
 run KAKAO_ALLOWED_REDIRECT_URIS "https://example.com/callback"
 [[ $status -eq 0 ]] || fail "설정 저장이 성공해야 함"
 [[ "$(json_field Type)" == "String" ]] || fail "KAKAO_ALLOWED_REDIRECT_URIS 는 String 이어야 함"
+
+# Grafana 주소와 Cognito 설정(로그인 도메인, 발급자 주소, 클라이언트 ID)은 로그인할 때 브라우저 주소에 드러나는 값이다.
+for name in GRAFANA_SITE_ADDRESS COGNITO_DOMAIN OAUTH2_PROXY_OIDC_ISSUER_URL OAUTH2_PROXY_CLIENT_ID; do
+  run "$name" "test-value"
+  [[ $status -eq 0 ]] || fail "$name 저장이 성공해야 함"
+  [[ "$(json_field Type)" == "String" ]] || fail "$name 은 String 이어야 함"
+done
 
 # 3. Terraform 이 관리하는 이름이나 모르는 이름은 받지 않고 aws 를 부르지 않는다.
 for name in JWT_SECRET DB_PASSWORD SQS_QUEUE_URL NOT_A_PARAM "../ANTHROPIC_API_KEY"; do

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, log-archive.sh, deploy.sh, install.sh)를 가짜 aws·docker·journalctl 로 검사한다.
+# compose.yaml·Caddyfile 의 Grafana 로그인 경로(누구의 헤더를 믿는지)도 본다.
 # 실행: deploy/prod/test-scripts.sh
 set -euo pipefail
 
@@ -104,7 +105,7 @@ file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 ### write-env.sh
 mkdir -p "$work/srv"
 tab=$'\t'
-required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD DISCORD_WEBHOOK_URL"
+required="SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD DISCORD_WEBHOOK_URL GRAFANA_SITE_ADDRESS COGNITO_DOMAIN OAUTH2_PROXY_OIDC_ISSUER_URL OAUTH2_PROXY_CLIENT_ID OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET"
 : >"$work/params"
 for name in $required; do
   echo "/checkout/prod/env/$name${tab}value-of-$name" >>"$work/params"
@@ -396,6 +397,47 @@ set -e
 [[ $status -eq 0 ]] || fail "deploy: HOME 이 없어도 배포 ($(cat "$work/out"))"
 [[ $(cat "$work/backup-home" 2>/dev/null) == /root ]] || fail "deploy: HOME 이 없으면 /root 로 덤프"
 unset CHECKOUT_HEALTH_TIMEOUT
+
+### compose.yaml·Caddyfile: Grafana 로그인 경로(Caddy → oauth2-proxy → Grafana)
+# compose.yaml 에서 서비스 하나의 블록을 꺼낸다(다음 서비스나 최상위 키 앞까지).
+service_block() {
+  awk -v s="  $1:" '$0 == s {f = 1; print; next} f && (/^  [a-z0-9-]+:$/ || /^[^ #]/) {f = 0} f' "$here/compose.yaml"
+}
+# 앞 공백을 뗀 줄 하나가 그대로 있는지 본다.
+has_line() { sed -E 's/^[[:space:]]+//' "$1" | grep -qxF -- "$2" || fail "$3"; }
+service_block caddy >"$work/svc-caddy"
+service_block oauth2-proxy >"$work/svc-proxy"
+service_block grafana >"$work/svc-grafana"
+grep -qE '^    image: quay\.io/oauth2-proxy/oauth2-proxy:v[0-9]+\.[0-9]+\.[0-9]+$' "$work/svc-proxy" || fail "compose: oauth2-proxy 이미지는 버전을 고정"
+lacks "$work/svc-proxy" "ports:" "compose: oauth2-proxy 는 서버 포트를 열지 않음(Caddy 를 거쳐서만 들어옴)"
+proxy_mem=$(sed -nE 's/^    mem_limit: ([0-9]+m)$/\1/p' "$work/svc-proxy")
+[[ -n $proxy_mem ]] || fail "compose: oauth2-proxy 메모리 상한을 둠"
+has_line "$work/svc-proxy" "memswap_limit: ${proxy_mem:-없음}" "compose: oauth2-proxy 는 swap 을 쓰지 않음(memswap_limit = mem_limit)"
+# 사용자 헤더를 믿는 출발 주소를 하나로 고정한다. Grafana 는 oauth2-proxy 에서 온 헤더만, oauth2-proxy 는 Caddy 에서 온 X-Forwarded-* 만 믿는다.
+proxy_ip=$(sed -nE 's/^ +ipv4_address: ([0-9.]+)$/\1/p' "$work/svc-proxy")
+caddy_ip=$(sed -nE 's/^ +ipv4_address: ([0-9.]+)$/\1/p' "$work/svc-caddy")
+[[ -n $proxy_ip && -n $caddy_ip ]] || fail "compose: Caddy·oauth2-proxy 의 Grafana 로그인 망 주소를 고정"
+lacks "$work/svc-proxy" "default" "compose: oauth2-proxy 는 Grafana 로그인 망에만 둠(Grafana 로 가는 출발 주소가 하나)"
+has_line "$work/svc-proxy" "- --upstream=http://grafana:3000" "compose: oauth2-proxy 는 로그인한 요청만 Grafana 로 넘김"
+has_line "$work/svc-proxy" "- --reverse-proxy=true" "compose: oauth2-proxy 는 Caddy 뒤에서 X-Forwarded-* 를 읽음"
+has_line "$work/svc-proxy" "- --trusted-proxy-ip=${caddy_ip:-없음}" "compose: oauth2-proxy 는 Caddy 에서 온 X-Forwarded-* 만 믿음"
+[[ $(grep -c -- '--trusted-proxy-ip=' "$work/svc-proxy") -eq 1 ]] || fail "compose: oauth2-proxy 가 믿는 주소는 Caddy 하나"
+has_line "$work/svc-proxy" "- --request-logging=false" "compose: oauth2-proxy 요청 로그(쿼리 문자열이 남음)는 끔. 접속 로그는 Caddy 가 남김"
+has_line "$work/svc-grafana" 'GF_AUTH_PROXY_ENABLED: "true"' "compose: Grafana 는 프록시 로그인을 켬"
+has_line "$work/svc-grafana" "GF_AUTH_PROXY_WHITELIST: ${proxy_ip:-없음}" "compose: Grafana 는 oauth2-proxy 에서 온 사용자 헤더만 믿음"
+grep -qF 'GF_SERVER_ROOT_URL: https://${GRAFANA_SITE_ADDRESS:?' "$work/svc-grafana" || fail "compose: Grafana 링크(경보 메시지)는 공개 주소"
+grep -qF 'GF_AUTH_SIGNOUT_REDIRECT_URL: https://${COGNITO_DOMAIN:?' "$work/svc-grafana" || fail "compose: Grafana 로그아웃은 Cognito 로그인도 끊음"
+contains "$work/svc-grafana" "%2Foauth2%2Fsign_out" "compose: Cognito 로그아웃 뒤 oauth2-proxy 로그인도 끊음"
+has_line "$work/svc-grafana" '- "127.0.0.1:3000:3000"' "compose: 비상 접속(포트 포워딩) 길은 서버 안에서만 열림"
+grep -qF 'GRAFANA_SITE_ADDRESS: ${GRAFANA_SITE_ADDRESS:?' "$work/svc-caddy" || fail "compose: Caddy 가 Grafana 주소를 받음"
+# Caddy 는 Grafana 주소를 oauth2-proxy 로만 넘기고, Grafana 로 바로 넘기는 곳은 없다.
+awk '$0 == "{$GRAFANA_SITE_ADDRESS} {" {f = 1} f {print} f && $0 == "}" {exit}' "$here/Caddyfile" >"$work/caddy-grafana"
+[[ -s $work/caddy-grafana ]] || fail "Caddyfile: Grafana 주소(GRAFANA_SITE_ADDRESS) 사이트가 있음"
+[[ $(grep -c 'reverse_proxy' "$work/caddy-grafana") -eq 1 ]] || fail "Caddyfile: Grafana 사이트는 한 곳으로만 넘김"
+has_line "$work/caddy-grafana" "reverse_proxy oauth2-proxy:4180" "Caddyfile: Grafana 사이트는 oauth2-proxy 로 넘김"
+lacks "$here/Caddyfile" "grafana:3000" "Caddyfile: Grafana 로 바로 넘기지 않음"
+contains "$work/caddy-grafana" "request>headers delete" "Caddyfile: Grafana 사이트 접속 로그에서도 요청 헤더(로그인 쿠키)를 지움"
+contains "$work/caddy-grafana" 'request>uri regexp \?.*$ ""' "Caddyfile: Grafana 사이트 접속 로그에서도 쿼리 문자열(로그인 코드)을 지움"
 
 ### install.sh
 repo_root="$(cd "$here/../.." && pwd)"
