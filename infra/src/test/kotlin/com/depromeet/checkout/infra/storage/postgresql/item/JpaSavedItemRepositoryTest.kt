@@ -616,6 +616,21 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `자동 분류 오류여도 직접 기타를 고르고 정리가 끝난 저장물은 바꾸지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+        savedItemRepository.changeCategory(id, Category.ETC, NOW)
+        val before = assertNotNull(savedItemRepository.findById(id)).version
+
+        val updated = savedItemRepository.fallBackToEtc(id, NOW.plusSeconds(1))
+
+        assertEquals(0, updated)
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(CategorySource.USER, item.categorySource)
+        assertEquals(before, item.version)
+    }
+
+    @Test
     fun `자동 분류 오류여도 지운 저장물은 바꾸지 않는다`() {
         val id = savedItemRepository.insert(newItem()).id
         savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
