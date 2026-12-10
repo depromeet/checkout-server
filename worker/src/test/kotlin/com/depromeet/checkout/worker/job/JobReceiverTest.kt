@@ -9,18 +9,25 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.processingJobService
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationHandler
 import io.micrometer.observation.ObservationRegistry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class JobReceiverTest {
     private val clock = FixedClock(Instant.parse("2026-11-21T03:00:00Z"))
     private val jobRepository = FakeProcessingJobRepository()
@@ -117,6 +124,27 @@ class JobReceiverTest {
         receiver.pollOnce()
 
         assertEquals(listOf(10), jobQueue.receiveRequests)
+    }
+
+    @Test
+    fun `처리에서 올라온 예외는 메시지를 뺀 스택을 붙여 ERROR 로 남긴다`(output: CapturedOutput) {
+        val broken = object : ProcessingJobRepository by jobRepository {
+            override fun start(id: Long, staleBefore: Instant, now: Instant): Int? =
+                throw IllegalStateException("https://private.example/secret-path")
+        }
+        val service = processingJobService(broken, jobQueue, listOf(handler), clock)
+        publishJobs(1)
+        val receiver = JobReceiver(jobQueue, service, concurrency = 1, executor)
+
+        receiver.pollOnce()
+        awaitUntil { "실행기로 올라왔다" in output.out }
+
+        val line = output.out.lines().single { "실행기로 올라왔다" in it }
+        assertTrue(" ERROR " in line, line)
+        assertTrue(line.endsWith("작업 처리 중 예외가 실행기로 올라왔다. 메시지는 큐가 다시 보낸다: jobId=1"), line)
+        awaitUntil { "java.lang.IllegalStateException" in output.out }
+        assertFalse("private.example" in output.out, output.out)
+        assertEquals(1, jobQueue.inFlight.size)
     }
 
     private fun publishJobs(count: Int) = repeat(count) {

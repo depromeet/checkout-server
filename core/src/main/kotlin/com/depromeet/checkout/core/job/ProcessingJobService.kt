@@ -60,6 +60,15 @@ class ProcessingJobService(
         } catch (e: JobFailure) {
             e
         } catch (e: Exception) {
+            // 우리 코드의 결함일 수 있어 사람이 볼 스택을 남긴다. 아래 실패 WARN 줄과 jobId · attempt 로 잇는다.
+            log.error(
+                "예상하지 못한 예외로 작업이 실패했다: jobId={}, savedItemId={}, attempt={}, code={}",
+                job.id,
+                job.savedItemId,
+                attempt,
+                ERROR_UNEXPECTED,
+                StackOnlyException.of(e),
+            )
             JobFailure(ERROR_UNEXPECTED, retryable = true, detail = e.javaClass.simpleName, cause = e)
         }
 
@@ -79,28 +88,64 @@ class ProcessingJobService(
             limit = settings.republishBatchSize,
         )
         stale.forEach { publish(it.id!!) }
-        if (stale.isNotEmpty()) log.info("멈춘 작업을 다시 발행했다: count={}", stale.size)
+        if (stale.isNotEmpty()) {
+            log.info(
+                "멈춘 작업을 다시 발행했다: count={}, jobIds={}",
+                stale.size,
+                stale.take(LOGGED_JOB_IDS_MAX).map { it.id },
+            )
+        }
         return stale.size
     }
 
     private fun recordFailure(job: ProcessingJob, attempt: Int, failure: JobFailure, message: JobMessage) {
         val now = clock.instant()
         val detail = failure.message?.take(ProcessingJob.ERROR_DETAIL_MAX)
+        // 원인은 종류만 남긴다. 예외 메시지에는 URL 같은 사용자 데이터가 들어 있을 수 있다.
+        val cause = failure.cause?.let(::causeName)
         if (failure.retryable && attempt < settings.maxAttempts) {
-            jobRepository.requeue(job.id!!, attempt, failure.errorCode, detail, now)
-            log.warn("작업 실패, 다시 시도한다: jobId={}, attempt={}, code={}", job.id, attempt, failure.errorCode)
+            if (jobRepository.requeue(job.id!!, attempt, failure.errorCode, detail, now) == 0) {
+                logOvertaken(job, attempt)
+                return
+            }
+            log.warn(
+                "작업 실패, 다시 시도한다: jobId={}, savedItemId={}, attempt={}, code={}, cause={}, detail={}",
+                job.id,
+                job.savedItemId,
+                attempt,
+                failure.errorCode,
+                cause,
+                detail,
+            )
             return
         }
         val failed = jobRepository.fail(job.id!!, attempt, failure.errorCode, detail, now) == 1
         jobQueue.delete(message)
-        if (failed) notifyFailed(job, failure)
-        // 예외 메시지에는 URL 같은 사용자 데이터가 들어 있을 수 있어 원인은 종류만 남긴다.
+        if (!failed) {
+            logOvertaken(job, attempt)
+            return
+        }
+        notifyFailed(job, failure)
+        // 운영 경보 job-failed(user-features.yaml)가 조회한다: 문구 "작업 실패로 끝낸다"와 "code=<코드>," 형식.
+        // code 는 detail 보다 앞에 둔다. 문구나 형식을 바꾸면 경보와 docs/deployment.md 대응 표를 함께 고친다.
         log.warn(
-            "작업 실패로 끝낸다: jobId={}, attempt={}, code={}, cause={}",
+            "작업 실패로 끝낸다: jobId={}, savedItemId={}, attempt={}, code={}, cause={}, detail={}",
             job.id,
+            job.savedItemId,
             attempt,
             failure.errorCode,
-            failure.cause?.javaClass?.simpleName,
+            cause,
+            detail,
+        )
+    }
+
+    /** 실패를 기록하려 했지만 다른 워커가 이미 이 작업을 다시 잡았거나 다른 쪽이 끝냈다(갱신 0건). */
+    private fun logOvertaken(job: ProcessingJob, attempt: Int) {
+        log.info(
+            "차례가 지난 실행이라 실패 기록을 버린다: jobId={}, savedItemId={}, attempt={}",
+            job.id,
+            job.savedItemId,
+            attempt,
         )
     }
 
@@ -125,6 +170,9 @@ class ProcessingJobService(
     companion object {
         const val ERROR_HANDLER_MISSING = "JOB_HANDLER_MISSING"
         const val ERROR_UNEXPECTED = "JOB_UNEXPECTED_ERROR"
+
+        /** 재발행 로그에 남기는 작업 번호 수의 상한. */
+        private const val LOGGED_JOB_IDS_MAX = 100
 
         private val log = LoggerFactory.getLogger(ProcessingJobService::class.java)
     }

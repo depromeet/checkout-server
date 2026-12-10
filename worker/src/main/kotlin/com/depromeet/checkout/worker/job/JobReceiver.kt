@@ -2,6 +2,7 @@ package com.depromeet.checkout.worker.job
 
 import com.depromeet.checkout.core.job.JobQueue
 import com.depromeet.checkout.core.job.ProcessingJobService
+import com.depromeet.checkout.core.job.StackOnlyException
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
@@ -54,8 +55,13 @@ class JobReceiver(
                         .highCardinalityKeyValue(JOB_ID, message.jobId.toString())
                         .observe { service.process(message) }
                 } catch (e: Exception) {
-                    // 메시지를 지우지 않았으므로 가시성 제한 시간 뒤 다시 온다. 예외 메시지에 사용자 데이터가 있을 수 있어 종류만 남긴다.
-                    log.warn("작업 처리 중 오류: jobId={}, cause={}", message.jobId, e.javaClass.simpleName)
+                    // 처리가 잡지 못한 예외다(실행 잡기 · 실패 기록 같은 저장소 오류). 메시지를 지우지 않았으므로 가시성 제한 시간 뒤 다시 오고, 5번 넘으면 DLQ 경보가 울린다.
+                    // 예외 메시지에 사용자 데이터가 있을 수 있어 메시지를 뺀 스택만 남긴다.
+                    log.error(
+                        "작업 처리 중 예외가 실행기로 올라왔다. 메시지는 큐가 다시 보낸다: jobId={}",
+                        message.jobId,
+                        StackOnlyException.of(e),
+                    )
                 } finally {
                     slots.release()
                 }

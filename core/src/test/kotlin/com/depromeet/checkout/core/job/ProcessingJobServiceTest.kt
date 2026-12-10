@@ -1,12 +1,19 @@
 package com.depromeet.checkout.core.job
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.llm.LlmError
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ProcessingJobServiceTest {
     private val clock = FixedClock(Instant.parse("2026-11-21T03:00:00Z"))
     private val jobRepository = FakeProcessingJobRepository()
@@ -242,6 +249,147 @@ class ProcessingJobServiceTest {
         assertTrue(handler.failed.isEmpty())
     }
 
+    @Test
+    fun `재시도 로그는 WARN 으로 저장물 번호 · 원인 · 상세를 함께 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.failure = JobFailure(
+            "LLM_UNAVAILABLE",
+            retryable = true,
+            detail = "status=503",
+            cause = AppException(LlmError.LLM_UNAVAILABLE, "status=503"),
+        )
+
+        service.process(jobQueue.receive(1).single())
+
+        val line = output.lineWith("작업 실패, 다시 시도한다")
+        assertTrue(" WARN " in line, line)
+        assertTrue(
+            line.endsWith(
+                "작업 실패, 다시 시도한다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1, " +
+                    "code=LLM_UNAVAILABLE, cause=LLM_UNAVAILABLE, detail=status=503",
+            ),
+            line,
+        )
+    }
+
+    @Test
+    fun `실패로 끝낸 로그는 경보 job-failed 가 찾는 문구와 code 형식을 지킨다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.failure = JobFailure("LINK_UNAVAILABLE", retryable = false, detail = "status=503")
+
+        service.process(jobQueue.receive(1).single())
+
+        // 경보 job-failed(user-features.yaml)가 이 문구를 찾고 code=<코드>, 형식으로 사용자 쪽 코드를 뺀다.
+        val line = output.lineWith("작업 실패로 끝낸다")
+        assertTrue(" WARN " in line, line)
+        assertTrue(
+            line.endsWith(
+                "작업 실패로 끝낸다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1, " +
+                    "code=LINK_UNAVAILABLE, cause=null, detail=status=503",
+            ),
+            line,
+        )
+        assertFalse(JOB_FAILED_EXCLUDED.containsMatchIn(line), line)
+    }
+
+    @Test
+    fun `사용자 쪽에서 끝난 코드의 실패 로그는 경보 job-failed 의 제외 조건에 걸린다`(output: CapturedOutput) {
+        publishedJob()
+        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+
+        service.process(jobQueue.receive(1).single())
+
+        val line = output.lineWith("작업 실패로 끝낸다")
+        assertTrue(JOB_FAILED_EXCLUDED.containsMatchIn(line), line)
+    }
+
+    @Test
+    fun `예상하지 못한 예외는 메시지를 뺀 스택을 붙여 ERROR 로 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        val unexpected = IllegalStateException("https://private.example/secret-path")
+        handler.unexpected = unexpected
+
+        service.process(jobQueue.receive(1).single())
+
+        val line = output.lineWith("예상하지 못한 예외로 작업이 실패했다")
+        assertTrue(" ERROR " in line, line)
+        assertTrue(
+            line.endsWith(
+                "예상하지 못한 예외로 작업이 실패했다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1, " +
+                    "code=${ProcessingJobService.ERROR_UNEXPECTED}",
+            ),
+            line,
+        )
+        assertTrue("java.lang.IllegalStateException" in output.out, output.out)
+        assertTrue("at ${unexpected.stackTrace.first()}" in output.out, output.out)
+        assertFalse("private.example" in output.out, output.out)
+        assertTrue("cause=IllegalStateException" in output.lineWith("작업 실패, 다시 시도한다"))
+    }
+
+    @Test
+    fun `재시도 기록이 0건이면 다시 시도한다 대신 차례가 지난 실행으로 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.duringHandle = { overtakenByAnotherWorker(job) }
+
+        service.process(jobQueue.receive(1).single())
+
+        assertFalse("다시 시도한다" in output.out, output.out)
+        val line = output.lineWith("차례가 지난 실행이라 실패 기록을 버린다")
+        assertTrue(" INFO " in line, line)
+        assertTrue(line.endsWith("jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1"), line)
+        assertEquals(JobStatus.RUNNING, statusOf(job))
+        assertEquals(1, jobQueue.inFlight.size)
+    }
+
+    @Test
+    fun `실패 기록이 0건이면 작업 실패로 끝낸다 대신 차례가 지난 실행으로 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.failure = JobFailure("LINK_UNAVAILABLE", retryable = false)
+        handler.duringHandle = { overtakenByAnotherWorker(job) }
+
+        service.process(jobQueue.receive(1).single())
+
+        assertFalse("작업 실패로 끝낸다" in output.out, output.out)
+        val line = output.lineWith("차례가 지난 실행이라 실패 기록을 버린다")
+        assertTrue(" INFO " in line, line)
+        assertTrue(line.endsWith("jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1"), line)
+        assertEquals(JobStatus.RUNNING, statusOf(job))
+        assertTrue(jobQueue.inFlight.isEmpty())
+        assertTrue(handler.failed.isEmpty())
+    }
+
+    @Test
+    fun `재발행 로그는 INFO 로 건수와 작업 번호 목록을 남긴다`(output: CapturedOutput) {
+        newJob()
+        newJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+
+        service.republishStale()
+
+        val line = output.lineWith("멈춘 작업을 다시 발행했다")
+        assertTrue(" INFO " in line, line)
+        assertTrue(line.endsWith("멈춘 작업을 다시 발행했다: count=2, jobIds=${jobQueue.published}"), line)
+    }
+
+    @Test
+    fun `재발행 로그의 작업 번호 목록은 100개까지만 남긴다`(output: CapturedOutput) {
+        val service = processingJobService(
+            jobRepository,
+            jobQueue,
+            listOf(handler),
+            clock,
+            settings.copy(republishBatchSize = 101),
+        )
+        repeat(101) { newJob() }
+        clock.advance(settings.republishAfter.plusSeconds(1))
+
+        service.republishStale()
+
+        val line = output.lineWith("멈춘 작업을 다시 발행했다")
+        assertTrue(line.endsWith("count=101, jobIds=${jobQueue.published.take(100)}"), line)
+    }
+
     private var nextItemId = 1L
 
     private fun newJob(savedItemId: Long = nextItemId++): ProcessingJob =
@@ -250,6 +398,14 @@ class ProcessingJobServiceTest {
     private fun publishedJob(): ProcessingJob = newJob().also { service.publish(it.id!!) }
 
     private fun statusOf(job: ProcessingJob): JobStatus = jobRepository.findById(job.id!!)!!.status
+
+    /** 실행이 멈춘 것으로 보일 만큼 시간이 지나 다른 워커가 같은 작업을 다시 잡는다. 이 실행의 차례 번호는 지난 것이 된다. */
+    private fun overtakenByAnotherWorker(job: ProcessingJob) {
+        clock.advance(settings.runningTimeout.plusSeconds(1))
+        jobRepository.start(job.id!!, clock.instant().minus(settings.runningTimeout), clock.instant())
+    }
+
+    private fun CapturedOutput.lineWith(text: String): String = out.lines().single { text in it }
 
     private class StubHandler : JobHandler {
         override val jobType = JobType.ANALYZE
@@ -282,5 +438,13 @@ class ProcessingJobServiceTest {
             failed += job.id!! to failure.errorCode
             return nextJobsOnFailed()
         }
+    }
+
+    companion object {
+        /** 경보 job-failed(`user-features.yaml`)의 제외 조건. 경보를 고치면 여기도 고친다. */
+        private val JOB_FAILED_EXCLUDED =
+            Regex(
+                "code=(ITEM_DELETED|LINK_NOT_FOUND|LINK_BLOCKED|RECLASSIFY_WITHDRAWN|RETRY_WITHDRAWN|LLM_LIMIT_EXCEEDED),",
+            )
     }
 }
