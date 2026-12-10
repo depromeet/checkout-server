@@ -136,6 +136,20 @@ class KakaoOAuthClientTest {
     }
 
     @Test
+    fun `토큰 발급은 됐는데 사용자 조회 호출 한도를 넘으면 호출 한도 초과로 바꿔 경고로 남긴다`(output: CapturedOutput) {
+        server.enqueue(json(200, """{"access_token":"kakao-access-marker"}"""))
+        server.enqueue(json(429, """{"msg":"API limit has been exceeded.","code":-10}"""))
+
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
+        val warn = output.out.lines().single { "카카오 사용자 조회 실패" in it }
+        assertTrue("WARN" in warn && "호출 한도 초과(status=429" in warn, warn)
+        assertFalse("kakao-access-marker" in output.out, "받은 카카오 토큰이 로그에 남았다")
+        assertFalse("API limit has been exceeded" in output.out, "응답 본문이 로그에 남았다")
+    }
+
+    @Test
     fun `토큰 발급 중 카카오 서버 오류는 연동 실패로 바꾼다`() {
         server.enqueue(json(503, """{"error":"server_error"}"""))
 
