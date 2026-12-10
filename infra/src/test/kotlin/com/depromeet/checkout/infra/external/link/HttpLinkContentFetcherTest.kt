@@ -929,8 +929,24 @@ class HttpLinkContentFetcherTest {
         val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
 
         assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
-        assertEquals("한 링크에 쓰는 전체 시간을 넘겼다", error.detail)
+        assertEquals("cause=TimeoutException", error.detail)
         assertTrue(elapsed < Duration.ofSeconds(2), "전체 시간 상한에서 멈춰야 한다: $elapsed")
+    }
+
+    @Test
+    fun `수집을 기다리던 스레드가 인터럽트되면 '받을 수 없음' 예외를 던지고 인터럽트 상태를 남긴다`() {
+        // robots.txt 를 천천히 보내 수집이 끝나기 전에 기다리기 시작하게 한다.
+        pages.robotsByHost["slow.example"] = slowBody(200)
+        Thread.currentThread().interrupt()
+
+        val error = try {
+            assertFailsWith<AppException> { fetcher.fetch(localUrl("slow.example/post")) }
+        } finally {
+            assertTrue(Thread.interrupted(), "인터럽트 상태를 되살려야 한다")
+        }
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+        assertEquals("cause=InterruptedException", error.detail)
     }
 
     @Test

@@ -145,13 +145,13 @@ class HttpLinkContentFetcher(
             task.get(properties.totalTimeout.toNanos(), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
             task.cancel(true)
-            throw AppException(LinkError.LINK_UNAVAILABLE, "한 링크에 쓰는 전체 시간을 넘겼다")
+            throw AppException(LinkError.LINK_UNAVAILABLE, "cause=TimeoutException")
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         } catch (e: InterruptedException) {
             task.cancel(true)
             Thread.currentThread().interrupt()
-            throw AppException(LinkError.LINK_UNAVAILABLE, "수집하던 스레드가 인터럽트됐다")
+            throw AppException(LinkError.LINK_UNAVAILABLE, "cause=InterruptedException")
         }
         return link.fitted()
     }
