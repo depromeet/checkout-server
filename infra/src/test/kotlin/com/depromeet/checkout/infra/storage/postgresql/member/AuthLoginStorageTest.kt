@@ -5,11 +5,11 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.AuthService
 import com.depromeet.checkout.core.member.AuthSettings
 import com.depromeet.checkout.core.member.FakeAccessTokenIssuer
+import com.depromeet.checkout.core.member.FakeOAuthClient
 import com.depromeet.checkout.core.member.LoginResult
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberWithdrawalService
-import com.depromeet.checkout.core.member.OAuthClient
 import com.depromeet.checkout.core.member.OAuthUser
 import com.depromeet.checkout.core.member.RefreshTokenRepository
 import com.depromeet.checkout.core.metric.BehaviorEventService
@@ -40,6 +40,16 @@ class AuthLoginStorageTest : StorageTest() {
 
     @Test
     fun `같은 카카오 계정의 첫 로그인이 겹치면 두 요청 모두 같은 회원으로 로그인한다`() {
+        // 두 탭에서 각자 받은 인가 코드가 같은 카카오 계정이다.
+        val kakao = FakeOAuthClient()
+        listOf("code-tab-1", "code-tab-2").forEach {
+            kakao.register(it, OAuthUser(AuthProvider.KAKAO, KAKAO_USER_ID, "나현", null))
+        }
+        // 이 테스트가 만든 회원만 세려고, 시작 전 가장 큰 회원 ID 를 둔다.
+        val lastMemberIdBefore = jdbcTemplate.queryForObject(
+            "select coalesce(max(id), 0) from member",
+            Long::class.java,
+        )!!
         // 두 요청이 모두 "로그인 수단 없음"을 본 뒤에야 가입으로 넘어가게 해, 가입이 겹치는 순서를 매번 만든다.
         // 처음 두 번의 조회만 기다린다. 가입이 겹친 뒤 다시 읽는 조회까지 기다리면 실패 원인이 시간 초과로 가려진다.
         val bothSawNoCredential = CyclicBarrier(2)
@@ -54,7 +64,7 @@ class AuthLoginStorageTest : StorageTest() {
                     }
                 }
         }
-        val authService = authService(members)
+        val authService = authService(kakao, members)
         val executor = Executors.newFixedThreadPool(2)
 
         val results: List<LoginResult> = try {
@@ -72,16 +82,17 @@ class AuthLoginStorageTest : StorageTest() {
         assertEquals(
             0,
             jdbcTemplate.queryForObject(
-                "select count(*) from member where nickname = '나현' and id not in (select member_id from member_credential)",
+                "select count(*) from member where id > ? and id not in (select member_id from member_credential)",
                 Int::class.java,
+                lastMemberIdBefore,
             ),
         )
     }
 
-    private fun authService(members: MemberRepository): AuthService {
+    private fun authService(kakao: FakeOAuthClient, members: MemberRepository): AuthService {
         val clock = Clock.fixed(NOW, ZoneOffset.UTC)
         return AuthService(
-            listOf(SameUserOAuthClient),
+            listOf(kakao),
             members,
             refreshTokenRepository,
             FakeAccessTokenIssuer(),
@@ -91,16 +102,6 @@ class AuthLoginStorageTest : StorageTest() {
             BehaviorEventService(FakeBehaviorEventRepository(), clock),
             MemberWithdrawalService(members, refreshTokenRepository),
         )
-    }
-
-    /** 어떤 인가 코드든 같은 카카오 사용자로 답한다. 두 탭에서 각자 받은 인가 코드가 같은 계정인 상황이다. */
-    private object SameUserOAuthClient : OAuthClient {
-        override val provider = AuthProvider.KAKAO
-
-        override fun fetchUser(authorizationCode: String, redirectUri: String) =
-            OAuthUser(AuthProvider.KAKAO, KAKAO_USER_ID, "나현", null)
-
-        override fun unlink(providerUserId: String) = Unit
     }
 
     companion object {
