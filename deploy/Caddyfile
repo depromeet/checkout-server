@@ -1,4 +1,24 @@
 # SITE_ADDRESS 는 deploy/compose.yaml 이 .env 에서 받아 넘긴다. 호스트 이름을 주면 HTTPS 인증서를 자동으로 받는다.
 {$SITE_ADDRESS} {
-	reverse_proxy app:8080
+	# 운영 Grafana 가 개발 로그를 읽는 길(docs/deployment.md 7절 "개발 서버 로그").
+	# 운영 서버 IP 에서 온 GET 만 Basic 인증을 거쳐 Loki 로 넘긴다. 로그 쓰기(push)·삭제는 GET 이 아니라 막힌다.
+	# route 안은 적은 순서대로 검사한다. IP 를 먼저 봐서, 다른 곳에서 온 요청에는 비밀번호 해시를 계산하지 않는다.
+	handle /loki/api/v1/* {
+		route {
+			@outside not remote_ip {$LOKI_READER_IP}
+			respond @outside 403
+
+			@notRead not method GET
+			respond @notRead 405
+
+			basic_auth {
+				grafana {$LOKI_READER_PASSWORD_HASH}
+			}
+			reverse_proxy loki:3100
+		}
+	}
+
+	handle {
+		reverse_proxy app:8080
+	}
 }
