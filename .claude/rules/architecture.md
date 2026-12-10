@@ -21,7 +21,7 @@
 - 에러 코드는 `ErrorCode`를 구현한 기능별 enum으로 `core`의 기능 패키지에 둔다(`ItemError`). 코드 이름은 기능 이름으로 시작한다(`ITEM_NOT_FOUND`).
 - 처리 작업의 실패 코드는 기능이 정하는 문자열이다. 기능이 따로 정하는 코드(`ITEM_DELETED` 등)는 그 기능 패키지의 한 파일에 모으고, 서비스와 화면 상태 계산이 작업 수행 클래스(`JobHandler` 구현)를 참조하지 않게 한다. 외부 오류를 작업 실패로 바꾸는 규칙(재시도 여부 포함)도 그 파일에 외부 오류 종류(LLM · 링크 수집)마다 함수 하나로 둔다. 에러 코드 enum 이름을 그대로 쓰는 코드(`LinkError`, `LlmError`)는 enum이 원본이라 다시 적지 않는다. 처리 작업 서비스 자신의 코드(`JOB_UNEXPECTED_ERROR` 등)는 `core/job`에 둔다.
 - 실패 코드 값(enum 이름 포함)은 운영 경보가 문자열로 조회한다(`deploy/prod/observability/grafana/provisioning/alerting/`). 값을 바꾸거나, 사용자 쪽 사정으로 끝나는 실패 코드를 새로 만들면 같은 PR에서 경보를 고친다.
-- 외부 연동 오류 변환의 공통 매핑은 `infra/external`의 공통 도구 하나에 둔다. 응답 오류 429는 `*_RATE_LIMITED`, 그 밖의 응답 오류 · 응답 시간 초과 · 연결 실패는 `*_UNAVAILABLE`이고, 로그는 WARN 이고, 원인 예외를 붙이지 않고 상태 · 오류 종류 · 오류 코드만 남긴다. 클라이언트마다 다른 규칙은 공통 매핑보다 먼저 각 클라이언트가 가른다. 지금 있는 것은 Claude 크레딧 소진(402, 지출 한도 429 등) → Gemini, 링크 수집의 404 · 410 → 없음 · 429 를 뺀 그 밖의 4xx → 접근 거절(`LINK_BLOCKED`) · 노션 404 → 비공개 · robots.txt 4xx → robots.txt 없음 · DNS 실패 → 없음(링크 · robots.txt 호스트) · 받을 수 없음(oEmbed 호스트) · robots.txt 없음(넘어간 robots.txt 호스트), 카카오 토큰 발급의 4xx(401 · 429 제외) → 인가 코드 오류(400) · 연결 끊기 -101 → 성공이다.
+- 외부 연동 오류 변환의 공통 매핑은 `infra/external`의 공통 도구 하나에 둔다. 응답 오류 429는 `*_RATE_LIMITED`, 그 밖의 응답 오류 · 응답 시간 초과 · 연결 실패는 `*_UNAVAILABLE`이다. 로그 수준과 남길 키는 `logging.md`를 따른다. 클라이언트마다 다른 규칙은 공통 매핑보다 먼저 각 클라이언트가 가른다. 지금 있는 것은 Claude 크레딧 소진(402, 지출 한도 429 등) → Gemini, 링크 수집의 404 · 410 → 없음 · 429 를 뺀 그 밖의 4xx → 접근 거절(`LINK_BLOCKED`) · 노션 404 → 비공개 · robots.txt 4xx → robots.txt 없음 · DNS 실패 → 없음(링크 · robots.txt 호스트) · 받을 수 없음(oEmbed 호스트) · robots.txt 없음(넘어간 robots.txt 호스트), 카카오 토큰 발급의 4xx(401 · 429 제외) → 인가 코드 오류(400) · 연결 끊기 -101 → 성공이다.
 
 ## 호출
 
