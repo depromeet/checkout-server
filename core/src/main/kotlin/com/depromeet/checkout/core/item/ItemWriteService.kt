@@ -296,12 +296,7 @@ internal fun SavedItemRepository.getMine(memberId: Long, itemId: Long): SavedIte
 
 /**
  * 이어지는 다시 정리를 처음 요청한 시각([RetryProgress.requestedAt]). 없으면 null 이다. 동의는 보지 않는다.
- *
- * 다시 정리는 "다시 정리 작업 진행 중 → 정리 작업 DONE + 벡터 작업 진행 중 → 끝" 한 방향으로만 넘어간다. 세 재료를 잠그지 않고
- * 따로 읽으므로, 앞 단계를 먼저 읽고 뒷 단계를 나중에 읽는다. 진행 중인 다시 정리 작업 → 가장 최근 정리 작업 → 진행 중인 벡터 작업 순서다.
- * 이렇게 읽으면 읽는 사이 다음 단계로 넘어가도 앞에서 못 본 단계를 뒤에서 본다. 순서가 반대면 정리 작업이 DONE 이 되기 전에 가장 최근
- * 정리 작업을 읽고, 끝난 뒤에 진행 중인 다시 정리 작업을 읽어 둘 다 놓친다. 그래서 가장 최근 정리 작업과 벡터 작업은 이 함수가
- * [activeRetry] 를 받은 뒤에 직접 읽는다. 부르는 쪽이 앞에서 읽어 둔 가장 최근 정리 작업은 받지 않는다.
+ * [RetryProgress.requestedAt] 이 정한 순서를 지키려고 가장 최근 정리 작업과 벡터 작업은 [activeRetry] 를 받은 뒤에 이 함수가 직접 읽는다.
  * [activeRetry] 는 부르는 쪽이 이 함수를 부르기 전에 읽은 진행 중인 다시 정리 작업이다(앞 단계라 먼저 읽어도 된다).
  */
 internal fun ProcessingJobRepository.findRetryRequestedAt(item: SavedItem, activeRetry: List<ProcessingJob>): Instant? {
@@ -312,9 +307,10 @@ internal fun ProcessingJobRepository.findRetryRequestedAt(item: SavedItem, activ
 }
 
 /**
- * 다시 정리하는 중인가([RetryProgress.inProgress] 와 같은 판정). 진행 중인 다시 정리 작업을 먼저 읽고 [findRetryRequestedAt] 의 순서로
- * 나머지를 읽는다. 회원은 그 뒤에 [member] 로 읽는다. 요청 뒤 동의를 철회했는지도 한 방향(철회한 적 없음 → 있음)으로만 바뀌어,
- * 작업보다 나중에 읽어야 그 사이의 철회를 놓치지 않는다. 회원이 없으면 아니다.
+ * 다시 정리하는 중인가([RetryProgress.inProgress] 와 같은 판정). 진행 중인 다시 정리 작업을 먼저 읽고 [findRetryRequestedAt] 으로
+ * 나머지를 읽은 뒤, 이어지는 다시 정리가 있을 때만 [member] 를 부른다. 회원이 없으면 아니다.
+ * 회원을 언제 읽는지는 부르는 쪽이 정한다. 메모 자동 분류 시작은 [member] 안에서 읽어 작업보다 나중에 읽는다. 상세 · 정리 상태 카드는
+ * 다른 판정에도 쓰려고 앞서 읽은 회원을 넘긴다. 그 사이 철회했으면 그 응답 한 번만 다시 정리하는 중으로 보이고 다음 조회에서 풀린다.
  */
 internal fun ProcessingJobRepository.isRetryInProgress(item: SavedItem, member: () -> Member?): Boolean {
     val requestedAt = findRetryRequestedAt(item, findActiveRetry(listOf(item.id!!))) ?: return false

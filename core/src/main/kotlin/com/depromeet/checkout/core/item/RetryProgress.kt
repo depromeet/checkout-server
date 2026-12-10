@@ -22,6 +22,11 @@ object RetryProgress {
     /**
      * 이어지는 다시 정리를 처음 요청한 시각. 없으면 null 이다. [activeRetry] 는 진행 중인 다시 정리 작업, [latestAnalyze] 는 저장물의
      * 가장 최근 정리 작업, [embedActive] 는 진행 중인 벡터 작업이 있는지다. 동의는 보지 않는다.
+     *
+     * 세 재료는 잠그지 않고 따로 읽으므로 이 순서로 읽어야 한다: [activeRetry] → [latestAnalyze] → [embedActive].
+     * 다시 정리는 "다시 정리 작업 진행 중 → 정리 작업 DONE + 벡터 작업 진행 중 → 끝" 한 방향으로만 넘어가서, 앞 단계를 먼저 읽으면
+     * 읽는 사이 다음 단계로 넘어가도 앞에서 못 본 단계를 뒤에서 본다. [latestAnalyze] 를 먼저 읽으면 정리 작업이 DONE 이 되기 전의
+     * 값을 읽고 끝난 뒤에 [activeRetry] 를 읽어 둘 다 놓친다. 다른 판정(자동 분류)을 위해 앞서 읽어 둔 [latestAnalyze] 를 넘기지 않는다.
      */
     fun requestedAt(
         item: SavedItem,
