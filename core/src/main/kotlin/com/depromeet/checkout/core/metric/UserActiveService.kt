@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 방문 이벤트 `user_active`(docs/metrics.md): 가입을 마친 회원의 한국 시간 날짜별 첫 인증 요청을 남긴다.
- * api 가 인증된 요청마다 현재 사용자를 해석할 때 부른다. 필수 약관 동의가 남은 회원은 약관 화면만 볼 수 있어 방문으로 세지 않는다.
+ * api 의 인증 필터가 활성 회원 확인을 지난 요청마다 부른다. 필수 약관 동의가 남은 회원은 약관 화면만 볼 수 있어 방문으로 세지 않는다.
  *
  * 요청마다 DB 를 읽지 않으려고 오늘 남긴 회원을 메모리에 기억한다. 기억은 비용을 줄이는 용도이고, 하루 한 번은 저장소가 지킨다
  * ([BehaviorEventRepository.saveIfAbsentSince]). 그래서 서버가 다시 뜨거나 여러 대여도 하루 한 번이다.
