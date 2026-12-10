@@ -141,12 +141,12 @@ class AuthenticationTest {
     }
 
     @Test
-    fun `인증 API 는 토큰이 붙어 와도 회원을 조회하지 않는다`() {
+    fun `토큰 없이 여는 경로는 유효한 토큰이 붙어 와도 회원을 조회하지 않는다`() {
         mockMvc
-            .perform(post("/api/v1/auth/sample").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
+            .perform(get("/swagger-ui/sample").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
             .andExpect(status().isOk)
 
-        verifyNoInteractions(memberStatusService)
+        verifyNoInteractions(memberStatusService, userActiveService)
     }
 
     @Test
@@ -208,6 +208,9 @@ class AuthenticationTest {
 
         @GetMapping("/sample/without-member")
         fun withoutMember() = ApiResponse("ok")
+
+        @GetMapping("/swagger-ui/sample")
+        fun publicPath() = ApiResponse("ok")
 
         @PostMapping("/api/v1/auth/sample")
         fun open() = ApiResponse("ok")

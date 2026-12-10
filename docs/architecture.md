@@ -158,7 +158,7 @@ api         com.depromeet.checkout.api    (실행 클래스 ApiApplication 만 c
 ├── web/member/         인증 · 내 정보 컨트롤러, 요청·응답 DTO
 ├── web/chat/           채팅 컨트롤러, 요청·응답 DTO
 ├── web/item/           가져오기 · 컬렉션 컨트롤러, 요청·응답 DTO
-├── web/common/         응답 포맷, 예외 변환, 현재 사용자 해석
+├── web/common/         응답 포맷, 예외 변환, 인증 실패 응답, 활성 회원 확인 필터, 현재 사용자 해석
 └── config/             보안, Swagger, LLM 등 설정
 
 worker      com.depromeet.checkout.worker
