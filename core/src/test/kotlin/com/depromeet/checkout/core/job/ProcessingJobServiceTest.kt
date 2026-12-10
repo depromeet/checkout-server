@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.job
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.LinkError
 import com.depromeet.checkout.core.llm.LlmError
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -433,6 +434,49 @@ class ProcessingJobServiceTest {
         val line = output.lineWith("작업 실패 후처리를 하지 못했다")
         assertTrue(" WARN " in line, line)
         assertTrue(line.endsWith("jobId=${job.id}, savedItemId=${job.savedItemId}, cause=LLM_UNAVAILABLE"), line)
+    }
+
+    @Test
+    fun `실패로 끝낸 로그는 원인이 AppException 이면 에러 코드 이름과 상세를 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        // 링크 수집 핸들러가 던지는 모양: 수집기의 AppException detail 을 JobFailure 에 넘긴다.
+        val cause = AppException(LinkError.LINK_UNAVAILABLE, "status=503")
+        handler.failure = JobFailure(cause.errorCode.name, retryable = false, detail = cause.detail, cause = cause)
+
+        service.process(jobQueue.receive(1).single())
+
+        val line = output.lineWith("작업 실패로 끝낸다")
+        assertTrue(" WARN " in line, line)
+        assertTrue(
+            line.endsWith(
+                "작업 실패로 끝낸다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1, " +
+                    "code=LINK_UNAVAILABLE, cause=LINK_UNAVAILABLE, detail=status=503",
+            ),
+            line,
+        )
+        assertTrue(line.indexOf("code=LINK_UNAVAILABLE,") < line.indexOf("detail="), line)
+        assertFalse(JOB_FAILED_EXCLUDED.containsMatchIn(line), line)
+    }
+
+    @Test
+    fun `실패로 끝낸 로그는 원인이 AppException 이 아니면 예외 simpleName 을 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.unexpected = IllegalStateException("https://private.example/secret-path")
+
+        repeat(settings.maxAttempts) {
+            service.process(jobQueue.receive(1).single())
+            jobQueue.redeliver()
+        }
+
+        val line = output.lineWith("작업 실패로 끝낸다")
+        assertTrue(
+            line.endsWith(
+                "작업 실패로 끝낸다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=${settings.maxAttempts}, " +
+                    "code=${ProcessingJobService.ERROR_UNEXPECTED}, cause=IllegalStateException, detail=IllegalStateException",
+            ),
+            line,
+        )
+        assertFalse("private.example" in line, line)
     }
 
     private var nextItemId = 1L
