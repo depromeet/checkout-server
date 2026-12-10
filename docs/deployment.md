@@ -78,10 +78,12 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 앱, 서버 | SQS 자격 증명. 개발 서버는 `team1-dev-app` IAM 사용자의 액세스 키(6절). Lightsail은 IAM 역할을 붙일 수 없어 환경변수로 준다. AWS SDK가 기본 순서(환경변수, 인스턴스 역할 등)로 찾는다 |
 | `JOB_MAX_ATTEMPTS` | 앱(선택) | DB 시도 횟수 상한. 기본 3 |
 | `JOB_VISIBILITY_TIMEOUT` | 앱(선택) | 받은 메시지의 가시성 제한 시간이자 실행 중인 작업을 멈춘 것으로 보는 시간. ISO-8601(`PT5M`). 기본 5분 |
+| `JOB_RETRY_DELAY` | 앱(선택) | 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. ISO-8601. 기본 30초. `JOB_VISIBILITY_TIMEOUT`보다 짧아야 하고, 정리 5분 안에 시도 3번이 들어가게 둔다 |
 | `JOB_REPUBLISH_AFTER` | 앱(선택) | 이보다 오래 PENDING·QUEUED인 작업을 다시 발행한다. ISO-8601. 기본 10분 |
+| `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. ISO-8601. 기본 5분 |
 | `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true` |
 | `WORKER_CONCURRENCY` | 앱(선택) | 동시에 처리하는 작업 수. 링크 수집의 웹 페이지 연결 풀 크기도 이 값을 쓴다. 기본 4 |
-| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 만료된 리프레시 토큰 정리)을 켠다. 기본 `true` |
+| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다. 기본 `true` |
 | `ANTHROPIC_API_KEY` | 앱, 서버 | 기본 LLM(Claude) API 키. `GEMINI_API_KEY`와 둘 다 있으면 Claude를 쓰고 Claude 크레딧이 소진되면 Gemini로 넘어간다. 하나만 있으면 그 벤더만 쓰고 기동 때 비어 있는 키 이름을 경고로 남긴다. 둘 다 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 LLM 호출만 실패한다 |
 | `ANTHROPIC_MODEL` | 앱(선택) | Claude 모델 이름. 기본 `claude-haiku-5-5` |
 | `GEMINI_API_KEY` | 앱, 서버 | 대체 LLM(Gemini) API 키. 어느 키가 있을 때 어떤 벤더를 쓰는지는 `ANTHROPIC_API_KEY` 행과 같다 |
@@ -114,12 +116,12 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | 큐 | 표준 큐 1개와 DLQ 1개, 환경마다 따로 | 순서가 필요 없다 |
 | 메시지 내용 | 작업 ID만 | 사용자 데이터를 큐에 남기지 않는다 |
 | 받기 | 롱 폴링 20초, 비어 있는 처리 칸 수만큼(최대 10개). 큐의 수신 대기 시간도 20초 | 동시 처리 수 상한을 지키고 빈 응답을 줄인다 |
-| 가시성 제한 시간 | 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 앱이 받을 때 지정하고(기본 5분), 큐 기본값도 5분 | 재시도와 중단된 작업 복구를 SQS 재전송으로 한다. 처리 중에 다시 보내지 않게 처리 시간보다 길어야 한다 |
+| 가시성 제한 시간 | 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 앱이 받을 때 지정하고(기본 5분), 큐 기본값도 5분 | 중단된 작업 복구를 SQS 재전송으로 한다. 처리 중에 다시 보내지 않게 처리 시간보다 길어야 한다. 재시도할 수 있는 실패는 이 시간을 기다리지 않고 재시도 대기(`JOB_RETRY_DELAY`, 기본 30초) 뒤에 다시 받는다 |
 | 최대 수신 횟수 | 5회. 넘으면 DLQ로 옮긴다 | DB 재시도 상한(기본 3)보다 크게 둔다. 실패 판정은 DB의 시도 횟수로 한다. DLQ는 안전망이다 |
 | 보관 기간 | 작업 큐 4일(기본), DLQ 14일(최대) | DLQ는 원인을 확인할 시간을 둔다 |
 | 암호화 | SSE-SQS (SQS 관리 키) | 추가 비용이 없다 |
 | 경보 | 운영만. DLQ에 메시지가 생기거나 작업 큐에서 15분 넘게 기다린 메시지가 있으면 CloudWatch 경보(7절 "운영 서버 관측") | DLQ는 원래 오지 않는 경로다. 오래 기다린 메시지는 워커가 멈췄다는 뜻이다 |
-| 권한 | 앱 전용 IAM 사용자에 작업 큐의 발행·받기·삭제(`sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`)만 | 앱이 쓰는 SQS API는 이 셋뿐이다. DLQ는 사람이 콘솔에서 본다 |
+| 권한 | 앱 전용 IAM 사용자에 작업 큐의 발행·받기·삭제·재시도 대기 바꾸기(`sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:ChangeMessageVisibility`)만 | 앱이 쓰는 SQS API는 이 넷뿐이다. 재시도 대기 바꾸기가 거부되면 가시성 제한 시간 뒤에 다시 받는다. DLQ는 사람이 콘솔에서 본다 |
 
 개발 환경에 만든 것은 아래와 같다. 리전은 `ap-southeast-2`다. 운영 환경의 큐(`checkout-prod-jobs`, DLQ `checkout-prod-jobs-dlq`, 서울)와 앱 IAM 사용자는 Terraform으로 만들었다(7절 "운영 인프라 (Terraform)").
 
@@ -525,7 +527,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과 |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
-| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
+| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
 | Claude 크레딧·지출 한도 소진 | 5분 안에 앱 로그 `Claude 크레딧·지출 한도 소진` 1건 이상 |
 | 하루 전체 토큰 상한 도달 | 5분 안에 앱 로그 `하루 전체 토큰 상한에 걸렸다` 1건 이상 |
 
@@ -548,7 +550,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 
 | 경보 | 대응 |
 | --- | --- |
-| 작업이 실패로 끝남 | Explore에서 `{container="checkout-app-1"} \|= "작업 실패로 끝낸다"`로 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 시각의 ERROR 로그를 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
+| 작업이 실패로 끝남 | Explore에서 `{container="checkout-app-1"} \|~ "작업 실패로 끝낸다\|정리 5분 마감으로 끝낸다"`로 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 시각의 ERROR 로그를 본다. `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
 | Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
 | `checkout-prod-jobs-oldest-age` | 앱이 떠 있는지(`docker compose ps`), 워커가 켜져 있는지, 앱 로그에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |

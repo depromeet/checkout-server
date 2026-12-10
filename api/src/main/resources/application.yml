@@ -69,6 +69,8 @@ job:
   max-attempts: ${JOB_MAX_ATTEMPTS:3}
   # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 둔다.
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
+  # 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. 정리 5분(item.processing-deadline) 안에 시도 3번이 들어가게 둔다.
+  retry-delay: ${JOB_RETRY_DELAY:PT30S}
   # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}
   republish-interval: PT5M
@@ -81,6 +83,10 @@ worker:
   concurrency: ${WORKER_CONCURRENCY:4}
 
 item:
+  # 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다(spec be/api-import.md 2절).
+  processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
+  # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 5초마다 확인하는 것에 맞춘다.
+  processing-deadline-check-interval: PT5S
   limit:
     # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. PRD 4-1 하루 한도(논의)를 임시 가정으로 둔다.
     save-daily: 20
@@ -98,7 +104,7 @@ chat:
   stale-answer-check-interval: PT10S
 
 scheduler:
-  # 예약 작업(멈춘 작업 재발행, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
 
 auth:

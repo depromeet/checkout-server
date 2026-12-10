@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.job
 
+import java.time.Duration
+
 /**
  * [JobQueue] 의 가짜 구현. 받은 메시지는 지울 때까지 [inFlight] 에 남는다. 가시성 제한 시간은 흉내 내지 않는다.
  * 다시 보내는 것은 테스트가 [redeliver] 로 직접 한다. 워커 테스트에서 여러 스레드가 함께 쓰므로 메서드를 동기화한다.
@@ -53,6 +55,22 @@ class FakeJobQueue : JobQueue {
     override fun delete(message: JobMessage) {
         received.remove(message.receipt)
         deletedMessages += message
+    }
+
+    private val retries = mutableListOf<Pair<JobMessage, Duration>>()
+
+    /** [retryLater] 로 받은 메시지와 대기 시간. 호출 순서대로 쌓인다. */
+    val retryRequests: List<Pair<JobMessage, Duration>>
+        @Synchronized get() = retries.toList()
+
+    /** 있으면 [retryLater] 가 이 예외를 던진다. */
+    var retryLaterFailure: RuntimeException? = null
+
+    /** 대기 시간을 기록만 한다. 메시지는 [inFlight] 에 남고, 다시 보내는 것은 [redeliver] 로 한다. */
+    @Synchronized
+    override fun retryLater(message: JobMessage, delay: Duration) {
+        retryLaterFailure?.let { throw it }
+        retries += message to delay
     }
 
     /** 지우지 않은 메시지를 다시 보낸다. 가시성 제한 시간이 지난 것과 같다. */

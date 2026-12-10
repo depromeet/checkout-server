@@ -152,6 +152,22 @@ class FakeSavedItemRepository : SavedItemRepository {
         platformName = null,
     )
 
+    override fun startProcessing(id: Long, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.processStatus == ProcessStatus.PENDING }) {
+            it.copy(processStatus = ProcessStatus.PROCESSING, failCode = null, updatedAt = now)
+        }
+
+    override fun findProcessingIds(limit: Int): List<Long> = items.values
+        .filter { it.deletedAt == null && it.processStatus == ProcessStatus.PROCESSING }
+        .mapNotNull { it.id }
+        .sorted()
+        .take(limit)
+
+    override fun failByDeadline(id: Long, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.processStatus != ProcessStatus.DONE }) {
+            it.copy(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, updatedAt = now)
+        }
+
     /** 테스트 확인용. 지운 것을 포함한 모든 저장물. */
     fun all(): List<SavedItem> = items.values.toList()
 

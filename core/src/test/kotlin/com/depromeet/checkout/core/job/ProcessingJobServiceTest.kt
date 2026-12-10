@@ -17,6 +17,7 @@ class ProcessingJobServiceTest {
         runningTimeout = Duration.ofMinutes(5),
         republishAfter = Duration.ofMinutes(10),
         republishBatchSize = 100,
+        retryDelay = Duration.ofSeconds(30),
     )
     private val service = ProcessingJobService(
         jobRepository,
@@ -59,6 +60,42 @@ class ProcessingJobServiceTest {
         assertEquals(JobStatus.QUEUED, saved.status)
         assertEquals("LINK_TIMEOUT", saved.lastErrorCode)
         assertEquals(1, jobQueue.inFlight.size)
+    }
+
+    @Test
+    fun `재시도할 수 있는 실패면 재시도 대기 뒤에 다시 받도록 큐에 알린다`() {
+        publishedJob()
+        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        val message = jobQueue.receive(1).single()
+
+        service.process(message)
+
+        assertEquals(listOf(message to settings.retryDelay), jobQueue.retryRequests)
+    }
+
+    @Test
+    fun `다시 받을 시점을 바꾸지 못해도 작업은 다시 시도할 차례로 남는다`() {
+        val job = publishedJob()
+        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        jobQueue.retryLaterFailure = JobQueueException("작업 큐 재시도 예약 실패", IllegalStateException())
+
+        service.process(jobQueue.receive(1).single())
+
+        assertEquals(JobStatus.QUEUED, statusOf(job))
+        assertEquals(1, jobQueue.inFlight.size)
+    }
+
+    @Test
+    fun `시도 횟수 상한에 닿은 실패는 다시 받도록 알리지 않는다`() {
+        publishedJob()
+        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+
+        repeat(settings.maxAttempts) {
+            service.process(jobQueue.receive(1).single())
+            jobQueue.redeliver()
+        }
+
+        assertEquals(settings.maxAttempts - 1, jobQueue.retryRequests.size)
     }
 
     @Test

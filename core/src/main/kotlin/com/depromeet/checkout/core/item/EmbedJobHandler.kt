@@ -29,12 +29,16 @@ import java.time.Clock
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리 벡터 작업은 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
  * ([AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 실행할 때와 결과를 저장하기 전에 본다([RetryProgress]).
+ *
+ * 정리 실패 저장물은 다시 정리를 요청하고 5분 마감([ProcessingDeadline])이 지났으면 마무리하지 않는다. 마감으로 정리 실패가 된 것이라
+ * 늦게 끝난 벡터로 정리 완료로 바꾸지 않고(벡터는 저장한다), 실패해도 실패 원인을 바꾸지 않는다. 정리 중인 저장물은 마감 예약 작업이 끝낸다.
  */
 class EmbedJobHandler(
     private val itemRepository: SavedItemRepository,
     private val jobRepository: ProcessingJobRepository,
     private val llmService: LlmService,
     private val consentService: MemberConsentService,
+    private val deadline: ProcessingDeadline,
     private val clock: Clock,
 ) : JobHandler {
     override val jobType = JobType.EMBED
@@ -69,7 +73,11 @@ class EmbedJobHandler(
             } else if (!stale) {
                 embedding?.let { itemRepository.saveEmbedding(it) }
             }
-            if (!stale && embedFinishesProcessing(job, current, jobRepository) && keptRetryConsent(current)) {
+            if (!stale &&
+                embedFinishesProcessing(job, current, jobRepository) &&
+                keptRetryConsent(current) &&
+                !retryOverDeadline(current)
+            ) {
                 itemRepository.updateProcessStatus(item.id, ProcessStatus.DONE, null, now)
             }
             null
@@ -84,13 +92,28 @@ class EmbedJobHandler(
             return
         }
         val item = itemRepository.findById(job.savedItemId) ?: return
-        if (!embedFinishesProcessing(job, item, jobRepository) || !keptRetryConsent(item)) return
+        if (!embedFinishesProcessing(job, item, jobRepository) ||
+            !keptRetryConsent(item) ||
+            retryOverDeadline(item)
+        ) {
+            return
+        }
         val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name) {
             ItemFailReason.DAILY_LIMIT
         } else {
             ItemFailReason.TEMPORARY
         }
         itemRepository.updateProcessStatus(item.id!!, ProcessStatus.FAILED, reason, clock.instant())
+    }
+
+    /**
+     * 정리 실패 저장물의 다시 정리가 5분 마감을 넘겼는가. 요청 시각은 정리 상태 카드의 `requestedAt` 과 같다. 요청부터 동의를 유지했는지는
+     * [keptRetryConsent] 가 먼저 보므로 멈춘 동안은 없다.
+     */
+    private fun retryOverDeadline(item: SavedItem): Boolean {
+        if (item.processStatus != ProcessStatus.FAILED) return false
+        val requestedAt = jobRepository.findLatestAnalyzeCreatedAt(listOf(item.id!!))[item.id] ?: return false
+        return deadline.isOver(requestedAt, clock.instant())
     }
 
     /**

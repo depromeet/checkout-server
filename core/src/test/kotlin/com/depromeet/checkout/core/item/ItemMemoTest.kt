@@ -12,6 +12,7 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.TermsType
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -26,7 +27,8 @@ class ItemMemoTest {
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
     private val service = itemService(items, members, jobs, queue, clock = clock)
-    private val writeService = ItemWriteService(members, items, jobs, ItemLimitSettings(20, 5, 5))
+    private val writeService =
+        ItemWriteService(members, items, jobs, ItemLimitSettings(20, 5, 5), ProcessingDeadline(Duration.ofMinutes(5)))
     private val memberId = member(agreed = true)
 
     @Test

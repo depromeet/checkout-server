@@ -34,7 +34,7 @@ class ProcessingJobService(
      *
      * - 실행을 잡지 못하면(이미 실행 중·완료·실패) 메시지만 지운다.
      * - 성공하면 결과 저장과 DONE 을 한 트랜잭션으로 하고 메시지를 지운다.
-     * - 재시도할 수 있는 실패이고 시도 횟수 상한 미만이면 QUEUED 로 돌리고 메시지를 지우지 않는다. 큐가 다시 보낸다.
+     * - 재시도할 수 있는 실패이고 시도 횟수 상한 미만이면 QUEUED 로 돌리고 메시지를 지우지 않는다. 재시도 대기([ProcessingJobSettings.retryDelay]) 뒤 큐가 다시 보낸다.
      * - 그 밖의 실패는 FAILED 로 끝내고 메시지를 지운다.
      */
     fun process(message: JobMessage) {
@@ -89,6 +89,7 @@ class ProcessingJobService(
         if (failure.retryable && attempt < settings.maxAttempts) {
             jobRepository.requeue(job.id!!, attempt, failure.errorCode, detail, now)
             log.warn("작업 실패, 다시 시도한다: jobId={}, attempt={}, code={}", job.id, attempt, failure.errorCode)
+            retryLater(job, message)
             return
         }
         val failed = jobRepository.fail(job.id!!, attempt, failure.errorCode, detail, now) == 1
@@ -102,6 +103,15 @@ class ProcessingJobService(
             failure.errorCode,
             failure.cause?.javaClass?.simpleName,
         )
+    }
+
+    /** 재시도 대기 뒤 다시 받게 한다. 실패하면 가시성 제한 시간 뒤 큐가 다시 보낸다. */
+    private fun retryLater(job: ProcessingJob, message: JobMessage) {
+        try {
+            jobQueue.retryLater(message, settings.retryDelay)
+        } catch (e: Exception) {
+            log.warn("재시도 대기를 줄이지 못했다: jobId={}, cause={}", job.id, e.javaClass.simpleName)
+        }
     }
 
     /** 이어지는 작업은 커밋된 뒤 발행한다. 발행이 실패해도 [republishStale] 이 다시 보낸다. */

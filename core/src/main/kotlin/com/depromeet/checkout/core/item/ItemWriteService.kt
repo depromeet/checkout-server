@@ -24,6 +24,7 @@ class ItemWriteService(
     private val savedItemRepository: SavedItemRepository,
     private val jobRepository: ProcessingJobRepository,
     private val settings: ItemLimitSettings,
+    private val deadline: ProcessingDeadline,
 ) {
     /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). */
     @Transactional
@@ -145,7 +146,9 @@ class ItemWriteService(
         } else {
             null
         }
-        val retrying = requestedAt != null && RetryProgress.keptConsent(requestedAt, member)
+        val keptConsent = requestedAt != null && RetryProgress.keptConsent(requestedAt, member)
+        val overdue = requestedAt != null && deadline.isOver(requestedAt, member, now)
+        val retrying = keptConsent && !overdue
         val failReason = item.failReason()
         val failedAt = if (failReason == ItemFailReason.DAILY_LIMIT) {
             jobRepository.findLatestLlmLimitFailedAt(listOf(itemId))[itemId]
@@ -162,16 +165,22 @@ class ItemWriteService(
         if (state in NOT_ALLOWED_STATES) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId state=$state failReason=$failReason")
         }
-        // 0 이면 그사이 워커가 끝냈다. 워커도 철회한 다시 정리는 결과 없이 끝내므로 정리 실패 그대로인지만 다시 본다.
+        // 0 이면 그사이 워커가 끝냈다. 워커도 철회 · 5분 마감이 지난 다시 정리는 결과 없이 끝내므로 정리 실패 그대로인지만 다시 본다.
+        val endCode = if (keptConsent) {
+            AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT
+        } else {
+            AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN
+        }
         activeRetry.forEach {
-            val ended = jobRepository.failUnfinished(it.id!!, AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, null, now)
+            val ended = jobRepository.failUnfinished(it.id!!, endCode, null, now)
             if (ended == 0 && savedItemRepository.findById(itemId)?.keepsCollectionOnRetry() != true) {
                 throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId retried meanwhile")
             }
         }
         // 메모 자동 분류 중이면 그 분류를 끝내고 받는다(spec `be/api-import.md` I-3 은 분류 중을 409 로 두지 않는다). 정리 작업은
         // 저장물마다 하나만 진행하므로 끝낸 메모 자동 분류는 이어 가지 않는다. 고친 메모로 다시 분류하려면 메모를 다시 고친다.
-        // 5분이 지나 정리 실패가 됐지만 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 받지 않는다.
+        // 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 받지 않는다. 5분 마감은 저장물을 정리 실패로
+        // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], [AnalyzeJobHandler]) 마감으로 정리 실패가 된 저장물은 바로 받는다.
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status in ACTIVE_STATUSES }
         if (active?.reason == JobReason.MEMO_CLASSIFY) {
             jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now)
@@ -211,7 +220,7 @@ class ItemWriteService(
      *
      * 정리 실패 저장물에 메모를 쓰거나 고치면([SavedItem.startsMemoClassify]) 메모 자동 분류 작업도 만든다(PRD PROCESS-02).
      * 진행 중인 메모 자동 분류가 있으면 끝내고([AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED]) 새 메모로 다시 분류한다.
-     * 5분이 지나 정리 실패가 됐지만 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 만들지 않는다.
+     * 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 만들지 않는다.
      * 카테고리가 있는 정리 실패 저장물의 다시 정리가 이어지는 벡터 작업을 진행 중일 때도 만들지 않는다.
      *
      * 검사는 [ItemService.writeMemo] 가 먼저 한다. 그 사이 바뀌어 메모를 바꾸지 못하면 다시 읽어 판단한다.
@@ -285,6 +294,8 @@ class ItemWriteService(
                 latest,
                 jobRepository.existsActiveEmbed(itemId),
                 memberRepository.findById(item.memberId),
+                deadline,
+                now,
             )
         ) {
             return null
@@ -297,7 +308,65 @@ class ItemWriteService(
         return createAnalyzeJob(itemId, JobReason.MEMO_CLASSIFY, now)
     }
 
+    /**
+     * 정리 5분 마감([ProcessingDeadline]) 예약 작업의 저장물 하나. 처음 정리 · 다시 정리를 요청하고 마감이 지났는데 정리 완료가 아니면, 남은
+     * 처음 정리 · 다시 정리 작업(정리 · 벡터)을 [AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT] 로 끝내고 저장물을 정리 실패(일시적 오류)로
+     * 바꾼다. 한 트랜잭션이라 정리 실패가 된 저장물의 다시 정리(I-3)는 바로 받는다. 끝낸 작업의 늦은 결과는 차례 확인에 걸려 저장되지 않는다.
+     *
+     * - 정리 중: 진행 중인 작업이 없어도(작업은 끝났는데 정리 중에 남음) 대상이다
+     * - 정리 전: 진행 중인 정리 작업이 있을 때만 대상이다. 없으면 동의 철회로 멈춘 것이다
+     * - 카테고리가 있는 정리 실패: 다시 정리하는 중([RetryProgress])일 때만 대상이다. 실패 원인만 일시적 오류로 바꾸고 컬렉션에 남는다
+     *
+     * 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)이면 대상이 아니다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 메모로 만든 결과라
+     * 저장하고, 벡터 작업이 정리 완료로 바꾸지 않는다([EmbedJobHandler]). 작업 행 → 저장물 행 순서로 잠가 작업 완료 트랜잭션과 순서가 같다.
+     * 바꾼 것이 있을 때만 끝낸 저장물을 돌려준다.
+     */
+    @Transactional
+    fun failOverdueProcessing(itemId: Long, now: Instant): DeadlineEnded? {
+        val item = savedItemRepository.findById(itemId)?.takeIf { it.deletedAt == null } ?: return null
+        val member = memberRepository.findById(item.memberId)
+        val active = jobRepository.findActive(itemId)
+        val requestedAt = deadlineRequestedAt(item, active, member) ?: return null
+        if (!deadline.isOver(requestedAt, member, now)) return null
+        val processing = active.filter { it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY }
+        val ended = processing.count {
+            jobRepository.failUnfinished(it.id!!, AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, null, now) == 1
+        }
+        if (ended == 0 && item.processStatus == ProcessStatus.FAILED && item.failCode == ItemFailReason.TEMPORARY) {
+            return null
+        }
+        if (savedItemRepository.failByDeadline(itemId, now) == 0) return null
+        return DeadlineEnded(itemId, item.platform, ProcessingStage.of(active))
+    }
+
+    /** 5분 마감을 재는 요청 시각. 마감 대상이 아니면 null 이다([failOverdueProcessing]). */
+    private fun deadlineRequestedAt(item: SavedItem, active: List<ProcessingJob>, member: Member?): Instant? {
+        val itemId = item.id!!
+        return when (item.processStatus) {
+            ProcessStatus.PROCESSING -> latestRequestedAt(item)
+            ProcessStatus.PENDING -> latestRequestedAt(item).takeIf {
+                active.any { it.jobType == JobType.ANALYZE && it.reason in PROCESSING_REASONS }
+            }
+            ProcessStatus.FAILED -> if (item.keepsCollectionOnRetry()) {
+                RetryProgress.requestedAt(
+                    item,
+                    active.filter { it.reason == JobReason.RETRY },
+                    jobRepository.findLatestAnalyze(itemId),
+                    active.any { it.jobType == JobType.EMBED },
+                )?.takeIf { RetryProgress.keptConsent(it, member) }
+            } else {
+                null
+            }
+            ProcessStatus.DONE -> null
+        }
+    }
+
+    /** 정리 상태 카드의 `requestedAt` 과 같은 기준이다(가장 최근 정리 작업을 만든 때, 없으면 저장한 때). */
+    private fun latestRequestedAt(item: SavedItem): Instant =
+        jobRepository.findLatestAnalyzeCreatedAt(listOf(item.id!!))[item.id] ?: item.createdAt
+
     companion object {
+        private val PROCESSING_REASONS = setOf(JobReason.INITIAL, JobReason.RETRY)
         private val ACTIVE_STATUSES = setOf(JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING)
         private val NOT_ALLOWED_STATES =
             setOf(ItemRetryState.HIDDEN, ItemRetryState.WAIT_NEXT_DAY, ItemRetryState.IN_PROGRESS)

@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.job
 
+import java.time.Duration
+
 /**
  * 처리 작업을 워커에 알리는 큐. 메시지에는 작업 ID 만 싣는다. 상태·시도 횟수는 [ProcessingJobRepository] 가 기준이다.
  *
@@ -13,6 +15,9 @@ interface JobQueue {
 
     /** 처리가 끝난 메시지를 지운다. 지우지 않은 메시지는 가시성 제한 시간 뒤 다시 온다. */
     fun delete(message: JobMessage)
+
+    /** 지우지 않은 메시지를 가시성 제한 시간 대신 [delay] 뒤에 다시 받게 한다. 다시 시도할 수 있는 실패에 쓴다. */
+    fun retryLater(message: JobMessage, delay: Duration)
 
     companion object {
         /** 한 번에 받을 수 있는 최대 수. SQS 의 상한이다. */

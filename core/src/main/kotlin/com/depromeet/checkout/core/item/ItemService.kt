@@ -36,6 +36,7 @@ class ItemService(
     private val behaviorEventService: BehaviorEventService,
     private val llmService: LlmService,
     private val searchSettings: ItemSearchSettings,
+    private val deadline: ProcessingDeadline,
     private val clock: Clock,
 ) {
     /**
@@ -172,6 +173,8 @@ class ItemService(
                     latestAnalyze ?: jobRepository.findLatestAnalyze(itemId),
                     jobRepository.existsActiveEmbed(itemId),
                     member,
+                    deadline,
+                    now,
                 ),
         )
     }
@@ -393,6 +396,8 @@ class ItemService(
                     jobRepository.findLatestAnalyze(id),
                     jobRepository.existsActiveEmbed(id),
                     member,
+                    deadline,
+                    now,
                 )
             }
         }.toSet()
@@ -419,10 +424,45 @@ class ItemService(
             .keys
     }
 
+    /**
+     * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리를 요청하고 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
+     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 만든 진행 중인 정리 · 벡터
+     * 작업이 있는 저장물이다. 저장물마다 따로 커밋한다. 끝낸 저장물 수를 돌려준다.
+     *
+     * 끝낸 저장물은 다른 실패와 나눠 셀 수 있게 따로 로그를 남긴다. 사용자가 저장한 내용(주소 · 메모)은 남기지 않는다.
+     */
+    fun failOverdueProcessing(): Int {
+        val now = clock.instant()
+        val candidates = (
+            savedItemRepository.findProcessingIds(DEADLINE_BATCH_SIZE) +
+                jobRepository.findSavedItemIdsWithActiveProcessing(now.minus(deadline.limit), DEADLINE_BATCH_SIZE)
+            ).distinct()
+        return candidates.count { itemId ->
+            val ended = try {
+                writeService.failOverdueProcessing(itemId, now)
+            } catch (e: Exception) {
+                log.warn("정리 5분 마감을 하지 못했다: savedItemId={}, cause={}", itemId, e.javaClass.simpleName)
+                null
+            }
+            ended?.let {
+                log.warn(
+                    "정리 5분 마감으로 끝낸다: savedItemId={}, platform={}, stage={}",
+                    it.savedItemId,
+                    it.platform,
+                    it.stage,
+                )
+            }
+            ended != null
+        }
+    }
+
     companion object {
         const val RECENT_SIZE = 4
         const val PAGE_MAX = 50
         const val STATUS_IDS_MAX = 50
+
+        /** 정리 5분 마감 예약 작업이 한 번에 보는 후보 수(후보 종류마다). */
+        private const val DEADLINE_BATCH_SIZE = 100
         private const val ENTRY_PATH = "entryPath"
         private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
         private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)

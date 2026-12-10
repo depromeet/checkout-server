@@ -118,6 +118,22 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
 
     @Synchronized
+    override fun findActive(savedItemId: Long): List<ProcessingJob> =
+        jobs.values.filter { it.savedItemId == savedItemId && it.status in ACTIVE }.sortedBy { it.id }
+
+    @Synchronized
+    override fun findSavedItemIdsWithActiveProcessing(createdUntil: Instant, limit: Int): List<Long> = jobs.values
+        .filter {
+            it.status in ACTIVE &&
+                !it.createdAt.isAfter(createdUntil) &&
+                (it.jobType == JobType.EMBED || it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY)
+        }
+        .sortedBy { it.createdAt }
+        .map { it.savedItemId }
+        .distinct()
+        .take(limit)
+
+    @Synchronized
     override fun existsActiveAnalyze(savedItemId: Long): Boolean =
         jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
 

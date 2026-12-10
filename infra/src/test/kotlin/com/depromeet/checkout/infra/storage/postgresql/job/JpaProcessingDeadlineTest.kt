@@ -1,0 +1,156 @@
+package com.depromeet.checkout.infra.storage.postgresql.job
+
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SavedItem
+import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import java.time.Instant
+import kotlin.test.assertEquals
+
+/** 정리 5분 마감(`ProcessingDeadline`) 예약 작업이 쓰는 조회와 저장물 정리 실패 처리. */
+class JpaProcessingDeadlineTest : StorageTest() {
+    @Autowired
+    private lateinit var jobRepository: ProcessingJobRepository
+
+    @Autowired
+    private lateinit var savedItemRepository: SavedItemRepository
+
+    private var sequence = 0
+
+    @Test
+    fun `마감 후보는 그 시각까지 만든 진행 중인 처음 정리 · 다시 정리 · 벡터 작업이 있는 저장물이다`() {
+        val waiting = item().also { create(it, JobReason.INITIAL, at = EARLIER) }
+        val retryAtCutoff = item().also { create(it, JobReason.RETRY, at = CUTOFF) }
+        val memoEmbedding = item().also { create(it, JobReason.MEMO_CHANGED, at = EARLIER, type = JobType.EMBED) }
+        val recent = item().also { create(it, JobReason.INITIAL, at = CUTOFF.plusMillis(1)) }
+        val finished = item().also { failed(create(it, JobReason.INITIAL, at = EARLIER)) }
+        val reclassifying = item().also { create(it, JobReason.CATEGORY_CHANGED, at = EARLIER) }
+        val memoClassifying = item().also { create(it, JobReason.MEMO_CLASSIFY, at = EARLIER) }
+
+        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
+
+        assertEquals(listOf(waiting, memoEmbedding, retryAtCutoff), found)
+        listOf(recent, finished, reclassifying, memoClassifying).forEach { assertEquals(false, it in found) }
+    }
+
+    @Test
+    fun `마감 후보는 저장물마다 한 번이고 오래된 작업 순서로 수를 넘지 않는다`() {
+        val twoJobs = item().also {
+            create(it, JobReason.INITIAL, at = EARLIER)
+            create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(1), type = JobType.EMBED)
+        }
+        val later = item().also { create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(2)) }
+
+        assertEquals(listOf(twoJobs, later), jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100))
+        assertEquals(listOf(twoJobs), jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 1))
+    }
+
+    @Test
+    fun `저장물의 진행 중인 작업을 종류와 사유를 가리지 않고 찾는다`() {
+        val itemId = item()
+        val analyze = create(itemId, JobReason.INITIAL)
+        val embed = create(itemId, JobReason.MEMO_CHANGED, type = JobType.EMBED)
+        failed(create(item(), JobReason.INITIAL))
+
+        val active = jobRepository.findActive(itemId)
+
+        assertEquals(listOf(analyze.id, embed.id), active.map { it.id })
+    }
+
+    @Test
+    fun `지우지 않은 정리 중 저장물을 찾는다`() {
+        val processing = item(ProcessStatus.PROCESSING)
+        val deleted = item(ProcessStatus.PROCESSING).also { savedItemRepository.delete(it, NOW) }
+        item(ProcessStatus.PENDING)
+        item(ProcessStatus.FAILED)
+
+        val found = savedItemRepository.findProcessingIds(limit = 100)
+
+        assertEquals(listOf(processing), found)
+        assertEquals(false, deleted in found)
+    }
+
+    @Test
+    fun `마감은 정리 전 · 정리 중 · 정리 실패 저장물을 일시적 오류로 바꾼다`() {
+        val items = listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING, ProcessStatus.FAILED).map { item(it) }
+
+        val changed = items.map { savedItemRepository.failByDeadline(it, NOW) }
+
+        assertEquals(listOf(1, 1, 1), changed)
+        items.forEach {
+            val saved = savedItemRepository.findById(it)!!
+            assertEquals(ProcessStatus.FAILED, saved.processStatus)
+            assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
+        }
+    }
+
+    @Test
+    fun `마감은 그사이 정리 완료가 됐거나 지운 저장물을 바꾸지 않는다`() {
+        val done = item(ProcessStatus.DONE)
+        val deleted = item(ProcessStatus.PROCESSING).also { savedItemRepository.delete(it, NOW) }
+
+        assertEquals(0, savedItemRepository.failByDeadline(done, NOW))
+        assertEquals(0, savedItemRepository.failByDeadline(deleted, NOW))
+        assertEquals(ProcessStatus.DONE, savedItemRepository.findById(done)!!.processStatus)
+    }
+
+    @Test
+    fun `정리 작업이 실행을 잡으면 정리 전 저장물만 정리 중으로 바꾼다`() {
+        val pending = item(ProcessStatus.PENDING)
+        val failed = item(ProcessStatus.FAILED)
+        val deleted = item(ProcessStatus.PENDING).also { savedItemRepository.delete(it, NOW) }
+
+        val changed = listOf(pending, failed, deleted).map { savedItemRepository.startProcessing(it, NOW) }
+
+        assertEquals(listOf(1, 0, 0), changed)
+        assertEquals(ProcessStatus.PROCESSING, savedItemRepository.findById(pending)!!.processStatus)
+        assertEquals(ProcessStatus.FAILED, savedItemRepository.findById(failed)!!.processStatus)
+    }
+
+    private fun create(
+        savedItemId: Long,
+        reason: JobReason,
+        at: Instant = NOW,
+        type: JobType = JobType.ANALYZE,
+    ): ProcessingJob = jobRepository.create(ProcessingJob.create(savedItemId, type, reason, at))!!
+
+    private fun failed(job: ProcessingJob) {
+        jobRepository.failUnfinished(job.id!!, "LINK_TIMEOUT", null, NOW)
+    }
+
+    private fun item(status: ProcessStatus = ProcessStatus.PENDING): Long {
+        val number = ++sequence
+        val id = savedItemRepository.insert(
+            SavedItem.create(
+                memberId = MEMBER,
+                originalUrl = "https://blog.example.com/deadline/$number",
+                normalizedUrl = "https://blog.example.com/deadline/$number",
+                normalizedUrlHash = number.toString(16).padStart(64, '0'),
+                platform = Platform.BLOG,
+                collectLevel = CollectLevel.AUTO,
+                memo = null,
+                now = NOW,
+            ),
+        ).id
+        if (status != ProcessStatus.PENDING) {
+            val failCode = ItemFailReason.DAILY_LIMIT.takeIf { status == ProcessStatus.FAILED }
+            savedItemRepository.updateProcessStatus(id, status, failCode, NOW)
+        }
+        return id
+    }
+
+    companion object {
+        private const val MEMBER = 1L
+        private val CUTOFF: Instant = NOW.minusSeconds(300)
+        private val EARLIER: Instant = CUTOFF.minusSeconds(60)
+    }
+}

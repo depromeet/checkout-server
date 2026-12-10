@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.item.AnalyzeJobHandler
 import com.depromeet.checkout.core.item.EmbedJobHandler
 import com.depromeet.checkout.core.item.ItemAnalyzer
 import com.depromeet.checkout.core.item.LinkContentFetcher
+import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.llm.LlmService
@@ -34,6 +35,7 @@ class JobHandlerConfig {
         jobRepository: ProcessingJobRepository,
         llmService: LlmService,
         consentService: MemberConsentService,
+        deadline: ProcessingDeadline,
         clock: Clock,
-    ): EmbedJobHandler = EmbedJobHandler(itemRepository, jobRepository, llmService, consentService, clock)
+    ): EmbedJobHandler = EmbedJobHandler(itemRepository, jobRepository, llmService, consentService, deadline, clock)
 }

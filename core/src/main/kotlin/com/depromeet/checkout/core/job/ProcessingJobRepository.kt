@@ -33,7 +33,7 @@ interface ProcessingJobRepository {
      */
     fun complete(id: Long, attempt: Int, now: Instant): Int
 
-    /** 전이 5(RUNNING → QUEUED). 재시도할 수 있는 실패. 메시지를 지우지 않아 SQS 가 다시 보낸다. */
+    /** 전이 5(RUNNING → QUEUED). 재시도할 수 있는 실패. 메시지를 지우지 않아 재시도 대기 뒤 SQS 가 다시 보낸다. */
     fun requeue(id: Long, attempt: Int, errorCode: String, errorDetail: String?, now: Instant): Int
 
     /** 전이 6(RUNNING → FAILED). 재시도할 수 없는 실패이거나 시도 횟수 상한에 닿았다. */
@@ -60,6 +60,15 @@ interface ProcessingJobRepository {
      * 정리 작업이 없으면 null 이다.
      */
     fun findLatestAnalyze(savedItemId: Long): ProcessingJob?
+
+    /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 작업. 종류 · 사유는 가리지 않는다. */
+    fun findActive(savedItemId: Long): List<ProcessingJob>
+
+    /**
+     * 정리 5분 마감 후보([com.depromeet.checkout.core.item.ProcessingDeadline]). [createdUntil] 까지(같은 시각 포함) 만든 진행 중인 작업이 있는 저장물.
+     * 처음 정리 · 다시 정리 작업과 벡터 작업(사유를 가리지 않는다. 다시 정리를 마무리하는 메모 벡터가 있다)만 본다. 오래된 작업 순서로 [limit] 개까지.
+     */
+    fun findSavedItemIdsWithActiveProcessing(createdUntil: Instant, limit: Int): List<Long>
 
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveAnalyze(savedItemId: Long): Boolean
