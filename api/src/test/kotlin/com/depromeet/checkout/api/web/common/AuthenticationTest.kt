@@ -2,6 +2,7 @@ package com.depromeet.checkout.api.web.common
 
 import com.depromeet.checkout.api.config.SecurityConfig
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.member.ActiveMember
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberStatusService
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
 import org.mockito.Mockito
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
@@ -28,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.Duration
 import javax.crypto.spec.SecretKeySpec
 
-/** 요청 인증과 현재 사용자 해석. 보안 설정과 테스트용 컨트롤러만 띄운다. */
+/** 요청 인증, 활성 회원 확인과 현재 사용자 해석. 보안 설정과 테스트용 컨트롤러만 띄운다. */
 @WebMvcTest(controllers = [AuthenticationTest.SampleController::class])
 @Import(
     SecurityConfig::class,
@@ -48,7 +50,7 @@ class AuthenticationTest {
 
     @BeforeEach
     fun clearRecorded() {
-        Mockito.clearInvocations(userActiveService)
+        Mockito.clearInvocations(userActiveService, memberStatusService)
     }
 
     @Test
@@ -97,6 +99,54 @@ class AuthenticationTest {
             .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(77)}"))
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"))
+    }
+
+    @Test
+    fun `현재 사용자를 받지 않는 경로도 탈퇴한 회원의 액세스 토큰이면 401 AUTH_UNAUTHORIZED 로 응답한다`() {
+        willThrow(AppException(AuthError.AUTH_UNAUTHORIZED, "탈퇴")).given(memberStatusService).requireActive(77)
+
+        mockMvc
+            .perform(get("/sample/without-member").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(77)}"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"))
+    }
+
+    @Test
+    fun `현재 사용자를 받지 않는 경로도 인증된 요청이면 방문 기록에 넘긴다`() {
+        mockMvc
+            .perform(get("/sample/without-member").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
+            .andExpect(status().isOk)
+
+        verify(userActiveService).record(ActiveMember(42, signupCompleted = true))
+    }
+
+    @Test
+    fun `현재 사용자를 받는 요청도 회원은 한 번만 조회한다`() {
+        mockMvc
+            .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
+            .andExpect(status().isOk)
+
+        verify(memberStatusService, times(1)).requireActive(42)
+    }
+
+    @Test
+    fun `회원 확인 중 DB 오류가 나면 500 INTERNAL_ERROR 로 응답한다`() {
+        willThrow(IllegalStateException("DB 연결 실패")).given(memberStatusService).requireActive(79)
+
+        mockMvc
+            .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(79)}"))
+            .andExpect(status().isInternalServerError)
+            .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+            .andExpect(jsonPath("$.message").value(CommonError.INTERNAL_ERROR.message))
+    }
+
+    @Test
+    fun `토큰 없이 여는 경로는 유효한 토큰이 붙어 와도 회원을 조회하지 않는다`() {
+        mockMvc
+            .perform(get("/swagger-ui/sample").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
+            .andExpect(status().isOk)
+
+        verifyNoInteractions(memberStatusService, userActiveService)
     }
 
     @Test
@@ -155,6 +205,12 @@ class AuthenticationTest {
     class SampleController {
         @GetMapping("/sample/me")
         fun me(@CurrentMemberId memberId: Long) = ApiResponse(memberId)
+
+        @GetMapping("/sample/without-member")
+        fun withoutMember() = ApiResponse("ok")
+
+        @GetMapping("/swagger-ui/sample")
+        fun publicPath() = ApiResponse("ok")
 
         @PostMapping("/api/v1/auth/sample")
         fun open() = ApiResponse("ok")
