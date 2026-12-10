@@ -56,8 +56,8 @@ class ExecutorChatAnswerRunner(
     }
 
     /**
-     * 새 실행을 받지 않고, 진행 중인 실행을 [wait] 만큼 기다린 뒤 멈춘다. 멈출 때 칸을 기다리던 답변과 답변기에서 끊긴 답변은
-     * 바로 실패로 끝내고, 그러지 못한 답변(프로세스가 먼저 끝남 등)은 30초 뒤 실패로 끝난다.
+     * 새 실행을 받지 않고, 진행 중인 실행을 [wait] 만큼 기다린 뒤 멈춘다. 멈출 때 칸을 기다리던 답변은 바로 실패로 끝낸다.
+     * [ExecutorService.shutdownNow] 뒤에는 기다리지 않으므로, 실패로 기록하기 전에 프로세스가 끝난 답변은 30초 뒤 실패로 끝난다.
      */
     fun shutdown(wait: Duration) {
         executor.shutdown()
