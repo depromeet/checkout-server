@@ -24,6 +24,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 
 /**
@@ -40,11 +41,17 @@ class AuthLoginStorageTest : StorageTest() {
     @Test
     fun `같은 카카오 계정의 첫 로그인이 겹치면 두 요청 모두 같은 회원으로 로그인한다`() {
         // 두 요청이 모두 "로그인 수단 없음"을 본 뒤에야 가입으로 넘어가게 해, 가입이 겹치는 순서를 매번 만든다.
+        // 처음 두 번의 조회만 기다린다. 가입이 겹친 뒤 다시 읽는 조회까지 기다리면 실패 원인이 시간 초과로 가려진다.
         val bothSawNoCredential = CyclicBarrier(2)
+        val firstLookups = AtomicInteger()
         val members = object : MemberRepository by memberRepository {
             override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
                 memberRepository.findActiveCredential(provider, providerUserId).also {
-                    if (it == null) bothSawNoCredential.await(10, TimeUnit.SECONDS)
+                    if (it == null &&
+                        firstLookups.incrementAndGet() <= 2
+                    ) {
+                        bothSawNoCredential.await(10, TimeUnit.SECONDS)
+                    }
                 }
         }
         val authService = authService(members)
@@ -61,7 +68,14 @@ class AuthLoginStorageTest : StorageTest() {
         val winner = memberRepository.findActiveCredential(AuthProvider.KAKAO, KAKAO_USER_ID)?.memberId
         assertEquals(listOf(winner, winner), results.map { it.memberId })
         assertEquals(1, results.count { it.newMember })
-        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from member", Int::class.java))
+        // 진 쪽이 만든 회원 행은 로그인 수단 없이 남지 않는다.
+        assertEquals(
+            0,
+            jdbcTemplate.queryForObject(
+                "select count(*) from member where id not in (select member_id from member_credential)",
+                Int::class.java,
+            ),
+        )
     }
 
     private fun authService(members: MemberRepository): AuthService {
