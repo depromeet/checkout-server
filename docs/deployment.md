@@ -177,7 +177,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
-- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
 
 **운영 서버 접속** (`prod/server`)
 
@@ -383,7 +383,7 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
 - 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
 - `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
-- 관측 설정(`observability/`)을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 `install.sh`와 다시 만들기를 한 명령으로 이어서 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다.
+- 관측 설정(`observability/`)이나 `compose.yaml`·`Caddyfile`을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 위 `install.sh` 명령 뒤에 `&& cd /srv/checkout && docker compose up -d --no-deps <서비스>`를 붙여 한 명령으로 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다. `Caddyfile`이면 API 사이트까지 함께 뜨지 못한다. `caddy`는 `app`에 묶여 있어 `--no-deps`를 빼면 `.env`가 바뀐 `app`까지 다시 만들어진다.
 
 **DB 백업 확인**
 
@@ -472,7 +472,7 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 
 <!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/ 의 rules.yaml · user-features.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
 
-로그와 지표는 서버 안에서 모으고 본다. 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널뿐이다. 디스코드에는 Grafana 기본 메시지(경보 이름·라벨·설명·지표 값, Grafana 링크)가 가고, 규칙의 라벨·설명에는 로그 내용이나 회원 번호를 넣지 않는다. 설정 파일은 `deploy/prod/observability/`다.
+로그와 지표는 서버 안에 모으고, Cognito 로그인을 거친 Grafana 공개 주소로 본다. 관측 데이터를 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널뿐이다(Cognito에는 로그인 정보만 간다). 디스코드에는 Grafana 기본 메시지(경보 이름·라벨·설명·지표 값, Grafana 링크)가 가고, 규칙의 라벨·설명에는 로그 내용이나 회원 번호를 넣지 않는다. 설정 파일은 `deploy/prod/observability/`다.
 
 | 구성 | 하는 일 | 보관 |
 | --- | --- | --- |
@@ -487,7 +487,7 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 
 - Grafana는 oauth2-proxy 주소(`grafana-auth` 망의 `10.250.0.3`)에서 온 이메일 헤더만 믿는다. 다른 컨테이너나 포트 포워딩으로 이 헤더를 보내면 401이다. oauth2-proxy는 클라이언트가 보낸 같은 이름의 헤더를 지우고 붙이고, X-Forwarded-*는 Caddy 주소(`10.250.0.2`)에서 온 것만 믿는다. 세 주소는 `compose.yaml`에 고정돼 있고 `test-scripts.sh`가 서로 맞는지 확인한다.
 - 처음 들어온 사람은 Viewer로 자동 가입된다. 관리자가 Administration → Users and access → Users에서 역할을 올린다.
-- oauth2-proxy는 Cognito 토큰(1시간)을 30분마다 새로 받아 로그인을 잇는다. 다시 로그인하는 주기는 Cognito 갱신 토큰 유효 기간(5일)이다(oauth2-proxy 쿠키는 7일). Grafana에서 로그아웃하면 Cognito 로그인과 oauth2-proxy 로그인을 모두 끊는다.
+- oauth2-proxy는 Cognito 토큰(1시간)을 30분마다 새로 받아 로그인을 잇는다. 다시 로그인하는 주기는 Cognito 갱신 토큰 유효 기간(5일)이다(oauth2-proxy 쿠키는 7일). Grafana에서 로그아웃하면 브라우저가 Cognito 로그아웃 → oauth2-proxy 로그아웃(`/oauth2/sign_out`)으로 옮겨 가며 둘 다 끊는다. 중간에 탭을 닫는 등으로 끊기면 그 브라우저에는 로그인이 남는다. 그때는 Grafana에 다시 들어가 로그아웃한다.
 - 사람 추가: Cognito 콘솔 Users → Create user(초대 메일, 임시 비밀번호 생성, 이메일은 확인됨으로 표시. 확인되지 않은 이메일은 oauth2-proxy가 거절한다). 그 사람이 Grafana 주소에서 임시 비밀번호로 로그인해 새 비밀번호를 정하고 OTP 앱을 등록한다. 들어온 뒤 관리자가 Grafana에서 역할을 정한다.
 - 사람 빼기: Cognito와 Grafana(Administration → Users and access → Users)에서 모두 지운다. 바로 끊어야 하면 `OAUTH2_PROXY_COOKIE_SECRET`을 `put-param.sh`로 바꾸고 `write-env.sh` → `docker compose up -d --force-recreate oauth2-proxy`(모든 로그인이 끊긴다).
 
