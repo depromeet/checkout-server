@@ -163,12 +163,8 @@ class ItemService(
                 reclassifiedToday(memberId, now) >= limitSettings.reclassifyDaily,
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
             retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
-            retryInProgress = keepsCollection &&
-                jobRepository.isRetryInProgress(
-                    item,
-                    member,
-                    latestAnalyze = latestAnalyze ?: jobRepository.findLatestAnalyze(itemId),
-                ),
+            // 위에서 읽은 가장 최근 정리 작업은 쓰지 않는다. 다시 정리 판정은 재료를 정해진 순서로 다시 읽는다([isRetryInProgress]).
+            retryInProgress = keepsCollection && jobRepository.isRetryInProgress(item) { member },
         )
     }
 
@@ -373,7 +369,7 @@ class ItemService(
         val canSendToExternalAi = member?.canSendToExternalAi() ?: false
         // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
         val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
-            item.id?.takeIf { jobRepository.isRetryInProgress(item, member) }
+            item.id?.takeIf { jobRepository.isRetryInProgress(item) { member } }
         }.toSet()
         return items.map {
             ImportCard.of(

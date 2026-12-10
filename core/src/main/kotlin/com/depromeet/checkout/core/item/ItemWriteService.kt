@@ -131,7 +131,7 @@ class ItemWriteService(
         val keep = item.keepsCollectionOnRetry()
         // 카테고리가 있는 저장물은 다시 정리하는 중이면 409 다([RetryProgress]). 철회로 결과 없이 끝날 남은 작업은 끝내고 받는다.
         val activeRetry = if (keep) jobRepository.findActiveRetry(listOf(itemId)) else emptyList()
-        val requestedAt = if (keep) jobRepository.findRetryRequestedAt(item, activeRetry = activeRetry) else null
+        val requestedAt = if (keep) jobRepository.findRetryRequestedAt(item, activeRetry) else null
         val retrying = requestedAt != null && RetryProgress.keptConsent(requestedAt, member)
         val failReason = item.failReason()
         val failedAt = if (failReason == ItemFailReason.DAILY_LIMIT) {
@@ -263,9 +263,8 @@ class ItemWriteService(
         // 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해([embedFinishesProcessing]) 성공한 다시 정리가 정리 실패에 남는다.
         val latest = jobRepository.findLatestAnalyze(itemId)
         val item = savedItemRepository.findById(itemId)
-        if (item != null &&
-            jobRepository.isRetryInProgress(item, memberRepository.findById(item.memberId), latestAnalyze = latest)
-        ) {
+        // 위의 latest 는 다시 정리 판정에 쓰지 않는다. 판정은 재료를 정해진 순서로 다시 읽고 회원을 마지막에 읽는다([isRetryInProgress]).
+        if (item != null && jobRepository.isRetryInProgress(item) { memberRepository.findById(item.memberId) }) {
             return null
         }
         val active = latest?.takeIf { it.status in ACTIVE_STATUSES }
@@ -296,19 +295,28 @@ internal fun SavedItemRepository.getMine(memberId: Long, itemId: Long): SavedIte
     findMine(memberId, itemId) ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
 
 /**
- * [RetryProgress.requestedAt] 의 재료(진행 중인 다시 정리 작업, 가장 최근 정리 작업, 진행 중인 벡터 작업)를 읽어 이어지는 다시 정리를
- * 처음 요청한 시각을 준다. 부르는 쪽이 이미 읽은 재료는 넘기고, 넘기지 않은 재료만 읽는다. 동의는 보지 않는다.
+ * 이어지는 다시 정리를 처음 요청한 시각([RetryProgress.requestedAt]). 없으면 null 이다. 동의는 보지 않는다.
+ *
+ * 다시 정리는 "다시 정리 작업 진행 중 → 정리 작업 DONE + 벡터 작업 진행 중 → 끝" 한 방향으로만 넘어간다. 세 재료를 잠그지 않고
+ * 따로 읽으므로, 앞 단계를 먼저 읽고 뒷 단계를 나중에 읽는다. 진행 중인 다시 정리 작업 → 가장 최근 정리 작업 → 진행 중인 벡터 작업 순서다.
+ * 이렇게 읽으면 읽는 사이 다음 단계로 넘어가도 앞에서 못 본 단계를 뒤에서 본다. 순서가 반대면 정리 작업이 DONE 이 되기 전에 가장 최근
+ * 정리 작업을 읽고, 끝난 뒤에 진행 중인 다시 정리 작업을 읽어 둘 다 놓친다. 그래서 가장 최근 정리 작업과 벡터 작업은 이 함수가
+ * [activeRetry] 를 받은 뒤에 직접 읽는다. 부르는 쪽이 앞에서 읽어 둔 가장 최근 정리 작업은 받지 않는다.
+ * [activeRetry] 는 부르는 쪽이 이 함수를 부르기 전에 읽은 진행 중인 다시 정리 작업이다(앞 단계라 먼저 읽어도 된다).
  */
-internal fun ProcessingJobRepository.findRetryRequestedAt(
-    item: SavedItem,
-    activeRetry: List<ProcessingJob> = findActiveRetry(listOf(item.id!!)),
-    latestAnalyze: ProcessingJob? = findLatestAnalyze(item.id!!),
-): Instant? = RetryProgress.requestedAt(item, activeRetry, latestAnalyze, existsActiveEmbed(item.id!!))
+internal fun ProcessingJobRepository.findRetryRequestedAt(item: SavedItem, activeRetry: List<ProcessingJob>): Instant? {
+    val itemId = item.id!!
+    val latestAnalyze = findLatestAnalyze(itemId)
+    val embedActive = existsActiveEmbed(itemId)
+    return RetryProgress.requestedAt(item, activeRetry, latestAnalyze, embedActive)
+}
 
-/** [findRetryRequestedAt] 과 같은 재료를 읽어 [RetryProgress.inProgress] 로 판정한다. [member] 가 없으면 아니다. */
-internal fun ProcessingJobRepository.isRetryInProgress(
-    item: SavedItem,
-    member: Member?,
-    activeRetry: List<ProcessingJob> = findActiveRetry(listOf(item.id!!)),
-    latestAnalyze: ProcessingJob? = findLatestAnalyze(item.id!!),
-): Boolean = RetryProgress.inProgress(item, activeRetry, latestAnalyze, existsActiveEmbed(item.id!!), member)
+/**
+ * 다시 정리하는 중인가([RetryProgress.inProgress] 와 같은 판정). 진행 중인 다시 정리 작업을 먼저 읽고 [findRetryRequestedAt] 의 순서로
+ * 나머지를 읽는다. 회원은 그 뒤에 [member] 로 읽는다. 요청 뒤 동의를 철회했는지도 한 방향(철회한 적 없음 → 있음)으로만 바뀌어,
+ * 작업보다 나중에 읽어야 그 사이의 철회를 놓치지 않는다. 회원이 없으면 아니다.
+ */
+internal fun ProcessingJobRepository.isRetryInProgress(item: SavedItem, member: () -> Member?): Boolean {
+    val requestedAt = findRetryRequestedAt(item, findActiveRetry(listOf(item.id!!))) ?: return false
+    return RetryProgress.keptConsent(requestedAt, member())
+}
