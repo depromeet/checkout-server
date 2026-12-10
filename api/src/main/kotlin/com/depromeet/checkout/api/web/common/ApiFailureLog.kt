@@ -33,7 +33,7 @@ internal class ApiFailureLog(errorCode: ErrorCode, request: HttpServletRequest, 
             keys += "cause"
             values += e.javaClass.simpleName
         }
-        format = "[{}] API 요청이 실패했다: " + keys.joinToString(", ") { "$it={}" }
+        format = "[{}] API 요청이 실패했다: " + keys.joinToString(", ") { it + "={}" }
         arguments = values.toTypedArray()
     }
 
