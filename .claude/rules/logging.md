@@ -16,10 +16,10 @@ paths:
 
 불필요한 경보는 만들지 않는다. 경보가 잦으면 받는 사람이 무뎌져 모니터링이 의미를 잃는다.
 
-- 수준은 사람이 할 일로 나눈다. ERROR 는 우리 코드의 결함이라 사람이 고쳐야 하는 것, WARN 은 외부 · 일시적 실패라 재시도로 회복되는 것, INFO 는 정상 흐름에서 남길 사건이다. DEBUG 는 운영에서 끈다.
+- 수준은 사람이 할 일로 나눈다. ERROR 는 우리 코드의 결함이라 사람이 고쳐야 하는 것, WARN 은 외부 · 일시적 실패라 재시도로 회복되는 것(우리 설정 오류가 섞일 수 있는 외부 실패는 아래 수준 표대로 ERROR), INFO 는 정상 흐름에서 남길 사건이다. DEBUG 는 운영에서 끈다.
 - 경보는 "지금 사람이 조치해야 하는 것"에만 둔다. 새 경보를 만들 때 받으면 할 일을 `docs/deployment.md`의 경보별 대응 표에 한 줄로 적는다. 적을 일이 없으면 경보 대신 Grafana 대시보드 패널로 둔다.
 - 경보는 한 건마다 울리지 않고 시간 창 안의 건수로 판단한다. 지금은 `app-error-spike`가 5분 동안 ERROR 10건을 넘을 때, 문구 경보가 5분 안에 1건 이상일 때 울린다. 디스코드로 보내는 규칙(`contact-points.yaml`)은 처음 울린 뒤 30초(`group_wait`) 모아 보내고, 계속 울리면 4시간(`repeat_interval`)마다 다시 보낸다. 그래서 같은 원인의 로그가 쏟아져도 메시지는 몇 건으로 묶인다.
-- Loki 라벨은 값 종류가 적은 것만 쓴다(지금 운영은 `job`, `container`, `unit`, `level`, 개발은 `job`, `container`, `level`, `env`). `jobId` · `memberId` 같은 번호는 라벨로 만들지 않고, 조회할 때 문구에서 뽑는다. 라벨 값마다 스트림이 생겨 서버 메모리를 쓰기 때문이다.
+- Loki 라벨은 값 종류가 적은 것만 쓴다(Alloy 가 붙이는 라벨은 운영 `job`, `container`, `unit`, `level`, 개발 `job`, `container`, `level`, `env`). `jobId` · `memberId` 같은 번호는 라벨로 만들지 않고, 조회할 때 문구에서 뽑는다. 라벨 값마다 스트림이 생겨 서버 메모리를 쓰기 때문이다.
 
 ## 로거
 
@@ -31,8 +31,8 @@ paths:
 
 | 수준 | 남기는 것 | 예외(스택) |
 | --- | --- | --- |
-| ERROR | 우리 코드의 결함이라 사람이 고쳐야 하는 실패. 5xx 응답(`UPSTREAM_RATE_LIMITED` 제외. `SERVICE_UNAVAILABLE`은 외부 장애와 함께 우리 설정 오류(카카오 앱 키 등)도 담아 ERROR 로 둔다), 예외를 응답 · 실패 기록으로 바꾸는 곳(아래 "한 사건은 한 줄")이 잡은 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR` 등) | 붙인다. 직접 만들지 않은 예외가 스택에 들어가면 경로(API · 처리 작업 · 채팅 답변)와 상관없이 아래 "남기면 안 되는 것"에 따라 메시지를 뺀 스택(예외 클래스와 프레임)만 남긴다 |
-| WARN | 외부 · 일시적 실패라 재시도로 회복되는 것. 외부 호출 실패 · 호출 한도 초과, 외부 서비스의 호출 한도 초과(503 `UPSTREAM_RATE_LIMITED`), 재시도하거나 실패로 끝낸 작업 · 답변, 기동 때 설정 누락, 4xx 응답(`AUTH_TOKEN_EXPIRED`는 남기지 않는다) | 붙이지 않는다. 원인은 `cause=`에 종류만 |
+| ERROR | 우리 코드의 결함이라 사람이 고쳐야 하는 실패. 5xx 응답(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외. 분류 `SERVICE_UNAVAILABLE`은 외부 장애와 함께 우리 설정 오류(카카오 앱 키 등)도 담아 ERROR 로 둔다), 예외를 응답 · 실패 기록으로 바꾸는 곳(아래 "한 사건은 한 줄")이 잡은 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR` 등) | 붙인다. 직접 만들지 않은 예외가 스택에 들어가면 경로(API · 처리 작업 · 채팅 답변)와 상관없이 아래 "남기면 안 되는 것"에 따라 메시지를 뺀 스택(예외 클래스와 프레임)만 남긴다 |
+| WARN | 외부 · 일시적 실패라 재시도로 회복되는 것. 외부 호출 실패 · 호출 한도 초과, 외부 서비스의 호출 한도 초과(503, 분류 `ErrorCategory.UPSTREAM_RATE_LIMITED`), 재시도하거나 실패로 끝낸 작업 · 답변, 기동 때 설정 누락, 4xx 응답(`AUTH_TOKEN_EXPIRED`는 남기지 않는다) | 붙이지 않는다. 원인은 `cause=`에 종류만 |
 | INFO | 정상 흐름에서 남길 사건. 결과를 버리거나 건너뛴 분기, 진입점이 아닌 곳에서 작업 · 답변을 끝낸 일, 예약 작업이 바꾼 건수 | 붙이지 않는다 |
 | DEBUG | 요청 · 작업마다 찍히는 정상 경로(시작 · 완료). 필요할 때만 두고, 운영에서는 켜지 않는다 | 붙이지 않는다 |
 
@@ -101,10 +101,10 @@ paths:
 
 | 로그 | 반드시 남기는 키 |
 | --- | --- |
-| 처리 작업 한 건에 대한 로그(작업 핸들러, `ProcessingJobService`, 워커 `job/`) | `jobId`, `savedItemId` |
+| 처리 작업 한 건에 대한 로그(작업 핸들러, `ProcessingJobService`) | `jobId`, `savedItemId`. 작업 행을 읽기 전인 워커 `job/`은 `jobId`만 |
 | 처리 작업 · 채팅 답변 실패 | 위 번호와 `attempt`, `code`, `cause`. 상세가 있으면 `detail`. 실패 WARN 에 더해 남기는 ERROR 줄은 스택이 원인을 대신하므로 번호와 `attempt`(정해졌으면 `code`)만 |
 | 채팅 답변 경로 | `chatMessageId`. 대화 단위 처리면 `chatId` |
-| API 실패(`[코드]` 머리말, `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`) | `method`, `path`. 회원을 알면 `memberId` |
+| API 실패(`[코드]` 머리말, `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`) | `method`, `path`. 회원을 알면 `memberId`, 상세가 있으면 `detail`(탈취 감지의 `refreshTokenId` 등은 detail 에 담긴다) |
 | 외부 호출 실패 | `status` 또는 `cause`. 단계가 여럿이면 `step` |
 | 여러 건을 한 번에 바꾼 요약 로그(예약 작업 등) | `count`. 번호 목록은 아래 흐름 표가 정한 곳만(`jobIds`) |
 
@@ -128,6 +128,7 @@ paths:
 | | 재시도 · 실패로 끝냄 | WARN | `jobId`, `savedItemId`, `attempt`, `code`, `cause`, `detail` |
 | | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `attempt`, `code` |
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
+| | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
 | 채팅 답변 | 답변 실패 | WARN | `chatMessageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
 | | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때) | INFO | `count`, 대화 단위면 `chatId` |
@@ -136,7 +137,7 @@ paths:
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
-| API 공통 | 실패 응답 | 5xx(`UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path` |
+| API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, `detail` |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
 | 기동 | 설정이 비어 기능이 꺼지거나 실패함 | WARN | 환경변수 이름(괄호) |
 | 예약 작업 | 바꾼 · 지운 건수(0건이면 남기지 않음) | INFO | `count` |
