@@ -110,8 +110,8 @@ class JpaSavedItemCollectionTest : StorageTest() {
     fun `저장한 시각이 같은 카드가 페이지 경계에 걸려도 겹치거나 건너뛰지 않고 이어 준다`() {
         val older = item(savedAt = NOW)
         val sameTime = (1..3).map { item(savedAt = NOW.plusSeconds(10)) }.reversed()
-        val firstPage = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 2)
 
+        val firstPage = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 2)
         val secondPage = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, firstPage.last().cursor(), limit = 2)
 
         assertEquals(sameTime.subList(0, 2), firstPage.ids())
