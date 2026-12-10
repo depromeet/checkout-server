@@ -70,17 +70,37 @@ class ProcessingJobService(
         }
     }
 
-    /** 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다. */
+    /**
+     * 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다.
+     *
+     * PENDING·QUEUED 작업은 [ProcessingJobRepository.markRepublished] 로 시각을 올린 작업만 발행한다. 여러 스케줄러가 겹쳐도
+     * 하나만 발행하고, 다음 주기에 같은 작업을 또 발행하지 않는다.
+     *
+     * RUNNING 작업은 시각을 올리지 않고 발행한다. 시각을 올리면 [ProcessingJobRepository.start] 가 멈춘 작업으로 보지 않아
+     * 다시 발행한 메시지로 실행을 잡지 못한다.
+     */
     fun republishStale(): Int {
         val now = clock.instant()
+        val queuedBefore = now.minus(settings.republishAfter)
         val stale = jobRepository.findStale(
-            queuedBefore = now.minus(settings.republishAfter),
+            queuedBefore = queuedBefore,
             runningBefore = now.minus(settings.runningTimeout),
             limit = settings.republishBatchSize,
         )
-        stale.forEach { publish(it.id!!) }
-        if (stale.isNotEmpty()) log.info("멈춘 작업을 다시 발행했다: count={}", stale.size)
-        return stale.size
+        val republished = stale.filter { job ->
+            val claimed =
+                job.status == JobStatus.RUNNING || jobRepository.markRepublished(job.id!!, queuedBefore, now) == 1
+            if (claimed) jobQueue.publish(job.id!!)
+            claimed
+        }
+        if (republished.isNotEmpty()) {
+            log.info(
+                "멈춘 작업을 다시 발행했다: count={}, jobs={}",
+                republished.size,
+                republished.take(REPUBLISH_LOG_MAX).joinToString(",") { "${it.id}:${it.status}" },
+            )
+        }
+        return republished.size
     }
 
     private fun recordFailure(job: ProcessingJob, attempt: Int, failure: JobFailure, message: JobMessage) {
@@ -125,6 +145,9 @@ class ProcessingJobService(
     companion object {
         const val ERROR_HANDLER_MISSING = "JOB_HANDLER_MISSING"
         const val ERROR_UNEXPECTED = "JOB_UNEXPECTED_ERROR"
+
+        /** 재발행 로그에 남기는 작업 수의 상한 */
+        private const val REPUBLISH_LOG_MAX = 100
 
         private val log = LoggerFactory.getLogger(ProcessingJobService::class.java)
     }
