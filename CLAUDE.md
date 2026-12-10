@@ -18,6 +18,7 @@
 | [external.md](.claude/rules/external.md) | `infra`의 external을 다룰 때 | 외부 응답 변환, 타임아웃, 오류, 로그 |
 | [api.md](.claude/rules/api.md) | `api`의 main 코드를 다룰 때 | 경로, DTO 변환, 응답과 에러 |
 | [worker.md](.claude/rules/worker.md) | `worker`의 main 코드를 다룰 때 | 패키지, 실패 기록, 켜고 끄기 |
+| [logging.md](.claude/rules/logging.md) | main 코드, 관측 설정(`deploy/**/observability/`)을 다룰 때 | 로그 수준, 문구 형식, 키, 흐름별로 남길 지점, 남기면 안 되는 것, 경보가 읽는 문구 |
 
 ## 설명 문서
 

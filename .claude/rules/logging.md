@@ -1,0 +1,156 @@
+---
+paths:
+  - "core/src/main/**"
+  - "infra/src/main/**"
+  - "api/src/main/**"
+  - "worker/src/main/**"
+  - "deploy/prod/observability/**"
+  - "deploy/observability/**"
+---
+
+# 로그 규칙
+
+`core` · `infra` · `api` · `worker`의 main 코드에서 로그를 남기거나 고칠 때, 그리고 로그를 조회하는 경보 · 대시보드를 고칠 때 적용한다. 운영 · 개발 앱 로그는 ECS JSON 한 줄로 나가고(`application-prod.yml`, `application-dev.yml`), 수준 · 로거 · 예외는 JSON 필드, 문구는 `message` 필드가 된다. 관측 구성은 `docs/deployment.md`의 "운영 서버 관측"에 있다.
+
+## 로거
+
+- `private val log = LoggerFactory.getLogger(<클래스>::class.java)`(SLF4J)만 쓴다. `println`, `printStackTrace`, 다른 로깅 라이브러리를 쓰지 않는다.
+- 값은 `{}` 자리표시자로 넘긴다. 문구에 문자열 템플릿(`$`)을 쓰지 않는다.
+- 외부 라이브러리가 사용자 데이터나 응답 원문을 로그에 남기면 `application.yml`의 `logging.level`에서 그 로거의 수준을 올려 막는다(예: `crawlercommons.robots.SimpleRobotRulesParser: ERROR`).
+
+## 수준
+
+| 수준 | 남기는 것 | 예외(스택) |
+| --- | --- | --- |
+| ERROR | 서버가 처리하지 못해 사람이 원인을 찾아야 하는 실패. 5xx 응답(`UPSTREAM_RATE_LIMITED` 제외), 진입점(API · 작업 · 채팅 답변 실행기)에서 잡은 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR` 등) | 붙인다 |
+| WARN | 처리했지만 사람이 살펴볼 수 있는 이상. 외부 호출 실패 · 호출 한도 초과, 재시도하거나 실패로 끝낸 작업 · 답변, 기동 때 설정 누락, 4xx 응답 | 붙이지 않는다. 원인은 `cause=`에 종류만 |
+| INFO | 정상 흐름에서 결과를 버리거나 건너뛴 분기, 진입점이 아닌 곳에서 작업 · 답변을 끝낸 일, 예약 작업이 바꾼 건수 | 붙이지 않는다 |
+| DEBUG | 요청 · 작업마다 찍히는 정상 경로(시작 · 완료). 운영에서는 켜지 않는다 | 붙이지 않는다 |
+
+- `앱 에러 로그 급증` 경보가 ERROR 건수를 센다. ERROR 로 올리거나 내리면 경보 건수가 바뀐다는 것을 PR 에 적는다.
+- 정상 흐름에서 자주 생기는 일은 WARN 으로 두지 않는다. 만료된 액세스 토큰(`AUTH_TOKEN_EXPIRED`)은 웹이 재발급하는 정상 흐름이라 INFO 다. 위조 · 형식 오류 · 토큰 없음(`AUTH_UNAUTHORIZED`)은 WARN 이다.
+- 요청마다 반복될 수 있는 실패(행동 이벤트 기록 실패처럼 실패해도 요청이 성공하는 기록)는 WARN 에 스택을 붙이지 않는다.
+
+## 한 사건은 한 줄
+
+- 예외를 응답이나 실패 기록으로 바꾸는 곳이 로그를 남긴다: API 는 `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`, 처리 작업은 `ProcessingJobService`, 채팅 답변은 `ChatAnswerService`.
+- 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다.
+- 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
+- 받는 쪽 실패 로그는 detail 을 함께 남겨(`detail={}`) 한 줄로 원인을 알 수 있게 한다.
+
+## 문구 형식
+
+```
+<무슨 일이 일어났고 무엇을 하는지 한국어 문장>: key={}, key={}
+```
+
+- 문장은 "~했다", "~한다", "~건너뛴다"처럼 "~다"로 끝낸다. 명사형("읽음", "삭제")으로 끝내지 않는다.
+- 문장과 키 사이는 `: `(쌍점과 공백), 키끼리는 `, `(쉼표와 공백)로 나눈다. 괄호나 공백만으로 키를 잇지 않는다.
+- 값마다 키를 붙인다. 키 없는 `{}`를 두지 않는다. 여러 값을 한 문자열로 묶어 한 자리에 넣지 않고(`summary`), 값마다 키로 나눈다(`status={}, vendorType={}, vendorCode={}`).
+- 값이 없는 로그(기동 때 설정 누락)는 문장 끝 괄호에 환경변수 이름을 적는다: `JWT 서명 키가 비어 있다. …(JWT_SECRET)`.
+- 외부 서비스 로그는 서비스 이름으로 시작한다(`Claude …`, `Gemini …`, `카카오 …`).
+- API 실패 로그는 `[<에러 코드>] ` 머리말로 시작한다. 로그 대시보드가 이 머리말의 앞 단어로 도메인을 가른다.
+- `AppException.detail`도 같은 형식을 따른다: 사유가 있으면 한국어 문장, 값은 `key=value`를 `, `로 잇는다.
+
+## 키
+
+키는 lowerCamelCase 로 쓰고 도메인 필드 이름을 따른다. 같은 값은 레포 전체에서 한 이름만 쓰고, 한 이름은 한 값만 뜻한다. 표에 없는 키가 필요하면 표에 더하고 쓴다.
+
+| 키 | 값 |
+| --- | --- |
+| `memberId` | 회원 번호 |
+| `savedItemId` | 저장물 번호 |
+| `jobId`, `nextJobId` | 처리 작업 번호, 이어 발행한 작업 번호 |
+| `jobIds` | 작업 번호 목록(최대 100개) |
+| `chatId` | 대화 번호 |
+| `messageId` | 채팅 메시지(`chat_message`) 번호 |
+| `refreshTokenId` | 리프레시 토큰 행 번호. `id=`로 쓰지 않는다 |
+| `sqsMessageId` | 작업 큐(SQS) 메시지 ID |
+| `attempt` | 작업 · 답변의 시도 번호 |
+| `code` | 이 줄의 결과로 기록 · 응답하는 에러 코드 이름(작업 실패 코드 포함). `errorCode=`, `failCode=`로 쓰지 않는다 |
+| `cause` | 원인 예외의 종류. `AppException`이면 에러 코드 이름, 아니면 예외 클래스의 `simpleName` |
+| `detail` | `AppException.detail` |
+| `miss` | 링크 수집 누락 사유(`FetchMiss` 이름) |
+| `event` | 행동 이벤트 이름(`BehaviorEventName.code`) |
+| `count` | 바꾼 · 지운 건수 |
+| `used`, `limit` | 사용량과 상한 |
+| `size`, `length` | 요청 값의 개수 · 길이 |
+| `status` | 외부 HTTP 응답 상태 코드 |
+| `vendorType`, `vendorCode` | 외부 서비스가 준 오류 종류 · 오류 코드(카카오 `error` · `error_code`, Claude `type` · `error_code`) |
+| `step` | 외부 호출 단계(`토큰 발급`, `사용자 조회`, `연결 끊기`) |
+| `method`, `path` | HTTP 메서드, 쿼리 문자열을 뺀 요청 경로(`requestURI`) |
+| `retryAfterSeconds` | 다시 시도하기까지 기다리는 초 |
+
+필수 키:
+
+| 로그 | 반드시 남기는 키 |
+| --- | --- |
+| 처리 작업 경로(작업 핸들러, `ProcessingJobService`, 워커 `job/`) | `jobId`. 저장물 작업이면 `savedItemId` |
+| 처리 작업 · 채팅 답변 실패 | 위 번호와 `attempt`, `code`, `cause`. `AppException`이면 `detail` |
+| 채팅 답변 경로 | `messageId`. 대화 단위 처리면 `chatId` |
+| API 실패(`[코드]` 머리말) | `method`, `path`. 회원을 알면 `memberId` |
+| 외부 호출 실패 | `status` 또는 `cause`. 단계가 여럿이면 `step` |
+| 예약 작업 | `count`. 작업 · 메시지를 바꿨으면 번호 목록 |
+
+## 요청 · 작업을 잇는 번호
+
+- 번호는 문구의 키로 직접 남긴다. MDC 는 쓰지 않는다.
+- 처리 작업은 `jobId`, 채팅 답변은 `messageId`, API 요청은 `method` · `path`(+ `memberId`)로 잇는다. 저장물 하나의 흐름은 `savedItemId`로 모은다.
+- 외부 클라이언트(LLM · 링크 수집 · 카카오)는 어느 작업 · 메시지의 호출인지 모른다. 그래서 외부 실패 사유는 `AppException.detail`에 담고, 받는 쪽이 번호와 함께 `detail=`로 남긴다.
+
+## 흐름별 반드시 남길 지점
+
+실패하지 않은 요청 · 작업은 앱 로그에 남기지 않는다(성공은 DB 기록과 Caddy 접속 로그로 본다). 아래는 결과가 바뀌거나 버려지는데 DB 만으로는 이유를 알 수 없는 지점이다.
+
+| 흐름 | 지점 | 수준 | 키 |
+| --- | --- | --- | --- |
+| 저장 → 분석 → 임베딩 | 커밋 뒤 작업 발행 실패 | WARN | `jobId`, `cause` |
+| | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
+| | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림) | INFO | `jobId`, `savedItemId` |
+| | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss` |
+| | 상태 갱신이 0건(차례가 지난 실행) | INFO | `jobId`, `attempt` |
+| | 재시도 · 실패로 끝냄 | WARN | `jobId`, `attempt`, `code`, `cause`, `detail` |
+| | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 스택 | `jobId`, `attempt` |
+| | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
+| 채팅 답변 | 답변 실패 | WARN | `messageId`, `attempt`, `code`, `cause`, `detail` |
+| | 결과를 버림(차례가 지난 답변) | INFO | `messageId`, `attempt` |
+| | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때) | INFO | `count`, 대화 단위면 `chatId` |
+| | 실행기에서 잡은 예상하지 못한 예외 | ERROR + 스택 | `messageId` |
+| 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
+| | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
+| | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId` |
+| API 공통 | 실패 응답 | 5xx ERROR + 스택, 그 밖 WARN | `[코드]`, `method`, `path` |
+| 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
+| 기동 | 설정이 비어 기능이 꺼지거나 실패함 | WARN | 환경변수 이름(괄호) |
+| 예약 작업 | 바꾼 · 지운 건수(0건이면 남기지 않음) | INFO | `count` |
+
+## 남기면 안 되는 것
+
+- LLM 에 보낸 내용과 받은 응답 원문, 외부 응답 본문
+- 사용자가 저장 · 입력한 내용: 링크 주소 · 호스트, 제목, 요약, 메모, 채팅 질문 · 답변
+- 비밀값: 토큰(액세스 · 리프레시 · 카카오), 인가 코드, API 키, 비밀번호, 접속 문자열. 환경변수는 이름만 남긴다
+- 개인정보: 이메일, 닉네임, 카카오 사용자 정보
+- 요청이 보낸 임의 문자열(커서 등)의 원문. 길이(`length`)만 남긴다
+- 직접 만들지 않은 예외의 메시지(`e.message`). 주소나 사용자 데이터가 섞일 수 있어 종류(`cause`)만 남긴다. `AppException.detail`은 남길 수 있고, detail 에도 위 값을 넣지 않는다
+- 메시지에 위 값을 담는 예외를 원인(`cause`)으로 붙여 스택 트레이스로 내보내지 않는다
+
+남길 수 있는 것: 위 키 표의 번호, 에러 코드, 외부 상태 코드 · 오류 종류 · 오류 코드, 건수 · 길이, enum 이름.
+
+## 경보 · 대시보드가 읽는 로그
+
+`deploy/prod/observability/grafana/provisioning/alerting/`의 경보와 대시보드가 문구 · 형식 · 수준을 조회한다. 아래를 바꾸면 같은 PR 에서 경보 · 대시보드와 `docs/deployment.md`의 경보 · 대응 표를 함께 고친다.
+
+| 읽는 것 | 조회하는 곳 | 찍는 곳 |
+| --- | --- | --- |
+| 문구 `작업 실패로 끝낸다`와 `code=<코드>,` 형식(키 이름 `code`, 값 뒤 쉼표), 제외하는 코드 이름 | 경보 `job-failed`(`user-features.yaml`) | `ProcessingJobService` |
+| 문구 `Claude 크레딧·지출 한도 소진`(가운뎃점 U+00B7) | 경보 `llm-credit-exhausted` | `ClaudeLlmClient` |
+| 문구 `하루 전체 토큰 상한에 걸렸다` | 경보 `llm-global-limit` | `LlmUsageGuard` |
+| 수준 ERROR 건수 | 경보 `app-error-spike`(`rules.yaml`) | 모든 `log.error` |
+| `[<에러 코드>] ` 머리말의 앞 단어, 로거 패키지 이름 | 로그 대시보드의 도메인 분류(`prod-logs.json`, `dev-logs.json`) | `GlobalExceptionHandler`, `AuthenticationErrorEntryPoint`, 모든 로거 |
+| 컨테이너 이름 `checkout-app-1` | 로그 경보 네 개, Alloy, 대시보드 | Compose 프로젝트 이름 |
+
+- 문구 경보는 `noDataState: OK`라 문구가 사라지면 오류 없이 울리지 않는다. 그래서 경보가 조회하는 로그 줄은
+  - 출력 캡처 테스트(`OutputCaptureExtension`)로 문구와 형식을 고정하고,
+  - 로그 호출 위에 조회하는 경보 uid 를 주석으로 적는다.
+- 새 문구 경보를 만들 때도 위 둘을 같은 PR 에 넣는다. 경보 라벨 · 설명에는 로그 내용과 회원 · 작업 · 저장물 번호를 넣지 않는다.
+- 로그 문구를 바꾸기 전에 `alerting/`과 `dashboards*/`에서 그 문구를 grep 한다.
