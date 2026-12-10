@@ -43,7 +43,7 @@ gemini:
   embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-2}
   # 채팅 질문 벡터 응답 타임아웃. 질문 벡터 + llm.chat-timeout × 2(Claude 소진 시 Gemini 재호출)를
   # 만드는 중인 답변을 실패로 끝내는 기준(30초, ChatAnswerService.STALE_AFTER)보다 짧게 둔다. 저장물 벡터는 read-timeout 을 쓴다.
-  query-embedding-timeout: PT3S
+  query-embedding-timeout: ${GEMINI_QUERY_EMBEDDING_TIMEOUT:PT3S}
 
 llm:
   # 채팅 답변 LLM 응답 타임아웃. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로,
