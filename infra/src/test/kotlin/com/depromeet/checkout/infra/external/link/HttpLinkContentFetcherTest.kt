@@ -1035,6 +1035,9 @@ class HttpLinkContentFetcherTest {
 
         assertEquals(LinkError.LINK_UNAVAILABLE, slow.errorCode)
         assertEquals(LinkError.LINK_UNAVAILABLE, refused.errorCode)
+        // 상세에는 Spring 이 감싼 예외가 아니라 원인 예외의 종류만 남긴다. 원인의 메시지에는 주소가 들어 있다.
+        assertEquals("SocketTimeoutException", slow.detail)
+        assertEquals("HttpHostConnectException", refused.detail)
     }
 
     @Test

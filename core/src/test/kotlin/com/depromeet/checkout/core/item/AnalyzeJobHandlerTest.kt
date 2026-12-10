@@ -18,6 +18,9 @@ import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -25,6 +28,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class AnalyzeJobHandlerTest {
     private val clock = FixedClock(Instant.parse("2026-12-04T03:00:00Z"))
     private val items = FakeSavedItemRepository()
@@ -497,6 +501,43 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `링크 수집 실패는 수집기의 상세를 작업 실패 상세로 넘긴다`() {
+        val item = pendingItem()
+        fetcher.failWith = AppException(LinkError.LINK_UNAVAILABLE, "status=503")
+
+        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertEquals("status=503", failure.message)
+    }
+
+    @Test
+    fun `링크 수집이 누락되면 번호와 누락 사유를 INFO 로 남기고 주소는 남기지 않는다`(output: CapturedOutput) {
+        val item = pendingItem(memo = "메모")
+        val job = jobFor(item)
+        fetcher.result = { fetchedLink(it, title = null, description = null, body = null, miss = FetchMiss.NOT_HTML) }
+
+        handler.handle(job).save()
+
+        val line = output.out.lines().single { "miss=" in it }
+        assertTrue("INFO" in line, line)
+        assertTrue(
+            "링크 내용을 받지 못해 본문 없이 진행한다: jobId=${job.id}, savedItemId=${item.id}, miss=NOT_HTML" in line,
+            line,
+        )
+        assertFalse(item.originalUrl in line, line)
+    }
+
+    @Test
+    fun `비공개 페이지는 실패로 끝나므로 수집 누락 로그를 남기지 않는다`(output: CapturedOutput) {
+        val item = pendingItem(memo = "메모")
+        fetcher.result = { fetchedLink(it, miss = FetchMiss.BLOCKED) }
+
+        assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertFalse("miss=" in output.out, output.out)
+    }
+
+    @Test
     fun `사용량 상한에 걸리면 다시 시도하지 않는 실패다`() {
         val item = pendingItem()
         analyzer.failWith = AppException(LlmError.LLM_LIMIT_EXCEEDED)
@@ -556,6 +597,18 @@ class AnalyzeJobHandlerTest {
         assertEquals(Category.ETC, saved.category)
         assertEquals(CategorySource.AI, saved.categorySource)
         assertEquals(ProcessStatus.DONE, saved.processStatus)
+    }
+
+    @Test
+    fun `자동 분류가 오류로 끝나 기타로 두면 실패 코드를 code 키로 남긴다`(output: CapturedOutput) {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+
+        handler.onFailed(job, JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        val line = output.out.lines().single { "자동 분류가 오류로 끝나 기타로 둔다" in it }
+        assertTrue("INFO" in line, line)
+        assertTrue("jobId=${job.id}, savedItemId=${item.id}, code=LLM_UNAVAILABLE" in line, line)
     }
 
     @Test
