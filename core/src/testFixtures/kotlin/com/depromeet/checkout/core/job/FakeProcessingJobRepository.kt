@@ -21,6 +21,9 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     /** [failUnfinished] 가 갱신하기 직전에 부른다. 다른 쪽(워커)이 그사이 작업을 끝내는 경합을 흉내 낸다. */
     var beforeFailUnfinished: ((id: Long, now: Instant) -> Unit)? = null
 
+    /** [findLatestAnalyze] 가 읽은 직후에 부른다. 읽는 사이 다른 쪽(워커)이 작업 상태를 넘기는 경합을 흉내 낸다. */
+    var afterFindLatestAnalyze: ((savedItemId: Long) -> Unit)? = null
+
     @Synchronized
     override fun create(job: ProcessingJob): ProcessingJob? {
         createFailure?.let { throw it }
@@ -141,7 +144,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? = jobs.values.filter {
         it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE
-    }.maxByOrNull { it.id!! }
+    }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
 
     @Synchronized
     override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {

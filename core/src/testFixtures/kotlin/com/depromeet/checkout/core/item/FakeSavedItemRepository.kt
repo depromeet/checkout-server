@@ -15,6 +15,9 @@ class FakeSavedItemRepository : SavedItemRepository {
     val lockedIds = mutableListOf<Long>()
     private var nextId = 1L
 
+    /** [findEmbeddings] 가 벡터를 읽은 직후에 부른다. 읽은 뒤 그사이 저장물이 지워지는 경합을 흉내 낸다. */
+    var afterFindEmbeddings: (() -> Unit)? = null
+
     override fun insert(item: SavedItem): SavedItemInsertResult {
         require(item.id == null && item.category == null && item.categoryData == null) { "새 저장물만 삽입한다" }
         items.values.firstOrNull {
@@ -99,7 +102,7 @@ class FakeSavedItemRepository : SavedItemRepository {
     override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> = embeddings.values.filter {
         it.memberId == memberId &&
             items[it.savedItemId]?.let { item -> item.memberId == memberId && item.deletedAt == null } == true
-    }
+    }.also { afterFindEmbeddings?.invoke() }
 
     override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary {
         val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED)
