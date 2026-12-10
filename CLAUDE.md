@@ -15,7 +15,7 @@
 | [architecture.md](.claude/rules/architecture.md) | 항상 | 모듈, 위치와 이름, 호출, 도메인 모델, 서비스와 조회, 트랜잭션 |
 | [testing.md](.claude/rules/testing.md) | 테스트 코드를 다룰 때 | 대역, 공용 테스트 도구, 실제 DB 테스트, 작성 방식 |
 | [storage.md](.claude/rules/storage.md) | `infra`의 storage, 마이그레이션을 다룰 때 | 엔티티·저장소 구현, 마이그레이션 |
-| [external.md](.claude/rules/external.md) | `infra`의 external을 다룰 때 | 외부 응답 변환, 타임아웃, 오류, 로그 |
+| [external.md](.claude/rules/external.md) | `infra`의 external을 다룰 때 | 외부 응답 변환, 타임아웃, 오류 |
 | [api.md](.claude/rules/api.md) | `api`의 main 코드를 다룰 때 | 경로, DTO 변환, 응답과 에러 |
 | [worker.md](.claude/rules/worker.md) | `worker`의 main 코드를 다룰 때 | 패키지, 실패 기록, 켜고 끄기 |
 | [logging.md](.claude/rules/logging.md) | main 코드, 관측 설정(`deploy/**/observability/`)을 다룰 때 | 로그 수준, 문구 형식, 키, 흐름별로 남길 지점, 남기면 안 되는 것, 경보가 읽는 문구 |

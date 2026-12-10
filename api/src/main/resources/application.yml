@@ -120,5 +120,5 @@ management:
 logging:
   level:
     # robots.txt 파서(crawler-commons)는 해석하지 못한 줄을 사이트 주소·원문과 함께 WARN 으로 남긴다.
-    # 받은 응답 원문과 사용자가 저장한 링크의 주소를 로그에 남기지 않는다(.claude/rules/external.md).
+    # 받은 응답 원문과 사용자가 저장한 링크의 주소를 로그에 남기지 않는다(.claude/rules/logging.md).
     crawlercommons.robots.SimpleRobotRulesParser: ERROR
