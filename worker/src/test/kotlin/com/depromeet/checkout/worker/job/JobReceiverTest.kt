@@ -9,7 +9,6 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
-import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.processingJobService
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationHandler
@@ -128,12 +127,8 @@ class JobReceiverTest {
 
     @Test
     fun `처리에서 올라온 예외는 메시지를 뺀 스택을 붙여 ERROR 로 남긴다`(output: CapturedOutput) {
-        val broken = object : ProcessingJobRepository by jobRepository {
-            override fun start(id: Long, staleBefore: Instant, now: Instant): Int? =
-                throw IllegalStateException("https://private.example/secret-path")
-        }
-        val service = processingJobService(broken, jobQueue, listOf(handler), clock)
         publishJobs(1)
+        jobRepository.startFailure = IllegalStateException("https://private.example/secret-path")
         val receiver = JobReceiver(jobQueue, service, concurrency = 1, executor)
 
         receiver.pollOnce()

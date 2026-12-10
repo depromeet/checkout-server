@@ -4,8 +4,6 @@ import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.awaitUntil
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
-import com.depromeet.checkout.core.job.JobMessage
-import com.depromeet.checkout.core.job.JobQueue
 import com.depromeet.checkout.core.job.processingJobService
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -20,9 +18,8 @@ import kotlin.test.assertTrue
 @ExtendWith(OutputCaptureExtension::class)
 class JobReceiveLoopTest {
     private val clock = FixedClock(Instant.parse("2026-11-21T03:00:00Z"))
-    private val jobQueue = object : JobQueue by FakeJobQueue() {
-        override fun receive(maxMessages: Int): List<JobMessage> =
-            throw IllegalStateException("https://private.example/secret-path")
+    private val jobQueue = FakeJobQueue().apply {
+        receiveFailure = IllegalStateException("https://private.example/secret-path")
     }
     private val service = processingJobService(FakeProcessingJobRepository(), jobQueue, emptyList(), clock)
     private val receiver = JobReceiver(jobQueue, service, concurrency = 1, Executors.newVirtualThreadPerTaskExecutor())

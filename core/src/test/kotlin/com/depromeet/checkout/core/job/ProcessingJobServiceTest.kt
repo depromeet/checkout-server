@@ -390,6 +390,51 @@ class ProcessingJobServiceTest {
         assertTrue(line.endsWith("count=101, jobIds=${jobQueue.published.take(100)}"), line)
     }
 
+    @Test
+    fun `결과를 버린 로그는 INFO 로 저장물 번호와 차례 번호를 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.duringHandle = { overtakenByAnotherWorker(job) }
+
+        service.process(jobQueue.receive(1).single())
+
+        val line = output.lineWith("차례가 지난 실행이라 결과를 버린다")
+        assertTrue(" INFO " in line, line)
+        assertTrue(line.endsWith("jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1"), line)
+    }
+
+    @Test
+    fun `이어지는 작업 발행 실패 로그는 WARN 으로 저장물 번호와 원인 종류를 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.nextJob = { newJob().id }
+        jobQueue.publishFailure = IllegalStateException("https://private.example/secret-path")
+
+        service.process(jobQueue.receive(1).single())
+
+        val next = jobRepository.all().last()
+        val line = output.lineWith("이어지는 작업을 발행하지 못했다")
+        assertTrue(" WARN " in line, line)
+        assertTrue(
+            line.endsWith(
+                "jobId=${job.id}, savedItemId=${job.savedItemId}, nextJobId=${next.id}, cause=IllegalStateException",
+            ),
+            line,
+        )
+        assertFalse("private.example" in output.out, output.out)
+    }
+
+    @Test
+    fun `실패 후처리 실패 로그는 WARN 으로 저장물 번호와 원인 코드를 남긴다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+        handler.onFailedFailure = AppException(LlmError.LLM_UNAVAILABLE, "status=503")
+
+        service.process(jobQueue.receive(1).single())
+
+        val line = output.lineWith("작업 실패 후처리를 하지 못했다")
+        assertTrue(" WARN " in line, line)
+        assertTrue(line.endsWith("jobId=${job.id}, savedItemId=${job.savedItemId}, cause=LLM_UNAVAILABLE"), line)
+    }
+
     private var nextItemId = 1L
 
     private fun newJob(savedItemId: Long = nextItemId++): ProcessingJob =
@@ -411,6 +456,7 @@ class ProcessingJobServiceTest {
         override val jobType = JobType.ANALYZE
         var failure: JobFailure? = null
         var unexpected: Exception? = null
+        var onFailedFailure: RuntimeException? = null
         var duringHandle: () -> Unit = {}
         var calls = 0
         var saved = 0
@@ -435,6 +481,7 @@ class ProcessingJobServiceTest {
         }
 
         override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
+            onFailedFailure?.let { throw it }
             failed += job.id!! to failure.errorCode
             return nextJobsOnFailed()
         }

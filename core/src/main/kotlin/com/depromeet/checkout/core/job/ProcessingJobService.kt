@@ -53,9 +53,14 @@ class ProcessingJobService(
             val result = handler.handle(job)
             val outcome = completion.complete(job.id!!, attempt, result)
             if (!outcome.completed) {
-                log.info("차례가 지난 실행이라 결과를 버린다: jobId={}, attempt={}", job.id, attempt)
+                log.info(
+                    "차례가 지난 실행이라 결과를 버린다: jobId={}, savedItemId={}, attempt={}",
+                    job.id,
+                    job.savedItemId,
+                    attempt,
+                )
             }
-            outcome.nextJobId?.let { publishNext(job.id, it) }
+            outcome.nextJobId?.let { publishNext(job, it) }
             null
         } catch (e: JobFailure) {
             e
@@ -150,20 +155,31 @@ class ProcessingJobService(
     }
 
     /** 이어지는 작업은 커밋된 뒤 발행한다. 발행이 실패해도 [republishStale] 이 다시 보낸다. */
-    private fun publishNext(jobId: Long, nextJobId: Long) {
+    private fun publishNext(job: ProcessingJob, nextJobId: Long) {
         try {
             publish(nextJobId)
         } catch (e: Exception) {
-            log.warn("이어지는 작업을 발행하지 못했다: jobId={}, nextJobId={}, cause={}", jobId, nextJobId, e.javaClass.simpleName)
+            log.warn(
+                "이어지는 작업을 발행하지 못했다: jobId={}, savedItemId={}, nextJobId={}, cause={}",
+                job.id,
+                job.savedItemId,
+                nextJobId,
+                causeName(e),
+            )
         }
     }
 
     private fun notifyFailed(job: ProcessingJob, failure: JobFailure) {
         val handler = handlers[job.jobType] ?: return
         try {
-            handler.onFailed(job, failure).forEach { publishNext(job.id!!, it) }
+            handler.onFailed(job, failure).forEach { publishNext(job, it) }
         } catch (e: Exception) {
-            log.warn("작업 실패 후처리를 하지 못했다: jobId={}, cause={}", job.id, e.javaClass.simpleName)
+            log.warn(
+                "작업 실패 후처리를 하지 못했다: jobId={}, savedItemId={}, cause={}",
+                job.id,
+                job.savedItemId,
+                causeName(e),
+            )
         }
     }
 
