@@ -1,0 +1,57 @@
+# 개발 서버 한 대용 Loki. 파일 시스템에 저장하고 7일 뒤 지운다. 운영 설정(deploy/prod/observability/loki/config.yaml)과 보관 기간만 다르다.
+# 개발 로그는 이 서버에만 있다. 운영 Grafana 가 Caddy 의 /loki/api/v1/* 로 읽는다(docs/deployment.md 7절 "개발 서버 로그").
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: 2026-12-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: 168h
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  ingestion_rate_mb: 4
+  ingestion_burst_size_mb: 8
+
+# 메모리 상한(192MB) 안에 맞추려고 캐시를 작게 둔다.
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 32
+
+chunk_store_config:
+  chunk_cache_config:
+    embedded_cache:
+      enabled: false
+
+analytics:
+  reporting_enabled: false

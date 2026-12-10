@@ -173,6 +173,9 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       # 경보를 보낼 디스코드 웹훅. provisioning/alerting/contact-points.yaml 이 읽는다.
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:?.env 에 DISCORD_WEBHOOK_URL 이 없습니다(terraform/scripts/put-param.sh 로 넣고 write-env.sh)}
+      # 개발 서버 Loki 를 읽는 Basic 인증 비밀번호. provisioning/datasources/datasources.yaml 이 읽는다.
+      # 운영 Grafana 가 개발 서버에 묶이지 않게 필수로 두지 않는다. 없으면 "Loki (개발)" 데이터 소스만 401 로 실패한다.
+      DEV_LOKI_PASSWORD: ${DEV_LOKI_PASSWORD:-}
     mem_limit: 224m
     memswap_limit: 224m
     ports:
@@ -180,6 +183,8 @@ services:
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      # 대시보드 목록의 개발 폴더(개발 서버 로그). provisioning/dashboards/dashboards.yaml 의 "개발" 이 읽는다.
+      - ./observability/grafana/dashboards-dev:/var/lib/grafana/dashboards-dev:ro
       - grafana-data:/var/lib/grafana
     networks:
       default: {}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, log-archive.sh, deploy.sh, install.sh)를 가짜 aws·docker·journalctl 로 검사한다.
-# compose.yaml·Caddyfile 의 Grafana 로그인 경로(누구의 헤더를 믿는지)도 본다.
+# compose.yaml·Caddyfile 의 Grafana 로그인 경로(누구의 헤더를 믿는지)와 개발 Caddyfile 의 Loki 경로, 로그 대시보드의 도메인 규칙도 본다.
 # 실행: deploy/prod/test-scripts.sh
 set -euo pipefail
 
@@ -176,6 +176,13 @@ we_required=" $(sed -nE 's/^required=\((.*)\)$/\1/p' "$here/write-env.sh") APP_I
 while read -r name; do
   [[ $we_required == *" $name "* ]] || fail "write-env: compose 필수 값 $name 이 write-env.sh 필수 목록에 없음"
 done < <(grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' "$here/compose.yaml" | sed -E 's/^\$\{//; s/:\?$//' | sort -u)
+
+# compose 가 ${이름:-} 로 없어도 되게 읽는 값은 write-env.sh 의 선택 목록(startup·optional)에 있어야 한다.
+# 빠지면 SSM 에 넣지 않은 채로 지나가도 write-env.sh 가 이름을 알리지 않아, 그 값을 쓰는 기능만 조용히 동작하지 않는다.
+we_optional=" $(sed -nE 's/^(startup|optional)=\((.*)\)$/\2/p' "$here/write-env.sh" | tr '\n' ' ') "
+while read -r name; do
+  [[ $we_optional == *" $name "* ]] || fail "write-env: compose 선택 값 $name 이 write-env.sh 선택 목록에 없음"
+done < <(grep -oE '\$\{[A-Z_][A-Z0-9_]*:-' "$here/compose.yaml" | sed -E 's/^\$\{//; s/:-$//' | sort -u)
 
 # 작은따옴표가 든 값은 받지 않는다.
 echo "/checkout/prod/env/GEMINI_API_KEY${tab}it's" >>"$work/params"
@@ -439,6 +446,43 @@ lacks "$here/Caddyfile" "grafana:3000" "Caddyfile: Grafana 로 바로 넘기지 
 contains "$work/caddy-grafana" "request>headers delete" "Caddyfile: Grafana 사이트 접속 로그에서도 요청 헤더(로그인 쿠키)를 지움"
 contains "$work/caddy-grafana" 'request>uri regexp \?.*$ ""' "Caddyfile: Grafana 사이트 접속 로그에서도 쿼리 문자열(로그인 코드)을 지움"
 
+### Grafana 대시보드: 폴더(운영·개발)마다 붙인 경로와 가리키는 데이터 소스
+# provisioning 의 대시보드 경로는 compose.yaml 에서 grafana 에 붙어 있어야 한다. 빠지면 그 폴더가 오류 없이 빈 채로 뜬다.
+while read -r path; do
+  src=$(sed -nE "s#^ +- (\./[^:]+):${path}:ro\$#\1#p" "$work/svc-grafana")
+  [[ -n $src ]] || fail "compose: Grafana 대시보드 경로 $path 를 grafana 에 붙임"
+  [[ -z $src || -d $here/${src#./} ]] || fail "compose: $path 에 붙이는 $src 폴더가 레포에 있음"
+done < <(sed -nE 's/^ +path: (.+)$/\1/p' "$here/observability/grafana/provisioning/dashboards/dashboards.yaml")
+# 대시보드가 가리키는 데이터 소스는 datasources.yaml 에 있어야 한다. 틀리면 그 패널만 오류 없이 빈다.
+ds_uids=" $(sed -nE 's/^ +uid: (.+)$/\1/p' "$here/observability/grafana/provisioning/datasources/datasources.yaml" | tr '\n' ' ') "
+while read -r uid; do
+  [[ $ds_uids == *" $uid "* ]] || fail "grafana: 대시보드가 가리키는 데이터 소스 $uid 는 datasources.yaml 에 있음"
+done < <(grep -h -A2 '"datasource": {' "$here"/observability/grafana/dashboards*/*.json | sed -nE 's/^ +"uid": "([^"]+)",?$/\1/p' | sort -u)
+# 도메인 규칙은 로그 대시보드 질의 네 곳(운영·개발 × 건수 그래프·로그 목록)에 복사돼 있다. 한 곳만 고치면 건수와 목록이 오류 없이 다르게 나뉜다.
+logs_dash=("$here/observability/grafana/dashboards/prod-logs.json" "$here/observability/grafana/dashboards-dev/dev-logs.json")
+[[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | wc -l) -eq 4 ]] || fail "grafana: 로그 대시보드 질의 네 곳에 도메인 규칙이 있음"
+[[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | sort -u | wc -l) -eq 1 ]] || fail "grafana: 도메인 규칙 네 곳이 모두 같음"
+# 도메인 칸 목록(common·기타 뺀 값)과 규칙 안 기능 목록이 같아야 한다. 칸에만 있으면 골라도 비고, 규칙에만 있으면 그 줄이 common 으로 간다.
+rule_features=$(grep -ohE 'printf \\" %s \\" \$c\) \\"[a-z ]+\\"' "${logs_dash[0]}" | head -1 | sed -E 's/.*\$c\) \\"(.*)\\"$/\1/' | xargs || true)
+for f in "${logs_dash[@]}"; do
+  var_features=$(sed -nE 's/^ +"query": "(.+ : .+)",?$/\1/p' "$f" | tr ',' '\n' | sed -E 's/.* : //' | grep -vxE 'common|기타' | xargs || true)
+  [[ -n $var_features && $var_features == "$rule_features" ]] || fail "grafana: $(basename "$f") 도메인 칸 목록($var_features)과 규칙 안 기능 목록($rule_features)이 같음"
+done
+
+### 개발 Caddyfile: 운영 Grafana 가 개발 Loki 를 읽는 길
+# 개발 Loki 를 바깥에서 지키는 유일한 관문이다. 운영 서버 IP → GET 만 → Basic 인증 → Loki 순서여야 한다.
+# 운영 서버의 링크 수집기도 같은 IP 에서 나가므로 IP 검사만으로는 막지 못한다.
+dev_caddy="$here/../Caddyfile"
+sed -E 's/^[[:space:]]+//' "$dev_caddy" | awk '$0 == "handle /loki/api/v1/* {" {f = 1} f {print} f && $0 == "handle {" {exit}' >"$work/caddy-dev-loki"
+[[ -s $work/caddy-dev-loki ]] || fail "dev Caddyfile: /loki/api/v1/* 경로가 있음"
+prev=0
+for want in 'route {' '@outside not remote_ip {$LOKI_READER_IP}' 'respond @outside 403' '@notRead not method GET' 'respond @notRead 405' 'basic_auth {' 'grafana {$LOKI_READER_PASSWORD_HASH}' 'reverse_proxy loki:3100'; do
+  n=$(grep -nxF -- "$want" "$work/caddy-dev-loki" | head -1 | cut -d: -f1 || true)
+  [[ -n $n && $n -gt $prev ]] || fail "dev Caddyfile: Loki 경로에 '$want' 가 앞 검사 뒤에 있음"
+  prev=${n:-$prev}
+done
+[[ $(grep -c 'loki:3100' "$dev_caddy" || true) -eq 1 ]] || fail "dev Caddyfile: Loki 로 넘기는 곳은 /loki/api/v1/* 한 곳뿐"
+
 ### install.sh
 repo_root="$(cd "$here/../.." && pwd)"
 mkdir -p "$work/tar/checkout-server-x/deploy"
@@ -481,6 +525,7 @@ done
 [[ ! -e $work/srv/observability/grafana/removed-rule.yaml ]] || fail "install: 레포에서 지운 관측 설정은 서버에서도 지움"
 [[ $(inode "$work/srv/observability/grafana/dashboards") == "$obs_inode" ]] || fail "install: 관측 설정 폴더를 지우지 않고 그 자리에서 덮어씀(떠 있는 컨테이너가 계속 봄)"
 [[ -f $work/srv/observability/grafana/dashboards/overview.json ]] || fail "install: 대시보드를 둠"
+[[ -f $work/srv/observability/grafana/dashboards-dev/dev-logs.json ]] || fail "install: 개발 폴더 대시보드를 둠"
 [[ $(file_mode "$work/srv/observability/grafana/provisioning/alerting/rules.yaml") == 644 ]] || fail "install: 관측 설정은 컨테이너가 읽게 644"
 [[ -d $work/srv/metrics ]] || fail "install: 지표 폴더를 만듦"
 [[ ! -e $work/srv/test-scripts.sh ]] || fail "install: 테스트 스크립트는 두지 않음"

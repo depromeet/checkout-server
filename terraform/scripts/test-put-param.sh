@@ -66,6 +66,11 @@ for name in OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET; do
   [[ "$(json_field Type)" == "SecureString" ]] || fail "$name 은 SecureString 이어야 함"
 done
 
+# 운영 Grafana 가 개발 서버 Loki 를 읽는 Basic 인증 비밀번호도 비밀값이다(있으면 개발 로그를 읽을 수 있다).
+run DEV_LOKI_PASSWORD "test-value"
+[[ $status -eq 0 ]] || fail "DEV_LOKI_PASSWORD 저장이 성공해야 함"
+[[ "$(json_field Type)" == "SecureString" ]] || fail "DEV_LOKI_PASSWORD 는 SecureString 이어야 함"
+
 # 2. 비밀이 아닌 설정은 String.
 run KAKAO_ALLOWED_REDIRECT_URIS "https://example.com/callback"
 [[ $status -eq 0 ]] || fail "설정 저장이 성공해야 함"
