@@ -18,25 +18,26 @@ data class ItemCursor(val savedAt: Instant, val id: Long) {
         private const val SEPARATOR = '|'
         private val ENCODER = Base64.getUrlEncoder().withoutPadding()
 
-        /** 서버가 만든 모양이 아니면 400 INVALID_INPUT. */
+        /** 서버가 만든 모양이 아니면 400 INVALID_INPUT. 상세에는 웹이 보낸 원문 대신 길이만 남긴다. */
         fun parse(value: String): ItemCursor {
             val decoded = try {
                 String(Base64.getUrlDecoder().decode(value))
             } catch (e: IllegalArgumentException) {
-                throw invalid(value, e)
+                throw invalid(value)
             }
             val parts = decoded.split(SEPARATOR)
             if (parts.size != 2) throw invalid(value)
             val savedAt = try {
                 Instant.parse(parts[0])
             } catch (e: DateTimeParseException) {
-                throw invalid(value, e)
+                throw invalid(value)
             }
             val id = parts[1].toLongOrNull() ?: throw invalid(value)
             return ItemCursor(savedAt, id)
         }
 
-        private fun invalid(value: String, cause: Throwable? = null) =
-            AppException(CommonError.INVALID_INPUT, "cursor=$value", cause)
+        /** 원인 예외는 붙이지 않는다. 디코딩 · 시각 해석 예외의 메시지에 원문이 들어 있다. */
+        private fun invalid(value: String) =
+            AppException(CommonError.INVALID_INPUT, "커서를 읽을 수 없다: length=${value.length}")
     }
 }
