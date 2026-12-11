@@ -60,7 +60,7 @@ prometheus.exporter.unix "host" {
   }
 }
 
-// 컨테이너별 메모리·CPU. 다른 지표(디스크·네트워크·프로세스 등)까지 모으면 Alloy 메모리가 상한(160MB)에 닿아 두 가지만 모은다.
+// 컨테이너별 메모리·CPU. 다른 지표(디스크·네트워크·프로세스 등)까지 모으면 Alloy 메모리가 상한에 닿아 두 가지만 모은다.
 prometheus.exporter.cadvisor "containers" {
   docker_host      = "unix:///var/run/docker.sock"
   docker_only      = true
@@ -111,6 +111,13 @@ prometheus.relabel "app" {
     source_labels = ["__name__"]
     regex         = "hikaricp_connections(_active|_idle|_pending|_max|_timeout_total)?|jvm_memory_(used|max)_bytes"
     action        = "keep"
+  }
+
+  // JVM 메모리는 힙만 남긴다(메타스페이스 · 코드 캐시 등 힙 밖 영역은 버린다).
+  rule {
+    source_labels = ["__name__", "area"]
+    regex         = "jvm_memory_(used|max)_bytes;nonheap"
+    action        = "drop"
   }
 }
 

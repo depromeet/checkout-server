@@ -296,7 +296,8 @@ groups:
       datasourceUid: loki
       model:
         refId: A
-        expr: sum(count_over_time({container="checkout-app-1", level="ERROR"}[5m]))
+        # 트레이스 전송 실패(Alloy 가 다시 뜨는 동안 등)는 로그에 남기고 이 경보에서만 뺀다. Alloy 멈춤은 "지표 수집 멈춤" 이 알린다.
+        expr: sum(count_over_time({container="checkout-app-1", level="ERROR"} != `"logger":"io.opentelemetry.exporter.` [5m]))
         queryType: instant
         intervalMs: 60000
         maxDataPoints: 43200

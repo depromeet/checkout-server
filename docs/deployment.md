@@ -392,13 +392,13 @@ pbcopy </dev/null
 | `app` | 1,024MB | 힙 상한 55%(약 560MB) |
 | `postgres` | 640MB | `max_connections=30` |
 | `caddy` | 128MB | |
-| `alloy` | 160MB | 로컬 실측 약 90MB |
+| `alloy` | 224MB | 로컬 실측 약 90MB, 운영 실측 104MB(트레이스 받기 전). 트레이스 · 앱 지표 수집이 더해져 160MB에서 올렸다 |
 | `loki` | 192MB | 로컬 실측 약 65MB |
 | `prometheus` | 192MB | 로컬 실측 약 45MB |
 | `tempo` | 256MB | `GOMEMLIMIT=200MiB`. 로컬 실측 약 170MB(힙 약 80MB, Go가 메모리를 늦게 돌려줘서 크다). 운영 사용량을 보고 다시 나눈다 |
 | `grafana` | 224MB | 12.4. 로컬 실측 약 120MB. 13.x는 처음 뜰 때 330MB 넘게 써서 쓰지 않는다 |
 | `oauth2-proxy` | 64MB | Grafana 앞 로그인. 로컬 실측 약 10MB |
-| 여유 | 380MB | |
+| 여유 | 316MB | |
 
 - 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트 몫이다.
 - 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. 부하 테스트 뒤 다시 나눈다.
@@ -602,7 +602,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 지표 수집 멈춤 | Alloy가 서버 지표를 보내지 않음(다른 경보도 울리지 않을 수 있다) |
 | 앱 상태 검사 실패 | 서버 안 `app:8080/actuator/health`가 2분 넘게 200이 아님 |
 | 바깥 주소 상태 검사 실패 | `https://api.check-out.dev/actuator/health`가 2분 넘게 200이 아님. 앱은 정상인데 이것만 울리면 Caddy·인증서·DNS |
-| 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과 |
+| 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
 | 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
@@ -650,7 +650,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 
 **앱 지표**
 
-운영 앱만 `/actuator/prometheus`를 연다(`application-prod.yml`). 서버 안 Alloy가 30초마다 `app:8080`에서 읽고, DB 커넥션 풀(`hikaricp_connections*`)과 JVM 힙(`jvm_memory_*_bytes`)만 Prometheus에 남긴다. 나머지(요청 · 쿼리 시간 등)는 Caddy 로그와 트레이스로 보고, 모두 남기면 Prometheus 메모리를 많이 써서 버린다. Caddy는 `/actuator` 중 상태 확인(`/actuator/health`)만 바깥으로 넘기고 나머지는 404로 막는다(`test-scripts.sh`가 확인). 앱 보안 설정은 이 경로를 토큰 없이 받는다.
+운영 앱만 `/actuator/prometheus`를 연다(`application-prod.yml`). 서버 안 Alloy가 30초마다 `app:8080`에서 읽고, DB 커넥션 풀(`hikaricp_connections*`)과 JVM 힙(`jvm_memory_*_bytes`의 `area="heap"`)만 Prometheus에 남긴다(시계열 약 12개). 나머지(요청 · 쿼리 시간 등)는 Caddy 로그와 트레이스로 보고, 모두 남기면 Prometheus 메모리를 많이 써서 버린다. Caddy는 `/actuator` 중 상태 확인(`/actuator/health`)만 바깥으로 넘기고 나머지는 404로 막는다(`test-scripts.sh`가 확인). 앱 보안 설정은 이 경로를 토큰 없이 받는다.
 
 **트레이스**
 

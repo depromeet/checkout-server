@@ -54,6 +54,11 @@ else
   IFS= read -r value || true
 fi
 [[ -n "$value" ]] || { echo "값이 비어 있다" >&2; exit 1; }
+# 트레이싱 스위치는 true/false 만 받는다. 다른 값이면 운영 앱이 설정을 읽지 못해 뜨지 않는다.
+case "$name" in
+  TRACING_ENABLED | TRACING_DB_ENABLED)
+    [[ $value == true || $value == false ]] || { echo "$name 은 true 또는 false 만 받는다" >&2; exit 1; } ;;
+esac
 
 # 값은 printf(셸 내장, 프로세스 인자에 안 남음) → python(JSON 만들기) → 임시 파일 → aws 로만 흐른다.
 umask 077
