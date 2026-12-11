@@ -94,7 +94,7 @@ class ChatAnswerService(
         val hits = itemService.searchRelated(memberId, question, messageId, ChatAnswer.MAX_SOURCES)
         if (hits.isEmpty()) return ChatAnswer.notFound()
         if (!stillGenerating(message)) {
-            log.info("차례가 지난 답변이라 답변기를 부르지 않는다: messageId={}, attempt={}", messageId, message.attempt)
+            log.info("차례가 지난 답변이라 답변기를 부르지 않는다: chatMessageId={}, attempt={}", messageId, message.attempt)
             return null
         }
         val draft = answerer.answer(ChatAnswerRequest(memberId, messageId, question, hits.map { ChatCandidate.of(it) }))
@@ -108,10 +108,19 @@ class ChatAnswerService(
         return current != null && current.status == ChatMessageStatus.GENERATING && current.attempt == message.attempt
     }
 
-    /** 실행기가 답변을 시작하지 못하고 멈출 때(종료 중 실행 칸 대기) 부른다. 30초를 기다리지 않고 ERROR 로 끝낸다. */
-    fun abandon(messageId: Long, attempt: Int) {
+    /**
+     * 실행기가 답변을 시작하지 못하고 멈출 때(종료 중 실행 칸 대기) 부른다. 30초를 기다리지 않고 ERROR 로 끝낸다.
+     * [cause] 는 실행기가 멈춘 원인이다. 종류만 남긴다.
+     */
+    fun abandon(messageId: Long, attempt: Int, cause: Exception) {
         if (messageRepository.fail(messageId, attempt, ChatMessageFailCode.ERROR, clock.instant())) {
-            log.warn("실행하지 못한 답변을 실패로 끝냈다: messageId={}, attempt={}", messageId, attempt)
+            log.warn(
+                "실행하지 못한 답변을 실패로 끝냈다: chatMessageId={}, attempt={}, code={}, cause={}",
+                messageId,
+                attempt,
+                ChatMessageFailCode.ERROR,
+                cause.javaClass.simpleName,
+            )
         }
     }
 

@@ -30,8 +30,8 @@ class ExecutorChatAnswerRunner(
                 slots.acquire()
             } catch (e: InterruptedException) {
                 // 종료 중이라 칸을 받지 못했다. 30초를 기다리지 않고 실패로 끝낸 뒤 인터럽트 상태를 되돌린다.
-                log.warn("실행 칸을 기다리다 멈췄다: messageId={}", messageId)
-                abandon(messageId, attempt)
+                // 실패 로그는 ChatAnswerService.abandon 이 한 줄로 남긴다.
+                abandon(messageId, attempt, e)
                 Thread.currentThread().interrupt()
                 return@execute
             }
@@ -46,12 +46,17 @@ class ExecutorChatAnswerRunner(
         }
     }
 
-    private fun abandon(messageId: Long, attempt: Int) {
+    private fun abandon(messageId: Long, attempt: Int, cause: InterruptedException) {
         try {
-            service.abandon(messageId, attempt)
+            service.abandon(messageId, attempt, cause)
         } catch (e: Exception) {
-            // 실패로 기록하지 못한 답변은 30초 뒤 실패로 끝난다.
-            log.warn("실행하지 못한 답변을 실패로 기록하지 못했다: messageId={}, cause={}", messageId, e.javaClass.simpleName)
+            // 실패로 기록하지 못한 답변은 30초 뒤 실패로 끝난다. 예외 메시지에 값이 섞일 수 있어 스택 없이 종류만 남긴다.
+            log.error(
+                "실행하지 못한 답변을 실패로 기록하지 못했다: chatMessageId={}, attempt={}, cause={}",
+                messageId,
+                attempt,
+                e.javaClass.simpleName,
+            )
         }
     }
 

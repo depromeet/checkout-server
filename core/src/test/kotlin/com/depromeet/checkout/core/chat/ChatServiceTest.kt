@@ -487,7 +487,7 @@ class ChatServiceTest {
     fun `실행하지 못한 답변을 ERROR 로 끝낸다`() {
         val answer = service.ask(memberId, "질문").answer.message
 
-        answerService.abandon(answer.id!!, answer.attempt)
+        answerService.abandon(answer.id!!, answer.attempt, InterruptedException())
 
         val stored = messageRepository.findById(answer.id!!)!!
         assertEquals(ChatMessageStatus.FAILED, stored.status)

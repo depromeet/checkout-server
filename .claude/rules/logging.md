@@ -134,7 +134,8 @@ paths:
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
 | | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때) | INFO | `count`, 대화 단위면 `chatId` |
 | | `ChatAnswerService`가 잡은 예상하지 못한 예외(`AppException`이 아닌 것) | 답변 실패 WARN 에 더해 ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt`, `code` |
-| | 실패 기록 · 완료 저장까지 실패해 실행기로 올라온 예외 | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |
+| | 종료 중 실행 칸을 기다리다 실패로 끝낸 답변(`ChatAnswerService.abandon`) | 답변 실패 WARN | `chatMessageId`, `attempt`, `code`, `cause` |
+| | 실패 기록까지 실패해 실행기로 올라온 예외(완료 저장 예외는 `ChatAnswerService`가 실패로 기록한다) | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
