@@ -163,7 +163,13 @@ class JobReceiverTest {
             )
         }
         val logger = LoggerFactory.getLogger(JobReceiver::class.java) as Logger
-        val events = ListAppender<ILoggingEvent>().apply { start() }
+        // 이벤트의 MDC 는 처음 읽는 스레드에서 채워진다. 남긴 스레드에서 바로 고정해, 테스트 스레드가 읽을 때 비지 않게 한다.
+        val events = object : ListAppender<ILoggingEvent>() {
+            override fun append(event: ILoggingEvent) {
+                event.prepareForDeferredProcessing()
+                super.append(event)
+            }
+        }.apply { start() }
         logger.addAppender(events)
         publishJobs(1)
         jobRepository.startFailure = IllegalStateException("저장소 오류")
@@ -177,6 +183,32 @@ class JobReceiverTest {
 
         val error = events.list.single { it.level == Level.ERROR }
         assertEquals("job.process", error.mdcPropertyMap[SPAN_MDC_KEY])
+    }
+
+    @Test
+    fun `처리 구간 자체가 던진 예외도 메시지를 뺀 스택을 붙여 ERROR 로 남긴다`(output: CapturedOutput) {
+        val registry = ObservationRegistry.create().apply {
+            observationConfig().observationHandler(
+                object : ObservationHandler<Observation.Context> {
+                    override fun supportsContext(context: Observation.Context) = true
+
+                    override fun onStart(context: Observation.Context) =
+                        throw IllegalStateException("https://private.example/secret-path")
+                },
+            )
+        }
+        publishJobs(1)
+
+        JobReceiver(jobQueue, service, concurrency = 1, executor, observationRegistry = registry).pollOnce()
+        awaitUntil { "작업 처리 구간에서 예외가 났다" in output.out }
+
+        val line = output.out.lines().single { "작업 처리 구간에서 예외가 났다" in it }
+        assertTrue(" ERROR " in line, line)
+        assertTrue(line.endsWith("작업 처리 구간에서 예외가 났다. 메시지는 큐가 다시 보낸다: jobId=1"), line)
+        assertFalse("실행기로 올라왔다" in output.out, output.out)
+        awaitUntil { "java.lang.IllegalStateException" in output.out }
+        assertFalse("private.example" in output.out, output.out)
+        assertEquals(1, jobQueue.inFlight.size)
     }
 
     private fun publishJobs(count: Int) = repeat(count) {

@@ -51,12 +51,21 @@ class JobReceiver(
         slots.release(taken - messages.size)
         messages.forEach { message ->
             executor.execute {
+                val logged = arrayOfNulls<Exception>(1)
                 try {
                     Observation.createNotStarted(PROCESS, observationRegistry)
                         .highCardinalityKeyValue(JOB_ID, message.jobId.toString())
-                        .observe { processOrLog(message) }
-                } catch (_: Exception) {
-                    // processOrLog 가 구간 안에서 남겼다. 구간에 에러로 남기려고 다시 던진 것이다.
+                        .observe { processOrLog(message) { logged[0] = it } }
+                } catch (e: Exception) {
+                    // processOrLog 가 구간 안에서 남기고 다시 던진 예외면 그대로 둔다(구간을 에러로 남기려고 던진 것이다).
+                    // 구간을 열거나 닫다가 난 예외는 남지 않았으므로 여기서 남긴다.
+                    if (e !== logged[0]) {
+                        log.error(
+                            "작업 처리 구간에서 예외가 났다. 메시지는 큐가 다시 보낸다: jobId={}",
+                            message.jobId,
+                            StackOnlyException.of(e),
+                        )
+                    }
                 } finally {
                     slots.release()
                 }
@@ -71,7 +80,7 @@ class JobReceiver(
      * 메시지를 지우지 않았으므로 가시성 제한 시간 뒤 다시 오고, 5번 넘으면 DLQ 경보가 울린다.
      * 예외 메시지에 사용자 데이터가 있을 수 있어 메시지를 뺀 스택만 남긴다.
      */
-    private fun processOrLog(message: JobMessage) {
+    private fun processOrLog(message: JobMessage, onLogged: (Exception) -> Unit) {
         try {
             service.process(message)
         } catch (e: Exception) {
@@ -80,6 +89,7 @@ class JobReceiver(
                 message.jobId,
                 StackOnlyException.of(e),
             )
+            onLogged(e)
             throw e
         }
     }
