@@ -184,7 +184,7 @@ worker      com.depromeet.checkout.worker
 
 ## 7. 도메인 모델
 
-프리런칭 범위의 테이블 12개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
+프리런칭 범위의 테이블 13개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
 
 ### 공통 규칙
 
@@ -194,7 +194,7 @@ worker      com.depromeet.checkout.worker
 - 해시 값을 넣는 컬럼은 `_hash`로 끝낸다(`token_hash`, `normalized_url_hash`).
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
-- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`은 예외.
+- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`는 예외.
 - 삭제는 소프트 딜리트(`deleted_at`). 탈퇴해도 프리런칭 기간에는 데이터를 보관한다.
 
 ### 애그리거트와 테이블
@@ -213,6 +213,7 @@ worker      com.depromeet.checkout.worker
 | 메시지 | chat_message_reference | 답변의 관련 저장물. 답변에 쓴 것(`cited`)과 관련 자료를 함께 둔다. 메시지 1 : N |
 | LLM 사용량 | llm_usage | LLM 호출 한 건의 토큰 |
 | 행동 이벤트 | analytics.behavior_event | `docs/metrics.md`의 이벤트. 도메인 코드가 읽지 않는다 |
+| 집계 제외 회원 | analytics.excluded_member | 지표 집계에서 뺄 팀원·테스트 계정(`docs/metrics.md` 4절). 운영에서 사람이 넣고, 앱 코드는 읽지도 쓰지도 않는다 |
 
 ### 카테고리와 상세 정보
 
@@ -343,7 +344,7 @@ erDiagram
     }
 ```
 
-모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`는 어떤 테이블도 참조하지 않아 그림에서 뺐다.
+모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`와 `analytics.excluded_member`는 어떤 테이블도 참조하지 않아 그림에서 뺐다.
 
 | 참조하는 쪽 | 대상 | 관계 | 애그리거트 | 대상이 삭제·탈퇴되면 |
 | --- | --- | --- | --- | --- |
@@ -360,10 +361,11 @@ erDiagram
 | chat_message_reference.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 화면에 "삭제된 저장물" |
 | llm_usage.member_id / processing_job_id / chat_message_id | member / processing_job / chat_message | N : 1 | 다른 애그리거트 | 보관 |
 | analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관 |
+| analytics.excluded_member.member_id | (참조 아님) | | 분리 | 사람이 지울 때까지 보관 |
 
 ### 컬럼
 
-모든 테이블의 `id`(bigint identity PK)는 생략했다. Y = NULL 허용.
+`id`(bigint identity PK)가 있는 테이블은 `id`를 생략했다. Y = NULL 허용.
 
 #### member
 
@@ -512,9 +514,17 @@ erDiagram
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
 | event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent`, `member_withdrawn` ([metrics.md](metrics.md) 3절) |
-| member_id | bigint | N | 단순 값. 도메인 테이블과 조인하지 않음 |
+| member_id | bigint | N | 단순 값. 앱 코드가 도메인 테이블과 조인하지 않음 |
 | properties | jsonb | Y | `entryPath`, `resultCount` |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
+
+#### analytics.excluded_member
+
+| 컬럼 | 타입 | NULL | 설명 |
+| --- | --- | --- | --- |
+| member_id | bigint | N | PK. 단순 값. FK 없음 |
+| note | varchar(50) | Y | `팀원`, `QA 계정` 같은 짧은 메모 |
+| created_at | timestamptz | N | 기본값 `now()` |
 
 ### 인덱스와 제약
 
@@ -703,7 +713,7 @@ stateDiagram-v2
 | 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 읽을 때 저장물을 조인해 지금 제목 · 저장일 · 원문 주소를 준다. 지운 저장물은 지운 것으로 보인다. 답변에 쓴 것과 관련 자료를 `cited`로 나눔 |
 | 20 | 메시지 `seq` 없음 | id 정렬로 충분 |
 | 21 | 지운 대화는 남기고 살아 있는 대화는 회원당 하나(부분 유일 인덱스) | 새 대화를 시작하면 지금 대화를 지운다. 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 보관만 |
-| 22 | `analytics` 스키마, 이벤트는 [metrics.md](metrics.md) 3절 | 도메인이 조인하지 않는다는 규칙을 구조로 |
+| 22 | `analytics` 스키마, 이벤트는 [metrics.md](metrics.md) 3절 | 앱 코드가 도메인 테이블과 조인하지 않는다는 규칙을 구조로. 사람이 쓰는 집계 SQL은 analytics와 도메인 테이블을 함께 읽을 수 있다([metrics.md](metrics.md) 4절) |
 | 23 | `acquisition_channel` | 가입 경로를 받을 예정 |
 | 24 | `created_at`·`status` 통일 | 시각·상태 컬럼 이름을 하나로 |
 | 25 | 소프트 딜리트 | `scope.md` 탈퇴·삭제 데이터 보관 |
