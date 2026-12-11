@@ -146,8 +146,10 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .distinct()
         .take(limit)
 
-    /** 마감 후보의 요청 시각. 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
-    private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED) {
+    /** 마감 후보의 요청 시각. 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
+    private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED &&
+        job.reason in PROCESSING_REASONS
+    ) {
         jobs.values.filter { it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE }
             .maxOfOrNull { it.createdAt } ?: job.createdAt
     } else {
@@ -218,5 +220,6 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     companion object {
         private val WAITING = setOf(JobStatus.PENDING, JobStatus.QUEUED)
         private val ACTIVE = WAITING + JobStatus.RUNNING
+        private val PROCESSING_REASONS = setOf(JobReason.INITIAL, JobReason.RETRY)
     }
 }

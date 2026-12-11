@@ -75,7 +75,7 @@ class EmbedJobHandler(
                 embedding?.let { itemRepository.saveEmbedding(it) }
             }
             if (!stale && embedFinishesProcessing(job, current, jobRepository) && keptRetryConsent(current)) {
-                if (retryOverDeadline(current)) {
+                if (retryOverDeadline(job, current)) {
                     // 마감 예약 작업보다 먼저 끝났다. 진행 중인 작업이 없어지면 예약 작업이 다시 보지 않아 여기서 일시적 오류로 끝낸다.
                     itemRepository.failByDeadline(item.id, now)
                 } else {
@@ -96,7 +96,7 @@ class EmbedJobHandler(
         val item = itemRepository.findById(job.savedItemId) ?: return emptyList()
         if (!embedFinishesProcessing(job, item, jobRepository) || !keptRetryConsent(item)) return emptyList()
         // 5분 마감이 지난 다시 정리는 실패 원인과 상관없이 일시적 오류다.
-        val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name && !retryOverDeadline(item)) {
+        val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name && !retryOverDeadline(job, item)) {
             ItemFailReason.DAILY_LIMIT
         } else {
             ItemFailReason.TEMPORARY
@@ -107,12 +107,14 @@ class EmbedJobHandler(
 
     /**
      * 정리 실패 저장물의 다시 정리가 5분 마감을 넘겼는가. 요청 시각은 정리 상태 카드의 `requestedAt` 과 같다. 요청부터 동의를 유지했는지는
-     * [keptRetryConsent] 가 먼저 보므로 멈춘 동안은 없다.
+     * [keptRetryConsent] 가 먼저 보므로 멈춘 동안은 없다. 메모 변경 · 재분류의 벡터 작업은 마감 전에 만들어진 것(다시 정리를 넘겨받은 것)만
+     * 마감을 따른다. 마감 뒤에 메모를 고쳐 만든 벡터 작업은 새 요청이라, 다시 정리의 벡터가 실패한 저장물을 정리 완료로 되살린다.
      */
-    private fun retryOverDeadline(item: SavedItem): Boolean {
+    private fun retryOverDeadline(job: ProcessingJob, item: SavedItem): Boolean {
         if (item.processStatus != ProcessStatus.FAILED) return false
         val requestedAt = jobRepository.findLatestAnalyzeCreatedAt(listOf(item.id!!))[item.id] ?: return false
-        return deadline.isOver(requestedAt, clock.instant())
+        if (!deadline.isOver(requestedAt, clock.instant())) return false
+        return job.reason == JobReason.RETRY || !deadline.isOver(requestedAt, job.createdAt)
     }
 
     /**

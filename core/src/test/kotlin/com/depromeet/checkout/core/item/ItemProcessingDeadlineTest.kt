@@ -330,6 +330,19 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
+    fun `다시 정리의 벡터가 실패한 뒤 마감이 지나 메모를 고쳐 만든 벡터 작업은 정리 완료로 되살린다`() {
+        val itemId = failedWithSummary(ItemFailReason.TEMPORARY)
+        done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
+        fail(job(itemId, JobType.EMBED, JobReason.RETRY))
+        clock.advance(Duration.ofMinutes(6))
+        val memoEmbed = job(itemId, JobType.EMBED, JobReason.MEMO_CHANGED)
+
+        runEmbed(memoEmbed)
+
+        assertEquals(ProcessStatus.DONE, items.findById(itemId)!!.processStatus)
+    }
+
+    @Test
     fun `실행 중이던 정리 작업은 마감으로 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다`() {
         val itemId = item(ProcessStatus.PENDING)
         val analyze = job(itemId, JobType.ANALYZE, JobReason.INITIAL)
