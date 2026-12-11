@@ -73,8 +73,9 @@ job:
   max-attempts: ${JOB_MAX_ATTEMPTS:3}
   # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 둔다.
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
-  # 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. 정리 5분(item.processing-deadline) 안에 시도 3번이 들어가게 둔다.
-  retry-delay: ${JOB_RETRY_DELAY:PT30S}
+  # 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. 정리 5분(item.processing-deadline) 안에 시도 3번이 모두 끝나게 둔다.
+  # 시도 하나는 최대 약 83초(링크 수집 20초 + LLM 연결 3초 + 응답 60초)라 83초 × 3 + 대기 × 2 가 5분보다 짧아야 한다.
+  retry-delay: ${JOB_RETRY_DELAY:PT15S}
   # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}
   republish-interval: PT5M
