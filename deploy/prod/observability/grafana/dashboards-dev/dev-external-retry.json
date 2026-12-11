@@ -136,7 +136,7 @@
       },
       "targets": [
         {
-          "expr": "sum(count_over_time({env=\"dev\", container=\"checkout-app-1\"} |~ \"Claude|Gemini|카카오\" | json message=\"message\" | message=~\"(Claude (호출 실패|호출 한도 초과|크레딧·지출 한도 소진)|Gemini (임베딩 )?호출 (실패|한도 초과)|카카오 .+ 실패):.*\" [$__range]))",
+          "expr": "sum(count_over_time({env=\"dev\", container=\"checkout-app-1\"} |~ \"Claude|Gemini|카카오\" | json message=\"message\" | message=~\"(Claude (호출 실패|호출 한도 초과|크레딧·지출 한도 소진): |Gemini (임베딩 )?호출 (실패|한도 초과): |카카오 .+ 실패: |.AUTH_OAUTH_(UNAVAILABLE|RATE_LIMITED). API 요청이 실패했다: .*detail=카카오 (호출이 실패했다|호출 한도를 넘었다|응답에 값이 없다): ).*\" [$__range]))",
           "queryType": "instant",
           "refId": "A",
           "datasource": {
@@ -354,7 +354,7 @@
       "maxDataPoints": 60,
       "targets": [
         {
-          "expr": "sum by (service, kind) (count_over_time({env=\"dev\", container=\"checkout-app-1\"} |~ \"Claude|Gemini|카카오\" | json message=\"message\" | message=~\"(Claude (호출 실패|호출 한도 초과|크레딧·지출 한도 소진)|Gemini (임베딩 )?호출 (실패|한도 초과)|카카오 .+ 실패):.*\" | label_format service=`{{ if hasPrefix \"Gemini 임베딩\" .message }}Gemini 임베딩{{ else if hasPrefix \"Gemini\" .message }}Gemini{{ else if hasPrefix \"Claude\" .message }}Claude{{ else if hasPrefix \"카카오 연결 끊기\" .message }}카카오 탈퇴(연결 끊기){{ else }}카카오 로그인{{ end }}`, kind=`{{ if contains \"크레딧\" .message }}크레딧 소진{{ else if contains \"한도 초과\" .message }}호출 한도 초과{{ else }}호출 실패{{ end }}` [$__auto]))",
+          "expr": "sum by (service, kind) (count_over_time({env=\"dev\", container=\"checkout-app-1\"} |~ \"Claude|Gemini|카카오\" | json message=\"message\" | message=~\"(Claude (호출 실패|호출 한도 초과|크레딧·지출 한도 소진): |Gemini (임베딩 )?호출 (실패|한도 초과): |카카오 .+ 실패: |.AUTH_OAUTH_(UNAVAILABLE|RATE_LIMITED). API 요청이 실패했다: .*detail=카카오 (호출이 실패했다|호출 한도를 넘었다|응답에 값이 없다): ).*\" | label_format service=`{{ if hasPrefix \"Gemini 임베딩\" .message }}Gemini 임베딩{{ else if hasPrefix \"Gemini\" .message }}Gemini{{ else if hasPrefix \"Claude\" .message }}Claude{{ else if contains \"연결 끊기\" .message }}카카오 탈퇴(연결 끊기){{ else }}카카오 로그인{{ end }}`, kind=`{{ if contains \"크레딧\" .message }}크레딧 소진{{ else if or (contains \"한도 초과\" .message) (contains \"한도를 넘었다\" .message) }}호출 한도 초과{{ else }}호출 실패{{ end }}` [$__auto]))",
           "legendFormat": "{{service}} · {{kind}}",
           "refId": "A",
           "datasource": {
@@ -466,7 +466,7 @@
       },
       "targets": [
         {
-          "expr": "{env=\"dev\", container=\"checkout-app-1\"} |~ \"작업 실패|대체 LLM|Claude|Gemini|카카오\" | json message=\"message\" | message=~\"((작업 실패, 다시 시도한다|작업 실패로 끝낸다): jobId=[0-9]+, attempt=[0-9]+, code=(LLM_UNAVAILABLE|LLM_RATE_LIMITED|LINK_UNAVAILABLE|LINK_RATE_LIMITED)|기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다|(Claude (호출 실패|호출 한도 초과|크레딧·지출 한도 소진)|Gemini (임베딩 )?호출 (실패|한도 초과)|카카오 .+ 실패)).*\" | line_format `{{ .message }}`",
+          "expr": "{env=\"dev\", container=\"checkout-app-1\"} |~ \"작업 실패|대체 LLM|Claude|Gemini|카카오\" | json message=\"message\" | message=~\"((작업 실패, 다시 시도한다|작업 실패로 끝낸다): jobId=[0-9]+, .*code=(LLM_UNAVAILABLE|LLM_RATE_LIMITED|LINK_UNAVAILABLE|LINK_RATE_LIMITED)|기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다|Claude (호출 실패|호출 한도 초과|크레딧·지출 한도 소진): |Gemini (임베딩 )?호출 (실패|한도 초과): |카카오 .+ 실패: |.AUTH_OAUTH_(UNAVAILABLE|RATE_LIMITED). API 요청이 실패했다: .*detail=카카오 (호출이 실패했다|호출 한도를 넘었다|응답에 값이 없다): ).*\" | line_format `{{ .message }}`",
           "refId": "A",
           "datasource": {
             "type": "loki",
