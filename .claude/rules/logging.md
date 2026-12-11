@@ -155,7 +155,7 @@ paths:
 - 직접 만들지 않은 예외의 메시지(`e.message`). 주소나 사용자 데이터가 섞일 수 있어 종류(`cause`)만 남긴다. `AppException.detail`은 남길 수 있고, detail 에도 위 값을 넣지 않는다
 - 메시지에 위 값을 담을 수 있는 예외를 원인(`cause`)으로 붙여 스택 트레이스로 내보내지 않는다. 직접 만들지 않은 예외(DB 제약 오류, HTTP 클라이언트 I/O 오류, 링크 수집 · LLM 예외 등)는 값 · 주소 · 질문이 메시지에 섞일 수 있어, 경로와 상관없이 스택을 남길 때 메시지를 뺀다. 사본은 `core/common/error`의 `withoutForeignMessages()`로 만든다(원인 · suppressed 까지 `MessageRemovedException`으로 바꾸고, `AppException`은 detail 을 남긴다)
 
-남길 수 있는 것: 위 키 표의 번호, 에러 코드, 외부 상태 코드 · 오류 종류 · 오류 코드, 건수 · 길이, enum 이름(탈퇴 사유는 위에 따라 뺀다).
+남길 수 있는 것: 위 키 표의 번호, 에러 코드, 외부 상태 코드 · 오류 종류 · 오류 코드, 건수 · 길이, 요청 검증에서 틀린 필드 · 파라미터 이름과 어긴 규칙 이름(`fields`), enum 이름(탈퇴 사유는 위에 따라 뺀다).
 
 ## 경보 · 대시보드가 읽는 로그
 
@@ -168,7 +168,7 @@ paths:
 | 문구 `하루 전체 토큰 상한에 걸렸다` | 경보 `llm-global-limit` | `LlmUsageGuard` |
 | 수준 ERROR 건수 | 경보 `app-error-spike`(`rules.yaml`) | 모든 `log.error` |
 | `[<에러 코드>] ` 머리말의 앞 단어, 없으면 스택(`error.stack_trace`)의 첫 우리 코드 프레임, 그것도 없으면 로거 패키지 이름 | 로그 대시보드의 도메인 분류(`prod-logs.json`, `dev-logs.json`). 스택을 빼면 분류가 로거 기준으로 바뀐다 | `GlobalExceptionHandler`, `AuthenticationErrorEntryPoint`, 모든 로거 |
-| 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:`), 카카오 실패는 API 실패 로그의 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`(카카오 클라이언트는 따로 로그를 남기지 않는다), 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `GlobalExceptionHandler` |
+| 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:`), 카카오 실패는 API 실패 로그의 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`(카카오 클라이언트는 실패를 따로 로그로 남기지 않는다), 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `GlobalExceptionHandler` |
 | 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
 | 컨테이너 이름 `checkout-app-1` | 로그 경보 네 개, Alloy, 대시보드 | Compose 프로젝트 이름 |
 
