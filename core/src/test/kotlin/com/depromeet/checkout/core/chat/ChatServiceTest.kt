@@ -20,6 +20,9 @@ import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -28,6 +31,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ChatServiceTest {
     private val clock = FixedClock(NOW)
     private val chatRepository = FakeChatRepository()
@@ -514,6 +518,189 @@ class ChatServiceTest {
         val stored = messageRepository.findById(answer.id!!)!!
         assertEquals(ChatMessageStatus.FAILED, stored.status)
         assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
+    // 로그(.claude/rules/logging.md 채팅 답변 흐름)
+
+    @Test
+    fun `답변기가 AppException 으로 실패하면 원인 코드와 상세를 담은 WARN 한 줄만 남긴다`(output: CapturedOutput) {
+        searchable(10)
+        answerer.failWith = AppException(LlmError.LLM_UNAVAILABLE, "claude status=500")
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("WARN" in line, line)
+        assertTrue(
+            "답변을 만들지 못했다: chatMessageId=${answer.id}, attempt=0, code=ERROR, cause=LLM_UNAVAILABLE, " +
+                "detail=claude status=500" in line,
+            line,
+        )
+        assertFalse(output.out.lines().any { " ERROR " in it }, output.out)
+    }
+
+    @Test
+    fun `LLM 사용량 상한에 걸린 답변 실패는 LIMIT_EXCEEDED 코드로 남긴다`(output: CapturedOutput) {
+        searchable(10)
+        answerer.failWith = AppException(LlmError.LLM_LIMIT_EXCEEDED, "scope=GLOBAL")
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        val expected = "chatMessageId=${answer.id}, attempt=0, code=LIMIT_EXCEEDED, cause=LLM_LIMIT_EXCEEDED, " +
+            "detail=scope=GLOBAL"
+        assertTrue(expected in line, line)
+    }
+
+    @Test
+    fun `답변기가 예상하지 못한 예외를 내면 WARN 에 더해 메시지를 뺀 스택의 ERROR 를 남긴다`(output: CapturedOutput) {
+        searchable(10)
+        answerer.failWith = IllegalStateException("question-marker")
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val warn = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("WARN" in warn, warn)
+        assertTrue(
+            "chatMessageId=${answer.id}, attempt=0, code=ERROR, cause=IllegalStateException" in warn &&
+                "detail=" !in warn,
+            warn,
+        )
+        val error = output.out.lines().single { "답변을 만들다 예상하지 못한 예외가 났다" in it }
+        assertTrue(" ERROR " in error, error)
+        assertTrue(
+            "답변을 만들다 예상하지 못한 예외가 났다: chatMessageId=${answer.id}, attempt=0, code=ERROR" in error,
+            error,
+        )
+        assertTrue("MessageRemovedException: java.lang.IllegalStateException" in output.out, output.out)
+        assertFalse("question-marker" in output.out, output.out)
+    }
+
+    @Test
+    fun `결과 저장이 DB 예외를 내면 ERROR 와 메시지를 뺀 스택을 남긴다`(output: CapturedOutput) {
+        searchable(10)
+        answerer.cites(10)
+        messageRepository.completeFailure = IllegalStateException("db-marker")
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val error = output.out.lines().single { "답변을 만들다 예상하지 못한 예외가 났다" in it }
+        assertTrue(" ERROR " in error && "chatMessageId=${answer.id}, attempt=0, code=ERROR" in error, error)
+        assertFalse("db-marker" in output.out, output.out)
+    }
+
+    @Test
+    fun `차례가 지나 결과를 버린 답변은 chatMessageId 로 남긴다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+        searchable(10)
+        answerer.draft = {
+            messageRepository.fail(answer.id!!, answer.attempt, ChatMessageFailCode.ERROR, clock.instant())
+            ChatAnswerDraft("늦은 답변", listOf(10))
+        }
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "결과를 버린다" in it }
+        assertTrue("INFO" in line, line)
+        assertTrue("차례가 지난 답변이라 결과를 버린다: chatMessageId=${answer.id}, attempt=0" in line, line)
+    }
+
+    @Test
+    fun `불러올 때 30초 넘게 멈춘 답변을 끝내면 대화 번호와 건수를 남긴다`(output: CapturedOutput) {
+        val chatId = service.ask(memberId, "질문").chatId
+        clock.advance(Duration.ofSeconds(31))
+
+        service.current(memberId, null, 50)
+
+        assertStaleLog(output, chatId)
+    }
+
+    @Test
+    fun `메시지를 읽을 때 30초 넘게 멈춘 답변을 끝내면 대화 번호와 건수를 남긴다`(output: CapturedOutput) {
+        val asked = service.ask(memberId, "질문")
+        clock.advance(Duration.ofSeconds(31))
+
+        service.findMessage(memberId, asked.answer.message.id!!)
+
+        assertStaleLog(output, asked.chatId)
+    }
+
+    @Test
+    fun `질문을 보낼 때 30초 넘게 멈춘 답변을 끝내면 대화 번호와 건수를 남긴다`(output: CapturedOutput) {
+        val chatId = service.ask(memberId, "멈춘 질문").chatId
+        clock.advance(Duration.ofSeconds(31))
+
+        service.ask(memberId, "새 질문")
+
+        assertStaleLog(output, chatId)
+    }
+
+    @Test
+    fun `다시 물을 때 30초 넘게 멈춘 답변을 끝내면 대화 번호와 건수를 남긴다`(output: CapturedOutput) {
+        val asked = service.ask(memberId, "질문")
+        clock.advance(Duration.ofSeconds(31))
+
+        service.retry(memberId, asked.answer.message.id!!)
+
+        assertStaleLog(output, asked.chatId)
+    }
+
+    @Test
+    fun `새 대화를 시작할 때 30초 넘게 멈춘 답변을 끝내면 대화 번호와 건수를 남긴다`(output: CapturedOutput) {
+        val chatId = service.ask(memberId, "질문").chatId
+        clock.advance(Duration.ofSeconds(31))
+
+        service.startNew(memberId)
+
+        assertStaleLog(output, chatId)
+    }
+
+    @Test
+    fun `답변기를 부르기 전 30초가 지나 끝낸 답변은 대화 번호와 건수를 남긴다`(output: CapturedOutput) {
+        searchable(10)
+        embeddingClient.vectorOf = {
+            clock.advance(Duration.ofSeconds(31))
+            floatArrayOf(1f, 0f)
+        }
+        val asked = service.ask(memberId, "질문")
+
+        answerService.generate(asked.answer.message.id!!, asked.answer.message.attempt)
+
+        assertStaleLog(output, asked.chatId)
+    }
+
+    @Test
+    fun `30초 넘게 멈춘 답변이 없으면 대화 단위 실패 처리 로그를 남기지 않는다`(output: CapturedOutput) {
+        service.ask(memberId, "질문")
+
+        service.current(memberId, null, 50)
+
+        assertFalse("멈춘 답변을 실패로 끝냈다" in output.out, output.out)
+    }
+
+    @Test
+    fun `실행하지 못하고 끝낸 답변은 원인 종류와 함께 WARN 으로 남긴다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.abandon(answer.id!!, answer.attempt, InterruptedException("interrupt-marker"))
+
+        val line = output.out.lines().single { "실행하지 못한 답변을 실패로 끝냈다" in it }
+        assertTrue("WARN" in line, line)
+        assertTrue(
+            "chatMessageId=${answer.id}, attempt=0, code=ERROR, cause=InterruptedException" in line,
+            line,
+        )
+        assertFalse("interrupt-marker" in output.out, output.out)
+    }
+
+    private fun assertStaleLog(output: CapturedOutput, chatId: Long?) {
+        val line = output.out.lines().single { "멈춘 답변을 실패로 끝냈다" in it }
+        assertTrue("INFO" in line, line)
+        assertTrue("멈춘 답변을 실패로 끝냈다: chatId=$chatId, count=1" in line, line)
     }
 
     /** 질문 벡터(1, 0)와 같은 방향의 벡터가 있는 저장물. [vector] 를 바꾸면 관련도가 달라진다. */

@@ -20,7 +20,7 @@ class FallbackLlmClient(private val primary: LlmClient, private val fallback: Ll
             return primary.generate(request)
         } catch (e: LlmCreditExhaustedException) {
             if (fallback == null) throw AppException(LlmError.LLM_UNAVAILABLE, "no fallback: ${e.message}")
-            log.warn("기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다: {}", e.message)
+            log.warn("기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다: detail={}", e.message)
         }
         try {
             return fallback.generate(request)

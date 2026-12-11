@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.error.AppException
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
@@ -36,11 +37,11 @@ class ChatWriteService(
     @Transactional
     fun retry(memberId: Long, messageId: Long, now: Instant): ChatMessage {
         val chat = chatRepository.lockActive(memberId) ?: throw notFound(memberId, messageId)
-        messageRepository.failStale(chat.id!!)
+        failStale(chat.id!!)
         val message = messageRepository.findById(messageId)?.takeIf { it.chatId == chat.id }
             ?: throw notFound(memberId, messageId)
         if (!message.isRetryable(messageRepository.findLast(chat.id)?.id)) {
-            throw AppException(ChatError.CHAT_RETRY_NOT_ALLOWED, "messageId=$messageId status=${message.status}")
+            throw AppException(ChatError.CHAT_RETRY_NOT_ALLOWED, "chatMessageId=$messageId, status=${message.status}")
         }
         val canAsk = dailyLimit(memberId, now).canAsk()
         val retried = message.retry(now)
@@ -59,15 +60,23 @@ class ChatWriteService(
 
     /** 30초 넘게 멈춘 답변은 먼저 실패로 끝낸다. 예약 작업이 꺼져 있어도 막히지 않게 하기 위해서다. */
     private fun requireNotGenerating(chatId: Long) {
-        messageRepository.failStale(chatId)
+        failStale(chatId)
         if (messageRepository.existsGenerating(chatId)) {
             throw AppException(ChatError.CHAT_ANSWER_IN_PROGRESS, "chatId=$chatId")
         }
+    }
+
+    private fun failStale(chatId: Long) {
+        ChatAnswerService.logStale(log, chatId, messageRepository.failStale(chatId))
     }
 
     private fun dailyLimit(memberId: Long, now: Instant) =
         ChatDailyLimit.of(messageRepository.countAnswersSince(memberId, ChatDailyLimit.dayStart(now)), now)
 
     private fun notFound(memberId: Long, messageId: Long) =
-        AppException(ChatError.CHAT_MESSAGE_NOT_FOUND, "memberId=$memberId messageId=$messageId")
+        AppException(ChatError.CHAT_MESSAGE_NOT_FOUND, "memberId=$memberId, chatMessageId=$messageId")
+
+    companion object {
+        private val log = LoggerFactory.getLogger(ChatWriteService::class.java)
+    }
 }

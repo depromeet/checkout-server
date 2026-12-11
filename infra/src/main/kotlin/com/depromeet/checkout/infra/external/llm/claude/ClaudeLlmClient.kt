@@ -57,7 +57,7 @@ class ClaudeLlmClient(
 
     override fun generate(request: LlmRequest): LlmResponse {
         // local 에서는 키 없이도 뜬다(LlmClientConfiguration). 이때는 Claude 를 부르지 않고 실패시킨다.
-        if (!properties.isConfigured()) throw unavailable("키 없음")
+        if (!properties.isConfigured()) throw unavailable("reason=NO_API_KEY")
         val response = call {
             restClient(request.timeout).post()
                 .uri("${properties.baseUrl}/v1/messages")
@@ -67,8 +67,8 @@ class ClaudeLlmClient(
                 .body(ClaudeRequest.of(properties.model, request))
                 .retrieve()
                 .body(ClaudeResponse::class.java)
-        } ?: throw unavailable("빈 응답")
-        return response.toLlmResponse(properties.model) ?: throw unavailable("텍스트·사용량 없음")
+        } ?: throw unavailable("reason=EMPTY_BODY")
+        return response.toLlmResponse(properties.model) ?: throw unavailable("reason=NO_TEXT_OR_USAGE")
     }
 
     /**
@@ -79,21 +79,36 @@ class ClaudeLlmClient(
     } catch (e: RestClientResponseException) {
         throw translate(e.statusCode.value(), ClaudeError.parse(e.responseBodyAsString))
     } catch (e: RestClientException) {
-        throw unavailable(e.javaClass.simpleName)
+        throw unavailable("cause=${e.javaClass.simpleName}")
     }
 
+    /** 로그는 값마다 키를 붙이고(`status`, `vendorType`, `vendorCode`), 예외 상세에는 같은 키를 이어 담는다. */
     private fun translate(status: Int, error: ClaudeError): RuntimeException {
-        val summary = "status=$status type=${error.type} code=${error.errorCode}"
+        val reason = "status=$status, vendorType=${error.type}, vendorCode=${error.errorCode}"
         return when {
             isCreditExhausted(status, error) -> {
-                log.warn("Claude 크레딧·지출 한도 소진: {}", summary)
-                LlmCreditExhaustedException("claude $summary")
+                // 경보 llm-credit-exhausted 가 이 문구를 조회한다(user-features.yaml). 문구를 바꾸면 경보도 고친다.
+                log.warn(
+                    "Claude 크레딧·지출 한도 소진: status={}, vendorType={}, vendorCode={}",
+                    status,
+                    error.type,
+                    error.errorCode,
+                )
+                LlmCreditExhaustedException("claude $reason")
             }
             status == 429 -> {
-                log.warn("Claude 호출 한도 초과: {}", summary)
-                AppException(LlmError.LLM_RATE_LIMITED, "claude $summary")
+                log.warn(
+                    "Claude 호출 한도 초과: status={}, vendorType={}, vendorCode={}",
+                    status,
+                    error.type,
+                    error.errorCode,
+                )
+                AppException(LlmError.LLM_RATE_LIMITED, "claude $reason")
             }
-            else -> unavailable(summary)
+            else -> {
+                log.warn("Claude 호출 실패: status={}, vendorType={}, vendorCode={}", status, error.type, error.errorCode)
+                AppException(LlmError.LLM_UNAVAILABLE, "claude $reason")
+            }
         }
     }
 
@@ -112,9 +127,10 @@ class ClaudeLlmClient(
         else -> false
     }
 
-    private fun unavailable(reason: String): AppException {
-        log.warn("Claude 호출 실패: {}", reason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "claude $reason")
+    /** [keyValues] 는 `cause=` 나 `reason=` 한 쌍이다. 상태 코드가 있는 실패는 [translate] 가 남긴다. */
+    private fun unavailable(keyValues: String): AppException {
+        log.warn("Claude 호출 실패: {}", keyValues)
+        return AppException(LlmError.LLM_UNAVAILABLE, "claude $keyValues")
     }
 
     companion object {

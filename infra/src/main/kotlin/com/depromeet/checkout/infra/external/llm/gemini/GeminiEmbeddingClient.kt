@@ -44,7 +44,7 @@ class GeminiEmbeddingClient(
         .build()
 
     override fun embed(request: EmbeddingRequest): EmbeddingResponse {
-        if (!properties.isConfigured()) throw unavailable("키 없음")
+        if (!properties.isConfigured()) throw unavailable("reason=NO_API_KEY")
         val restClient = when (request.task) {
             EmbeddingTask.DOCUMENT -> documentClient
             EmbeddingTask.QUERY -> queryClient
@@ -62,9 +62,11 @@ class GeminiEmbeddingClient(
                 )
                 .retrieve()
                 .body(EmbedResponse::class.java)
-        } ?: throw unavailable("빈 응답")
-        val values = response.embedding?.values ?: throw unavailable("벡터 없음")
-        if (values.size != properties.embeddingDimension) throw unavailable("차원 다름 size=${values.size}")
+        } ?: throw unavailable("reason=EMPTY_BODY")
+        val values = response.embedding?.values ?: throw unavailable("reason=NO_VECTOR")
+        if (values.size != properties.embeddingDimension) {
+            throw unavailable("reason=DIMENSION_MISMATCH, dimension=${values.size}")
+        }
         return EmbeddingResponse(
             vector = FloatArray(values.size) { values[it] },
             model = properties.embeddingModel,
@@ -88,14 +90,15 @@ class GeminiEmbeddingClient(
             log.warn("Gemini 임베딩 호출 한도 초과: status={}", status)
             throw AppException(LlmError.LLM_RATE_LIMITED, "gemini embed status=$status")
         }
-        throw unavailable("status=$status ${e.javaClass.simpleName}")
+        throw unavailable("status=$status")
     } catch (e: RestClientException) {
-        throw unavailable(e.javaClass.simpleName)
+        throw unavailable("cause=${e.javaClass.simpleName}")
     }
 
-    private fun unavailable(reason: String): AppException {
-        log.warn("Gemini 임베딩 호출 실패: {}", reason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed $reason")
+    /** [keyValues] 는 `status=`, `cause=`, `reason=`(+ `dimension=`) 중 하나다. 로그와 예외 상세에 같은 키로 담는다. */
+    private fun unavailable(keyValues: String): AppException {
+        log.warn("Gemini 임베딩 호출 실패: {}", keyValues)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed $keyValues")
     }
 
     companion object {

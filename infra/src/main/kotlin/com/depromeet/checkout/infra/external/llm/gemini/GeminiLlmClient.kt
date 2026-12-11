@@ -46,7 +46,7 @@ class GeminiLlmClient(
 
     override fun generate(request: LlmRequest): LlmResponse {
         // local 에서는 키 없이도 뜬다(LlmClientConfiguration). 이때는 Gemini 를 부르지 않고 실패시킨다.
-        if (!properties.isConfigured()) throw unavailable("키 없음")
+        if (!properties.isConfigured()) throw unavailable("reason=NO_API_KEY")
         val response = call {
             restClient(request.timeout).post()
                 .uri("${properties.baseUrl}/v1beta/models/{model}:generateContent", properties.model)
@@ -55,8 +55,8 @@ class GeminiLlmClient(
                 .body(GeminiRequest.of(request))
                 .retrieve()
                 .body(GeminiResponse::class.java)
-        } ?: throw unavailable("빈 응답")
-        return response.toLlmResponse(properties.model) ?: throw unavailable("텍스트·사용량 없음")
+        } ?: throw unavailable("reason=EMPTY_BODY")
+        return response.toLlmResponse(properties.model) ?: throw unavailable("reason=NO_TEXT_OR_USAGE")
     }
 
     /**
@@ -71,14 +71,15 @@ class GeminiLlmClient(
             log.warn("Gemini 호출 한도 초과: status={}", status)
             throw AppException(LlmError.LLM_RATE_LIMITED, "gemini status=$status")
         }
-        throw unavailable("status=$status ${e.javaClass.simpleName}")
+        throw unavailable("status=$status")
     } catch (e: RestClientException) {
-        throw unavailable(e.javaClass.simpleName)
+        throw unavailable("cause=${e.javaClass.simpleName}")
     }
 
-    private fun unavailable(reason: String): AppException {
-        log.warn("Gemini 호출 실패: {}", reason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "gemini $reason")
+    /** [keyValues] 는 `status=`, `cause=`, `reason=` 중 하나다. 로그와 예외 상세에 같은 키로 담는다. */
+    private fun unavailable(keyValues: String): AppException {
+        log.warn("Gemini 호출 실패: {}", keyValues)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini $keyValues")
     }
 
     companion object {

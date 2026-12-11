@@ -256,7 +256,7 @@ class ClaudeLlmClientTest {
         assertFailsWith<AppException> { client.generate(request) }
 
         val warn = output.out.lines().single { "Claude 호출 실패" in it }
-        assertTrue("WARN" in warn && "status=400" in warn && "type=invalid_request_error" in warn, warn)
+        assertTrue("WARN" in warn && "status=400" in warn && "vendorType=invalid_request_error" in warn, warn)
         assertFalse("claude-body-marker" in output.out, "응답 본문이 로그에 남았다")
     }
 
@@ -315,6 +315,65 @@ class ClaudeLlmClientTest {
 
         assertEquals(LlmError.LLM_UNAVAILABLE, error.errorCode)
         assertEquals(0, server.requestCount)
+    }
+
+    // 경보 llm-credit-exhausted 가 이 문구를 조회한다(user-features.yaml). 문구를 바꾸면 경보도 고친다.
+    @Test
+    fun `크레딧 소진은 경보가 찾는 문구와 벤더 사유 키로 경고를 남긴다`(output: CapturedOutput) {
+        server.enqueue(json(402, errorBody("billing_error", "billing problem")))
+
+        val error = assertFailsWith<LlmCreditExhaustedException> { client.generate(request) }
+
+        val warn = output.out.lines().single { "크레딧" in it }
+        assertTrue(" WARN " in warn, warn)
+        assertTrue("Claude 크레딧\u00B7지출 한도 소진: status=402, vendorType=billing_error, vendorCode=null" in warn, warn)
+        assertEquals("claude status=402, vendorType=billing_error, vendorCode=null", error.message)
+    }
+
+    @Test
+    fun `호출 한도 초과는 벤더 사유 키로 경고를 남기고 상세에도 같은 키를 담는다`(output: CapturedOutput) {
+        server.enqueue(json(429, errorBody("rate_limit_error", "limit")))
+
+        val error = assertFailsWith<AppException> { client.generate(request) }
+
+        val warn = output.out.lines().single { "Claude 호출 한도 초과" in it }
+        assertTrue("Claude 호출 한도 초과: status=429, vendorType=rate_limit_error, vendorCode=null" in warn, warn)
+        assertEquals("claude status=429, vendorType=rate_limit_error, vendorCode=null", error.detail)
+    }
+
+    @Test
+    fun `서버 오류는 벤더 사유 키로 경고를 남긴다`(output: CapturedOutput) {
+        server.enqueue(json(500, errorBody("api_error", "Internal server error")))
+
+        val error = assertFailsWith<AppException> { client.generate(request) }
+
+        val warn = output.out.lines().single { "Claude 호출 실패" in it }
+        assertTrue("Claude 호출 실패: status=500, vendorType=api_error, vendorCode=null" in warn, warn)
+        assertEquals("claude status=500, vendorType=api_error, vendorCode=null", error.detail)
+    }
+
+    @Test
+    fun `응답을 받지 못한 실패는 예외 종류를 cause 키로 남긴다`(output: CapturedOutput) {
+        server.enqueue(MockResponse.Builder().code(200).headersDelay(2, TimeUnit.SECONDS).body(SUCCESS_BODY).build())
+
+        val error = assertFailsWith<AppException> { client.generate(request.copy(timeout = Duration.ofMillis(300))) }
+
+        val warn = output.out.lines().single { "Claude 호출 실패" in it }
+        assertTrue(Regex("Claude 호출 실패: cause=[A-Za-z]+Exception$").containsMatchIn(warn), warn)
+        assertTrue(error.detail!!.matches(Regex("claude cause=[A-Za-z]+Exception")), error.detail)
+    }
+
+    @Test
+    fun `키가 없거나 응답에 쓸 값이 없는 실패는 reason 키로 남긴다`(output: CapturedOutput) {
+        server.enqueue(json(200, """{"model":"m","content":[]}"""))
+
+        assertFailsWith<AppException> { clientWith(apiKey = "", readTimeout = Duration.ofSeconds(5)).generate(request) }
+        val error = assertFailsWith<AppException> { client.generate(request) }
+
+        val warns = output.out.lines().filter { "Claude 호출 실패" in it }
+        assertTrue(warns[0].endsWith("Claude 호출 실패: reason=NO_API_KEY"), warns[0])
+        assertTrue(warns[1].endsWith("Claude 호출 실패: reason=NO_TEXT_OR_USAGE"), warns[1])
+        assertEquals("claude reason=NO_TEXT_OR_USAGE", error.detail)
     }
 
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()

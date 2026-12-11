@@ -12,13 +12,18 @@ import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class GeminiEmbeddingClientTest {
     private val server = MockWebServer()
     private lateinit var client: GeminiEmbeddingClient
@@ -141,6 +146,20 @@ class GeminiEmbeddingClientTest {
         val response = client.embed(EmbeddingRequest(EmbeddingTask.DOCUMENT, "요약"))
 
         assertContentEquals(floatArrayOf(0.6f, 0.8f, 0f), response.vector)
+    }
+
+    @Test
+    fun `실패 경고는 상태 코드 · 사유를 키로 남긴다`(output: CapturedOutput) {
+        server.enqueue(json(500, """{"error":{"message":"boom"}}"""))
+        server.enqueue(json(200, """{"embedding":{"values":[0.6,0.8]}}"""))
+
+        val error = assertFailsWith<AppException> { client.embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문")) }
+        assertFailsWith<AppException> { client.embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문")) }
+
+        val warns = output.out.lines().filter { "Gemini 임베딩 호출 실패" in it }
+        assertTrue(warns[0].endsWith("Gemini 임베딩 호출 실패: status=500"), warns[0])
+        assertTrue(warns[1].endsWith("Gemini 임베딩 호출 실패: reason=DIMENSION_MISMATCH, dimension=2"), warns[1])
+        assertEquals("gemini embed status=500", error.detail)
     }
 
     private fun sentText(): String = JsonMapper.builder().build()

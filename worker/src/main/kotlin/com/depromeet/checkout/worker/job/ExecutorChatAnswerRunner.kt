@@ -2,6 +2,7 @@ package com.depromeet.checkout.worker.job
 
 import com.depromeet.checkout.core.chat.ChatAnswerRunner
 import com.depromeet.checkout.core.chat.ChatAnswerService
+import com.depromeet.checkout.core.common.error.withoutForeignMessages
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.ExecutorService
@@ -38,8 +39,14 @@ class ExecutorChatAnswerRunner(
             try {
                 service.generate(messageId, attempt)
             } catch (e: Exception) {
-                // 실패로 기록하지 못한 답변은 30초 뒤 실패로 끝난다. 예외 메시지에 사용자 데이터가 있을 수 있어 종류만 남긴다.
-                log.warn("답변 실행 중 오류: messageId={}, cause={}", messageId, e.javaClass.simpleName)
+                // 답변 행을 읽다 실패했거나 실패 기록까지 실패해 올라온 예외다. 이 답변은 30초 뒤 실패로 끝난다.
+                // 예외 메시지에 질문 · 값이 섞일 수 있어 메시지를 뺀 스택으로 남긴다.
+                log.error(
+                    "답변 실행 중 예외가 올라와 실패로 기록하지 못했다: chatMessageId={}, attempt={}",
+                    messageId,
+                    attempt,
+                    e.withoutForeignMessages(),
+                )
             } finally {
                 slots.release()
             }
@@ -50,12 +57,12 @@ class ExecutorChatAnswerRunner(
         try {
             service.abandon(messageId, attempt, cause)
         } catch (e: Exception) {
-            // 실패로 기록하지 못한 답변은 30초 뒤 실패로 끝난다. 예외 메시지에 값이 섞일 수 있어 스택 없이 종류만 남긴다.
+            // 실패로 기록하지 못한 답변은 30초 뒤 실패로 끝난다. 예외 메시지에 값이 섞일 수 있어 메시지를 뺀 스택으로 남긴다.
             log.error(
-                "실행하지 못한 답변을 실패로 기록하지 못했다: chatMessageId={}, attempt={}, cause={}",
+                "실행하지 못한 답변을 실패로 기록하지 못했다: chatMessageId={}, attempt={}",
                 messageId,
                 attempt,
-                e.javaClass.simpleName,
+                e.withoutForeignMessages(),
             )
         }
     }

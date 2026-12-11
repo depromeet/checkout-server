@@ -23,6 +23,9 @@ import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -30,7 +33,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ExecutorChatAnswerRunnerTest {
     private val clock = FixedClock(Instant.parse("2026-12-12T00:00:00Z"))
     private val chatRepository = FakeChatRepository()
@@ -116,6 +122,43 @@ class ExecutorChatAnswerRunnerTest {
 
         awaitUntil { messageRepository.findById(waiting)!!.status == ChatMessageStatus.FAILED }
         assertEquals(ChatMessageFailCode.ERROR, messageRepository.findById(waiting)!!.failCode)
+    }
+
+    @Test
+    fun `실패 기록까지 실패해 올라온 예외는 메시지를 뺀 스택의 ERROR 로 남긴다`(output: CapturedOutput) {
+        val answerId = generatingAnswer(memberId = 1, question = "질문")
+        messageRepository.completeFailure = IllegalStateException("complete-marker")
+        messageRepository.failFailure = IllegalStateException("fail-marker")
+        release.countDown()
+
+        runner.start(answerId, 0)
+
+        awaitUntil { "답변 실행 중 예외가 올라와 실패로 기록하지 못했다" in output.out }
+        val line = output.out.lines().single { "답변 실행 중 예외가 올라와 실패로 기록하지 못했다" in it }
+        assertTrue(" ERROR " in line, line)
+        assertTrue("실패로 기록하지 못했다: chatMessageId=$answerId, attempt=0" in line, line)
+        awaitUntil { "MessageRemovedException: java.lang.IllegalStateException" in output.out }
+        assertFalse("fail-marker" in output.out || "complete-marker" in output.out, output.out)
+    }
+
+    @Test
+    fun `종료 중 기다리던 답변을 실패로 기록하지 못하면 메시지를 뺀 스택의 ERROR 로 남긴다`(output: CapturedOutput) {
+        val first = generatingAnswer(memberId = 1, question = "첫 질문")
+        val waiting = generatingAnswer(memberId = 2, question = "둘째 질문")
+        runner.start(first, 0)
+        awaitUntil { asked.isNotEmpty() }
+        runner.start(waiting, 0)
+        Thread.sleep(100)
+        messageRepository.failFailure = IllegalStateException("abandon-marker")
+
+        runner.shutdown(Duration.ofMillis(100))
+
+        awaitUntil { "실행하지 못한 답변을 실패로 기록하지 못했다" in output.out }
+        val line = output.out.lines().single { "실행하지 못한 답변을 실패로 기록하지 못했다" in it }
+        assertTrue(" ERROR " in line, line)
+        assertTrue("실패로 기록하지 못했다: chatMessageId=$waiting, attempt=0" in line, line)
+        awaitUntil { "MessageRemovedException: java.lang.IllegalStateException" in output.out }
+        assertFalse("abandon-marker" in output.out, output.out)
     }
 
     private fun generatingAnswer(memberId: Long, question: String): Long {
