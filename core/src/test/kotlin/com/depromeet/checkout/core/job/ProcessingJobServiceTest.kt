@@ -256,6 +256,20 @@ class ProcessingJobServiceTest {
     }
 
     @Test
+    fun `실패 후처리가 이어지는 작업을 만들면 바로 발행한다`() {
+        publishedJob()
+        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+        handler.nextJobsOnFailed = { listOf(newJob().id!!, newJob().id!!) }
+        jobQueue.published.clear()
+
+        service.process(jobQueue.receive(1).single())
+
+        val next = jobRepository.all().takeLast(2)
+        assertEquals(next.map { it.id }, jobQueue.published)
+        assertTrue(next.all { statusOf(it) == JobStatus.QUEUED })
+    }
+
+    @Test
     fun `다시 시도할 실패면 실패를 알리지 않는다`() {
         publishedJob()
         handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
@@ -282,6 +296,7 @@ class ProcessingJobServiceTest {
         var calls = 0
         var saved = 0
         var nextJob: (() -> Long?)? = null
+        var nextJobsOnFailed: () -> List<Long> = { emptyList() }
         val started = mutableListOf<Long>()
         val failed = mutableListOf<Pair<Long, String>>()
 
@@ -300,8 +315,9 @@ class ProcessingJobServiceTest {
             started += job.id!!
         }
 
-        override fun onFailed(job: ProcessingJob, failure: JobFailure) {
+        override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
             failed += job.id!! to failure.errorCode
+            return nextJobsOnFailed()
         }
     }
 }

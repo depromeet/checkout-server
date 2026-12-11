@@ -71,6 +71,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `KAKAO_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 카카오 콘솔에 등록한 값과 같아야 한다. 요청 값이 목록의 값과 글자 그대로 같을 때만 카카오와 교환한다 |
 | `KAKAO_ADMIN_KEY` | 앱, 서버 | 카카오 앱 어드민 키. 탈퇴할 때 카카오 연결 끊기에 쓴다. 비어 있으면 연결 끊기를 건너뛰고 경고를 남기며, `dev`·`prod`는 시작할 때도 경고를 남긴다(기동은 한다) |
 | `JWT_SECRET` | 앱, 서버 | 액세스 토큰 서명 키(HS256). Base64 로 32바이트 이상. 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 임시 키로 뜬다(재시작하면 토큰 무효). 바꾸면 발급한 액세스 토큰이 모두 무효가 된다 |
+| `JWT_ACCESSTOKENVALIDITY` | 앱(선택) | 액세스 토큰 유효 시간(`jwt.access-token-validity`). 기본 `30m`. `24h`처럼 적는다. 개발 서버에서만 늘리려면 개발 서버 `.env`에만 넣는다. 운영 `.env`는 SSM에서 만들어 영향이 없다 |
 | `AUTH_REFRESH_TOKEN_REUSE_GRACE` | 앱(선택) | 재발급으로 폐기된 리프레시 토큰이 이 시간 안에 다시 오면 동시 재발급으로 보고 새 토큰 쌍을 준다. 지나서 오면 탈취로 보고 그 토큰과 같은 로그인 묶음의 리프레시 토큰을 지운다. 기본 `30s` |
 | `SQS_QUEUE_URL` | 앱, 서버 | 작업 큐 URL. 개발 서버는 `team1-dev-jobs`의 URL(6절). 로컬 기본값은 ElasticMQ의 `team1-jobs` |
 | `SQS_REGION` | 앱, 서버 | 작업 큐 리전. 개발 서버는 `ap-southeast-2`. 로컬 기본값도 `ap-southeast-2` |
@@ -94,6 +95,8 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `ITEM_SEARCH_MIN_SIMILARITY` | 앱(선택) | 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다. 기본 `0.62`(임베딩 실험의 잠정값, `docs/llm-evaluation.md` 9절) |
 | `LLM_MEMBER_DAILY_TOKEN_LIMIT` | 앱(선택) | 한 사용자가 하루(한국 시간 자정 기준)에 쓸 수 있는 LLM 입력·출력 토큰 합. 넘으면 호출하지 않는다. 기본 1,000,000(임시값) |
 | `LLM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 5,000,000(임시값) |
+| `TRACING_ENABLED` | 앱(선택) | 트레이싱 켜기(`true`/`false`). 기본은 끔이고 운영 프로필(`application-prod.yml`)만 켠다. 운영에서 끄려면 `false`를 `put-param.sh`로 넣는다(7절 "트레이스") |
+| `TRACING_DB_ENABLED` | 앱(선택) | DB 커넥션 · 쿼리 구간만 켜고 끈다. 기본은 `TRACING_ENABLED`를 따른다. `false`면 요청 · 외부 호출 · 작업 구간은 남고 DB 구간만 빠진다 |
 | `LINK_FETCH_USER_AGENT` | 앱(선택) | 링크 수집 요청에 싣는 봇 이름. `이름/버전` 형식이고 이름은 영문자·`_`·`-`만 쓴다. 형식이 틀리면 뜨지 않는다. 기본 `TeamOneLinkBot/0.1`(임시값, E4-6 머지 전에 정한다) |
 | `GRAFANA_ADMIN_PASSWORD` | 운영 Compose | Grafana 관리자 비밀번호. Terraform이 SSM에 만들고, Grafana 데이터가 처음 만들어질 때만 쓰인다(7절 "운영 서버 관측") |
 | `DISCORD_WEBHOOK_URL` | 운영 Compose | Grafana 경보를 보낼 디스코드 채널 웹훅 URL(SecureString). 사람이 `put-param.sh`로 넣는다. Compose가 필수로 읽어서 없으면 `write-env.sh`가 실패한다 |
@@ -103,6 +106,9 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `OAUTH2_PROXY_CLIENT_ID` | 운영 Compose | Cognito 앱 클라이언트 ID(String) |
 | `OAUTH2_PROXY_CLIENT_SECRET` | 운영 Compose | Cognito 앱 클라이언트 비밀값(SecureString) |
 | `OAUTH2_PROXY_COOKIE_SECRET` | 운영 Compose | oauth2-proxy가 로그인 쿠키를 암호화하는 키(SecureString, 32바이트 무작위 값). 바꾸면 모든 로그인이 끊긴다 |
+| `DEV_LOKI_PASSWORD` | 운영 Compose(선택) | 운영 Grafana가 개발 서버 Loki를 읽는 Basic 인증 비밀번호(SecureString). 사람이 `put-param.sh`로 넣는다. 없어도 Grafana는 뜨고 `Loki (개발)` 데이터 소스만 실패한다(7절 "개발 서버 로그") |
+| `LOKI_READER_IP` | 개발 서버 Compose | 개발 로그를 읽을 수 있는 운영 서버 고정 IP. 개발 서버 Caddy가 이 IP에서 온 요청만 개발 Loki로 넘긴다 |
+| `LOKI_READER_PASSWORD_HASH` | 개발 서버 Compose | `DEV_LOKI_PASSWORD`의 bcrypt 해시(`caddy hash-password`). `.env`에 작은따옴표로 감싸 넣는다. 감싸지 않으면 해시 안의 `$`를 Compose가 변수로 읽는다 |
 | `LINK_FETCH_TIMEOUT` | 앱(선택) | 링크 하나를 수집하는 전체 시간 상한(robots.txt, 리다이렉트, 연결 대기 포함). ISO-8601. 기본 20초. `LLM_TIMEOUT`과 합쳐도 `JOB_VISIBILITY_TIMEOUT`보다 짧게 둔다 |
 
 기능이 추가되면 이 표에 함께 추가한다.
@@ -155,6 +161,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | 예산 알림 | `team1-dev-monthly` 월 $13 (계정 전체, 크레딧 차감 전 금액) |
 | 서버 설정 | Docker CE + Compose 플러그인, swap 2GB(`/swapfile`), 사용자 `deploy`(docker 그룹), `/srv/checkout`(`deploy` 소유), 비밀번호 로그인 꺼짐 |
 | 배포 접속 | `deploy` 사용자로 SSH 키 접속. sudo 없이 `/srv/checkout`에 쓰고 `docker compose`를 실행한다. CD(E1-3)도 이 사용자로 접속하고, 공개키 등록은 사람이 한다 |
+| 로그 | 앱 로그는 운영 Grafana의 대시보드 `개발` 폴더 → `개발 로그`에서 본다. 외부 API 호출 실패와 재호출 건수는 같은 폴더의 `개발 외부 API 실패 · 재호출`에서 본다. 7일 보관한다. 다른 컨테이너 로그는 서버에서 `docker compose logs`로 본다(아래 "개발 서버 로그") |
 
 ### AWS 계정 접근
 
@@ -250,13 +257,14 @@ terraform apply account.tfplan
 /srv/checkout/
 ├── compose.yaml     레포의 deploy/compose.yaml
 ├── Caddyfile        레포의 deploy/Caddyfile
-├── .env             서버에서 직접 적는다. 이름은 5절 "서버"·"서버 Compose" 항목
+├── observability/   레포의 deploy/observability/ (Loki·Alloy 설정)
+├── .env             서버에서 직접 적는다. 이름은 5절 "서버"·"서버 Compose"·"개발 서버 Compose" 항목
 └── postgres-data/   PostgreSQL 데이터 (바인드 마운트)
 ```
 
 - 서버마다 다른 값은 `.env`로만 준다.
 - `.env`에는 `DB_URL`을 두지 않는다. Compose가 `DB_NAME`으로 `jdbc:postgresql://postgres:5432/<DB_NAME>`을 만들어 앱에 넘긴다.
-- Caddy가 받은 인증서는 이름 있는 볼륨(`caddy-data`)에 남는다.
+- Caddy가 받은 인증서는 이름 있는 볼륨(`caddy-data`)에 남는다. 개발 로그는 `loki-data`, Alloy가 어디까지 읽었는지는 `alloy-data` 볼륨에 남는다.
 - Compose 프로젝트 이름은 폴더 이름(`checkout`)을 따라, 컨테이너 이름과 볼륨 이름(`checkout_caddy-data`) 앞에 붙는다. 폴더 이름이 바뀌면 `caddy-data` 볼륨이 새로 생겨 인증서를 다시 받고, `postgres-data/`는 폴더 안의 바인드 마운트라 폴더와 함께 옮겨진다.
 - 앱은 Caddy가 붙인 `X-Forwarded-Proto` · `X-Forwarded-Host`로 원래 요청 주소(https)를 안다(`server.forward-headers-strategy: native`). 읽지 않으면 Swagger 문서의 API 주소가 `http`가 되어 https로 연 Swagger 화면에서 API를 부를 수 없다. `native`는 Tomcat이 사설망 · 루프백에서 온 요청의 헤더만 믿는다. Caddy는 같은 Docker 네트워크에서 넘기고, `X-Forwarded-For` · `X-Forwarded-Proto` · `X-Forwarded-Host`는 클라이언트가 보낸 값을 버리고 다시 붙인다. 출처와 관계없이 헤더를 믿는 `framework`는 쓰지 않는다.
 
@@ -266,16 +274,18 @@ terraform apply account.tfplan
 | --- | --- | --- | --- | --- |
 | `app` | `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG}` | 768MB | 없음 | 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
 | `postgres` | `postgres:16` | 640MB | 없음 | `max_connections=30` (앱 풀 10 + 백업·수동 접속 여유) |
-| `caddy` | `caddy:2` | 없음 | 80, 443 | `SITE_ADDRESS`의 HTTPS 인증서를 자동으로 받고 `app:8080`으로 넘긴다 |
+| `caddy` | `caddy:2` | 없음 | 80, 443 | `SITE_ADDRESS`의 HTTPS 인증서를 자동으로 받고 `app:8080`으로 넘긴다. `/loki/api/v1/*`만 `loki:3100`으로 넘긴다(아래 "개발 서버 로그") |
+| `loki` | `grafana/loki:3.7.11` | 192MB | 없음 | 개발 앱 로그를 7일 보관한다. 로컬 실측 약 130MB(질의 뒤) |
+| `alloy` | `grafana/alloy:v1.22.0` | 128MB | 없음 | 앱 컨테이너 로그만 Docker API로 읽어 `loki`에 넣는다. 로컬 실측 약 50MB |
 
-- 나머지 약 640MB는 OS·Docker·Caddy 몫이고, 모자라면 swap 2GB를 쓴다.
+- 상한을 모두 더하면 약 1.7GB다. 나머지 약 320MB는 OS·Docker·Caddy 몫이고, 모자라면 swap 2GB를 쓴다.
 - 개발 서버를 막 띄운 직후(요청·작업 없음) 사용량은 app 355MB, postgres 48MB, caddy 21MB였다. 요청·작업이 늘면 다시 잰다.
 - 모든 서비스는 `restart: unless-stopped`이고, 로그는 json-file로 20MB × 5개까지 남긴다.
 - 개발 서버는 DB를 백업하지 않는다. 운영 서버 백업은 아래 "운영 서버".
 
 ### 처음 띄우기
 
-`deploy` 사용자로 `/srv/checkout`에 `compose.yaml`, `Caddyfile`, `.env`를 둔 뒤 실행한다.
+`deploy` 사용자로 `/srv/checkout`에 `compose.yaml`, `Caddyfile`, `observability/`, `.env`를 둔 뒤 실행한다.
 
 ```bash
 cd /srv/checkout
@@ -286,7 +296,7 @@ docker stats --no-stream                            # 메모리 확인
 
 - 새 이미지 배포는 3절 명령(`docker compose pull app && docker compose up -d --no-deps app`)을 `/srv/checkout`에서 실행한다. `develop` 푸시에서는 CI가 실행한다(아래 "자동 배포").
 - 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그(3절)로 바꾸고 같은 명령을 실행한다. 되돌린 뒤에는 원래 태그(`develop`·`main`)로 돌려놓아야 다음 배포가 최신 이미지를 받는다.
-- `.env`를 고친 뒤에는 그 값을 쓰는 컨테이너를 다시 만든다. 앱 설정은 `docker compose up -d --force-recreate app`, `SITE_ADDRESS`는 `docker compose up -d --force-recreate caddy`다. 인증서는 볼륨에 남아 Caddy를 다시 만들어도 이미 받은 호스트는 다시 받지 않는다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
+- `.env`를 고친 뒤에는 그 값을 쓰는 컨테이너를 다시 만든다. 앱 설정은 `docker compose up -d --force-recreate app`, `SITE_ADDRESS`와 `LOKI_READER_*`는 `docker compose up -d --force-recreate caddy`다. 인증서는 볼륨에 남아 Caddy를 다시 만들어도 이미 받은 호스트는 다시 받지 않는다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
 - `docker compose down`은 쓰지 않는다. 모든 컨테이너를 멈추고 지워 DB와 HTTPS까지 끊기고, `-v`를 붙이면 인증서 볼륨이 지워져 인증서를 다시 받아야 한다.
 
 ### 자동 배포
@@ -297,6 +307,7 @@ docker stats --no-stream                            # 메모리 확인
 2. 상태 확인 주소가 2분 안에 `{"status":"UP"}`을 돌려주는지 본다. 안 되면 잡이 실패한다. 자동으로 되돌리지 않는다.
 
 - 서버가 받는 태그는 서버 `.env`의 `APP_IMAGE_TAG`다. CI는 `.env`와 `compose.yaml`을 고치지 않는다. 레포의 `deploy/` 파일을 바꾸면 서버에 사람이 복사한다.
+- 새 필수 값(`${이름:?}`)을 읽는 `compose.yaml`은 서버 `.env`에 그 값을 먼저 넣은 뒤 복사한다. 거꾸로 하면 CI의 `docker compose pull`부터 보간 오류로 멈춘다.
 - 접속 정보는 GitHub Environment `dev`에 둔다.
 
 | 종류 | 이름 | 값 |
@@ -306,9 +317,64 @@ docker stats --no-stream                            # 메모리 확인
 | Variable | `DEPLOY_KNOWN_HOSTS` | 서버 호스트 키 한 줄(`ssh-keyscan -t ed25519 <고정 IP>`). 다른 키면 접속하지 않는다 |
 | Variable | `DEV_HEALTH_URL` | `https://dev-api.check-out.dev/actuator/health` |
 
+### 개발 서버 로그
+
+개발 서버 로그는 운영 Grafana(아래 "운영 서버 관측"의 Grafana 접속)의 대시보드 목록에서 `개발` 폴더 → `개발 로그`로 본다. 운영 로그는 `운영` 폴더 → `운영 로그`다. 두 화면 모두 위쪽에서 도메인을 고른 뒤 수준과 검색어(대소문자 구분 없음)로 거르고, `운영 로그`는 컨테이너도 고른다. 줄은 "도메인 · 위치 · 메시지 (예외 종류)"로 보이고, 줄을 누르면 스택 트레이스 같은 나머지 내용이 펼쳐진다.
+
+- 도메인은 core 기능 이름(chat·item·member·job·llm·metric)이다. 그 밖의 우리 코드는 `common`, Spring 같은 라이브러리는 `기타`다. 에러 응답 줄은 에러 코드(`ITEM_…` → item, `AUTH_…` → member)로, 예외가 붙은 줄은 스택 트레이스에서 처음 나오는 우리 코드로, 나머지는 로그를 남긴 클래스의 패키지로 정한다. 연동 코드는 쓰는 기능에 넣는다(카카오·JWT → member, 링크 → item, SQS·워커·예약 작업 → job, LLM 연동 → llm).
+- 위치는 예외가 붙은 줄이면 그 우리 코드 줄(`클래스.메서드(파일:줄)`), 아니면 로그를 남긴 클래스다.
+- 도메인은 로그에 저장된 값이 아니라 화면이 줄마다 계산한다. core에 기능 패키지를 새로 만들면 두 대시보드의 도메인 목록(`domain` 변수)에 더한다. 더하지 않으면 그 기능의 로그는 도메인 `All`에서만 보인다.
+- 도메인을 정하는 규칙은 두 대시보드의 질의 네 곳(대시보드마다 건수 그래프·로그 목록)에 똑같이 들어 있다. 규칙을 고치면 네 곳을 같이 고친다. 한 곳만 고치면 건수와 목록이 다르게 나뉜다.
+
+**외부 API 실패 · 재호출**: 외부 API(Claude · Gemini · 링크 사이트 · 카카오) 호출이 얼마나 실패하고, 그 때문에 서버가 정리 작업을 얼마나 다시 돌렸는지 센다. 서버마다 따로 있다. `운영` 폴더 → `운영 외부 API 실패 · 재호출`은 운영 `Loki`만, `개발` 폴더 → `개발 외부 API 실패 · 재호출`은 `Loki (개발)`만 읽어 두 서버 숫자가 섞이지 않는다. 고를 것 없이 기간만 바꿔 본다.
+
+- 외부 API 재호출: 링크 정리(분석 · 임베딩) 중 외부 API가 실패하면 서버가 그 작업을 처음부터 다시 돌린다. 처음 시도까지 합쳐 `JOB_MAX_ATTEMPTS`(기본 3)번까지다. 다시 돌린 횟수를 원인(LLM 응답 없음 · 오류, LLM 호출 한도, 링크 사이트 응답 없음 · 오류, 링크 사이트 호출 한도)별로 센다. 작업 단위로 세므로 개별 HTTP 호출 수와는 다르다.
+- 재호출 끝에 정리 실패: 위 원인으로 시도 횟수를 다 써서 정리 실패로 끝난 작업이다. 사용자 화면에 정리 실패로 보인다.
+- 외부 API 호출 실패: Claude · Gemini · Gemini 임베딩 · 카카오 로그인(토큰 발급 · 사용자 조회) · 카카오 탈퇴(연결 끊기) 호출 실패를 서비스와 종류(호출 실패 · 호출 한도 초과 · 크레딧 소진)별로 센다. 카카오는 서버가 다시 호출하지 않아(로그인은 사용자가 다시 한다) 재호출에는 없다. 링크 받기 실패는 따로 로그를 남기지 않아 재호출 원인으로만 보인다. 카카오 인가 코드 거절은 사용자 쪽 사정이라 넣지 않는다.
+- Claude → Gemini 대체 호출: Claude 크레딧 · 지출 한도가 소진돼 Gemini 로 넘긴 횟수다.
+- 외부 API와 상관없이 다시 돌리는 경우(분석 중 메모 수정 충돌 `ITEM_VERSION_CONFLICT`, 우리 코드 오류 `JOB_UNEXPECTED_ERROR`)는 세지 않는다. 같은 서버의 로그 화면(`운영 로그` · `개발 로그`)에서 찾는다.
+- 성공한 호출은 로그로 남기지 않아 비율(재호출 / 전체 호출)은 보지 못하고 건수만 본다. 사용자가 누르는 다시 정리 · 다시 묻기도 세지 않는다.
+- 맨 아래에 센 줄 목록이 있고, 작업 번호(`jobId`)로 같은 서버의 로그 화면(`운영 로그` · `개발 로그`)에서 앞뒤 줄을 찾는다. 이 대시보드는 로그 문구를 센다. 세는 문구는 `.claude/rules/logging.md` "경보 · 대시보드가 읽는 로그"에 있다.
+
+- 직접 질의하려면 Explore에서 데이터 소스 `Loki (개발)`을 고른다(`Loki`는 운영 로그). 두 서버의 컨테이너 이름이 같아서 같은 질의(예: `{container="checkout-app-1", level="ERROR"}`)가 양쪽에서 돈다. 개발 로그에는 모두 `env="dev"` 라벨이 붙는다.
+- 운영 경보는 운영 `Loki`만 보므로 개발 서버 오류로는 울리지 않는다.
+
+- `alloy`가 앱 컨테이너(`checkout-app-1`) 로그만 Docker API로 읽어 `loki`에 넣는다. DB·Caddy 등 다른 컨테이너 로그는 모으지 않는다. 필요하면 서버에서 `docker compose logs <서비스>`로 본다.
+- 라벨은 `env`(늘 `dev`), `container`, `level`, `job`(늘 `docker`)이다. 앱은 `dev` 프로필에서도 운영과 같은 JSON 한 줄(ECS)로 남긴다(`application-dev.yml`). 그래서 서버에서 `docker compose logs app`으로 보면 JSON이다.
+- 7일 보관한다. 개발 서버는 백업하지 않으므로 `loki-data` 볼륨을 지우면 그때까지의 로그가 사라진다.
+- 개발 로그는 개발 서버에만 있다. 운영 Grafana가 개발 서버 Caddy의 `/loki/api/v1/*`로 읽으러 오고, 운영 서버로 들어가는 길은 없다.
+- Caddy는 이 경로로 온 요청을 아래 순서로 검사한다. 그 밖의 경로는 앱으로 가므로 Loki의 다른 경로(`/ready`, `/config`, `/flush` 등)는 바깥에서 닿지 않는다.
+  1. `LOKI_READER_IP`(운영 서버 고정 IP)에서 온 요청이 아니면 403이다. IP를 먼저 봐서, 다른 곳에서 온 요청에는 비밀번호 해시를 계산하지 않는다(틀린 비밀번호 한 번에 로컬 실측 약 0.8초).
+  2. GET이 아니면 405다. 로그 쓰기(push)와 삭제가 여기서 막힌다. Grafana의 질의·라벨·로그 양·실시간 보기는 모두 GET이다.
+  3. Basic 인증이다. 사용자는 `grafana`다. 비밀번호 원문은 운영 쪽에만 있다. SSM의 `DEV_LOKI_PASSWORD`를 `write-env.sh`가 운영 서버 `.env`로 꺼내 Grafana에 넘긴다. 개발 서버에는 bcrypt 해시(`LOKI_READER_PASSWORD_HASH`)만 둔다.
+- 운영 Grafana는 `DEV_LOKI_PASSWORD`가 없어도 뜬다. 그때는 `Loki (개발)`만 401로 실패한다.
+- 개발 로그는 운영 Grafana 계정이 있는 사람만 본다. Grafana 무료판에는 데이터 소스별 권한이 없어서, 개발 로그만 보게 할 수 없다.
+
+비밀번호를 정하거나 바꿀 때는 아래를 차례로 한다. 비밀번호는 화면에 나오지 않고 해시만 나온다.
+
+```bash
+# 내 터미널(운영 계정). 레포 루트에서
+openssl rand -hex 32 | tr -d '\n' | pbcopy
+pbpaste | terraform/scripts/put-param.sh DEV_LOKI_PASSWORD
+pbpaste | docker run --rm -i caddy:2 caddy hash-password    # 나온 해시를 개발 서버 .env 에
+pbcopy </dev/null
+```
+
+1. 개발 서버 `.env`의 두 값을 넣거나 고친다. 해시는 작은따옴표로 감싼다. 운영 서버 고정 IP는 `aws lightsail get-static-ips --profile checkout-prod --region ap-northeast-2 --query 'staticIps[].ipAddress' --output text`로 본다.
+
+   ```bash
+   LOKI_READER_IP=<운영 서버 고정 IP>
+   LOKI_READER_PASSWORD_HASH='<해시>'
+   ```
+
+2. 개발 서버에서 `docker compose up -d --force-recreate caddy`.
+3. 운영 서버에서 `./write-env.sh` 뒤 `docker compose up -d --force-recreate grafana`(아래 "운영 서버"). Grafana는 비밀번호를 뜰 때 읽는다.
+
+확인: 내 맥에서 `curl -s -o /dev/null -w '%{http_code}\n' https://dev-api.check-out.dev/loki/api/v1/labels`가 403(운영 IP가 아님)인지, 운영 Grafana의 Connections → Data sources → `Loki (개발)` → Save & test가 성공하는지 본다.
+
 ### 운영 서버
 
-운영 서버(`terraform/prod/server`)의 앱·PostgreSQL·Caddy 구성은 개발 서버와 같고, 관측 도구 네 개(Alloy·Loki·Prometheus·Grafana)와 Grafana 앞 로그인 프록시(oauth2-proxy)가 더 있다. 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
+운영 서버(`terraform/prod/server`)의 앱·PostgreSQL·Caddy 구성은 개발 서버와 같다. 관측 도구는 개발 서버에 로그용 Alloy·Loki만 있고, 운영 서버에는 Prometheus·Tempo·Grafana까지 다섯 개와 Grafana 앞 로그인 프록시(oauth2-proxy)가 있다. 파일은 레포의 `deploy/prod/`다. 개발 서버와 다른 점은 아래와 같다.
 
 | 항목 | 운영 |
 | --- | --- |
@@ -320,7 +386,7 @@ docker stats --no-stream                            # 메모리 확인
 | 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
 | 서버 스냅샷 | 자동 스냅샷 매일 18:00 UTC(03:00 KST), 최근 7개. 인스턴스를 지우면 함께 지워져서 주간 수동 스냅샷을 따로 둔다: 매주 월요일 04:10 KST에 Scheduler가 Step Functions(`snapshots.tf`)를 실행해 `checkout-prod-weekly-<KST 날짜>`를 찍고, 새 스냅샷이 available이 된 뒤에만(2분 간격으로 45번, 90분 남짓 확인) available인 weekly 스냅샷 최신 4개를 남기고 지운다. error 상태 weekly 스냅샷도 지운다. 찍지 못하거나 새 스냅샷이 error가 되면 아무것도 지우지 않는다. 매일 04:30 KST에는 같은 상태 머신이 점검으로 돌아(`mode=check`) 만든 지 30일 넘은 weekly 스냅샷을 개수와 상관없이 지우고(백업 보관 30일. 완성 확인 없이 돌아서, 새로 찍지 못하는 상태가 30일 넘게 이어지면 마지막 것도 지워진다. 아래 "죽은 서버 조사" 4), available인 weekly 스냅샷 가운데 최근 8일 안에 찍은 것이 없으면 알린다. 스냅샷 목록이 한 페이지를 넘으면 아무것도 지우지 않고 알린다. 상태 머신 안에서 실패하면 보안 알림 메일로 온다. Scheduler가 상태 머신을 시작하지 못하면 메일이 오지 않는다. 주간 찍기가 시작되지 않은 것은 매일 점검의 8일 알림으로 잡히지만, 매일 점검 자체가 시작되지 않는 것은 잡지 못한다. 지우기는 태그 `checkout-snapshot=weekly`가 붙은 스냅샷만 할 수 있다. 확인은 `aws lightsail get-instance-snapshots`, 손으로 찍기는 `aws stepfunctions start-execution --state-machine-arn <checkout-prod-weekly-snapshot ARN> --input '{"mode":"take"}'`(같은 날 두 번이면 이름이 겹쳐 실패한다), 점검은 `{"mode":"check"}` |
-| 관측 | 서버 안 Alloy·Loki·Prometheus·Grafana. Grafana는 Cognito 로그인을 거쳐 공개 주소로 본다. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
+| 관측 | 서버 안 Alloy·Loki·Prometheus·Tempo·Grafana. Grafana는 Cognito 로그인을 거쳐 공개 주소로 본다. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
 
 | 서비스 | 메모리 상한 | 비고 |
 | --- | --- | --- |
@@ -328,12 +394,13 @@ docker stats --no-stream                            # 메모리 확인
 | `app` | 1,024MB | 힙 상한 55%(약 560MB) |
 | `postgres` | 640MB | `max_connections=30` |
 | `caddy` | 128MB | |
-| `alloy` | 160MB | 로컬 실측 약 90MB |
+| `alloy` | 224MB | 로컬 실측 약 90MB, 운영 실측 104MB(트레이스 받기 전). 트레이스 · 앱 지표 수집이 더해져 160MB에서 올렸다 |
 | `loki` | 192MB | 로컬 실측 약 65MB |
 | `prometheus` | 192MB | 로컬 실측 약 45MB |
+| `tempo` | 256MB | `GOMEMLIMIT=200MiB`. 로컬 실측 약 170MB(힙 약 80MB, Go가 메모리를 늦게 돌려줘서 크다). 운영 사용량을 보고 다시 나눈다 |
 | `grafana` | 224MB | 12.4. 로컬 실측 약 120MB. 13.x는 처음 뜰 때 330MB 넘게 써서 쓰지 않는다 |
 | `oauth2-proxy` | 64MB | Grafana 앞 로그인. 로컬 실측 약 10MB |
-| 여유 | 636MB | |
+| 여유 | 316MB | |
 
 - 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트 몫이다.
 - 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. 부하 테스트 뒤 다시 나눈다.
@@ -347,7 +414,7 @@ docker stats --no-stream                            # 메모리 확인
 ├── log-archive.sh        journald 로그 → S3 logs/
 ├── deploy.sh             배포·되돌리기 (아래 "운영 배포")
 ├── .deploy.lock          .env 를 바꾸는 일(deploy.sh, write-env.sh)을 한 번에 하나만 돌리는 잠금 파일
-├── observability/        deploy/prod/observability (Alloy·Loki·Prometheus·Grafana 설정)
+├── observability/        deploy/prod/observability (Alloy·Loki·Prometheus·Tempo·Grafana 설정)
 ├── DEPLOYED_REF          파일을 받은 커밋
 ├── .env                  write-env.sh 가 만듦 (root 600)
 ├── metrics/              백업·로그 보관의 마지막 성공 시각(Alloy 가 읽음)
@@ -384,7 +451,7 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
   - 앱이 한 번도 뜨지 않은 새 DB는 스키마가 없어 `deploy.sh`가 덤프를 건너뛴다(덤프할 것이 없다). 스키마는 앱이 뜨면서 Flyway로 만든다.
 - 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
-- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
+- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). `${이름:-}`로 없어도 되게 읽는 값(`DEV_LOKI_PASSWORD`)은 선택 목록에 두어, 없으면 이름만 알린다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
 - 관측 설정(`observability/`)이나 `compose.yaml`·`Caddyfile`을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 위 `install.sh` 명령 뒤에 `&& cd /srv/checkout && docker compose up -d --no-deps <서비스>`를 붙여 한 명령으로 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다. `Caddyfile`이면 API 사이트까지 함께 뜨지 못한다. `caddy`는 `app`에 묶여 있어 `--no-deps`를 빼면 `.env`가 바뀐 `app`까지 다시 만들어진다.
 
 **DB 백업 확인**
@@ -474,16 +541,29 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 
 <!-- 이 제목을 바꾸면 deploy/prod/observability/grafana/provisioning/alerting/ 의 rules.yaml · user-features.yaml 의 runbook_url(#운영-서버-관측)도 함께 고친다. -->
 
-로그와 지표는 서버 안에 모으고, Cognito 로그인을 거친 Grafana 공개 주소로 본다. 관측 데이터를 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널뿐이다(Cognito에는 로그인 정보만 간다). 디스코드에는 Grafana 기본 메시지(경보 이름·라벨·설명·지표 값, Grafana 링크)가 가고, 규칙의 라벨·설명에는 로그 내용이나 회원 번호를 넣지 않는다. 설정 파일은 `deploy/prod/observability/`다.
+로그·지표·트레이스는 서버 안에 모으고, Cognito 로그인을 거친 Grafana 공개 주소로 본다. 관측 데이터를 바깥으로 보내는 것은 S3 `logs/`(로그 원본 보관)와 디스코드 운영 경보 채널뿐이다(Cognito에는 로그인 정보만 가고, 개발 서버 Loki에는 질의만 간다). 디스코드에는 Grafana 기본 메시지(경보 이름·라벨·설명·지표 값, Grafana 링크)가 가고, 규칙의 라벨·설명에는 로그 내용이나 회원 번호를 넣지 않는다. 설정 파일은 `deploy/prod/observability/`다.
 
 | 구성 | 하는 일 | 보관 |
 | --- | --- | --- |
-| Alloy | journald 로그(컨테이너는 `container`, 서버 서비스는 `unit` 라벨), 서버 지표(node exporter), 컨테이너 지표(cAdvisor), 상태 검사(서버 안 `app:8080`, 바깥 주소 `https://api.check-out.dev`), `metrics/*.prom`을 모은다. 앱 로그는 `log.level`을 `level` 라벨로 꺼낸다 | 없음 |
+| Alloy | journald 로그(컨테이너는 `container`, 서버 서비스는 `unit` 라벨), 서버 지표(node exporter), 컨테이너 지표(cAdvisor), 상태 검사(서버 안 `app:8080`, 바깥 주소 `https://api.check-out.dev`), `metrics/*.prom`, 앱 지표(서버 안 `app:8080/actuator/prometheus`에서 DB 커넥션 풀 · JVM 힙만)를 모은다. 앱 로그는 `log.level`을 `level` 라벨로 꺼낸다. 앱이 보낸 트레이스를 서버 안에서만 받아(OTLP HTTP 4318, 바깥 포트 없음) Tempo로 넘긴다 | 없음 |
 | Loki | 로그 검색 | 15일 |
 | Prometheus | 지표 | 15일(2GB 넘으면 오래된 것부터 지움) |
-| Grafana | 대시보드 "운영 서버 한눈에"와 경보. 데이터 소스·대시보드·경보 규칙·받을 곳(디스코드)·알림 정책은 파일로 두고 화면에서 고칠 수 없다 | |
+| Tempo | 트레이스(요청 하나가 거친 DB 쿼리 · 외부 호출 · 작업 처리, 아래 "트레이스") | 15일 |
+| Grafana | 대시보드와 경보. 대시보드는 `운영` 폴더(골든 시그널 네 개와 서버 상태를 보는 "운영 서버 한눈에", 컨테이너·도메인·수준·검색어로 거르는 "운영 로그", "운영 외부 API 실패 · 재호출")와 `개발` 폴더("개발 로그", "개발 외부 API 실패 · 재호출", 위 "개발 서버 로그")로 나뉜다. 데이터 소스·대시보드·경보 규칙·받을 곳(디스코드)·알림 정책은 파일로 두고 화면에서 고칠 수 없다 | |
 | oauth2-proxy | Grafana 앞 로그인. Cognito 로그인을 통과한 요청만 Grafana로 넘긴다(아래 "Grafana 접속") | 없음 |
 | `log-archive.sh` | 30분마다 journald 로그를 S3 `logs/<UTC 날짜>/<UTC 시각>.jsonl.gz`로 올린다. 올리기가 성공한 뒤에만 커서를 옮겨, 실패한 구간은 다음 실행이 다시 올린다 | 90일(PRD COMMON-07 이용 기록 90일) |
+
+**운영 서버 한눈에**: 맨 위에 API 요청의 골든 시그널 네 개를 숫자(위 기간 합계 · 지금 값)와 그래프로 둔다. 서버 상태 · 백업 · 컨테이너 · 로그 패널은 아래 "서버 · 백업 · 로그 상세" 줄을 펼쳐 본다.
+
+| 신호 | 보는 값 | 데이터 |
+| --- | --- | --- |
+| 지연 | 응답 시간 p50 · p95 · p99. 숫자 칸은 p95(1초 노랑, 3초 빨강) | Caddy 접속 로그의 `duration` |
+| 트래픽 | 요청 수, 그래프는 상태 2xx · 3xx · 4xx · 5xx 별 | Caddy 접속 로그 |
+| 에러 | 5xx 비율과 건수(1건 노랑, 1% 빨강). 4xx 는 요청 쪽 사정이라 넣지 않는다 | Caddy 접속 로그의 `status` |
+| 포화 | DB 커넥션 풀(쓰는 커넥션 / 풀 크기), JVM 힙, 앱 메모리(컨테이너 상한 `mem_limit` 대비), 서버 CPU · 메모리, 그래프에는 디스크와 커넥션을 기다리는 요청 수도(70% 노랑, 85% 빨강) | Prometheus(앱 지표 · cAdvisor · node exporter) |
+
+- 지연 · 트래픽 · 에러는 사용자가 받은 응답 그대로를 Caddy 접속 로그(`{container="checkout-caddy-1"}`, 문구 `handled request`)로 센다. Grafana 주소로 온 요청은 뺀다. 상태 확인(`/actuator/health`)은 Caddy 가 접속 로그에 남기지 않는다.
+- Caddyfile 의 접속 로그 형식(`status` · `duration` · `request.host` 필드, `wrap json`)을 바꾸면 이 네 패널의 질의도 고친다.
 
 **Grafana 접속**: `https://grafana.check-out.dev`. Caddy → oauth2-proxy → Grafana 순서로 간다. oauth2-proxy가 Cognito 로그인(이메일·비밀번호·OTP 앱)을 통과한 요청만 Grafana로 넘기고, Grafana는 oauth2-proxy가 붙인 이메일 헤더(`X-Forwarded-Email`)로 사람을 알아본다.
 
@@ -524,7 +604,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 지표 수집 멈춤 | Alloy가 서버 지표를 보내지 않음(다른 경보도 울리지 않을 수 있다) |
 | 앱 상태 검사 실패 | 서버 안 `app:8080/actuator/health`가 2분 넘게 200이 아님 |
 | 바깥 주소 상태 검사 실패 | `https://api.check-out.dev/actuator/health`가 2분 넘게 200이 아님. 앱은 정상인데 이것만 울리면 Caddy·인증서·DNS |
-| 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과 |
+| 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
 | 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
@@ -550,7 +630,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 
 | 경보 | 대응 |
 | --- | --- |
-| 작업이 실패로 끝남 | Explore에서 `{container="checkout-app-1"} \|~ "작업 실패로 끝낸다\|정리 5분 마감으로 끝낸다"`로 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 시각의 ERROR 로그를 본다. `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
+| 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 시각의 ERROR 로그를 본다. `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
 | Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
 | `checkout-prod-jobs-oldest-age` | 앱이 떠 있는지(`docker compose ps`), 워커가 켜져 있는지, 앱 로그에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
@@ -567,8 +647,30 @@ aws s3 ls s3://checkout-prod-backup-<계정 ID>/logs/2026/12/08/ --profile check
 aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profile checkout-prod | gunzip | grep checkout-app-1
 ```
 
-- Grafana Explore에서 Loki로 `{container="checkout-app-1", level="ERROR"}`처럼 찾는다. 앱 로그 본문은 JSON이라 `| json`으로 필드를 꺼낸다.
+- Grafana 대시보드 `운영 로그`에서 컨테이너·도메인·수준·검색어로 찾는다. 직접 질의하려면 Explore에서 Loki로 `{container="checkout-app-1", level="ERROR"}`처럼 찾고, 앱 로그 본문은 JSON이라 `| json`으로 필드를 꺼낸다.
 - 팀원 그룹은 `logs/`를 받아 볼 수 있다.
+
+**앱 지표**
+
+운영 앱만 `/actuator/prometheus`를 연다(`application-prod.yml`). 서버 안 Alloy가 30초마다 `app:8080`에서 읽고, DB 커넥션 풀(`hikaricp_connections*`)과 JVM 힙(`jvm_memory_*_bytes`의 `area="heap"`)만 Prometheus에 남긴다(시계열 약 12개). 나머지(요청 · 쿼리 시간 등)는 Caddy 로그와 트레이스로 보고, 모두 남기면 Prometheus 메모리를 많이 써서 버린다. Caddy는 `/actuator` 중 상태 확인(`/actuator/health`)만 바깥으로 넘기고 나머지는 404로 막는다(`test-scripts.sh`가 확인). 앱 보안 설정은 이 경로를 토큰 없이 받는다.
+
+**트레이스**
+
+운영 앱만 켠다(`application-prod.yml`). 개발 서버와 로컬은 끈다. 요청을 모두 남긴다(표본 비율 1.0). 앱은 Alloy 주소(`alloy:4318`)만 알고, Alloy가 Tempo로 넘긴다.
+
+- 보기: Explore에서 앱 로그 원본 줄(`{container="checkout-app-1"}`)을 펼치면 `traceId` 옆 "트레이스 보기"로 그 요청의 트레이스가 열린다. `운영 로그` 대시보드는 줄을 `도메인 · 위치 · 메시지`로 다시 써서 이 버튼이 없다. 줄을 펼쳐 `traceId` 값을 복사하고, Explore에서 데이터 소스 `Tempo`를 골라 그 값을 넣으면 열린다. 트레이스에서 구간을 고르면 "Logs for this span"으로 같은 `traceId`의 앱 로그를 본다. 직접 찾으려면 Explore에서 데이터 소스 `Tempo`를 고르고 Search에서 이름(`http post /api/v1/items` 등)이나 걸린 시간으로 찾는다.
+- 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다.
+- 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 로그인.
+- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업(멈춘 답변 정리 · 작업 다시 발행), 요청 · 작업 밖에서 돈 쿼리(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
+- 예외는 종류(`exception.type`)만 남는다. 예외 메시지 · 스택에는 외부 응답 본문이나 쿼리 값이 섞일 수 있어 Alloy가 Tempo로 넘기기 전에 지운다(`config.alloy`의 `scrub`). 스택은 같은 `traceId`의 앱 로그에서 본다.
+- 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너를 다시 만들므로 수 초 동안 API가 멈춘다.
+
+```bash
+# 내 터미널에서. 레포 루트
+printf false | terraform/scripts/put-param.sh TRACING_ENABLED
+# 서버에서 (root, cd /srv/checkout)
+./write-env.sh && docker compose up -d --force-recreate --no-deps app
+```
 
 **죽은 서버 조사**
 

@@ -4,6 +4,9 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.infra.external.ObservationRecorder
+import com.depromeet.checkout.infra.external.value
+import io.micrometer.observation.ObservationRegistry
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach
@@ -126,7 +129,25 @@ class GeminiEmbeddingClientTest {
         .at("/content/parts/0/text")
         .asString()
 
-    private fun clientWith(apiKey: String, dimension: Int) = GeminiEmbeddingClient(
+    @Test
+    fun `호출을 트레이스 구간으로 남긴다`() {
+        server.enqueue(json(200, """{"embedding":{"values":[0.6,0.8,0.0]},"usageMetadata":{"promptTokenCount":12}}"""))
+        val recorder = ObservationRecorder()
+
+        clientWith(
+            apiKey = "test-api-key",
+            dimension = 3,
+            observationRegistry = recorder.registry,
+        ).embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문"))
+
+        assertEquals(listOf(server.hostName), recorder.named("http.client.requests").map { it.value("client.name") })
+    }
+
+    private fun clientWith(
+        apiKey: String,
+        dimension: Int,
+        observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+    ) = GeminiEmbeddingClient(
         GeminiProperties(
             apiKey = apiKey,
             baseUrl = server.url("/").toString().removeSuffix("/"),
@@ -135,6 +156,7 @@ class GeminiEmbeddingClientTest {
             embeddingModel = "embedding-test",
             embeddingDimension = dimension,
         ),
+        observationRegistry = observationRegistry,
     )
 
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()

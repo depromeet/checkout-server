@@ -1,10 +1,12 @@
 package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.common.error.AppException
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 등록한 인가 코드에만 사용자를 돌려주는 [OAuthClient]. 모르는 코드는 실제 구현처럼 잘못된 인가 코드로 실패한다.
  * 연결 끊기는 끊은 제공자 사용자 ID 를 남기고, [unlinkFails] 가 참이면 실제 구현처럼 연동 실패로 끝낸다.
+ * 여러 스레드가 동시에 불러도 되게 남기는 목록은 동시 접근에 안전한 리스트다. 사용자 등록은 호출하기 전에 끝낸다.
  */
 class FakeOAuthClient(override val provider: AuthProvider = AuthProvider.KAKAO) : OAuthClient {
     private val users = mutableMapOf<String, OAuthUser>()
@@ -14,10 +16,10 @@ class FakeOAuthClient(override val provider: AuthProvider = AuthProvider.KAKAO) 
     }
 
     /** 테스트 확인용. 받은 리다이렉트 URI 를 순서대로 남긴다. */
-    val redirectUris = mutableListOf<String>()
+    val redirectUris: MutableList<String> = CopyOnWriteArrayList()
 
     /** 테스트 확인용. 연결을 끊은 제공자 사용자 ID 를 순서대로 남긴다. */
-    val unlinkedUserIds = mutableListOf<String>()
+    val unlinkedUserIds: MutableList<String> = CopyOnWriteArrayList()
 
     var unlinkFails = false
 

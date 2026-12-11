@@ -6,10 +6,12 @@ import com.depromeet.checkout.core.common.error.ErrorCode
 enum class AuthError(override val message: String, override val category: ErrorCategory) : ErrorCode {
     AUTH_REDIRECT_URI_NOT_ALLOWED("허용하지 않은 로그인 주소입니다.", ErrorCategory.BAD_REQUEST),
     AUTH_INVALID_OAUTH_CODE("로그인 정보가 올바르지 않습니다. 다시 로그인해 주세요.", ErrorCategory.BAD_REQUEST),
-    AUTH_OAUTH_UNAVAILABLE("로그인 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.", ErrorCategory.INTERNAL),
 
-    /** 로그인 제공자의 호출 한도 초과(429). 다른 연동 실패와 구분해 재시도 판단에 쓴다. 지금은 탈퇴의 연결 끊기만 구분한다. */
-    AUTH_OAUTH_RATE_LIMITED("요청이 많아 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.", ErrorCategory.INTERNAL),
+    /** 로그인 제공자에 닿지 못했거나 제공자가 실패했다(5xx · 응답 시간 초과 · 빈 응답 · 앱 정보 오류). */
+    AUTH_OAUTH_UNAVAILABLE("로그인 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.", ErrorCategory.SERVICE_UNAVAILABLE),
+
+    /** 로그인 제공자의 호출 한도 초과(429). 다른 연동 실패와 구분해 재시도 판단에 쓴다. 토큰 발급과 탈퇴의 연결 끊기가 구분한다. */
+    AUTH_OAUTH_RATE_LIMITED("요청이 많아 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.", ErrorCategory.UPSTREAM_RATE_LIMITED),
     AUTH_UNAUTHORIZED("로그인이 필요합니다.", ErrorCategory.UNAUTHORIZED),
     AUTH_TOKEN_EXPIRED("로그인 시간이 지났습니다.", ErrorCategory.UNAUTHORIZED),
     AUTH_INVALID_REFRESH_TOKEN("로그인이 만료되었습니다. 다시 로그인해 주세요.", ErrorCategory.UNAUTHORIZED),

@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAgreement
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -49,13 +50,20 @@ class JpaMemberRepository(
     override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
         credentialJpaRepository.findByProviderAndProviderUserIdAndRevokedAtIsNull(provider, providerUserId)?.toDomain()
 
+    /**
+     * 같은 계정의 활성 로그인 수단이 이미 있으면(동시에 온 첫 로그인의 늦은 쪽) 방금 저장한 회원 행을 지우고 먼저 가입한 회원을 알린다.
+     * 늦은 쪽의 삽입은 먼저 가입한 쪽이 커밋할 때까지 기다리므로, 이어서 읽으면 그 로그인 수단이 보인다.
+     */
     @Transactional
-    override fun signUp(member: Member, provider: AuthProvider, providerUserId: String): Member {
+    override fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult {
         val saved = memberJpaRepository.save(member.toEntity()).toDomain()
-        // 같은 계정의 활성 로그인 수단이 있으면 여기서 유일 제약 위반으로 실패하고 회원 저장도 롤백된다.
-        credentialJpaRepository.saveAndFlush(
-            MemberCredential.create(saved.id!!, provider, providerUserId, saved.createdAt).toEntity(),
-        )
-        return saved
+        credentialJpaRepository.insertActiveIfAbsent(saved.id!!, provider.name, providerUserId, saved.createdAt)
+            ?.let { return SignUpResult.SignedUp(saved) }
+
+        memberJpaRepository.deleteById(saved.id!!)
+        val existing = checkNotNull(findActiveCredential(provider, providerUserId)) {
+            "로그인 수단 삽입이 충돌했는데 활성 로그인 수단이 없다. 그 사이 연결이 끊겼다. provider=$provider"
+        }
+        return SignUpResult.AlreadySignedUp(existing.memberId)
     }
 }

@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.member
 
+import com.depromeet.checkout.core.common.error.AppException
 import java.time.Instant
 
 /**
@@ -54,8 +55,31 @@ data class Member(
      * 외부 AI(LLM)로 회원의 정보를 보내도 되는지. 활성 회원이고, 가입에 필요한 필수 약관에 모두 동의했고, 외부 AI 전송에 동의한 상태여야 한다.
      * 외부 AI 로 보내는 API 와 워커가 같은 기준으로 쓴다.
      */
-    fun canSendToExternalAi(): Boolean =
-        status == MemberStatus.ACTIVE && missingRequiredTerms().isEmpty() && aiTransferAgreed()
+    fun canSendToExternalAi(): Boolean = externalAiRefusalReason() == null
+
+    /**
+     * 외부 AI 로 보낼 수 없는 이유. 보낼 수 있으면 null 이다. [canSendToExternalAi] 의 조건을 앞에서부터 본다.
+     * 남은 필수 약관이 없는데 외부 AI 전송 동의 상태가 아니면 철회한 것이다. 외부 AI 전송 동의는 필수 약관이라
+     * 동의한 적이 없으면 [missingRequiredTerms] 에 남기 때문이다.
+     */
+    fun externalAiRefusalReason(): ExternalAiRefusalReason? = when {
+        status != MemberStatus.ACTIVE -> ExternalAiRefusalReason.MEMBER_NOT_ACTIVE
+        missingRequiredTerms().isNotEmpty() -> ExternalAiRefusalReason.REQUIRED_TERMS_MISSING
+        !aiTransferAgreed() -> ExternalAiRefusalReason.AI_TRANSFER_WITHDRAWN
+        else -> null
+    }
+
+    /**
+     * 외부 AI 로 보낼 수 없으면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다. 외부 AI 로 보내는 API 가 같은 문구로 거절하도록 이곳에서만 만든다.
+     * 로그에 남는 상세에는 이유와 남은 필수 약관을 담는다. 철회한 회원은 남은 필수 약관이 비어 있어 이유로 가른다.
+     */
+    fun requireExternalAiAllowed() {
+        val reason = externalAiRefusalReason() ?: return
+        throw AppException(
+            AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
+            "외부 AI 로 보낼 수 없는 회원 memberId=$id reason=$reason missing=${missingRequiredTerms()}",
+        )
+    }
 
     /**
      * 외부 AI 로 보낼 수 있게 된 시각의 상한. 지금 보낼 수 있으면 마지막 약관 동의 시각이고, 보낼 수 없으면 null 이다.
@@ -143,3 +167,15 @@ data class Member(
 }
 
 enum class MemberStatus { ACTIVE, WITHDRAWN }
+
+/** 외부 AI 로 보낼 수 없는 이유([Member.externalAiRefusalReason]). 로그로 원인을 가르는 데 쓴다. */
+enum class ExternalAiRefusalReason {
+    /** 탈퇴 등으로 활성 회원이 아니다. */
+    MEMBER_NOT_ACTIVE,
+
+    /** 가입에 필요한 필수 약관 동의가 남았다(가입 미완료). */
+    REQUIRED_TERMS_MISSING,
+
+    /** 외부 AI 전송 동의를 철회했다. 가입은 끝난 회원이다. */
+    AI_TRANSFER_WITHDRAWN,
+}

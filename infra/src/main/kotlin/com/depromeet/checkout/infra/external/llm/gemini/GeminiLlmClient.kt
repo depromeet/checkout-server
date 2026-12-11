@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
+import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -23,7 +24,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 프롬프트와 응답 원문은 로그·예외 메시지에 남기지 않는다. 실패는 상태 코드와 예외 종류만 남긴다.
  */
-class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
+class GeminiLlmClient(
+    private val properties: GeminiProperties,
+    private val observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+) : LlmClient {
     /** 응답 타임아웃마다 하나씩 만든다. 기본값과 채팅 답변의 타임아웃 두 가지만 쓴다. */
     private val restClients = ConcurrentHashMap<Duration, RestClient>()
 
@@ -31,6 +35,7 @@ class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
         timeout ?: properties.readTimeout,
     ) {
         RestClient.builder()
+            .observationRegistry(observationRegistry)
             .requestFactory(
                 JdkClientHttpRequestFactory(
                     HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),

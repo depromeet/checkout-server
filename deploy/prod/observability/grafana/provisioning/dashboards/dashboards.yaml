@@ -1,5 +1,7 @@
 apiVersion: 1
 
+# 대시보드 목록에서 운영·개발 폴더로 나눠 보인다(docs/deployment.md 7절 "개발 서버 로그"·"운영 서버 관측").
+# 파일 읽기는 하위 폴더까지 들어가므로, 폴더마다 다른 경로(compose.yaml 의 grafana 볼륨)를 준다.
 providers:
   - name: 운영
     folder: 운영
@@ -7,3 +9,10 @@ providers:
     allowUiUpdates: false
     options:
       path: /var/lib/grafana/dashboards
+
+  - name: 개발
+    folder: 개발
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards-dev

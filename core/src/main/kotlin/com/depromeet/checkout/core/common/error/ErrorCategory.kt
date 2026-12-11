@@ -17,5 +17,11 @@ enum class ErrorCategory {
 
     /** 하루 한도를 다 썼다(저장 · 다시 정리 · 재분류). */
     TOO_MANY_REQUESTS,
+
+    /** 외부 서비스가 호출 한도를 넘었다고 거절했다. 잠시 뒤 다시 하면 된다. 우리 장애가 아니라 ERROR 로 남기지 않는다. */
+    UPSTREAM_RATE_LIMITED,
+
+    /** 외부 서비스에 닿지 못했거나 외부 서비스가 실패했다(5xx · 응답 시간 초과 · 연결 실패 · 우리 설정 오류). 잠시 뒤 다시 할 수 있다. */
+    SERVICE_UNAVAILABLE,
     INTERNAL,
 }

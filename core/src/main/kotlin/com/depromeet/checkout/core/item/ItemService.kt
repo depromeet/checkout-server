@@ -137,9 +137,7 @@ class ItemService(
 
     /** S-3 저장물 상세. 정리 상태와 관계없이 준다. 조회 기록은 남기지 않는다(S-11). */
     fun detail(memberId: Long, itemId: Long): ItemDetail {
-        val item = savedItemRepository.findById(itemId)
-            ?.takeIf { it.memberId == memberId && it.deletedAt == null }
-            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        val item = savedItemRepository.getMine(memberId, itemId)
         val now = clock.instant()
         // 분류 중 · 결과는 자동 분류 대상(정리가 끝났거나 실패한 미분류 · AI 기타)에서만, 재분류 횟수는 재분류 대상에서만,
         // 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
@@ -166,16 +164,8 @@ class ItemService(
                 reclassifiedToday(memberId, now) >= limitSettings.reclassifyDaily,
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
             retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
-            retryInProgress = keepsCollection &&
-                RetryProgress.inProgress(
-                    item,
-                    jobRepository.findActiveRetry(listOf(itemId)),
-                    latestAnalyze ?: jobRepository.findLatestAnalyze(itemId),
-                    jobRepository.existsActiveEmbed(itemId),
-                    member,
-                    deadline,
-                    now,
-                ),
+            // 위에서 읽은 가장 최근 정리 작업은 쓰지 않는다. 다시 정리 판정은 재료를 정해진 순서로 다시 읽는다([isRetryInProgress]).
+            retryInProgress = keepsCollection && jobRepository.isRetryInProgress(item, deadline, now) { member },
         )
     }
 
@@ -188,7 +178,7 @@ class ItemService(
      */
     fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
         requireTermsAgreed(memberId)
-        val item = findMine(memberId, itemId)
+        val item = savedItemRepository.getMine(memberId, itemId)
         if (!item.canChooseCategory()) {
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
@@ -197,8 +187,8 @@ class ItemService(
         }
         if (item.category == category) return category
         if (savedItemRepository.changeCategory(itemId, category, clock.instant()) == 0) {
-            // 읽은 뒤에 지워졌거나(findMine 이 404) 정리 상태가 바뀌었다(409).
-            val current = findMine(memberId, itemId)
+            // 읽은 뒤에 지워졌거나(getMine 이 404) 정리 상태가 바뀌었다(409).
+            val current = savedItemRepository.getMine(memberId, itemId)
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
                 "itemId=$itemId processStatus=${current.processStatus}",
@@ -241,7 +231,7 @@ class ItemService(
      */
     fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
         requireTermsAgreed(memberId)
-        val item = findMine(memberId, itemId)
+        val item = savedItemRepository.getMine(memberId, itemId)
         val newMemo = SaveInput.memo(memo)
         if (!item.canEditMemo()) {
             throw AppException(ItemError.ITEM_MEMO_NOT_EDITABLE, "itemId=$itemId processStatus=${item.processStatus}")
@@ -272,26 +262,18 @@ class ItemService(
             .take(limit)
             .mapNotNull { (itemId, similarity) ->
                 // 벡터를 읽은 뒤 지워졌을 수 있어 다시 거른다.
-                savedItemRepository.findById(itemId)
-                    ?.takeIf { it.memberId == memberId && it.deletedAt == null }
+                savedItemRepository.findMine(memberId, itemId)
                     ?.let {
                         ItemSearchHit(it, savedItemRepository.findKeywords(itemId).map { k -> k.keyword }, similarity)
                     }
             }
     }
 
-    private fun findMine(memberId: Long, itemId: Long): SavedItem = savedItemRepository.findById(itemId)
-        ?.takeIf { it.memberId == memberId && it.deletedAt == null }
-        ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
-
     /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.canSendToExternalAi`). */
     private fun requireTermsAgreed(memberId: Long) {
         val member =
             memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        val missing = member.missingRequiredTerms()
-        if (!member.canSendToExternalAi()) {
-            throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "memberId=$memberId missing=$missing")
-        }
+        member.requireExternalAiAllowed()
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
@@ -299,26 +281,26 @@ class ItemService(
 
     /** S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다. */
     fun open(memberId: Long, itemId: Long, entryPath: EntryPath?) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.confirm(itemId, clock.instant())
         recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS)
     }
 
     /** S-5 북마크 켜기. 이미 켜져 있어도 성공이다. */
     fun bookmark(memberId: Long, itemId: Long) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.bookmark(itemId, clock.instant())
     }
 
     /** S-5 북마크 끄기. 이미 꺼져 있어도 성공이다. */
     fun unbookmark(memberId: Long, itemId: Long) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.unbookmark(itemId)
     }
 
     /** S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 확인으로 바꾸지 않는다. */
     fun view(memberId: Long, itemId: Long, entryPath: EntryPath?) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, VIEW_ENTRY_PATHS)
     }
 
@@ -388,18 +370,7 @@ class ItemService(
         val canSendToExternalAi = member?.canSendToExternalAi() ?: false
         // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
         val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
-            val id = item.id ?: return@mapNotNull null
-            id.takeIf {
-                RetryProgress.inProgress(
-                    item,
-                    jobRepository.findActiveRetry(listOf(id)),
-                    jobRepository.findLatestAnalyze(id),
-                    jobRepository.existsActiveEmbed(id),
-                    member,
-                    deadline,
-                    now,
-                )
-            }
+            item.id?.takeIf { jobRepository.isRetryInProgress(item, deadline, now) { member } }
         }.toSet()
         return items.map {
             ImportCard.of(

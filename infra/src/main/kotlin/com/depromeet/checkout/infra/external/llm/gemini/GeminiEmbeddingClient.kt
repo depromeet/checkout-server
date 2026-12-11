@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.llm.EmbeddingResponse
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmError
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -23,8 +24,12 @@ import java.net.http.HttpClient
  * 받은 벡터 차원이 설정과 다르면 실패로 본다. 응답에 토큰 수(`usageMetadata.promptTokenCount`)가 없으면 0 으로 돌려준다.
  * 보낸 문장과 응답 원문은 로그 · 예외 메시지에 남기지 않는다.
  */
-class GeminiEmbeddingClient(private val properties: GeminiProperties) : EmbeddingClient {
+class GeminiEmbeddingClient(
+    private val properties: GeminiProperties,
+    observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+) : EmbeddingClient {
     private val restClient: RestClient = RestClient.builder()
+        .observationRegistry(observationRegistry)
         .requestFactory(
             JdkClientHttpRequestFactory(
                 HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),

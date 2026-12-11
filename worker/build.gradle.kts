@@ -5,6 +5,9 @@ dependencies {
 
     implementation("org.springframework:spring-context")
     implementation("org.slf4j:slf4j-api")
+    // 작업 처리 구간(job.process)을 남기고, 채팅 답변 스레드에 질문 요청의 관측 문맥을 넘긴다.
+    implementation("io.micrometer:micrometer-observation")
+    implementation("io.micrometer:context-propagation")
 
     // core 의 가짜 저장소·큐로 서비스를 조립해 테스트한다.
     testImplementation(testFixtures(project(":core")))

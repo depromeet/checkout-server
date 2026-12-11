@@ -1,0 +1,238 @@
+{
+  "uid": "checkout-dev-logs",
+  "title": "개발 로그",
+  "description": "개발 서버(dev-api.check-out.dev) 앱 로그(7일 보관). 도메인·수준·검색어로 거른다. docs/deployment.md 7절 \"개발 서버 로그\".",
+  "timezone": "Asia/Seoul",
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "",
+  "tags": [
+    "개발"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "domain",
+        "label": "도메인",
+        "description": "고르지 않으면 전체. 에러 응답 줄은 에러 코드(ITEM_… → item, AUTH_… → member), 예외가 붙은 줄은 스택 트레이스에서 처음 나오는 우리 코드, 나머지는 로그를 남긴 클래스의 패키지로 정한다. 연동 코드는 쓰는 기능에 넣는다(카카오·JWT → member, 링크 → item, SQS·워커 → job).",
+        "type": "custom",
+        "query": "chat (채팅) : chat,item (저장물·링크) : item,member (회원·로그인) : member,job (작업 큐·예약 작업) : job,llm (LLM 호출) : llm,metric (지표 이벤트) : metric,common (공통·설정·에러 처리) : common,기타 (Spring 등 라이브러리) : 기타",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "name": "level",
+        "label": "수준",
+        "description": "고르지 않으면 전체.",
+        "type": "custom",
+        "query": "ERROR,WARN,INFO,DEBUG",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "name": "search",
+        "label": "검색",
+        "description": "메시지·클래스 이름·에러 코드·스택 트레이스 어디든 이 글자가 들어간 줄만 본다. 대소문자는 가리지 않는다.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "수준별 건수",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-dev"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "interval": "1m",
+      "maxDataPoints": 60,
+      "targets": [
+        {
+          "expr": "sum by (level) (count_over_time({env=\"dev\", container=\"checkout-app-1\", level=~\"$level\"} |~ `(?i)${search:regex}` | json log_logger=\"log.logger\", error_stack_trace=\"error.stack_trace\", message=\"message\" | drop __error__, __error_details__ | label_format src=`{{- $st := regexReplaceAll \"[[:space:]]at com[.]depromeet[.]checkout[.](?:core|api[.]web)[.]common[.]\" .error_stack_trace \" at -.\" -}}{{- $f := regexReplaceAll \"(?s)^.*?[[:space:]]at (com[.]depromeet[.]checkout[.][^ (]+[(][^)]*[)]).*$\" $st \"${1}\" -}}{{- if ne $f $st -}}{{ $f }}{{- else -}}{{ .log_logger }}{{- end -}}` | label_format domain=`{{- $raw := regexReplaceAll \"(?s)^[[]([A-Z]+)_[A-Z0-9_]*[^A-Z0-9_].*$\" .message \"${1}\" -}}{{- $c := \"\" -}}{{- if ne $raw .message -}}{{- $c = ToLower $raw -}}{{- $c = regexReplaceAll \"^auth$\" $c \"member\" -}}{{- $c = regexReplaceAll \"^link$\" $c \"item\" -}}{{- end -}}{{- if and $c (contains (printf \" %s \" $c) \" chat item member job llm metric \") -}}{{ $c }}{{- else if not (contains \"com.depromeet.checkout.\" .src) -}}기타{{- else -}}{{- $p := regexReplaceAll \"^com[.]depromeet[.]checkout[.]\" .src \"\" -}}{{- $p = regexReplaceAll \"^infra[.](?:external[.]kakao|security)[.]\" $p \"core.member.\" -}}{{- $p = regexReplaceAll \"^infra[.]external[.](?:link|item)[.]\" $p \"core.item.\" -}}{{- $p = regexReplaceAll \"^(?:infra[.]external[.]queue|worker)[.]\" $p \"core.job.\" -}}{{- $p = regexReplaceAll \"^infra[.]external[.]llm[.]\" $p \"core.llm.\" -}}{{- $p = regexReplaceAll \"^(?:api[.]web|infra[.]storage[.]postgresql)[.]\" $p \"core.\" -}}{{- $d := regexReplaceAll \"^core[.]([a-z0-9_]+)[.].*$\" $p \"${1}\" -}}{{- if eq $d $p -}}common{{- else -}}{{ $d }}{{- end -}}{{- end -}}`, where=`{{- regexReplaceAll \"^(?:[a-z0-9_]+[.])*\" .src \"\" -}}` | domain=~\"$domain\" | label_format level=`{{ or .level \"수준 없음\" }}` | keep level [$__auto]))",
+          "legendFormat": "{{level}}",
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ERROR"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "WARN"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "INFO"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DEBUG"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "수준 없음"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "로그",
+      "description": "최근 것이 위에 온다. 줄은 \"도메인 · 위치 · 메시지 (예외 종류)\"다. 위치는 예외가 붙은 줄이면 스택 트레이스에서 처음 나오는 우리 코드(클래스.메서드(파일:줄)), 아니면 로그를 남긴 클래스다. 줄을 누르면 스택 트레이스 전체 등 나머지 내용이 나온다.",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-dev"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 20
+      },
+      "targets": [
+        {
+          "expr": "{env=\"dev\", container=\"checkout-app-1\", level=~\"$level\"} |~ `(?i)${search:regex}` | json | drop __error__, __error_details__ | label_format src=`{{- $st := regexReplaceAll \"[[:space:]]at com[.]depromeet[.]checkout[.](?:core|api[.]web)[.]common[.]\" .error_stack_trace \" at -.\" -}}{{- $f := regexReplaceAll \"(?s)^.*?[[:space:]]at (com[.]depromeet[.]checkout[.][^ (]+[(][^)]*[)]).*$\" $st \"${1}\" -}}{{- if ne $f $st -}}{{ $f }}{{- else -}}{{ .log_logger }}{{- end -}}` | label_format domain=`{{- $raw := regexReplaceAll \"(?s)^[[]([A-Z]+)_[A-Z0-9_]*[^A-Z0-9_].*$\" .message \"${1}\" -}}{{- $c := \"\" -}}{{- if ne $raw .message -}}{{- $c = ToLower $raw -}}{{- $c = regexReplaceAll \"^auth$\" $c \"member\" -}}{{- $c = regexReplaceAll \"^link$\" $c \"item\" -}}{{- end -}}{{- if and $c (contains (printf \" %s \" $c) \" chat item member job llm metric \") -}}{{ $c }}{{- else if not (contains \"com.depromeet.checkout.\" .src) -}}기타{{- else -}}{{- $p := regexReplaceAll \"^com[.]depromeet[.]checkout[.]\" .src \"\" -}}{{- $p = regexReplaceAll \"^infra[.](?:external[.]kakao|security)[.]\" $p \"core.member.\" -}}{{- $p = regexReplaceAll \"^infra[.]external[.](?:link|item)[.]\" $p \"core.item.\" -}}{{- $p = regexReplaceAll \"^(?:infra[.]external[.]queue|worker)[.]\" $p \"core.job.\" -}}{{- $p = regexReplaceAll \"^infra[.]external[.]llm[.]\" $p \"core.llm.\" -}}{{- $p = regexReplaceAll \"^(?:api[.]web|infra[.]storage[.]postgresql)[.]\" $p \"core.\" -}}{{- $d := regexReplaceAll \"^core[.]([a-z0-9_]+)[.].*$\" $p \"${1}\" -}}{{- if eq $d $p -}}common{{- else -}}{{ $d }}{{- end -}}{{- end -}}`, where=`{{- regexReplaceAll \"^(?:[a-z0-9_]+[.])*\" .src \"\" -}}` | domain=~\"$domain\" | drop src | line_format `{{- if .message -}}{{ .domain }} · {{ if .where }}{{ .where }} · {{ end }}{{ .message }}{{ if .error_type }} ({{ regexReplaceAll \"^.*[.]\" .error_type \"\" }}){{ end }}{{- else -}}{{ __line__ }}{{- end -}}`",
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "prettifyLogMessage": false,
+        "dedupStrategy": "none"
+      }
+    }
+  ],
+  "editable": false
+}

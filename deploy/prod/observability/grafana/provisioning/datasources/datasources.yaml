@@ -15,3 +15,42 @@ datasources:
     access: proxy
     url: http://loki:3100
     editable: false
+    jsonData:
+      # 앱 로그(ECS JSON)의 traceId 를 Tempo 트레이스 링크로 바꾼다. Explore 에서 원본 줄을 펼치면 "트레이스 보기" 버튼이 보인다.
+      # 줄 글자에서 찾으므로 줄을 다시 쓰는 `운영 로그` 대시보드에는 버튼이 없다(docs/deployment.md 7절 "트레이스").
+      derivedFields:
+        - name: traceId
+          matcherRegex: '"traceId":"(\w+)"'
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+          urlDisplayLabel: 트레이스 보기
+
+  # 운영 트레이스(15일 보관). 트레이스에서 같은 trace ID 의 앱 로그로 넘어간다.
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        customQuery: true
+        query: '{container="checkout-app-1"} |= "$${__trace.traceId}"'
+      nodeGraph:
+        enabled: true
+
+  # 개발 서버 Loki(7일 보관). 개발 서버 Caddy 가 운영 서버 IP 에서 온 GET 만 Basic 인증을 거쳐 넘긴다(docs/deployment.md 7절 "개발 서버 로그").
+  # 비밀번호(DEV_LOKI_PASSWORD)가 없으면 이 데이터 소스만 401 로 실패한다.
+  - name: Loki (개발)
+    uid: loki-dev
+    type: loki
+    access: proxy
+    url: https://dev-api.check-out.dev
+    basicAuth: true
+    basicAuthUser: grafana
+    secureJsonData:
+      basicAuthPassword: $DEV_LOKI_PASSWORD
+    editable: false

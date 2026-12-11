@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -31,21 +32,23 @@ class AuthService(
     /**
      * 제공자 인가 코드로 로그인한다. [redirectUri] 는 인가 코드를 받은 웹 콜백 주소다. 처음 보는 제공자 계정이면 가입시킨다.
      * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 가입은 저장소 메서드 하나([MemberRepository.signUp])로 커밋한다.
+     * 같은 제공자 계정의 첫 로그인이 동시에 와서 가입이 겹치면, 늦은 쪽은 먼저 가입한 회원으로 로그인하고 새 회원이 아니다.
      */
     fun login(provider: AuthProvider, authorizationCode: String, redirectUri: String): LoginResult {
         val client = checkNotNull(oauthClients[provider]) { "로그인 제공자 구현이 없다: $provider" }
         val user = client.fetchUser(authorizationCode, redirectUri)
 
         val credential = memberRepository.findActiveCredential(user.provider, user.providerUserId)
-        val member = if (credential == null) {
-            signUp(user)
-        } else {
-            checkNotNull(memberRepository.findById(credential.memberId)) { "로그인 수단의 회원이 없다: ${credential.memberId}" }
+        val signUp = if (credential == null) signUp(user) else null
+        val member = when (signUp) {
+            is SignUpResult.SignedUp -> signUp.member
+            is SignUpResult.AlreadySignedUp -> findCredentialMember(signUp.memberId)
+            null -> findCredentialMember(credential!!.memberId)
         }
         val memberId = member.id!!
         return LoginResult(
             memberId = memberId,
-            newMember = credential == null,
+            newMember = signUp is SignUpResult.SignedUp,
             termsAgreementRequired = member.missingRequiredTerms().isNotEmpty(),
             // 로그인할 때마다 새 토큰 묶음을 시작한다.
             tokens = issueTokens(memberId, UUID.randomUUID(), clock.instant()),
@@ -182,9 +185,13 @@ class AuthService(
         val revokedAt = checkNotNull(stored.revokedAt)
         if (now.isAfter(revokedAt.plus(settings.refreshTokenReuseGrace))) {
             val deleted = refreshTokenRepository.deleteAllByFamilyId(stored.familyId)
+            // 폐기 뒤 지난 시간을 남겨 동시 재발급이 유예를 조금 넘긴 것인지, 오래된 토큰이 다시 온 것인지 가른다.
+            val sinceRevoked = Duration.between(revokedAt, now)
             throw AppException(
                 AuthError.AUTH_INVALID_REFRESH_TOKEN,
-                "로테이션된 리프레시 토큰 재사용(탈취 감지) id=${stored.id} memberId=${stored.memberId}, 같은 묶음 토큰 ${deleted}개 삭제",
+                "로테이션된 리프레시 토큰 재사용(탈취 감지) id=${stored.id} memberId=${stored.memberId}, " +
+                    "폐기 뒤 ${sinceRevoked.seconds}초 지나 다시 옴(유예 ${settings.refreshTokenReuseGrace.seconds}초), " +
+                    "같은 묶음 토큰 ${deleted}개 삭제",
             )
         }
         rejectIfExpired(stored, now)
@@ -220,10 +227,13 @@ class AuthService(
         return IssuedTokens(accessToken.value, accessToken.expiresAt, refreshToken, stored.expiresAt)
     }
 
-    private fun signUp(user: OAuthUser): Member {
+    private fun signUp(user: OAuthUser): SignUpResult {
         val member = Member.create(nicknameOf(user), user.email, clock.instant())
         return memberRepository.signUp(member, user.provider, user.providerUserId)
     }
+
+    private fun findCredentialMember(memberId: Long): Member =
+        checkNotNull(memberRepository.findById(memberId)) { "로그인 수단의 회원이 없다: $memberId" }
 
     /** 제공자가 닉네임을 주지 않으면(동의 안 함) 기본 닉네임을 쓰고, 길면 자른다. */
     private fun nicknameOf(user: OAuthUser): String {

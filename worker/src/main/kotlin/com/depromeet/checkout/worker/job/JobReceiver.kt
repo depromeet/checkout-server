@@ -2,6 +2,8 @@ package com.depromeet.checkout.worker.job
 
 import com.depromeet.checkout.core.job.JobQueue
 import com.depromeet.checkout.core.job.ProcessingJobService
+import io.micrometer.observation.Observation
+import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.ExecutorService
@@ -11,12 +13,16 @@ import java.util.concurrent.TimeUnit
 /**
  * 작업 큐에서 메시지를 받아 [ProcessingJobService.process] 에 넘긴다. 동시에 처리하는 수는 [concurrency] 를 넘지 않는다.
  * 처리 칸이 빈 만큼만 받으므로, 받은 메시지가 처리를 기다리며 가시성 제한 시간을 써 버리지 않는다.
+ *
+ * 작업 하나를 `job.process` 구간으로 남긴다. 트레이싱이 켜져 있으면 작업마다 트레이스 하나가 되고, 그 안에 DB · LLM 구간이 붙는다.
+ * 작업을 발행한 요청의 트레이스와는 잇지 않는다.
  */
 class JobReceiver(
     private val jobQueue: JobQueue,
     private val service: ProcessingJobService,
     concurrency: Int,
     private val executor: ExecutorService,
+    private val observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
 ) {
     init {
         require(concurrency >= 1) { "동시 처리 수는 1 이상이다" }
@@ -44,7 +50,9 @@ class JobReceiver(
         messages.forEach { message ->
             executor.execute {
                 try {
-                    service.process(message)
+                    Observation.createNotStarted(PROCESS, observationRegistry)
+                        .highCardinalityKeyValue(JOB_ID, message.jobId.toString())
+                        .observe { service.process(message) }
                 } catch (e: Exception) {
                     // 메시지를 지우지 않았으므로 가시성 제한 시간 뒤 다시 온다. 예외 메시지에 사용자 데이터가 있을 수 있어 종류만 남긴다.
                     log.warn("작업 처리 중 오류: jobId={}, cause={}", message.jobId, e.javaClass.simpleName)
@@ -70,5 +78,7 @@ class JobReceiver(
 
     companion object {
         private val log = LoggerFactory.getLogger(JobReceiver::class.java)
+        private const val PROCESS = "job.process"
+        private const val JOB_ID = "job.id"
     }
 }
