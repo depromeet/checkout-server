@@ -42,21 +42,24 @@ class MethodTracingConfig {
         @Bean
         @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
         fun methodTracingAdvisor(registry: ObjectProvider<ObservationRegistry>): Advisor =
-            DefaultPointcutAdvisor(MethodTracingPointcut, MethodTracingInterceptor(registry)).apply {
+            DefaultPointcutAdvisor(MethodTracingPointcut(), MethodTracingInterceptor(registry)).apply {
                 order = Ordered.HIGHEST_PRECEDENCE
             }
     }
 }
 
 /**
- * core · infra 패키지의 열린 빈 클래스에서 직접 선언한 public 메서드를 고른다. 설정 클래스는 뺀다.
- * 요청 하나에서 목록 항목 수만큼 불리는 계산용 빈은 [skipClasses]에 넣는다. 넣지 않으면 저장물 수만큼 구간이 생긴다.
+ * core · infra 패키지의 열린 빈 클래스에서 public 메서드를 고른다. 설정 클래스는 뺀다.
+ * - 요청 하나에서 목록 항목 수만큼 불리는 계산용 빈은 [skipClasses]에 넣는다. 넣지 않으면 저장물 수만큼 구간이 생긴다.
+ * - 물려받은 public final 메서드가 있는 클래스는 감싸지 않는다. 프록시가 그 메서드를 가로채지 못해,
+ *   주입받은 필드가 빈 프록시 객체에서 실행되어 운영(트레이싱 켬)에서만 실패한다.
  */
-internal object MethodTracingPointcut : StaticMethodMatcherPointcut() {
-    private val packages = listOf("com.depromeet.checkout.core.", "com.depromeet.checkout.infra.")
+internal class MethodTracingPointcut(
+    private val packages: List<String> = listOf("com.depromeet.checkout.core.", "com.depromeet.checkout.infra."),
+    private val skipClasses: Set<String> = setOf("com.depromeet.checkout.infra.external.item.GuavaRegistrableDomains"),
+) : StaticMethodMatcherPointcut() {
     private val skipAnnotations = listOf(Configuration::class.java, ConfigurationProperties::class.java)
     private val objectMethods = setOf("toString", "hashCode", "equals")
-    private val skipClasses = setOf("com.depromeet.checkout.infra.external.item.GuavaRegistrableDomains")
 
     init {
         classFilter = ClassFilter { traced(ClassUtils.getUserClass(it)) }
@@ -66,7 +69,12 @@ internal object MethodTracingPointcut : StaticMethodMatcherPointcut() {
         type.name !in skipClasses &&
         !type.isInterface &&
         !Modifier.isFinal(type.modifiers) &&
-        skipAnnotations.none { AnnotatedElementUtils.hasAnnotation(type, it) }
+        skipAnnotations.none { AnnotatedElementUtils.hasAnnotation(type, it) } &&
+        type.methods.none {
+            it.declaringClass != Any::class.java &&
+                Modifier.isFinal(it.modifiers) &&
+                !Modifier.isStatic(it.modifiers)
+        }
 
     override fun matches(method: Method, targetClass: Class<*>): Boolean = Modifier.isPublic(method.modifiers) &&
         !method.isSynthetic &&

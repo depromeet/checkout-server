@@ -483,6 +483,7 @@ contains "$here/observability/alloy/config.alloy" 'endpoint = "tempo:4317"' "all
 contains "$here/observability/tempo/config.yaml" "endpoint: 0.0.0.0:4317" "tempo: Alloy 가 넘긴 트레이스(OTLP gRPC)를 받음"
 contains "$here/observability/tempo/config.yaml" "processors: [local-blocks]" "tempo: Drilldown 의 API별 그래프를 위해 최근 구간을 모음"
 lacks "$here/observability/tempo/config.yaml" "remote_write" "tempo: 트레이스에서 만든 지표를 Prometheus 로 보내지 않음"
+contains "$here/observability/tempo/config.yaml" "flush_to_storage: false" "tempo: Drilldown 용으로 모은 구간을 저장소에 한 번 더 쓰지 않음"
 # 로그 → 트레이스 링크는 로그가 남은 동안 열려야 한다. 트레이스 보관이 짧으면 오래된 로그의 링크가 빈 화면이 된다.
 tempo_retention=$(sed -nE 's/^ +block_retention: (.+)$/\1/p' "$here/observability/tempo/config.yaml")
 loki_retention=$(sed -nE 's/^ +retention_period: (.+)$/\1/p' "$here/observability/loki/config.yaml")
