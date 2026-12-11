@@ -55,6 +55,23 @@ class JpaProcessingDeadlineTest : StorageTest() {
     }
 
     @Test
+    fun `벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때로 마감 후보를 고른다`() {
+        val lateEmbed = item().also {
+            failed(create(it, JobReason.RETRY, at = EARLIER))
+            create(it, JobReason.RETRY, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
+        }
+        val recentRequest = item().also {
+            failed(create(it, JobReason.RETRY, at = CUTOFF.plusMillis(1)))
+            create(it, JobReason.MEMO_CHANGED, at = EARLIER, type = JobType.EMBED)
+        }
+
+        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
+
+        assertEquals(true, lateEmbed in found)
+        assertEquals(false, recentRequest in found)
+    }
+
+    @Test
     fun `저장물의 진행 중인 작업을 종류와 사유를 가리지 않고 찾는다`() {
         val itemId = item()
         val analyze = create(itemId, JobReason.INITIAL)

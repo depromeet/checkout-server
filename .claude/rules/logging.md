@@ -87,6 +87,8 @@ paths:
 | `cause` | 원인 예외의 종류. `AppException`이면 에러 코드 이름, 아니면 예외 클래스의 `simpleName`. `core/common/error`의 `causeName`으로 만든다 |
 | `detail` | `AppException.detail` |
 | `miss` | 링크 수집 누락 사유(`FetchMiss` 이름) |
+| `platform` | 저장물 플랫폼(`Platform` 이름) |
+| `stage` | 정리 5분 마감 때 정리가 머물던 단계(`ProcessingStage` 이름) |
 | `event` | 행동 이벤트 이름(`BehaviorEventName.code`) |
 | `count` | 바꾼 · 지운 건수 |
 | `used`, `limit` | 사용량과 상한 |
@@ -133,6 +135,7 @@ paths:
 | | 재시도 · 실패로 끝냄 | WARN | `jobId`, `savedItemId`, `attempt`, `code`, `cause`, `detail` |
 | | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `attempt`, `code` |
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
+| | 정리 5분 마감으로 정리 실패로 끝냄(예약 작업, 저장물마다) | WARN | `savedItemId`, `platform`, `stage` |
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
 | 채팅 답변 | 답변 실패 | WARN | `chatMessageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |

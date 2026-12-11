@@ -299,6 +299,9 @@ class ItemWriteService(
      * 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)이면 대상이 아니다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 메모로 만든 결과라
      * 저장하고, 벡터 작업이 정리 완료로 바꾸지 않는다([EmbedJobHandler]). 작업 행 → 저장물 행 순서로 잠가 작업 완료 트랜잭션과 순서가 같다.
      * 바꾼 것이 있을 때만 끝낸 저장물을 돌려준다.
+     *
+     * 다른 정리 실패처럼 메모가 있고 카테고리가 없으면([SavedItem.classifiesMemoOnFailure]) 메모 자동 분류 작업과 메모 벡터 작업을 함께
+     * 만든다(PRD PROCESS-02, [AnalyzeJobHandler.onFailed]). 마감은 작업 실패 처리를 거치지 않아 여기서 만든다.
      */
     @Transactional
     fun failOverdueProcessing(itemId: Long, now: Instant): DeadlineEnded? {
@@ -315,7 +318,16 @@ class ItemWriteService(
             return null
         }
         if (savedItemRepository.failByDeadline(itemId, now) == 0) return null
-        return DeadlineEnded(itemId, item.platform, ProcessingStage.of(active))
+        // 앞에서 읽은 저장물은 그사이 메모 · 카테고리가 바뀌었을 수 있어, 행을 잠근 뒤 다시 읽는다.
+        val nextJobIds = if (savedItemRepository.findById(itemId)?.classifiesMemoOnFailure() == true) {
+            listOfNotNull(
+                jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, now))?.id,
+                jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, now))?.id,
+            )
+        } else {
+            emptyList()
+        }
+        return DeadlineEnded(itemId, item.platform, ProcessingStage.of(active), nextJobIds)
     }
 
     /** 5분 마감을 재는 요청 시각. 마감 대상이 아니면 null 이다([failOverdueProcessing]). */

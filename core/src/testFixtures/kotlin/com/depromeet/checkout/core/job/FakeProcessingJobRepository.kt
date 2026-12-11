@@ -134,16 +134,25 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         jobs.values.filter { it.savedItemId == savedItemId && it.status in ACTIVE }.sortedBy { it.id }
 
     @Synchronized
-    override fun findSavedItemIdsWithActiveProcessing(createdUntil: Instant, limit: Int): List<Long> = jobs.values
+    override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> = jobs.values
         .filter {
             it.status in ACTIVE &&
-                !it.createdAt.isAfter(createdUntil) &&
                 (it.jobType == JobType.EMBED || it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY)
         }
-        .sortedBy { it.createdAt }
-        .map { it.savedItemId }
+        .map { it.savedItemId to requestedAt(it) }
+        .filter { !it.second.isAfter(requestedUntil) }
+        .sortedBy { it.second }
+        .map { it.first }
         .distinct()
         .take(limit)
+
+    /** 마감 후보의 요청 시각. 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
+    private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED) {
+        jobs.values.filter { it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE }
+            .maxOfOrNull { it.createdAt } ?: job.createdAt
+    } else {
+        job.createdAt
+    }
 
     @Synchronized
     override fun existsActiveAnalyze(savedItemId: Long): Boolean =

@@ -62,8 +62,8 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun findActive(savedItemId: Long): List<ProcessingJob> =
         jobJpaRepository.findBySavedItemIdAndStatusInOrderById(savedItemId, ACTIVE).map { it.toDomain() }
 
-    override fun findSavedItemIdsWithActiveProcessing(createdUntil: Instant, limit: Int): List<Long> =
-        jobJpaRepository.findSavedItemIdsWithActiveProcessing(createdUntil, limit)
+    override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> =
+        jobJpaRepository.findSavedItemIdsWithActiveProcessing(requestedUntil, limit)
 
     override fun existsActiveAnalyze(savedItemId: Long): Boolean = jobJpaRepository.existsActiveAnalyze(savedItemId)
 

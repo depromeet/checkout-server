@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
+import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
@@ -10,6 +11,7 @@ import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
+import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
@@ -17,6 +19,9 @@ import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -28,6 +33,7 @@ import kotlin.test.assertTrue
  * 정리 5분 마감 예약 작업(spec `be/api-import.md` 2절 `failReason`, PRD IMPORT-03). 처음 정리 · 다시 정리를 요청하고 5분이 지나도
  * 정리 완료가 되지 않은 저장물을 정리 실패(일시적 오류)로 끝내고 남은 작업을 끝낸다.
  */
+@ExtendWith(OutputCaptureExtension::class)
 class ItemProcessingDeadlineTest {
     private val clock = FixedClock(NOW)
     private val items = FakeSavedItemRepository()
@@ -73,6 +79,41 @@ class ItemProcessingDeadlineTest {
         val job = jobs.findById(analyze.id!!)!!
         assertEquals(JobStatus.FAILED, job.status)
         assertEquals(AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, job.lastErrorCode)
+        // 메모가 없어 메모 자동 분류를 만들지 않는다.
+        assertTrue(jobs.findActive(itemId).isEmpty())
+        assertTrue(queue.published.isEmpty())
+    }
+
+    @Test
+    fun `메모가 있고 카테고리가 없는 저장물이 마감으로 정리 실패가 되면 메모 자동 분류와 메모 벡터 작업을 만들어 발행한다`() {
+        val itemId = item(ProcessStatus.PROCESSING, memo = "나트랑 숙소")
+        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        assertFailedTemporary(itemId)
+        val next = jobs.findActive(itemId)
+        assertEquals(
+            setOf(JobType.ANALYZE to JobReason.MEMO_CLASSIFY, JobType.EMBED to JobReason.MEMO_CHANGED),
+            next.map { it.jobType to it.reason }.toSet(),
+        )
+        assertEquals(next.map { it.id!! }.toSet(), queue.published.toSet())
+    }
+
+    @Test
+    fun `마감으로 끝낸 로그는 경보 job-failed 가 찾는 문구와 형식을 지킨다`(output: CapturedOutput) {
+        val itemId = item(ProcessStatus.PROCESSING)
+        val analyze = job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        jobs.start(analyze.id!!, clock.instant(), clock.instant())
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        // 경보 job-failed(user-features.yaml)가 이 문구를 센다.
+        val line = output.out.lines().single { "정리 5분 마감으로 끝낸다" in it }
+        assertTrue(" WARN " in line, line)
+        assertTrue(line.endsWith("정리 5분 마감으로 끝낸다: savedItemId=$itemId, platform=BLOG, stage=ANALYZING"), line)
     }
 
     @Test
@@ -247,6 +288,48 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
+    fun `다시 정리의 정리가 마감 직전에 끝나 벡터 작업이 늦게 생겨도 요청하고 5분이 지나면 일시적 오류가 된다`() {
+        val itemId = failedWithCategory(ItemFailReason.DAILY_LIMIT)
+        val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)
+        clock.advance(LIMIT.minusSeconds(10))
+        done(retry)
+        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        clock.advance(Duration.ofSeconds(10))
+
+        val ended = service.failOverdueProcessing()
+
+        assertEquals(1, ended)
+        assertFailedTemporary(itemId)
+        assertEquals(AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, jobs.findById(retryEmbed.id!!)!!.lastErrorCode)
+    }
+
+    @Test
+    fun `예약 작업보다 먼저 끝난 다시 정리의 벡터 작업은 마감이 지났으면 일시적 오류로 끝낸다`() {
+        val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
+        val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)
+        clock.advance(LIMIT.minusSeconds(10))
+        done(retry)
+        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        clock.advance(Duration.ofSeconds(10))
+
+        runEmbed(retryEmbed)
+
+        assertFailedTemporary(itemId)
+    }
+
+    @Test
+    fun `마감이 지난 다시 정리의 벡터 작업이 하루 한도로 실패해도 일시적 오류로 끝낸다`() {
+        val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
+        done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
+        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        clock.advance(LIMIT)
+
+        embedHandler.onFailed(retryEmbed, JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
+
+        assertFailedTemporary(itemId)
+    }
+
+    @Test
     fun `실행 중이던 정리 작업은 마감으로 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다`() {
         val itemId = item(ProcessStatus.PENDING)
         val analyze = job(itemId, JobType.ANALYZE, JobReason.INITIAL)
@@ -287,8 +370,8 @@ class ItemProcessingDeadlineTest {
         assertNull(items.findById(itemId)!!.failCode)
     }
 
-    private fun item(status: ProcessStatus, owner: Long = memberId): Long = items.put(
-        savedItem(memberId = owner, processStatus = status, category = null, createdAt = clock.instant()),
+    private fun item(status: ProcessStatus, owner: Long = memberId, memo: String? = null): Long = items.put(
+        savedItem(memberId = owner, processStatus = status, category = null, memo = memo, createdAt = clock.instant()),
     ).id!!
 
     private fun failedWithCategory(reason: ItemFailReason): Long = items.put(
@@ -297,6 +380,18 @@ class ItemProcessingDeadlineTest {
             processStatus = ProcessStatus.FAILED,
             failCode = reason,
             category = Category.PLACE,
+            createdAt = clock.instant(),
+        ),
+    ).id!!
+
+    /** 벡터를 만들 요약이 있는, 카테고리가 있는 정리 실패 저장물. */
+    private fun failedWithSummary(reason: ItemFailReason): Long = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.FAILED,
+            failCode = reason,
+            category = Category.PLACE,
+            summary = "성수동 카페 소개",
             createdAt = clock.instant(),
         ),
     ).id!!

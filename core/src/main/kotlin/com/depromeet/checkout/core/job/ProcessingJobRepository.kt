@@ -65,10 +65,12 @@ interface ProcessingJobRepository {
     fun findActive(savedItemId: Long): List<ProcessingJob>
 
     /**
-     * 정리 5분 마감 후보([com.depromeet.checkout.core.item.ProcessingDeadline]). [createdUntil] 까지(같은 시각 포함) 만든 진행 중인 작업이 있는 저장물.
-     * 처음 정리 · 다시 정리 작업과 벡터 작업(사유를 가리지 않는다. 다시 정리를 마무리하는 메모 벡터가 있다)만 본다. 오래된 작업 순서로 [limit] 개까지.
+     * 정리 5분 마감 후보([com.depromeet.checkout.core.item.ProcessingDeadline]). [requestedUntil] 까지(같은 시각 포함) 요청한 진행 중인 작업이 있는 저장물.
+     * 처음 정리 · 다시 정리 작업과 벡터 작업(사유를 가리지 않는다. 다시 정리를 마무리하는 메모 벡터가 있다)만 본다. 오래된 요청 순서로 [limit] 개까지.
+     * 요청 시각은 정리 작업이면 그 작업을 만든 때, 벡터 작업이면 그 저장물의 가장 최근 정리 작업을 만든 때(없으면 벡터 작업을 만든 때)다.
+     * 벡터 작업은 정리가 끝날 때 만들어져, 그 생성 시각으로 재면 마감 직전에 정리가 끝난 저장물이 5분 더 후보에서 빠진다.
      */
-    fun findSavedItemIdsWithActiveProcessing(createdUntil: Instant, limit: Int): List<Long>
+    fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long>
 
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveAnalyze(savedItemId: Long): Boolean

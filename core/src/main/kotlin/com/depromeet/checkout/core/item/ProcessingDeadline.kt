@@ -30,8 +30,16 @@ data class ProcessingDeadline(val limit: Duration) {
     fun isOver(requestedAt: Instant, now: Instant): Boolean = !now.isBefore(requestedAt.plus(limit))
 }
 
-/** 정리 5분 마감 예약 작업이 정리 실패로 끝낸 저장물. 로그에 남긴다. 사용자가 저장한 내용(주소 · 메모)은 담지 않는다. */
-data class DeadlineEnded(val savedItemId: Long, val platform: Platform, val stage: ProcessingStage)
+/**
+ * 정리 5분 마감 예약 작업이 정리 실패로 끝낸 저장물. 로그에 남긴다. 사용자가 저장한 내용(주소 · 메모)은 담지 않는다.
+ * [nextJobIds] 는 정리 실패 직후 만든 메모 자동 분류 · 메모 벡터 작업이다. 커밋 뒤 서비스가 발행한다.
+ */
+data class DeadlineEnded(
+    val savedItemId: Long,
+    val platform: Platform,
+    val stage: ProcessingStage,
+    val nextJobIds: List<Long> = emptyList(),
+)
 
 /** 5분 마감 때 정리가 머물던 단계. 진행 중이던 작업으로 정한다. */
 enum class ProcessingStage {

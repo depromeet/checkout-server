@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
@@ -400,8 +401,8 @@ class ItemService(
 
     /**
      * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리를 요청하고 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
-     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 만든 진행 중인 정리 · 벡터
-     * 작업이 있는 저장물이다. 저장물마다 따로 커밋한다. 끝낸 저장물 수를 돌려준다.
+     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 요청한 진행 중인 정리 · 벡터
+     * 작업이 있는 저장물이다. 저장물마다 따로 커밋하고, 정리 실패 직후 메모 자동 분류 작업을 만들었으면 커밋 뒤 발행한다. 끝낸 저장물 수를 돌려준다.
      *
      * 끝낸 저장물은 다른 실패와 나눠 셀 수 있게 따로 로그를 남긴다. 사용자가 저장한 내용(주소 · 메모)은 남기지 않는다.
      */
@@ -415,16 +416,18 @@ class ItemService(
             val ended = try {
                 writeService.failOverdueProcessing(itemId, now)
             } catch (e: Exception) {
-                log.warn("정리 5분 마감을 하지 못했다: savedItemId={}, cause={}", itemId, e.javaClass.simpleName)
+                log.warn("정리 5분 마감을 하지 못했다: savedItemId={}, cause={}", itemId, causeName(e))
                 null
             }
             ended?.let {
+                // 운영 경보 job-failed(user-features.yaml)가 조회한다: 문구 "정리 5분 마감으로 끝낸다".
                 log.warn(
                     "정리 5분 마감으로 끝낸다: savedItemId={}, platform={}, stage={}",
                     it.savedItemId,
                     it.platform,
                     it.stage,
                 )
+                it.nextJobIds.forEach(::publish)
             }
             ended != null
         }
