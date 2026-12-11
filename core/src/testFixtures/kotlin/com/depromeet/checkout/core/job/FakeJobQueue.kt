@@ -40,8 +40,13 @@ class FakeJobQueue : JobQueue {
         onPublish?.invoke(jobId)
     }
 
+    /** 있으면 [receive] 가 이 예외를 던진다. 큐 장애를 흉내 낸다. */
+    @Volatile
+    var receiveFailure: RuntimeException? = null
+
     @Synchronized
     override fun receive(maxMessages: Int): List<JobMessage> {
+        receiveFailure?.let { throw it }
         require(maxMessages >= 1) { "1개 이상 받는다" }
         requests += maxMessages
         val batch = generateSequence { waiting.removeFirstOrNull() }.take(maxMessages).toList()

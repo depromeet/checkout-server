@@ -54,8 +54,13 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         it.copy(status = JobStatus.QUEUED, statusChangedAt = now)
     }
 
+    /** 있으면 [start] 가 이 예외를 던진다. 실행을 잡는 저장소 오류를 흉내 낸다. */
+    @Volatile
+    var startFailure: RuntimeException? = null
+
     @Synchronized
     override fun start(id: Long, staleBefore: Instant, now: Instant): Int? {
+        startFailure?.let { throw it }
         val updated = update(id, {
             it.status == JobStatus.PENDING ||
                 it.status == JobStatus.QUEUED ||
