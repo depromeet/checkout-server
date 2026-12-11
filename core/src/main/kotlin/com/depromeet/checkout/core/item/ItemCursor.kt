@@ -18,7 +18,14 @@ data class ItemCursor(val savedAt: Instant, val id: Long) {
         private const val SEPARATOR = '|'
         private val ENCODER = Base64.getUrlEncoder().withoutPadding()
 
-        /** 서버가 만든 모양이 아니면 400 INVALID_INPUT. 상세에는 웹이 보낸 원문 대신 길이만 남긴다. */
+        /*
+         * 커서는 서명이 없어 누구나 만들 수 있고, Instant.parse 는 ±10억 년까지 읽는다. 저장 시각이 이 범위 밖이면 400 으로 거절한다.
+         * 서버가 만든 커서는 실제 저장 시각이라 이 안에 있고, 이 범위의 양 끝은 PostgreSQL 에서 받는 것을 저장소 테스트로 확인한다(JpaSavedItemCollectionTest · JpaSavedItemImportTest).
+         */
+        private val MIN_SAVED_AT: Instant = Instant.parse("1970-01-01T00:00:00Z")
+        private val MAX_SAVED_AT: Instant = Instant.parse("9999-12-31T23:59:59Z")
+
+        /** 서버가 만든 모양이 아니거나 저장 시각이 받는 범위 밖이면 400 INVALID_INPUT. 상세에는 웹이 보낸 원문 대신 길이만 남긴다. */
         fun parse(value: String): ItemCursor {
             val decoded = try {
                 String(Base64.getUrlDecoder().decode(value))
@@ -32,6 +39,7 @@ data class ItemCursor(val savedAt: Instant, val id: Long) {
             } catch (e: DateTimeParseException) {
                 throw invalid(value)
             }
+            if (savedAt !in MIN_SAVED_AT..MAX_SAVED_AT) throw invalid(value)
             val id = parts[1].toLongOrNull() ?: throw invalid(value)
             return ItemCursor(savedAt, id)
         }
