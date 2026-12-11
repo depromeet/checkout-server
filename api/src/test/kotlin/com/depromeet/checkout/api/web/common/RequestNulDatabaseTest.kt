@@ -65,6 +65,7 @@ class RequestNulDatabaseTest {
     @AfterEach
     fun cleanDatabase() {
         listOf(
+            "delete from analytics.behavior_event where member_id = ?",
             "delete from chat_message where chat_id in (select id from chat where member_id = ?)",
             "delete from chat where member_id = ?",
             "delete from processing_job where saved_item_id in (select id from saved_item where member_id = ?)",
