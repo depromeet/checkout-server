@@ -1,5 +1,6 @@
 package com.depromeet.checkout.worker.job
 
+import com.depromeet.checkout.core.job.JobMessage
 import com.depromeet.checkout.core.job.JobQueue
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.job.StackOnlyException
@@ -53,21 +54,34 @@ class JobReceiver(
                 try {
                     Observation.createNotStarted(PROCESS, observationRegistry)
                         .highCardinalityKeyValue(JOB_ID, message.jobId.toString())
-                        .observe { service.process(message) }
-                } catch (e: Exception) {
-                    // 처리가 잡지 못한 예외다(실행 잡기 · 실패 기록 같은 저장소 오류). 메시지를 지우지 않았으므로 가시성 제한 시간 뒤 다시 오고, 5번 넘으면 DLQ 경보가 울린다.
-                    // 예외 메시지에 사용자 데이터가 있을 수 있어 메시지를 뺀 스택만 남긴다.
-                    log.error(
-                        "작업 처리 중 예외가 실행기로 올라왔다. 메시지는 큐가 다시 보낸다: jobId={}",
-                        message.jobId,
-                        StackOnlyException.of(e),
-                    )
+                        .observe { processOrLog(message) }
+                } catch (_: Exception) {
+                    // processOrLog 가 구간 안에서 남겼다. 구간에 에러로 남기려고 다시 던진 것이다.
                 } finally {
                     slots.release()
                 }
             }
         }
         return messages.size
+    }
+
+    /**
+     * 처리가 잡지 못한 예외(실행 잡기 · 실패 기록 같은 저장소 오류)를 처리 구간 안에서 남기고 다시 던진다. 구간이 열린 동안 남겨야
+     * 로그에 그 구간의 traceId 가 붙어, 트레이스에서 이 줄의 스택을 찾을 수 있다(`docs/deployment.md` "트레이스").
+     * 메시지를 지우지 않았으므로 가시성 제한 시간 뒤 다시 오고, 5번 넘으면 DLQ 경보가 울린다.
+     * 예외 메시지에 사용자 데이터가 있을 수 있어 메시지를 뺀 스택만 남긴다.
+     */
+    private fun processOrLog(message: JobMessage) {
+        try {
+            service.process(message)
+        } catch (e: Exception) {
+            log.error(
+                "작업 처리 중 예외가 실행기로 올라왔다. 메시지는 큐가 다시 보낸다: jobId={}",
+                message.jobId,
+                StackOnlyException.of(e),
+            )
+            throw e
+        }
     }
 
     /** 새 처리를 받지 않고, 진행 중인 처리를 [wait] 만큼 기다린 뒤 멈춘다. 끝나지 못한 작업은 큐가 다시 보낸다. */

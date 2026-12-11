@@ -439,7 +439,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `실패로 끝낸 로그는 원인이 AppException 이면 에러 코드 이름과 상세를 남긴다`(output: CapturedOutput) {
         val job = publishedJob()
-        // 링크 수집 핸들러가 던지는 모양: 수집기의 AppException detail 을 JobFailure 에 넘긴다.
+        // 수집기의 AppException detail 을 JobFailure 에 넘긴 실패. #233(PR #238)이 머지되면 링크 수집 핸들러가 이 모양으로 던진다.
         val cause = AppException(LinkError.LINK_UNAVAILABLE, "status=503")
         handler.failure = JobFailure(cause.errorCode.name, retryable = false, detail = cause.detail, cause = cause)
 

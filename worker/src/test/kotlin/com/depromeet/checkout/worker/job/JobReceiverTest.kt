@@ -1,5 +1,9 @@
 package com.depromeet.checkout.worker.job
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.awaitUntil
 import com.depromeet.checkout.core.job.FakeJobQueue
@@ -16,6 +20,8 @@ import io.micrometer.observation.ObservationRegistry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.slf4j.LoggerFactory
+import org.slf4j.MDC
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Instant
@@ -142,6 +148,37 @@ class JobReceiverTest {
         assertEquals(1, jobQueue.inFlight.size)
     }
 
+    @Test
+    fun `실행기로 올라온 예외의 ERROR 줄은 처리 구간 안에서 남겨 같은 트레이스로 찾을 수 있다`() {
+        // 운영에서는 구간이 열린 동안 traceId 가 MDC 에 붙는다. 여기서는 구간 이름을 MDC 에 넣어 같은 일을 흉내 낸다.
+        val registry = ObservationRegistry.create().apply {
+            observationConfig().observationHandler(
+                object : ObservationHandler<Observation.Context> {
+                    override fun supportsContext(context: Observation.Context) = true
+
+                    override fun onScopeOpened(context: Observation.Context) = MDC.put(SPAN_MDC_KEY, context.name)
+
+                    override fun onScopeClosed(context: Observation.Context) = MDC.remove(SPAN_MDC_KEY)
+                },
+            )
+        }
+        val logger = LoggerFactory.getLogger(JobReceiver::class.java) as Logger
+        val events = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(events)
+        publishJobs(1)
+        jobRepository.startFailure = IllegalStateException("저장소 오류")
+
+        try {
+            JobReceiver(jobQueue, service, concurrency = 1, executor, observationRegistry = registry).pollOnce()
+            awaitUntil { events.list.any { it.level == Level.ERROR } }
+        } finally {
+            logger.detachAppender(events)
+        }
+
+        val error = events.list.single { it.level == Level.ERROR }
+        assertEquals("job.process", error.mdcPropertyMap[SPAN_MDC_KEY])
+    }
+
     private fun publishJobs(count: Int) = repeat(count) {
         val job = jobRepository.create(
             ProcessingJob.create(it + 1L, JobType.ANALYZE, JobReason.INITIAL, clock.instant()),
@@ -160,5 +197,9 @@ class JobReceiverTest {
             latch.await()
             return JobResult.NOTHING
         }
+    }
+
+    companion object {
+        private const val SPAN_MDC_KEY = "observation"
     }
 }
