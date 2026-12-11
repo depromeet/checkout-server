@@ -335,6 +335,9 @@ class ItemService(
      */
     fun importStatus(memberId: Long, ids: List<Long>): ImportStatus {
         if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "ids.size=${ids.size}")
+        // 쿼리 `ids=1,,2`의 빈 원소는 Spring 변환이 null 로 넣는다. 타입은 null 이 아니라고 하지만 실제로 들어와, 아래에서 NPE 가 난다.
+        val nullable: List<Long?> = ids
+        if (nullable.contains(null)) throw AppException(CommonError.INVALID_INPUT, "ids 에 빈 원소가 있다")
         val requested = ids.distinct()
         val found = savedItemRepository.findMineByIds(memberId, requested).associateBy { it.id!! }
         val mine = requested.mapNotNull { found[it] }
