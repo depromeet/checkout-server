@@ -4,11 +4,17 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
+import com.depromeet.checkout.infra.external.ObservationRecorder
+import com.depromeet.checkout.infra.external.value
+import io.micrometer.observation.ObservationRegistry
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.util.concurrent.TimeUnit
@@ -17,6 +23,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class GeminiLlmClientTest {
     private val server = MockWebServer()
     private lateinit var client: GeminiLlmClient
@@ -34,7 +41,25 @@ class GeminiLlmClientTest {
         server.close()
     }
 
-    private fun clientWith(apiKey: String, readTimeout: Duration) = GeminiLlmClient(
+    @Test
+    fun `호출을 트레이스 구간으로 남긴다`() {
+        server.enqueue(json(200, SUCCESS_BODY))
+        val recorder = ObservationRecorder()
+
+        clientWith(
+            apiKey = "test-api-key",
+            readTimeout = Duration.ofSeconds(5),
+            observationRegistry = recorder.registry,
+        ).generate(request)
+
+        assertEquals(listOf(server.hostName), recorder.named("http.client.requests").map { it.value("client.name") })
+    }
+
+    private fun clientWith(
+        apiKey: String,
+        readTimeout: Duration,
+        observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+    ) = GeminiLlmClient(
         GeminiProperties(
             apiKey = apiKey,
             model = "gemini-test",
@@ -42,6 +67,7 @@ class GeminiLlmClientTest {
             connectTimeout = Duration.ofMillis(500),
             readTimeout = readTimeout,
         ),
+        observationRegistry = observationRegistry,
     )
 
     @Test
@@ -111,6 +137,7 @@ class GeminiLlmClientTest {
 
         val error = assertFailsWith<AppException> { client.generate(request) }
 
+        assertEquals("Gemini 호출 한도를 넘었다: status=429", error.detail)
         assertEquals(LlmError.LLM_RATE_LIMITED, error.errorCode)
     }
 
@@ -193,6 +220,20 @@ class GeminiLlmClientTest {
 
         assertEquals(LlmError.LLM_UNAVAILABLE, error.errorCode)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `실패 경고는 상태 코드 · 예외 종류 · 사유를 키로 남긴다`(output: CapturedOutput) {
+        server.enqueue(json(500, """{"error":{"code":500,"status":"INTERNAL"}}"""))
+        server.enqueue(json(200, """{"candidates":[{"finishReason":"SAFETY"}]}"""))
+
+        val error = assertFailsWith<AppException> { client.generate(request) }
+        assertFailsWith<AppException> { client.generate(request) }
+
+        val warns = output.out.lines().filter { "Gemini 호출 실패" in it }
+        assertTrue(warns[0].endsWith("Gemini 호출 실패: status=500"), warns[0])
+        assertTrue(warns[1].endsWith("Gemini 호출 실패: callFailReason=NO_TEXT_OR_USAGE"), warns[1])
+        assertEquals("Gemini 호출이 실패했다: status=500", error.detail)
     }
 
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()

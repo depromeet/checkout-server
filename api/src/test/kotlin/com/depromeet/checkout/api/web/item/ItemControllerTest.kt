@@ -23,6 +23,7 @@ import com.depromeet.checkout.core.item.LastReclassifyResult
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.MemberStatusService
 import com.depromeet.checkout.core.metric.EntryPath
 import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
@@ -61,6 +62,9 @@ class ItemControllerTest {
 
     @MockitoBean
     private lateinit var itemService: ItemService
+
+    @Autowired
+    private lateinit var memberStatusService: MemberStatusService
 
     @Test
     fun `S-1 현황은 미확인 전체 북마크 개수와 최근 저장한 정보를 준다`() {
@@ -134,6 +138,19 @@ class ItemControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.count").value(0))
             .andExpect(jsonPath("$.data.nextCursor").value(null as Any?))
+    }
+
+    @Test
+    fun `S-2 저장 시각이 받는 범위 밖인 커서는 500 이 아니라 400 INVALID_INPUT 이다`() {
+        val cursor = ItemCursor(Instant.parse("+300000-01-01T00:00:00Z"), 55).encode()
+        given(itemService.list(42, ItemFilter.ALL, cursor, 20)).willAnswer {
+            ItemCursor.parse(cursor)
+            ItemCardPage(count = null, items = emptyList(), nextCursor = null)
+        }
+
+        mockMvc.perform(authorized(get("/api/v1/items")).param("cursor", cursor))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
     }
 
     @Test
@@ -234,6 +251,15 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.categories[0].name").value("맛집·장소"))
             .andExpect(jsonPath("$.data.categories[1].code").value("ETC"))
             .andExpect(jsonPath("$.data.categories[1].name").value("기타"))
+    }
+
+    @Test
+    fun `S-8 탈퇴한 회원의 남은 액세스 토큰으로 카테고리 목록을 부르면 401 AUTH_UNAUTHORIZED 다`() {
+        willThrow(AppException(AuthError.AUTH_UNAUTHORIZED, "탈퇴")).given(memberStatusService).requireActive(77)
+
+        mockMvc.perform(get("/api/v1/categories").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(77)}"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"))
     }
 
     @Test

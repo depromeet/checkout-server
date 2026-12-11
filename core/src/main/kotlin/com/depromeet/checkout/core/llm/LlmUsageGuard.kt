@@ -27,6 +27,7 @@ class LlmUsageGuard(
         }
         val used = usageRepository.sumTokensSince(since)
         if (used >= settings.globalDailyTokenLimit) {
+            // 경보 llm-global-limit 가 이 문구를 조회한다(user-features.yaml). 문구를 바꾸면 경보도 고친다.
             log.warn("하루 전체 토큰 상한에 걸렸다: used={}, limit={}", used, settings.globalDailyTokenLimit)
             throw AppException(LlmError.LLM_LIMIT_EXCEEDED, "scope=GLOBAL")
         }

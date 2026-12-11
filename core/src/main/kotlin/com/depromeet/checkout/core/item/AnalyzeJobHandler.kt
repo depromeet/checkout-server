@@ -51,7 +51,7 @@ class AnalyzeJobHandler(
         if (item != null && job.keepsCollection(item)) return
         val memberId = item?.memberId
         if (memberId != null && !consentService.canSendToExternalAi(memberId)) return
-        itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PROCESSING, null, clock.instant())
+        itemRepository.startProcessing(job.savedItemId, clock.instant())
     }
 
     override fun handle(job: ProcessingJob): JobResult {
@@ -74,8 +74,9 @@ class AnalyzeJobHandler(
         }
         // 시작할 때 철회 상태라 정리 중으로 바꾸지 않았는데 그사이 다시 동의했으면 여기서 맞춘다.
         // 정리 완료는 이어지는 벡터 작업이 정리 중인 저장물에만 하고, 다시 동의할 때의 이어 가기는 이 작업이 실행 중이라 넣지 못한다.
-        if (job.changesScreenStatus() && !keepsCollection && item.processStatus != ProcessStatus.PROCESSING) {
-            itemRepository.updateProcessStatus(item.id!!, ProcessStatus.PROCESSING, null, clock.instant())
+        // 정리 전인 저장물만 바꾼다. 실행 중에 정리 5분 마감으로 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다.
+        if (job.changesScreenStatus() && !keepsCollection && item.processStatus == ProcessStatus.PENDING) {
+            itemRepository.startProcessing(item.id!!, clock.instant())
         }
         // 재분류 중에 카테고리를 직접 고르면 고른 값을 따르고 재분류 결과는 버린다(PRD PROCESS-02). 결과를 저장할 때 version 이
         // 어긋나 다시 실행되는 때도 여기서 끝난다.
@@ -85,7 +86,7 @@ class AnalyzeJobHandler(
         }
         if (job.reason == JobReason.MEMO_CLASSIFY) return classifyByMemo(job, item)
 
-        val fetched = fetch(item)
+        val fetched = fetch(job, item)
         val analysis = analyze(job, item, fetched)
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
         // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리(메모 자동 분류 · 기타)도 그대로 둔다.
@@ -126,19 +127,58 @@ class AnalyzeJobHandler(
         }
     }
 
-    override fun onFailed(job: ProcessingJob, failure: JobFailure) {
-        if (failure.errorCode == ERROR_ITEM_DELETED || failure.errorCode == ERROR_RETRY_WITHDRAWN) return
+    /**
+     * 처음 정리 · 다시 정리가 실패로 끝나면 저장물을 정리 실패로 바꾼다. 메모가 있고 카테고리가 없으면([SavedItem.classifiesMemoOnFailure])
+     * 그 전에 메모 자동 분류 작업과 메모 벡터 작업을 만들고 돌려준다(PRD PROCESS-02, spec `be/api-import.md` 2절). 카드가 처음 정리 실패로
+     * 보일 때 이미 분류 중이게 하려고 먼저 만든다. 서비스가 바로 발행한다. 재발행(10분)에 맡기면 분류 5분 제한에 걸린다.
+     * 두 작업은 따로 만들어 하나를 만들다 실패해도 다른 하나는 돌려준다. 작업을 만들다 실패해도 정리 실패로는 바꾼다.
+     */
+    override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
+        if (failure.errorCode == ERROR_ITEM_DELETED || failure.errorCode == ERROR_RETRY_WITHDRAWN) return emptyList()
         if (job.classifies()) {
             fallBackToEtc(job, failure)
-            return
+            return emptyList()
         }
-        if (!job.changesScreenStatus()) return
-        itemRepository.updateProcessStatus(
-            job.savedItemId,
-            ProcessStatus.FAILED,
-            failReasonOf(failure),
-            clock.instant(),
+        if (!job.changesScreenStatus()) return emptyList()
+        try {
+            return startMemoClassify(job)
+        } finally {
+            itemRepository.updateProcessStatus(
+                job.savedItemId,
+                ProcessStatus.FAILED,
+                failReasonOf(failure),
+                clock.instant(),
+            )
+        }
+    }
+
+    /** 정리 실패 직후 메모 자동 분류 작업과 메모 벡터 작업을 만든다. 메모 벡터 작업은 메모를 고칠 때와 같다([ItemWriteService.changeMemo]). */
+    private fun startMemoClassify(job: ProcessingJob): List<Long> {
+        val item = itemRepository.findById(job.savedItemId)
+        if (item == null || item.deletedAt != null || !item.classifiesMemoOnFailure()) return emptyList()
+        val now = clock.instant()
+        return listOfNotNull(
+            createNextJob(job, ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, now)),
+            createNextJob(job, ProcessingJob.create(item.id, JobType.EMBED, JobReason.MEMO_CHANGED, now)),
         )
+    }
+
+    /** 실패 직후 이어지는 작업을 만든다. 만들지 못하면 남기고 null 이다. 다른 작업은 그대로 만들고 발행한다. */
+    private fun createNextJob(job: ProcessingJob, next: ProcessingJob): Long? = try {
+        jobRepository.create(next)?.id
+    } catch (e: Exception) {
+        val cause = e.javaClass.simpleName
+        if (next.jobType == JobType.ANALYZE) {
+            log.warn(
+                "정리 실패 직후 메모 자동 분류 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}",
+                job.id,
+                job.savedItemId,
+                cause,
+            )
+        } else {
+            log.warn("정리 실패 직후 메모 벡터 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}", job.id, job.savedItemId, cause)
+        }
+        null
     }
 
     /**
@@ -185,14 +225,20 @@ class AnalyzeJobHandler(
         }
     }
 
-    private fun fetch(item: SavedItem): FetchedLink {
+    /**
+     * 링크를 받는다. 수집기의 상세(상태 코드 · 오류 종류)는 작업 실패 상세로 넘겨 작업 기록에 남긴다. 상세에는 주소가 없다.
+     * 비공개(BLOCKED)는 실패로 끝내고, 그 밖의 누락은 본문 없이 진행하되 사유를 남긴다. 주소 · 호스트는 남기지 않는다.
+     */
+    private fun fetch(job: ProcessingJob, item: SavedItem): FetchedLink {
         val fetched = try {
             fetcher.fetch(item.originalUrl)
         } catch (e: AppException) {
             val code = e.errorCode as? LinkError ?: throw e
-            throw JobFailure(code.name, retryable = code in RETRYABLE_LINK, cause = e)
+            throw JobFailure(code.name, retryable = code in RETRYABLE_LINK, detail = e.detail, cause = e)
         }
-        if (fetched.miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.name, retryable = false)
+        val miss = fetched.miss ?: return fetched
+        if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.name, retryable = false)
+        log.info("링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}", job.id, item.id, miss)
         return fetched
     }
 
@@ -284,7 +330,7 @@ class AnalyzeJobHandler(
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
         log.info(
-            "자동 분류가 오류로 끝나 기타로 둔다: jobId={}, savedItemId={}, errorCode={}",
+            "자동 분류가 오류로 끝나 기타로 둔다: jobId={}, savedItemId={}, code={}",
             job.id,
             job.savedItemId,
             failure.errorCode,
@@ -326,6 +372,9 @@ class AnalyzeJobHandler(
 
         /** 요청하고 [ReclassifyTimeLimit.LIMIT] 이 지난 자동 분류 작업. 분류 중 오류다. */
         const val ERROR_RECLASSIFY_TIME_LIMIT = "RECLASSIFY_TIME_LIMIT"
+
+        /** 처음 정리 · 다시 정리를 요청하고 [ProcessingDeadline] 이 지나 정리 5분 마감 예약 작업이 끝낸 작업. */
+        const val ERROR_PROCESSING_TIME_LIMIT = "PROCESSING_TIME_LIMIT"
 
         /** LLM 을 부르지 않은 결과의 프롬프트 버전. */
         const val NO_LLM_VERSION = "none"

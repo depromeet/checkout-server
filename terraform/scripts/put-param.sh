@@ -24,6 +24,8 @@ type_of() {
     DEV_LOKI_PASSWORD) echo SecureString ;;
     KAKAO_ALLOWED_REDIRECT_URIS) echo String ;;
     GRAFANA_SITE_ADDRESS | COGNITO_DOMAIN | OAUTH2_PROXY_OIDC_ISSUER_URL | OAUTH2_PROXY_CLIENT_ID) echo String ;;
+    # 운영 트레이싱을 끄는 스위치(true/false). 넣지 않으면 켜진 채다(docs/deployment.md 7절 "트레이스").
+    TRACING_ENABLED | TRACING_DB_ENABLED) echo String ;;
     *) return 1 ;;
   esac
 }
@@ -36,6 +38,7 @@ usage() {
   echo "      GRAFANA_SITE_ADDRESS COGNITO_DOMAIN OAUTH2_PROXY_OIDC_ISSUER_URL OAUTH2_PROXY_CLIENT_ID" >&2
   echo "      OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET" >&2
   echo "      DEV_LOKI_PASSWORD" >&2
+  echo "      TRACING_ENABLED TRACING_DB_ENABLED" >&2
   exit 2
 }
 
@@ -51,6 +54,11 @@ else
   IFS= read -r value || true
 fi
 [[ -n "$value" ]] || { echo "값이 비어 있다" >&2; exit 1; }
+# 트레이싱 스위치는 true/false 만 받는다. 다른 값이면 운영 앱이 설정을 읽지 못해 뜨지 않는다.
+case "$name" in
+  TRACING_ENABLED | TRACING_DB_ENABLED)
+    [[ $value == true || $value == false ]] || { echo "$name 은 true 또는 false 만 받는다" >&2; exit 1; } ;;
+esac
 
 # 값은 printf(셸 내장, 프로세스 인자에 안 남음) → python(JSON 만들기) → 임시 파일 → aws 로만 흐른다.
 umask 077

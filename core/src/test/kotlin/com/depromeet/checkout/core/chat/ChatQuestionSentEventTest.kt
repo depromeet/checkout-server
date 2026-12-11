@@ -113,6 +113,17 @@ class ChatQuestionSentEventTest {
     }
 
     @Test
+    fun `결과 저장이 예외를 내 ERROR 로 끝난 답변은 남기지 않는다`() {
+        searchable(10)
+        answerer.cites(10)
+        messageRepository.completeFailure = IllegalStateException("DB 오류")
+
+        generate(ask())
+
+        assertEquals(emptyList(), events.all())
+    }
+
+    @Test
     fun `LLM 사용량 상한으로 LIMIT_EXCEEDED 가 된 답변은 남기지 않는다`() {
         searchable(10)
         answerer.failWith = AppException(LlmError.LLM_LIMIT_EXCEEDED)

@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
@@ -36,6 +37,7 @@ class ItemService(
     private val behaviorEventService: BehaviorEventService,
     private val llmService: LlmService,
     private val searchSettings: ItemSearchSettings,
+    private val deadline: ProcessingDeadline,
     private val clock: Clock,
 ) {
     /**
@@ -136,9 +138,7 @@ class ItemService(
 
     /** S-3 저장물 상세. 정리 상태와 관계없이 준다. 조회 기록은 남기지 않는다(S-11). */
     fun detail(memberId: Long, itemId: Long): ItemDetail {
-        val item = savedItemRepository.findById(itemId)
-            ?.takeIf { it.memberId == memberId && it.deletedAt == null }
-            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        val item = savedItemRepository.getMine(memberId, itemId)
         val now = clock.instant()
         // 분류 중 · 결과는 자동 분류 대상(정리가 끝났거나 실패한 미분류 · AI 기타)에서만, 재분류 횟수는 재분류 대상에서만,
         // 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
@@ -165,14 +165,8 @@ class ItemService(
                 reclassifiedToday(memberId, now) >= limitSettings.reclassifyDaily,
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
             retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
-            retryInProgress = keepsCollection &&
-                RetryProgress.inProgress(
-                    item,
-                    jobRepository.findActiveRetry(listOf(itemId)),
-                    latestAnalyze ?: jobRepository.findLatestAnalyze(itemId),
-                    jobRepository.existsActiveEmbed(itemId),
-                    member,
-                ),
+            // 위에서 읽은 가장 최근 정리 작업은 쓰지 않는다. 다시 정리 판정은 재료를 정해진 순서로 다시 읽는다([isRetryInProgress]).
+            retryInProgress = keepsCollection && jobRepository.isRetryInProgress(item, deadline, now) { member },
         )
     }
 
@@ -185,7 +179,7 @@ class ItemService(
      */
     fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
         requireTermsAgreed(memberId)
-        val item = findMine(memberId, itemId)
+        val item = savedItemRepository.getMine(memberId, itemId)
         if (!item.canChooseCategory()) {
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
@@ -194,8 +188,8 @@ class ItemService(
         }
         if (item.category == category) return category
         if (savedItemRepository.changeCategory(itemId, category, clock.instant()) == 0) {
-            // 읽은 뒤에 지워졌거나(findMine 이 404) 정리 상태가 바뀌었다(409).
-            val current = findMine(memberId, itemId)
+            // 읽은 뒤에 지워졌거나(getMine 이 404) 정리 상태가 바뀌었다(409).
+            val current = savedItemRepository.getMine(memberId, itemId)
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
                 "itemId=$itemId processStatus=${current.processStatus}",
@@ -238,7 +232,7 @@ class ItemService(
      */
     fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
         requireTermsAgreed(memberId)
-        val item = findMine(memberId, itemId)
+        val item = savedItemRepository.getMine(memberId, itemId)
         val newMemo = SaveInput.memo(memo)
         if (!item.canEditMemo()) {
             throw AppException(ItemError.ITEM_MEMO_NOT_EDITABLE, "itemId=$itemId processStatus=${item.processStatus}")
@@ -269,17 +263,12 @@ class ItemService(
             .take(limit)
             .mapNotNull { (itemId, similarity) ->
                 // 벡터를 읽은 뒤 지워졌을 수 있어 다시 거른다.
-                savedItemRepository.findById(itemId)
-                    ?.takeIf { it.memberId == memberId && it.deletedAt == null }
+                savedItemRepository.findMine(memberId, itemId)
                     ?.let {
                         ItemSearchHit(it, savedItemRepository.findKeywords(itemId).map { k -> k.keyword }, similarity)
                     }
             }
     }
-
-    private fun findMine(memberId: Long, itemId: Long): SavedItem = savedItemRepository.findById(itemId)
-        ?.takeIf { it.memberId == memberId && it.deletedAt == null }
-        ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
 
     /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.canSendToExternalAi`). */
     private fun requireTermsAgreed(memberId: Long) {
@@ -293,26 +282,26 @@ class ItemService(
 
     /** S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다. */
     fun open(memberId: Long, itemId: Long, entryPath: EntryPath?) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.confirm(itemId, clock.instant())
         recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS)
     }
 
     /** S-5 북마크 켜기. 이미 켜져 있어도 성공이다. */
     fun bookmark(memberId: Long, itemId: Long) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.bookmark(itemId, clock.instant())
     }
 
     /** S-5 북마크 끄기. 이미 꺼져 있어도 성공이다. */
     fun unbookmark(memberId: Long, itemId: Long) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.unbookmark(itemId)
     }
 
     /** S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 확인으로 바꾸지 않는다. */
     fun view(memberId: Long, itemId: Long, entryPath: EntryPath?) {
-        findMine(memberId, itemId)
+        savedItemRepository.getMine(memberId, itemId)
         recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, VIEW_ENTRY_PATHS)
     }
 
@@ -348,6 +337,9 @@ class ItemService(
      */
     fun importStatus(memberId: Long, ids: List<Long>): ImportStatus {
         if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "ids.size=${ids.size}")
+        // 쿼리 `ids=1,,2`의 빈 원소는 Spring 변환이 null 로 넣는다. 타입은 null 이 아니라고 하지만 실제로 들어와, 아래에서 NPE 가 난다.
+        val nullable: List<Long?> = ids
+        if (nullable.contains(null)) throw AppException(CommonError.INVALID_INPUT, "ids 에 빈 원소가 있다")
         val requested = ids.distinct()
         val found = savedItemRepository.findMineByIds(memberId, requested).associateBy { it.id!! }
         val mine = requested.mapNotNull { found[it] }
@@ -382,16 +374,7 @@ class ItemService(
         val canSendToExternalAi = member?.canSendToExternalAi() ?: false
         // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
         val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
-            val id = item.id ?: return@mapNotNull null
-            id.takeIf {
-                RetryProgress.inProgress(
-                    item,
-                    jobRepository.findActiveRetry(listOf(id)),
-                    jobRepository.findLatestAnalyze(id),
-                    jobRepository.existsActiveEmbed(id),
-                    member,
-                )
-            }
+            item.id?.takeIf { jobRepository.isRetryInProgress(item, deadline, now) { member } }
         }.toSet()
         return items.map {
             ImportCard.of(
@@ -416,10 +399,47 @@ class ItemService(
             .keys
     }
 
+    /**
+     * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리를 요청하고 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
+     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 요청한 진행 중인 정리 · 벡터
+     * 작업이 있는 저장물이다. 저장물마다 따로 커밋하고, 정리 실패 직후 메모 자동 분류 작업을 만들었으면 커밋 뒤 발행한다. 끝낸 저장물 수를 돌려준다.
+     *
+     * 끝낸 저장물은 다른 실패와 나눠 셀 수 있게 따로 로그를 남긴다. 사용자가 저장한 내용(주소 · 메모)은 남기지 않는다.
+     */
+    fun failOverdueProcessing(): Int {
+        val now = clock.instant()
+        val candidates = (
+            savedItemRepository.findProcessingIds(DEADLINE_BATCH_SIZE) +
+                jobRepository.findSavedItemIdsWithActiveProcessing(now.minus(deadline.limit), DEADLINE_BATCH_SIZE)
+            ).distinct()
+        return candidates.count { itemId ->
+            val ended = try {
+                writeService.failOverdueProcessing(itemId, now)
+            } catch (e: Exception) {
+                log.warn("정리 5분 마감을 하지 못했다: savedItemId={}, cause={}", itemId, causeName(e))
+                null
+            }
+            ended?.let {
+                // 운영 경보 job-failed(user-features.yaml)가 조회한다: 문구 "정리 5분 마감으로 끝낸다".
+                log.warn(
+                    "정리 5분 마감으로 끝낸다: savedItemId={}, platform={}, stage={}",
+                    it.savedItemId,
+                    it.platform,
+                    it.stage,
+                )
+                it.nextJobIds.forEach(::publish)
+            }
+            ended != null
+        }
+    }
+
     companion object {
         const val RECENT_SIZE = 4
         const val PAGE_MAX = 50
         const val STATUS_IDS_MAX = 50
+
+        /** 정리 5분 마감 예약 작업이 한 번에 보는 후보 수(후보 종류마다). */
+        private const val DEADLINE_BATCH_SIZE = 100
         private const val ENTRY_PATH = "entryPath"
         private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
         private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)

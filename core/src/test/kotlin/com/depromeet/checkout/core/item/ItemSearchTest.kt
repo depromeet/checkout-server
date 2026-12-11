@@ -55,6 +55,17 @@ class ItemSearchTest {
     }
 
     @Test
+    fun `벡터를 읽은 뒤 그사이 지운 저장물은 나오지 않는다`() {
+        val kept = itemWithVector(floatArrayOf(1f, 0f))
+        val deleted = itemWithVector(floatArrayOf(1f, 0.1f))
+        items.afterFindEmbeddings = { items.delete(deleted.id!!, clock.instant()) }
+
+        val hits = service.searchRelated(MEMBER, "성수동 카페", chatMessageId = 5, limit = 10)
+
+        assertEquals(listOf(kept.id), hits.map { it.item.id })
+    }
+
+    @Test
     fun `최대 개수까지만 돌려준다`() {
         repeat(3) { itemWithVector(floatArrayOf(1f, 0f)) }
 

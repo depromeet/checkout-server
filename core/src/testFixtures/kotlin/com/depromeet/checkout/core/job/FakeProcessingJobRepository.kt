@@ -18,12 +18,19 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     /** 있으면 [create] 가 이 예외를 던진다. DB 장애를 흉내 낸다. */
     var createFailure: RuntimeException? = null
 
+    /** [create] 가 받은 작업에 이 함수가 예외를 돌려주면 그 예외를 던진다. 특정 작업만 DB 장애를 흉내 낼 때 쓴다. */
+    var createFailureFor: (ProcessingJob) -> RuntimeException? = { null }
+
     /** [failUnfinished] 가 갱신하기 직전에 부른다. 다른 쪽(워커)이 그사이 작업을 끝내는 경합을 흉내 낸다. */
     var beforeFailUnfinished: ((id: Long, now: Instant) -> Unit)? = null
+
+    /** [findLatestAnalyze] 가 읽은 직후에 부른다. 읽는 사이 다른 쪽(워커)이 작업 상태를 넘기는 경합을 흉내 낸다. */
+    var afterFindLatestAnalyze: ((savedItemId: Long) -> Unit)? = null
 
     @Synchronized
     override fun create(job: ProcessingJob): ProcessingJob? {
         createFailure?.let { throw it }
+        createFailureFor(job)?.let { throw it }
         require(job.id == null && job.status == JobStatus.PENDING && job.attemptCount == 0) { "새 작업만 만든다" }
         // 실제 구현의 부분 유일 인덱스: ANALYZE 는 진행 중, EMBED 는 대기 중인 작업이 있으면 만들지 않는다.
         val blocking = if (job.jobType == JobType.ANALYZE) ACTIVE else WAITING
@@ -47,8 +54,13 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         it.copy(status = JobStatus.QUEUED, statusChangedAt = now)
     }
 
+    /** 있으면 [start] 가 이 예외를 던진다. 실행을 잡는 저장소 오류를 흉내 낸다. */
+    @Volatile
+    var startFailure: RuntimeException? = null
+
     @Synchronized
     override fun start(id: Long, staleBefore: Instant, now: Instant): Int? {
+        startFailure?.let { throw it }
         val updated = update(id, {
             it.status == JobStatus.PENDING ||
                 it.status == JobStatus.QUEUED ||
@@ -118,6 +130,33 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
 
     @Synchronized
+    override fun findActive(savedItemId: Long): List<ProcessingJob> =
+        jobs.values.filter { it.savedItemId == savedItemId && it.status in ACTIVE }.sortedBy { it.id }
+
+    @Synchronized
+    override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> = jobs.values
+        .filter {
+            it.status in ACTIVE &&
+                (it.jobType == JobType.EMBED || it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY)
+        }
+        .map { it.savedItemId to requestedAt(it) }
+        .filter { !it.second.isAfter(requestedUntil) }
+        .sortedBy { it.second }
+        .map { it.first }
+        .distinct()
+        .take(limit)
+
+    /** 마감 후보의 요청 시각. 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
+    private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED &&
+        job.reason in PROCESSING_REASONS
+    ) {
+        jobs.values.filter { it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE }
+            .maxOfOrNull { it.createdAt } ?: job.createdAt
+    } else {
+        job.createdAt
+    }
+
+    @Synchronized
     override fun existsActiveAnalyze(savedItemId: Long): Boolean =
         jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
 
@@ -141,7 +180,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? = jobs.values.filter {
         it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE
-    }.maxByOrNull { it.id!! }
+    }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
 
     @Synchronized
     override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {
@@ -181,5 +220,6 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     companion object {
         private val WAITING = setOf(JobStatus.PENDING, JobStatus.QUEUED)
         private val ACTIVE = WAITING + JobStatus.RUNNING
+        private val PROCESSING_REASONS = setOf(JobReason.INITIAL, JobReason.RETRY)
     }
 }

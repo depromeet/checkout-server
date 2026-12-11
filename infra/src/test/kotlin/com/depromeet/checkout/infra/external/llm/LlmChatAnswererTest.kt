@@ -14,13 +14,18 @@ import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class LlmChatAnswererTest {
     private val llmClient = FakeLlmClient()
     private val usages = FakeLlmUsageRepository()
@@ -230,6 +235,17 @@ class LlmChatAnswererTest {
 
             assertEquals(LlmError.LLM_UNAVAILABLE, e.errorCode)
         }
+    }
+
+    @Test
+    fun `글 속의 JSON 을 찾아 읽으면 답변 메시지 번호를 키로 경고를 남긴다`(output: CapturedOutput) {
+        respond("답이에요.\n{\"answer\": \"답변\", \"cited\": [1]}")
+
+        answerer.answer(request)
+
+        val warn = output.out.lines().single { "글 속의 JSON" in it }
+        assertTrue(" WARN " in warn, warn)
+        assertTrue(warn.endsWith("채팅 답변 형식이 어긋나 글 속의 JSON 을 찾아 읽었다: chatMessageId=30"), warn)
     }
 
     private fun respond(text: String) {

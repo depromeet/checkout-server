@@ -16,8 +16,11 @@ interface JobHandler {
 
     fun handle(job: ProcessingJob): JobResult
 
-    /** 작업이 FAILED 로 끝난 뒤 불린다. 다시 시도할 실패에는 불리지 않는다. 트랜잭션 밖이다. */
-    fun onFailed(job: ProcessingJob, failure: JobFailure) {}
+    /**
+     * 작업이 FAILED 로 끝난 뒤 불린다. 다시 시도할 실패에는 불리지 않는다. 트랜잭션 밖이다.
+     * 이어서 실행할 작업을 만들었으면 그 ID 를 돌려준다. 서비스가 바로 발행한다.
+     */
+    fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> = emptyList()
 }
 
 /**

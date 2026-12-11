@@ -15,7 +15,8 @@
 }
 
 {$SITE_ADDRESS} {
-	# 접속 로그. 상태 확인 요청은 남기지 않는다.
+	# 접속 로그. 상태 확인 요청은 남기지 않는다. 대시보드 "운영 서버 한눈에"의 지연 · 트래픽 · 에러가 이 로그의
+	# status · duration · request.host 를 센다. 형식을 바꾸면 그 질의도 고친다(docs/deployment.md "운영 서버 관측").
 	log {
 		format filter {
 			wrap json
@@ -27,6 +28,13 @@
 	}
 	@health path /actuator/health
 	log_skip @health
+
+	# 앱의 /actuator 는 상태 확인만 바깥에 연다. 앱 지표(/actuator/prometheus)는 서버 안 Alloy 만 읽는다.
+	@actuator {
+		path /actuator /actuator/*
+		not path /actuator/health /actuator/health/*
+	}
+	respond @actuator 404
 
 	reverse_proxy app:8080
 }

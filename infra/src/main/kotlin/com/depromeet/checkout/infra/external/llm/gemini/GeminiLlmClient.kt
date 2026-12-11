@@ -1,12 +1,14 @@
 package com.depromeet.checkout.infra.external.llm.gemini
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.llm.LlmClient
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
+import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -23,7 +25,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 프롬프트와 응답 원문은 로그·예외 메시지에 남기지 않는다. 실패는 상태 코드와 예외 종류만 남긴다.
  */
-class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
+class GeminiLlmClient(
+    private val properties: GeminiProperties,
+    private val observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+) : LlmClient {
     /** 응답 타임아웃마다 하나씩 만든다. 기본값과 채팅 답변의 타임아웃 두 가지만 쓴다. */
     private val restClients = ConcurrentHashMap<Duration, RestClient>()
 
@@ -31,6 +36,7 @@ class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
         timeout ?: properties.readTimeout,
     ) {
         RestClient.builder()
+            .observationRegistry(observationRegistry)
             .requestFactory(
                 JdkClientHttpRequestFactory(
                     HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),
@@ -41,7 +47,7 @@ class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
 
     override fun generate(request: LlmRequest): LlmResponse {
         // local 에서는 키 없이도 뜬다(LlmClientConfiguration). 이때는 Gemini 를 부르지 않고 실패시킨다.
-        if (!properties.isConfigured()) throw unavailable("키 없음")
+        if (!properties.isConfigured()) throw unavailable("NO_API_KEY")
         val response = call {
             restClient(request.timeout).post()
                 .uri("${properties.baseUrl}/v1beta/models/{model}:generateContent", properties.model)
@@ -50,8 +56,8 @@ class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
                 .body(GeminiRequest.of(request))
                 .retrieve()
                 .body(GeminiResponse::class.java)
-        } ?: throw unavailable("빈 응답")
-        return response.toLlmResponse(properties.model) ?: throw unavailable("텍스트·사용량 없음")
+        } ?: throw unavailable("EMPTY_BODY")
+        return response.toLlmResponse(properties.model) ?: throw unavailable("NO_TEXT_OR_USAGE")
     }
 
     /**
@@ -64,19 +70,35 @@ class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
         val status = e.statusCode.value()
         if (status == HttpStatus.TOO_MANY_REQUESTS.value()) {
             log.warn("Gemini 호출 한도 초과: status={}", status)
-            throw AppException(LlmError.LLM_RATE_LIMITED, "gemini status=$status")
+            throw AppException(LlmError.LLM_RATE_LIMITED, "Gemini 호출 한도를 넘었다: status=$status")
         }
-        throw unavailable("status=$status ${e.javaClass.simpleName}")
+        throw unavailable(status)
     } catch (e: RestClientException) {
-        throw unavailable(e.javaClass.simpleName)
+        throw unavailable(e)
     }
 
-    private fun unavailable(reason: String): AppException {
-        log.warn("Gemini 호출 실패: {}", reason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "gemini $reason")
+    /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `callFailReason` 키로 담는다. */
+    private fun unavailable(callFailReason: String): AppException {
+        log.warn("Gemini 호출 실패: callFailReason={}", callFailReason)
+        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: callFailReason=$callFailReason")
+    }
+
+    /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */
+    private fun unavailable(e: RestClientException): AppException {
+        val cause = causeName(e)
+        log.warn("Gemini 호출 실패: cause={}", cause)
+        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: cause=$cause")
+    }
+
+    /** 상태 코드로 끝난 실패(429 제외). */
+    private fun unavailable(status: Int): AppException {
+        log.warn("Gemini 호출 실패: status={}", status)
+        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: status=$status")
     }
 
     companion object {
+        /** 실패 상세의 문장. 대시보드가 찾는 로그 문구 `Gemini 호출 실패: `와 겹치지 않는다. */
+        private const val FAILED = "Gemini 호출이 실패했다"
         private const val API_KEY_HEADER = "x-goog-api-key"
         private val log = LoggerFactory.getLogger(GeminiLlmClient::class.java)
     }

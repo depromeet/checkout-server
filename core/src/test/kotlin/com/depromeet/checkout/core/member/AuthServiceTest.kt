@@ -87,6 +87,24 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `가입하는 사이 같은 카카오 계정이 먼저 가입하면 그 회원으로 로그인한다`() {
+        kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
+        var otherTab: Member? = null
+        val members = object : MemberRepository by memberRepository {
+            override fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult {
+                otherTab =
+                    memberRepository.signUp(Member.create("다른 탭", null, NOW), provider, providerUserId).signedUpMember()
+                return memberRepository.signUp(member, provider, providerUserId)
+            }
+        }
+
+        val result = authServiceWith(members).login(AuthProvider.KAKAO, "code", REDIRECT_URI)
+
+        assertEquals(otherTab?.id, result.memberId)
+        assertFalse(result.newMember)
+    }
+
+    @Test
     fun `카카오 닉네임이 없으면 기본 닉네임으로 가입한다`() {
         kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", null, null))
 
@@ -520,6 +538,19 @@ class AuthServiceTest {
         kakao.register("signup", OAuthUser(AuthProvider.KAKAO, "kakao-signup", "나현", null))
         return authService.login(AuthProvider.KAKAO, "signup", REDIRECT_URI).memberId
     }
+
+    /** 회원 저장소만 [members] 로 바꾼 [AuthService]. 나머지는 이 테스트의 가짜 구현을 같이 쓴다. */
+    private fun authServiceWith(members: MemberRepository) = AuthService(
+        listOf(kakao),
+        members,
+        refreshTokenRepository,
+        FakeAccessTokenIssuer(),
+        AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+        itemService(),
+        Clock.fixed(NOW, ZoneOffset.UTC),
+        BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
+        MemberWithdrawalService(members, refreshTokenRepository),
+    )
 
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")

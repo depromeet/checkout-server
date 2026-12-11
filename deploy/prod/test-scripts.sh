@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, log-archive.sh, deploy.sh, install.sh)를 가짜 aws·docker·journalctl 로 검사한다.
-# compose.yaml·Caddyfile 의 Grafana 로그인 경로(누구의 헤더를 믿는지)와 개발 Caddyfile 의 Loki 경로, 로그 대시보드의 도메인 규칙도 본다.
+# compose.yaml·Caddyfile 의 Grafana 로그인 경로(누구의 헤더를 믿는지)와 개발 Caddyfile 의 Loki 경로, 로그 대시보드의 도메인 규칙,
+# 트레이스 경로(앱 → Alloy → Tempo), 앱 지표를 바깥에 열지 않는지도 본다.
 # 실행: deploy/prod/test-scripts.sh
 set -euo pipefail
 
@@ -468,6 +469,40 @@ for f in "${logs_dash[@]}"; do
   var_features=$(sed -nE 's/^ +"query": "(.+ : .+)",?$/\1/p' "$f" | tr ',' '\n' | sed -E 's/.* : //' | grep -vxE 'common|기타' | xargs || true)
   [[ -n $var_features && $var_features == "$rule_features" ]] || fail "grafana: $(basename "$f") 도메인 칸 목록($var_features)과 규칙 안 기능 목록($rule_features)이 같음"
 done
+# 예외 종류 칸: 앱은 스택을 메시지를 뺀 사본(MessageRemovedException)으로 남기고 원래 클래스 이름을 메시지에 둔다.
+# 클래스 이름이 바뀌면 칸이 오류 없이 사본 이름만 보이므로, 두 대시보드의 조건과 앱의 클래스 이름이 같은지 본다.
+[[ $(grep -ohF 'hasSuffix \".MessageRemovedException\" $t }}{{ $t = .error_message }}' "${logs_dash[@]}" | wc -l) -eq 2 ]] || fail "grafana: 로그 대시보드 두 곳의 예외 종류 칸이 MessageRemovedException 이면 메시지를 보임"
+grep -q '^class MessageRemovedException ' "$here/../../core/src/main/kotlin/com/depromeet/checkout/core/common/error/ExceptionLogs.kt" || fail "grafana: 대시보드가 찾는 MessageRemovedException 이 앱에 있음"
+
+### 트레이스: 앱 → Alloy(OTLP) → Tempo, 보관은 로그와 같게
+service_block tempo >"$work/svc-tempo"
+# 상한 없이 두거나 memswap_limit 이 다르면, 넘칠 때 Tempo 만 죽지 않고 서버 전체가 swap 으로 느려진다.
+has_line "$work/svc-tempo" "mem_limit: 256m" "compose: Tempo 메모리 상한"
+has_line "$work/svc-tempo" "memswap_limit: 256m" "compose: Tempo 는 swap 을 쓰지 않음(memswap_limit = mem_limit)"
+lacks "$work/svc-tempo" "ports:" "compose: Tempo 는 서버 포트를 열지 않음"
+grep -qE '^    image: grafana/tempo:[0-9]+\.[0-9]+\.[0-9]+$' "$work/svc-tempo" || fail "compose: Tempo 이미지는 버전을 고정"
+contains "$here/../../api/src/main/resources/application-prod.yml" "endpoint: http://alloy:4318/v1/traces" "app: 운영 앱은 트레이스를 Alloy 로 보냄"
+contains "$here/observability/alloy/config.alloy" 'endpoint = "0.0.0.0:4318"' "alloy: 앱이 보낸 트레이스(OTLP http)를 받음"
+contains "$here/observability/alloy/config.alloy" 'endpoint = "tempo:4317"' "alloy: 트레이스를 Tempo 로 넘김"
+contains "$here/observability/tempo/config.yaml" "endpoint: 0.0.0.0:4317" "tempo: Alloy 가 넘긴 트레이스(OTLP gRPC)를 받음"
+contains "$here/observability/tempo/config.yaml" "processors: [local-blocks]" "tempo: Drilldown 의 API별 그래프를 위해 최근 구간을 모음"
+lacks "$here/observability/tempo/config.yaml" "remote_write" "tempo: 트레이스에서 만든 지표를 Prometheus 로 보내지 않음"
+contains "$here/observability/tempo/config.yaml" "flush_to_storage: false" "tempo: Drilldown 용으로 모은 구간을 저장소에 한 번 더 쓰지 않음"
+# 로그 → 트레이스 링크는 로그가 남은 동안 열려야 한다. 트레이스 보관이 짧으면 오래된 로그의 링크가 빈 화면이 된다.
+tempo_retention=$(sed -nE 's/^ +block_retention: (.+)$/\1/p' "$here/observability/tempo/config.yaml")
+loki_retention=$(sed -nE 's/^ +retention_period: (.+)$/\1/p' "$here/observability/loki/config.yaml")
+[[ -n $tempo_retention && $tempo_retention == "$loki_retention" ]] || fail "tempo: 보관 기간($tempo_retention)은 Loki($loki_retention)와 같음"
+contains "$here/observability/grafana/provisioning/datasources/datasources.yaml" "datasourceUid: tempo" "grafana: 로그의 traceId 를 Tempo 트레이스로 잇는 링크"
+contains "$here/observability/grafana/provisioning/datasources/datasources.yaml" "datasourceUid: loki" "grafana: 트레이스에서 같은 trace ID 의 로그로 넘어감"
+
+### 앱 지표: 운영 앱만 /actuator/prometheus 를 열고, 서버 안 Alloy 만 읽는다
+contains "$here/../../api/src/main/resources/application-prod.yml" "include: health, prometheus" "app: 운영 앱은 앱 지표를 엶"
+grep -qE '^ +include: health$' "$here/../../api/src/main/resources/application.yml" || fail "app: 운영 밖(개발 서버 · 로컬)은 상태 확인만 엶"
+awk '$0 == "{$SITE_ADDRESS} {" {f = 1} f {print} f && $0 == "}" {exit}' "$here/Caddyfile" >"$work/caddy-api"
+has_line "$work/caddy-api" "path /actuator /actuator/*" "Caddyfile: API 사이트는 /actuator 를 막음"
+has_line "$work/caddy-api" "not path /actuator/health /actuator/health/*" "Caddyfile: /actuator 중 상태 확인만 넘김"
+has_line "$work/caddy-api" "respond @actuator 404" "Caddyfile: 막은 /actuator 는 404"
+contains "$here/observability/alloy/config.alloy" 'targets         = [{"__address__" = "app:8080", "job" = "app"}]' "alloy: 앱 지표는 서버 안 app:8080 에서 읽음"
 
 ### 개발 Caddyfile: 운영 Grafana 가 개발 Loki 를 읽는 길
 # 개발 Loki 를 바깥에서 지키는 유일한 관문이다. 운영 서버 IP → GET 만 → Basic 인증 → Loki 순서여야 한다.

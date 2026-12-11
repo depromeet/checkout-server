@@ -30,6 +30,7 @@ fun itemService(
     embeddingClient: FakeEmbeddingClient = FakeEmbeddingClient(),
     usages: FakeLlmUsageRepository = FakeLlmUsageRepository(),
     searchSettings: ItemSearchSettings = ItemSearchSettings(minSimilarity = 0.62),
+    deadline: ProcessingDeadline = ProcessingDeadline(Duration.ofMinutes(5)),
     clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
 ): ItemService {
     val jobService = ProcessingJobService(
@@ -42,12 +43,13 @@ fun itemService(
             runningTimeout = Duration.ofMinutes(5),
             republishAfter = Duration.ofMinutes(10),
             republishBatchSize = 100,
+            retryDelay = Duration.ofSeconds(30),
         ),
         clock,
     )
     return ItemService(
         items,
-        ItemWriteService(members, items, jobs, settings),
+        ItemWriteService(members, items, jobs, settings, deadline),
         jobService,
         jobs,
         settings,
@@ -62,6 +64,7 @@ fun itemService(
             clock,
         ),
         searchSettings,
+        deadline,
         clock,
     )
 }

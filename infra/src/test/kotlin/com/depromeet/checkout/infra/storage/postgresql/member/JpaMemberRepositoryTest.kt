@@ -5,9 +5,11 @@ import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberStatus
+import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.signedUpMember
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -49,7 +51,11 @@ class JpaMemberRepositoryTest : StorageTest() {
 
     @Test
     fun `탈퇴를 저장하면 회원은 탈퇴 상태가 되고 로그인 수단은 연결을 끊은 상태가 된다`() {
-        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-withdraw")
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-withdraw",
+        ).signedUpMember()
 
         val withdrawn = memberRepository.withdraw(member.withdraw(LATER))
 
@@ -63,7 +69,11 @@ class JpaMemberRepositoryTest : StorageTest() {
 
     @Test
     fun `이미 탈퇴한 회원이면 아무것도 바꾸지 않고 거짓을 돌려준다`() {
-        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-twice")
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-twice",
+        ).signedUpMember()
         memberRepository.withdraw(member.withdraw(LATER))
 
         val withdrawn = memberRepository.withdraw(member.withdraw(LATER.plusSeconds(60)))
@@ -74,7 +84,11 @@ class JpaMemberRepositoryTest : StorageTest() {
 
     @Test
     fun `같은 회원의 탈퇴가 동시에 와도 하나만 탈퇴로 바꾼다`() {
-        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-concurrent")
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-concurrent",
+        ).signedUpMember()
         val ready = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
 
@@ -98,10 +112,18 @@ class JpaMemberRepositoryTest : StorageTest() {
 
     @Test
     fun `탈퇴한 회원의 카카오 계정으로 새 회원이 가입할 수 있다`() {
-        val old = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-rejoin")
+        val old = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-rejoin",
+        ).signedUpMember()
         memberRepository.withdraw(old.withdraw(LATER))
 
-        val rejoined = memberRepository.signUp(Member.create("나현", null, LATER), AuthProvider.KAKAO, "kakao-rejoin")
+        val rejoined = memberRepository.signUp(
+            Member.create("나현", null, LATER),
+            AuthProvider.KAKAO,
+            "kakao-rejoin",
+        ).signedUpMember()
 
         assertEquals(rejoined.id, memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-rejoin")?.memberId)
     }
@@ -136,21 +158,31 @@ class JpaMemberRepositoryTest : StorageTest() {
 
     @Test
     fun `가입하면 회원과 로그인 수단을 함께 저장한다`() {
-        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-1")
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-1",
+        ).signedUpMember()
 
         assertEquals(member, memberRepository.findById(assertNotNull(member.id)))
         assertEquals(member.id, memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-1")?.memberId)
     }
 
     @Test
-    fun `이미 가입한 제공자 계정으로 가입하면 회원도 저장하지 않는다`() {
-        memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-1")
+    fun `이미 가입한 제공자 계정으로 가입하면 회원도 저장하지 않고 먼저 가입한 회원을 알린다`() {
+        val first = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-1",
+        ).signedUpMember()
 
-        assertFailsWith<DataIntegrityViolationException> {
-            memberRepository.signUp(Member.create("중복", null, NOW), AuthProvider.KAKAO, "kakao-1")
-        }
+        val result = memberRepository.signUp(Member.create("중복", null, NOW), AuthProvider.KAKAO, "kakao-1")
 
-        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from member", Int::class.java))
+        assertEquals(SignUpResult.AlreadySignedUp(first.id!!), result)
+        assertEquals(
+            0,
+            jdbcTemplate.queryForObject("select count(*) from member where nickname = '중복'", Int::class.java),
+        )
     }
 
     @Test

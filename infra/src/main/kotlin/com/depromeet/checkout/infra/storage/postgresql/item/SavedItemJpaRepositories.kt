@@ -222,6 +222,36 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         """,
     )
     fun resetForRetry(@Param("id") id: Long, @Param("now") now: Instant): Int
+
+    /** 정리 전 저장물만 정리 중으로. 정리 5분 마감으로 정리 실패가 된 저장물은 바꾸지 않는다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.processStatus = 'PROCESSING', e.failCode = null, e.updatedAt = :now
+        where e.id = :id and e.processStatus = 'PENDING' and e.deletedAt is null
+        """,
+    )
+    fun startProcessing(@Param("id") id: Long, @Param("now") now: Instant): Int
+
+    /** 지우지 않은 정리 중 저장물의 ID. 정리 중인 행은 적어 인덱스를 두지 않았다. */
+    @Query(
+        """
+        select e.id from SavedItemJpaEntity e
+        where e.processStatus = 'PROCESSING' and e.deletedAt is null
+        order by e.id
+        """,
+    )
+    fun findProcessingIds(limit: Limit): List<Long>
+
+    /** 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물만. 카테고리 · version 은 그대로다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.processStatus = 'FAILED', e.failCode = 'TEMPORARY', e.updatedAt = :now
+        where e.id = :id and e.processStatus <> 'DONE' and e.deletedAt is null
+        """,
+    )
+    fun failByDeadline(@Param("id") id: Long, @Param("now") now: Instant): Int
 }
 
 /**

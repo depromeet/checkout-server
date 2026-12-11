@@ -26,7 +26,6 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse as SwaggerResponse
 @Tag(name = "가져오기", description = "링크 저장, 정리 상태 목록 · 확인, 다시 정리, 오늘 남은 한도")
 @RestController
 @RequestMapping("/api/v1")
-@Suppress("UNUSED_PARAMETER")
 class ImportController(private val itemService: ItemService) {
     @Operation(
         summary = "I-1 링크 저장",

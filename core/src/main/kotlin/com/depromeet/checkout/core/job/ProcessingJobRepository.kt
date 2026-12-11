@@ -33,7 +33,7 @@ interface ProcessingJobRepository {
      */
     fun complete(id: Long, attempt: Int, now: Instant): Int
 
-    /** 전이 5(RUNNING → QUEUED). 재시도할 수 있는 실패. 메시지를 지우지 않아 SQS 가 다시 보낸다. */
+    /** 전이 5(RUNNING → QUEUED). 재시도할 수 있는 실패. 메시지를 지우지 않아 재시도 대기 뒤 SQS 가 다시 보낸다. */
     fun requeue(id: Long, attempt: Int, errorCode: String, errorDetail: String?, now: Instant): Int
 
     /** 전이 6(RUNNING → FAILED). 재시도할 수 없는 실패이거나 시도 횟수 상한에 닿았다. */
@@ -60,6 +60,17 @@ interface ProcessingJobRepository {
      * 정리 작업이 없으면 null 이다.
      */
     fun findLatestAnalyze(savedItemId: Long): ProcessingJob?
+
+    /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 작업. 종류 · 사유는 가리지 않는다. */
+    fun findActive(savedItemId: Long): List<ProcessingJob>
+
+    /**
+     * 정리 5분 마감 후보([com.depromeet.checkout.core.item.ProcessingDeadline]). [requestedUntil] 까지(같은 시각 포함) 요청한 진행 중인 작업이 있는 저장물.
+     * 처음 정리 · 다시 정리 작업과 벡터 작업(사유를 가리지 않는다. 다시 정리를 마무리하는 메모 벡터가 있다)만 본다. 오래된 요청 순서로 [limit] 개까지.
+     * 요청 시각은 그 작업을 만든 때다. 다만 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때(없으면 벡터 작업을
+     * 만든 때)다. 이 벡터 작업은 정리가 끝날 때 만들어져, 그 생성 시각으로 재면 마감 직전에 정리가 끝난 저장물이 5분 더 후보에서 빠진다.
+     */
+    fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long>
 
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveAnalyze(savedItemId: Long): Boolean

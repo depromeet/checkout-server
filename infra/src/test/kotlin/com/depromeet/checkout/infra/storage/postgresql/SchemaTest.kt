@@ -11,6 +11,28 @@ class SchemaTest : StorageTest() {
             Int::class.java,
         )
 
-        assertEquals(11, applied)
+        assertEquals(12, applied)
+    }
+
+    @Test
+    fun `집계 제외 회원 목록 테이블이 analytics 스키마에 있다`() {
+        val columns = jdbcTemplate.queryForList(
+            """
+            select column_name || ':' || data_type || ':' || is_nullable
+            from information_schema.columns
+            where table_schema = 'analytics' and table_name = 'excluded_member'
+            order by ordinal_position
+            """.trimIndent(),
+            String::class.java,
+        )
+
+        assertEquals(
+            listOf(
+                "member_id:bigint:NO",
+                "note:character varying:YES",
+                "created_at:timestamp with time zone:NO",
+            ),
+            columns,
+        )
     }
 }

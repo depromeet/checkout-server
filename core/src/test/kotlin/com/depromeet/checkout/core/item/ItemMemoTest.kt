@@ -12,6 +12,7 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.TermsType
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -26,7 +27,8 @@ class ItemMemoTest {
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
     private val service = itemService(items, members, jobs, queue, clock = clock)
-    private val writeService = ItemWriteService(members, items, jobs, ItemLimitSettings(20, 5, 5))
+    private val writeService =
+        ItemWriteService(members, items, jobs, ItemLimitSettings(20, 5, 5), ProcessingDeadline(Duration.ofMinutes(5)))
     private val memberId = member(agreed = true)
 
     @Test
@@ -213,6 +215,26 @@ class ItemMemoTest {
 
         assertEquals(emptyList(), jobIds)
         assertEquals(0, items.findById(id)?.version)
+        assertEquals(emptyList(), jobs.all())
+    }
+
+    @Test
+    fun `앞단 검사를 지난 뒤 지워져 메모를 바꾸지 못하면 ITEM_NOT_FOUND 이고 작업을 만들지 않는다`() {
+        val id = put(deletedAt = NOW)
+
+        val error = assertFailsWith<AppException> { writeService.changeMemo(id, "새 메모", NOW) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+        assertEquals(emptyList(), jobs.all())
+    }
+
+    @Test
+    fun `앞단 검사를 지난 뒤 정리 상태가 바뀌어 메모를 바꾸지 못하면 ITEM_MEMO_NOT_EDITABLE 이고 작업을 만들지 않는다`() {
+        val id = put(status = ProcessStatus.PENDING)
+
+        val error = assertFailsWith<AppException> { writeService.changeMemo(id, "새 메모", NOW) }
+
+        assertEquals(ItemError.ITEM_MEMO_NOT_EDITABLE, error.errorCode)
         assertEquals(emptyList(), jobs.all())
     }
 

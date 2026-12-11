@@ -46,6 +46,12 @@ interface SavedItemRepository {
     fun fallBackToEtc(id: Long, now: Instant): Int
 
     /**
+     * 정리 전(PENDING) 저장물을 정리 중(PROCESSING)으로 바꾼다. 정리 작업이 실행을 잡을 때 부른다. 그사이 정리 5분 마감으로 정리 실패가
+     * 됐거나 지운 저장물은 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
+     */
+    fun startProcessing(id: Long, now: Instant): Int
+
+    /**
      * 화면 처리 상태를 바꾼다. version 은 올리지 않는다. 삭제된 저장물은 바꾸지 않는다. 갱신한 행 수를 돌려준다.
      * 지금 상태는 검사하지 않는다. 처리 작업 전이(3, 4, 6)가 성공한 뒤에만 부른다.
      */
@@ -62,6 +68,7 @@ interface SavedItemRepository {
      */
     fun saveEmbedding(embedding: SavedItemEmbedding): Boolean
 
+    /** 저장물 하나의 임베딩. main 코드에서는 부르지 않고 테스트가 저장된 임베딩을 확인할 때만 쓴다. */
     fun findEmbedding(savedItemId: Long): SavedItemEmbedding?
 
     /**
@@ -136,4 +143,13 @@ interface SavedItemRepository {
      * 갱신한 행 수(0 또는 1)를 돌려준다.
      */
     fun resetForRetry(id: Long, now: Instant): Int
+
+    /** 지우지 않은 정리 중(PROCESSING) 저장물의 ID. 정리 5분 마감 후보다. ID 순서로 [limit] 개까지. */
+    fun findProcessingIds(limit: Int): List<Long>
+
+    /**
+     * 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물을 정리 실패(일시적 오류)로 바꾼다. 카테고리 · version 은 그대로다.
+     * 그사이 정리 완료가 됐으면 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
+     */
+    fun failByDeadline(id: Long, now: Instant): Int
 }
