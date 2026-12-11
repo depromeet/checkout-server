@@ -20,7 +20,8 @@ class FallbackLlmClient(private val primary: LlmClient, private val fallback: Ll
             return primary.generate(request)
         } catch (e: LlmCreditExhaustedException) {
             if (fallback == null) throw AppException(LlmError.LLM_UNAVAILABLE, "no fallback: ${e.message}")
-            log.warn("기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다: {}", e.message)
+            // 소진 사유(상태 코드 · 오류 종류)는 기본 벤더 클라이언트가 바로 앞 줄에 남겼다. 되풀이하지 않는다.
+            log.warn("기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다")
         }
         try {
             return fallback.generate(request)

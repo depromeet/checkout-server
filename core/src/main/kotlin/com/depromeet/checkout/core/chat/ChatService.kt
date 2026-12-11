@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.chat
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.member.MemberConsentService
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.Instant
@@ -26,7 +27,7 @@ class ChatService(
         if (limit !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "limit=$limit")
         val now = clock.instant()
         val chat = chatRepository.findActive(memberId)
-        chat?.let { messageRepository.failStale(it.id!!) }
+        chat?.let { failStale(it.id!!) }
         val page = chat?.let { messageRepository.findPage(it.id!!, beforeId, limit + 1) }.orEmpty()
         val lastId = chat?.let { messageRepository.findLast(it.id!!)?.id }
         return ChatScreen(
@@ -61,7 +62,7 @@ class ChatService(
 
     fun findMessage(memberId: Long, messageId: Long): ChatMessageDetail {
         val chat = chatRepository.findActive(memberId) ?: throw notFound(memberId, messageId)
-        messageRepository.failStale(chat.id!!)
+        failStale(chat.id!!)
         val message = messageRepository.findById(messageId)?.takeIf { it.chatId == chat.id }
             ?: throw notFound(memberId, messageId)
         return detail(memberId, message, messageRepository.findLast(chat.id)?.id)
@@ -76,6 +77,10 @@ class ChatService(
 
     fun startNew(memberId: Long) {
         writer.startNew(memberId, clock.instant())
+    }
+
+    private fun failStale(chatId: Long) {
+        ChatAnswerService.logStale(log, chatId, messageRepository.failStale(chatId))
     }
 
     private fun startIfGenerating(answer: ChatMessage) {
@@ -110,9 +115,10 @@ class ChatService(
         ChatDailyLimit.of(messageRepository.countAnswersSince(memberId, ChatDailyLimit.dayStart(now)), now)
 
     private fun notFound(memberId: Long, messageId: Long) =
-        AppException(ChatError.CHAT_MESSAGE_NOT_FOUND, "memberId=$memberId messageId=$messageId")
+        AppException(ChatError.CHAT_MESSAGE_NOT_FOUND, "memberId=$memberId, chatMessageId=$messageId")
 
     companion object {
         const val PAGE_MAX = 100
+        private val log = LoggerFactory.getLogger(ChatService::class.java)
     }
 }

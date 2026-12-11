@@ -57,13 +57,16 @@ class LlmUsageGuardTest {
         assertEquals("scope=GLOBAL", e.detail)
     }
 
+    // 경보 llm-global-limit 가 이 문구를 조회한다(user-features.yaml). 문구를 바꾸면 경보도 고친다.
     @Test
     fun `전체 상한에 걸리면 사용자별 상한과 구분되는 로그를 남긴다`(output: CapturedOutput) {
         record(memberId = 2, tokens = 3_000)
 
         assertFailsWith<AppException> { guard.check(1) }
 
-        assertTrue(output.out.contains("하루 전체 토큰 상한에 걸렸다: used=3000, limit=3000"))
+        val warn = output.out.lines().single { "하루 전체 토큰 상한" in it }
+        assertTrue(" WARN " in warn, warn)
+        assertTrue(warn.endsWith("하루 전체 토큰 상한에 걸렸다: used=3000, limit=3000"), warn)
     }
 
     @Test
