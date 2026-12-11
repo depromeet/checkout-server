@@ -632,7 +632,7 @@ stateDiagram-v2
 - 질문 벡터를 받은 뒤 답변기를 부르기 전에 그 대화에 30초 실패 처리를 돌리고 답변이 아직 `GENERATING`이고 같은 시도인지 다시 본다. 아니면 답변기를 부르지 않는다.
 - 답변을 저장할 때는 `chat_message`를 `status = 'GENERATING' and attempt = :받은 번호` 조건으로 먼저 갱신하고, 1건일 때만 같은 트랜잭션에서 관련 저장물을 넣는다. 0건이면 버려진 시도로 보고 결과를 버린다. 스스로 실패 처리할 때도 같은 조건을 쓴다.
 - 30초 실패 처리는 조회 없이 UPDATE 한 문장으로 한다: `where status = 'GENERATING' and updated_at < now() - make_interval(secs => :staleSeconds)`. 30초는 `ChatAnswerService.STALE_AFTER` 하나에 두고 저장소 구현이 파라미터로 넘긴다. 가짜 구현도 같은 값을 쓴다. 시각은 DB 기준이다. 예약 작업(`ChatStaleAnswerScheduler`)이 모든 대화에 돌리고, 채팅 화면 불러오기(C-1) · 답변 하나(C-3)를 읽을 때와 질문(C-2) · 다시 묻기(C-4) · 새 대화(C-5) 전에도 그 대화에 돌린다. 예약 작업이 꺼져 있어도 멈춘 답변이 응답에 `GENERATING`으로 남거나 409를 계속 내지 않게 하기 위해서다.
-- 답변 하나의 외부 호출 응답 타임아웃 합은 30초보다 짧게 둔다. 질문 벡터 `gemini.query-embedding-timeout`(기본 3초, `GEMINI_QUERY_EMBEDDING_TIMEOUT`) + 답변 LLM `llm.chat-timeout`(기본 12초) × 2(Claude 소진 시 Gemini 재호출) = 27초다. 연결 타임아웃(호출마다 3초)과 실행 칸 대기는 이 합에 들지 않는다. 칸 대기가 길어 30초가 지나면 답변기 호출 전 확인에서 멈춘다.
+- 답변 하나의 외부 호출 응답 타임아웃 합은 30초보다 짧게 둔다. 질문 벡터 `gemini.query-embedding-timeout`(기본 3초, `GEMINI_QUERY_EMBEDDING_TIMEOUT`) + 답변 LLM `llm.chat-timeout`(기본 12초) × 2(Claude 소진 시 Gemini 재호출) = 27초다. 연결 타임아웃(호출마다 3초)과 실행 칸 대기는 이 합에 들지 않는다. 칸 대기가 길어 30초가 지나면, 관련 저장물이 있는 답변은 답변기 호출 전 확인에서 멈춘다. 관련 저장물이 없는 답변은 확인 없이 관련 저장물 없음 문구로 저장한다(LLM 을 부르지 않는다). 그 전에 30초 실패 처리가 돌았으면 조건부 저장이 0건이라 결과를 버린다.
 - LLM이 돌려준 저장물 번호는 검색으로 찾은 후보 안에 있는 것만 저장한다.
 - 다시 묻기는 새 행을 만들지 않는다. 대화의 마지막 메시지가 `ERROR` 실패일 때만, 그 행을 `GENERATING`으로 되돌리고 `attempt`를 1 올리고 관련 저장물 행을 지운다. `LIMIT_EXCEEDED`에는 다시 묻기가 없다.
 - 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜는 답변 행을 만든 시각(`created_at`)으로 정하고, 경계는 앱에서 한국 시간 자정으로 계산해 넘긴다. 다시 묻기는 같은 행을 쓰므로, 어제 실패한 답변을 오늘 다시 물어 받으면 어제 몫으로 센다.
