@@ -656,7 +656,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 
 운영 앱만 켠다(`application-prod.yml`). 개발 서버와 로컬은 끈다. 요청을 모두 남긴다(표본 비율 1.0). 앱은 Alloy 주소(`alloy:4318`)만 알고, Alloy가 Tempo로 넘긴다.
 
-- 보기: 로그 줄의 `traceId` 옆 "트레이스 보기"를 누르면 그 요청의 트레이스가 열린다. 트레이스에서 구간을 고르면 "Logs for this span"으로 같은 `traceId`의 앱 로그를 본다. 직접 찾으려면 Explore에서 데이터 소스 `Tempo`를 고르고 Search에서 이름(`http post /api/v1/items` 등)이나 걸린 시간으로 찾는다.
+- 보기: Explore에서 앱 로그 원본 줄(`{container="checkout-app-1"}`)을 펼치면 `traceId` 옆 "트레이스 보기"로 그 요청의 트레이스가 열린다. `운영 로그` 대시보드는 줄을 `도메인 · 위치 · 메시지`로 다시 써서 이 버튼이 없다. 줄을 펼쳐 `traceId` 값을 복사하고, Explore에서 데이터 소스 `Tempo`를 골라 그 값을 넣으면 열린다. 트레이스에서 구간을 고르면 "Logs for this span"으로 같은 `traceId`의 앱 로그를 본다. 직접 찾으려면 Explore에서 데이터 소스 `Tempo`를 고르고 Search에서 이름(`http post /api/v1/items` 등)이나 걸린 시간으로 찾는다.
 - 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다.
 - 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 로그인.
 - 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업(멈춘 답변 정리 · 작업 다시 발행), 요청 · 작업 밖에서 돈 쿼리(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
