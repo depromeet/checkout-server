@@ -1,5 +1,6 @@
 package com.depromeet.checkout.api.config
 
+import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.infra.storage.postgresql.PostgreSqlContainerConfiguration
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.observation.Observation
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.springframework.aop.Advisor
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics
 import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing
@@ -76,6 +78,11 @@ class TracingConfigTest {
         }
 
         @Test
+        fun `메서드 구간을 만들지 않는다`() {
+            assertTrue(context.getBeansOfType(Advisor::class.java).keys.none { it == "methodTracingAdvisor" })
+        }
+
+        @Test
         fun `DB 쿼리 구간을 만들지 않는다`() {
             val exported = queryInSpan("select 1")
 
@@ -106,6 +113,23 @@ class TracingConfigTest {
         @Test
         fun `지표와 로그는 여전히 OTLP 로 내보내지 않는다`() {
             assertOtlpMetricsAndLogsOff()
+        }
+
+        @Test
+        fun `서비스 · 저장소 메서드마다 구간이 생기고 쿼리는 그 아래에 남는다`() {
+            val exported = inSpan { context.getBean(ItemService::class.java).summary(MISSING_MEMBER_ID) }
+
+            val byName = exported.associateBy { it.name }
+            val service = byName.getValue("ItemService.summary")
+            val repository = byName.getValue("JpaSavedItemRepository.findCollectionSummary")
+            assertEquals(byName.getValue("test-root").spanId, service.parentSpanId)
+            assertEquals(service.spanId, repository.parentSpanId)
+            assertTrue(
+                exported.any {
+                    it.parentSpanId == repository.spanId && it.name.startsWith("SELECT")
+                },
+                "쿼리 구간이 저장소 구간 아래에 없음",
+            )
         }
 
         // 쿼리 문장은 그대로 남는다. 사용자 값은 늘 바인딩으로 넣어 문장에는 코드에 적은 상수만 있다.
@@ -145,16 +169,18 @@ class TracingConfigTest {
         }
     }
 
-    private fun queryInSpan(sql: String, vararg args: Any): List<SpanData> {
-        // 앱에서 DB 구간의 부모는 요청 · 작업 처리 구간(Observation)이다. 같은 방식으로 부모를 연다.
-        Observation.createNotStarted("test-root", context.getBean(ObservationRegistry::class.java)).observe {
-            dataSource.connection.use { connection ->
-                connection.prepareStatement(sql).use { statement ->
-                    args.forEachIndexed { index, arg -> statement.setObject(index + 1, arg) }
-                    statement.executeQuery().use { it.next() }
-                }
+    private fun queryInSpan(sql: String, vararg args: Any): List<SpanData> = inSpan {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                args.forEachIndexed { index, arg -> statement.setObject(index + 1, arg) }
+                statement.executeQuery().use { it.next() }
             }
         }
+    }
+
+    // 앱에서 DB · 메서드 구간의 부모는 요청 · 작업 처리 구간(Observation)이다. 같은 방식으로 부모를 연다.
+    private fun inSpan(block: () -> Unit): List<SpanData> {
+        Observation.createNotStarted("test-root", context.getBean(ObservationRegistry::class.java)).observe(block)
         flushSpans()
         return spans.finishedSpanItems
     }
@@ -182,5 +208,6 @@ class TracingConfigTest {
 
     companion object {
         val spans: InMemorySpanExporter = InMemorySpanExporter.create()
+        private const val MISSING_MEMBER_ID = 999_999L
     }
 }

@@ -30,3 +30,17 @@ storage:
 
 usage_report:
   reporting_enabled: false
+# Grafana Drilldown → Traces 의 API별 요청 수 · 에러 · 걸린 시간(TraceQL metrics)을 위해 최근 구간을 따로 모은다.
+# 만든 지표를 Prometheus 로 보내지 않는다(원격 쓰기 설정 없음). 로컬 실측: 켠 뒤 약 110~160MB(상한 256MB).
+metrics_generator:
+  storage:
+    path: /var/tempo/generator/wal
+  traces_storage:
+    path: /var/tempo/generator/traces
+  processor:
+    local_blocks:
+      flush_to_storage: true
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [local-blocks]
