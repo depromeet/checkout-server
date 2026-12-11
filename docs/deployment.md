@@ -474,7 +474,7 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포나 `write-env.sh`가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`. 스키마가 없는 새 DB는 건너뜀) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
 4. `deploy-prod` 잡이 바깥 주소(`PROD_HEALTH_URL`)도 2분 안에 UP인지 본다.
 
-- 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. 그때 실행 칸을 기다리던 채팅 답변은 종료하면서 바로 실패(`ERROR`)로 기록한다. 만들던 답변과 실패 기록이 끝나기 전에 프로세스가 내려간 답변은 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
+- 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. 채팅 답변 실행기는 만들던 답변을 최대 10초 기다린 뒤, 실행 칸을 기다리던 답변을 실패(`ERROR`)로 기록한다. 앱 컨테이너의 종료 대기는 `stop_grace_period`를 두지 않아 Docker 기본 10초라, 이 기록 전에 프로세스가 내려갈 수 있다(#256). 그렇게 남은 답변과 만들던 답변은 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
 - **digest로 받는 이유**: GHCR 태그는 이 레포의 어느 브랜치 워크플로든(`packages: write`) 붙이거나 다른 이미지로 옮길 수 있다. 그래서 운영 이미지는 태그로 찾지 않는다. `production` 실행이 직접 빌드하고, 서버는 그 실행이 올린 digest로 받는다. 배포를 정한 뒤 누가 태그를 옮겨도 서버가 받는 이미지는 바뀌지 않는다. `태그@digest`로 받으면 태그는 무시되고 digest만 쓰인다. 태그는 사람이 이력을 읽고 정리(보관)에 쓰는 이름이다.
 - 테스트는 다시 돌리지 않는다. 같은 트리를 `main` CI가 전체 테스트했다. jar는 같은 코드면 바이트 단위로 같다([ci.md](ci.md) 4장).
 - 다시 돌린 옛 실행이 새 릴리스 위에 옛 코드를 배포하지 않게, `release-image`와 `deploy-prod`는 그 실행의 커밋이 지금 `production` 끝 커밋일 때만 진행한다. 연속으로 머지하면 앞 실행은 이 확인에서 실패하고 뒤 실행이 배포한다.
