@@ -62,6 +62,7 @@ interface SavedItemRepository {
      */
     fun saveEmbedding(embedding: SavedItemEmbedding): Boolean
 
+    /** 저장물 하나의 임베딩. main 코드에서는 부르지 않고 테스트가 저장된 임베딩을 확인할 때만 쓴다. */
     fun findEmbedding(savedItemId: Long): SavedItemEmbedding?
 
     /**
