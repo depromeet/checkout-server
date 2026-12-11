@@ -139,7 +139,7 @@ paths:
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
-| API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, `detail` |
+| API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
 | 기동 | 설정이 비어 기능이 꺼지거나 실패함 | WARN | 환경변수 이름(괄호) |
 | 예약 작업 | 바꾼 · 지운 건수(0건이면 남기지 않음) | INFO | `count` |
