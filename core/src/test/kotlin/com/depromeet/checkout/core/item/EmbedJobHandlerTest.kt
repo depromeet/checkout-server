@@ -52,7 +52,14 @@ class EmbedJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = EmbedJobHandler(items, jobs, llmService, MemberConsentService(members), clock)
+    private val handler = EmbedJobHandler(
+        items,
+        jobs,
+        llmService,
+        MemberConsentService(members),
+        ProcessingDeadline(Duration.ofMinutes(5)),
+        clock,
+    )
 
     @Test
     fun `제목 · 요약 · 주제어 · 메모로 벡터를 만든다`() {

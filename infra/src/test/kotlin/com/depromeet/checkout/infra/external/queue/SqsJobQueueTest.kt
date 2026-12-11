@@ -77,6 +77,28 @@ class SqsJobQueueTest {
     }
 
     @Test
+    fun `다시 받을 시점을 앞당긴 메시지는 가시성 제한 시간보다 먼저 다시 온다`() {
+        val slowQueue =
+            SqsJobQueue(sqsClient, queueUrl, visibilityTimeout = Duration.ofMinutes(5), waitTime = WAIT_TIME)
+        slowQueue.publish(7)
+        val first = slowQueue.receive(1).single()
+
+        slowQueue.retryLater(first, Duration.ofSeconds(1))
+
+        val again = receiveWithin(Duration.ofSeconds(5))
+        assertEquals(first.jobId, again?.jobId)
+    }
+
+    @Test
+    fun `다시 받을 시점을 바꾸지 못하면 작업 큐 예외로 바꾼다`() {
+        queue.publish(7)
+        val message = queue.receive(1).single()
+        queue.delete(message)
+
+        assertThrows<JobQueueException> { queue.retryLater(message.copy(receipt = "invalid"), Duration.ofSeconds(1)) }
+    }
+
+    @Test
     fun `큐 호출이 실패하면 작업 큐 예외로 바꾼다`() {
         val missingQueue = SqsJobQueue(sqsClient, "$queueUrl-missing", VISIBILITY_TIMEOUT, WAIT_TIME)
 

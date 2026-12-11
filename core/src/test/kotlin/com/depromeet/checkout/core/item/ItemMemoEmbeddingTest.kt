@@ -15,6 +15,7 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -41,6 +42,7 @@ class ItemMemoEmbeddingTest {
             clock,
         ),
         MemberConsentService(members),
+        ProcessingDeadline(Duration.ofMinutes(5)),
         clock,
     )
     private val memberId = members.save(agreedMember()).id!!

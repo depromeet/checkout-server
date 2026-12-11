@@ -76,7 +76,7 @@ data "aws_iam_policy_document" "node" {
   }
 }
 
-# 앱: 작업 큐 하나에 발행·받기·삭제만, 서버 고정 IP 에서만.
+# 앱: 작업 큐 하나에 발행·받기·삭제·재시도 대기 바꾸기만, 서버 고정 IP 에서만.
 data "aws_iam_policy_document" "app" {
   statement {
     sid = "JobsQueue"
@@ -84,6 +84,7 @@ data "aws_iam_policy_document" "app" {
       "sqs:SendMessage",
       "sqs:ReceiveMessage",
       "sqs:DeleteMessage",
+      "sqs:ChangeMessageVisibility",
     ]
     resources = [local.app.jobs_queue_arn]
 

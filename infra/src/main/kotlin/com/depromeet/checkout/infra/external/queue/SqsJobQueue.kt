@@ -46,6 +46,14 @@ class SqsJobQueue(
         call("삭제") { sqsClient.deleteMessage { it.queueUrl(queueUrl).receiptHandle(message.receipt) } }
     }
 
+    override fun retryLater(message: JobMessage, delay: Duration) {
+        call("재시도 예약") {
+            sqsClient.changeMessageVisibility {
+                it.queueUrl(queueUrl).receiptHandle(message.receipt).visibilityTimeout(delay.toSeconds().toInt())
+            }
+        }
+    }
+
     private fun <T> call(operation: String, block: () -> T): T = try {
         block()
     } catch (e: SdkException) {

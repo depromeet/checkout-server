@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
@@ -36,6 +37,7 @@ class ItemService(
     private val behaviorEventService: BehaviorEventService,
     private val llmService: LlmService,
     private val searchSettings: ItemSearchSettings,
+    private val deadline: ProcessingDeadline,
     private val clock: Clock,
 ) {
     /**
@@ -164,7 +166,7 @@ class ItemService(
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
             retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
             // 위에서 읽은 가장 최근 정리 작업은 쓰지 않는다. 다시 정리 판정은 재료를 정해진 순서로 다시 읽는다([isRetryInProgress]).
-            retryInProgress = keepsCollection && jobRepository.isRetryInProgress(item) { member },
+            retryInProgress = keepsCollection && jobRepository.isRetryInProgress(item, deadline, now) { member },
         )
     }
 
@@ -372,7 +374,7 @@ class ItemService(
         val canSendToExternalAi = member?.canSendToExternalAi() ?: false
         // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
         val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
-            item.id?.takeIf { jobRepository.isRetryInProgress(item) { member } }
+            item.id?.takeIf { jobRepository.isRetryInProgress(item, deadline, now) { member } }
         }.toSet()
         return items.map {
             ImportCard.of(
@@ -397,10 +399,47 @@ class ItemService(
             .keys
     }
 
+    /**
+     * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리를 요청하고 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
+     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 요청한 진행 중인 정리 · 벡터
+     * 작업이 있는 저장물이다. 저장물마다 따로 커밋하고, 정리 실패 직후 메모 자동 분류 작업을 만들었으면 커밋 뒤 발행한다. 끝낸 저장물 수를 돌려준다.
+     *
+     * 끝낸 저장물은 다른 실패와 나눠 셀 수 있게 따로 로그를 남긴다. 사용자가 저장한 내용(주소 · 메모)은 남기지 않는다.
+     */
+    fun failOverdueProcessing(): Int {
+        val now = clock.instant()
+        val candidates = (
+            savedItemRepository.findProcessingIds(DEADLINE_BATCH_SIZE) +
+                jobRepository.findSavedItemIdsWithActiveProcessing(now.minus(deadline.limit), DEADLINE_BATCH_SIZE)
+            ).distinct()
+        return candidates.count { itemId ->
+            val ended = try {
+                writeService.failOverdueProcessing(itemId, now)
+            } catch (e: Exception) {
+                log.warn("정리 5분 마감을 하지 못했다: savedItemId={}, cause={}", itemId, causeName(e))
+                null
+            }
+            ended?.let {
+                // 운영 경보 job-failed(user-features.yaml)가 조회한다: 문구 "정리 5분 마감으로 끝낸다".
+                log.warn(
+                    "정리 5분 마감으로 끝낸다: savedItemId={}, platform={}, stage={}",
+                    it.savedItemId,
+                    it.platform,
+                    it.stage,
+                )
+                it.nextJobIds.forEach(::publish)
+            }
+            ended != null
+        }
+    }
+
     companion object {
         const val RECENT_SIZE = 4
         const val PAGE_MAX = 50
         const val STATUS_IDS_MAX = 50
+
+        /** 정리 5분 마감 예약 작업이 한 번에 보는 후보 수(후보 종류마다). */
+        private const val DEADLINE_BATCH_SIZE = 100
         private const val ENTRY_PATH = "entryPath"
         private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
         private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)

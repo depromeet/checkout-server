@@ -130,6 +130,33 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
 
     @Synchronized
+    override fun findActive(savedItemId: Long): List<ProcessingJob> =
+        jobs.values.filter { it.savedItemId == savedItemId && it.status in ACTIVE }.sortedBy { it.id }
+
+    @Synchronized
+    override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> = jobs.values
+        .filter {
+            it.status in ACTIVE &&
+                (it.jobType == JobType.EMBED || it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY)
+        }
+        .map { it.savedItemId to requestedAt(it) }
+        .filter { !it.second.isAfter(requestedUntil) }
+        .sortedBy { it.second }
+        .map { it.first }
+        .distinct()
+        .take(limit)
+
+    /** 마감 후보의 요청 시각. 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
+    private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED &&
+        job.reason in PROCESSING_REASONS
+    ) {
+        jobs.values.filter { it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE }
+            .maxOfOrNull { it.createdAt } ?: job.createdAt
+    } else {
+        job.createdAt
+    }
+
+    @Synchronized
     override fun existsActiveAnalyze(savedItemId: Long): Boolean =
         jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
 
@@ -193,5 +220,6 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     companion object {
         private val WAITING = setOf(JobStatus.PENDING, JobStatus.QUEUED)
         private val ACTIVE = WAITING + JobStatus.RUNNING
+        private val PROCESSING_REASONS = setOf(JobReason.INITIAL, JobReason.RETRY)
     }
 }
