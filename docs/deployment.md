@@ -91,7 +91,8 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `GEMINI_MODEL` | 앱(선택) | Gemini 모델 이름. 기본 `gemini-3.5-flash-lite` |
 | `GEMINI_EMBEDDING_MODEL` | 앱(선택) | 저장물 · 질문 벡터를 만드는 Gemini 임베딩 모델. 기본 `gemini-embedding-2`, 768차원. 임베딩은 Gemini만 쓰므로 `GEMINI_API_KEY`가 없으면 벡터를 만들지 못해 처음 정리가 정리 실패로 끝난다. 모델을 바꾸면 저장된 벡터를 다시 만들어야 한다 |
 | `LLM_TIMEOUT` | 앱(선택) | LLM 응답 타임아웃(Claude·Gemini 공통). ISO-8601. 기본 60초. `JOB_VISIBILITY_TIMEOUT`이 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다 |
-| `LLM_CHAT_TIMEOUT` | 앱(선택) | 채팅 답변 LLM 응답 타임아웃. ISO-8601. 기본 25초. 30초 넘게 만드는 중인 답변을 실패로 끝내는 기준보다 짧게 둔다 |
+| `LLM_CHAT_TIMEOUT` | 앱(선택) | 채팅 답변 LLM 응답 타임아웃. ISO-8601. 기본 12초. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로, `GEMINI_QUERY_EMBEDDING_TIMEOUT` + 이 값 × 2 를 만드는 중인 답변을 실패로 끝내는 기준(30초)보다 짧게 둔다. 기본값으로 3 + 12 × 2 = 27초다 |
+| `GEMINI_QUERY_EMBEDDING_TIMEOUT` | 앱(선택) | 채팅 질문 벡터의 Gemini 응답 타임아웃. ISO-8601. 기본 3초. 저장물 벡터는 `LLM_TIMEOUT`을 쓴다. 위 `LLM_CHAT_TIMEOUT`의 합 조건을 함께 지킨다 |
 | `ITEM_SEARCH_MIN_SIMILARITY` | 앱(선택) | 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다. 기본 `0.62`(임베딩 실험의 잠정값, `docs/llm-evaluation.md` 9절) |
 | `LLM_MEMBER_DAILY_TOKEN_LIMIT` | 앱(선택) | 한 사용자가 하루(한국 시간 자정 기준)에 쓸 수 있는 LLM 입력·출력 토큰 합. 넘으면 호출하지 않는다. 기본 1,000,000(임시값) |
 | `LLM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 5,000,000(임시값) |
@@ -319,7 +320,7 @@ docker stats --no-stream                            # 메모리 확인
 
 ### 개발 서버 로그
 
-개발 서버 로그는 운영 Grafana(아래 "운영 서버 관측"의 Grafana 접속)의 대시보드 목록에서 `개발` 폴더 → `개발 로그`로 본다. 운영 로그는 `운영` 폴더 → `운영 로그`다. 두 화면 모두 위쪽에서 도메인을 고른 뒤 수준과 검색어(대소문자 구분 없음)로 거르고, `운영 로그`는 컨테이너도 고른다. 줄은 "도메인 · 위치 · 메시지 (예외 종류)"로 보이고, 줄을 누르면 스택 트레이스 같은 나머지 내용이 펼쳐진다.
+개발 서버 로그는 운영 Grafana(아래 "운영 서버 관측"의 Grafana 접속)의 대시보드 목록에서 `개발` 폴더 → `개발 로그`로 본다. 운영 로그는 `운영` 폴더 → `운영 로그`다. 두 화면 모두 위쪽에서 도메인을 고른 뒤 수준과 검색어(대소문자 구분 없음)로 거르고, `운영 로그`는 컨테이너도 고른다. 줄은 "도메인 · 위치 · 메시지 (예외 종류)"로 보이고, 줄을 누르면 스택 트레이스 같은 나머지 내용이 펼쳐진다. 앱은 직접 만들지 않은 예외의 메시지를 뺀 사본(`MessageRemovedException`, 메시지는 원래 클래스 이름)을 스택으로 붙이므로, 예외 종류가 이 이름이면 화면은 메시지(원래 클래스 이름)를 예외 종류로 보인다. 이 조건은 두 대시보드에 같게 있고 `test-scripts.sh`가 확인한다.
 
 - 도메인은 core 기능 이름(chat·item·member·job·llm·metric)이다. 그 밖의 우리 코드는 `common`, Spring 같은 라이브러리는 `기타`다. 에러 응답 줄은 에러 코드(`ITEM_…` → item, `AUTH_…` → member)로, 예외가 붙은 줄은 스택 트레이스에서 처음 나오는 우리 코드로, 나머지는 로그를 남긴 클래스의 패키지로 정한다. 연동 코드는 쓰는 기능에 넣는다(카카오·JWT → member, 링크 → item, SQS·워커·예약 작업 → job, LLM 연동 → llm).
 - 위치는 예외가 붙은 줄이면 그 우리 코드 줄(`클래스.메서드(파일:줄)`), 아니면 로그를 남긴 클래스다.
@@ -397,7 +398,7 @@ pbcopy </dev/null
 | `alloy` | 224MB | 로컬 실측 약 90MB, 운영 실측 104MB(트레이스 받기 전). 트레이스 · 앱 지표 수집이 더해져 160MB에서 올렸다 |
 | `loki` | 192MB | 로컬 실측 약 65MB |
 | `prometheus` | 192MB | 로컬 실측 약 45MB |
-| `tempo` | 256MB | `GOMEMLIMIT=200MiB`. 로컬 실측 약 170MB(힙 약 80MB, Go가 메모리를 늦게 돌려줘서 크다). 운영 사용량을 보고 다시 나눈다 |
+| `tempo` | 256MB | `GOMEMLIMIT=200MiB`. Drilldown용 최근 구간 모으기(`local-blocks`)와 메서드 구간을 켠 상태로 로컬 실측 약 100~160MB(Go가 메모리를 늦게 돌려줘 힙보다 크다). 운영 사용량을 보고 다시 나눈다 |
 | `grafana` | 224MB | 12.4. 로컬 실측 약 120MB. 13.x는 처음 뜰 때 330MB 넘게 써서 쓰지 않는다 |
 | `oauth2-proxy` | 64MB | Grafana 앞 로그인. 로컬 실측 약 10MB |
 | 여유 | 316MB | |
@@ -475,7 +476,7 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포나 `write-env.sh`가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`. 스키마가 없는 새 DB는 건너뜀) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
 4. `deploy-prod` 잡이 바깥 주소(`PROD_HEALTH_URL`)도 2분 안에 UP인지 본다.
 
-- 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. 그때 만들던 채팅 답변은 재시작으로 사라져 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
+- 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. 채팅 답변 실행기는 만들던 답변을 최대 10초 기다린 뒤, 실행 칸을 기다리던 답변을 실패(`ERROR`)로 기록한다. 앱 컨테이너의 종료 대기는 `stop_grace_period`를 두지 않아 Docker 기본 10초라, 이 기록 전에 프로세스가 내려갈 수 있다(#256). 그렇게 남은 답변과 만들던 답변은 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
 - **digest로 받는 이유**: GHCR 태그는 이 레포의 어느 브랜치 워크플로든(`packages: write`) 붙이거나 다른 이미지로 옮길 수 있다. 그래서 운영 이미지는 태그로 찾지 않는다. `production` 실행이 직접 빌드하고, 서버는 그 실행이 올린 digest로 받는다. 배포를 정한 뒤 누가 태그를 옮겨도 서버가 받는 이미지는 바뀌지 않는다. `태그@digest`로 받으면 태그는 무시되고 digest만 쓰인다. 태그는 사람이 이력을 읽고 정리(보관)에 쓰는 이름이다.
 - 테스트는 다시 돌리지 않는다. 같은 트리를 `main` CI가 전체 테스트했다. jar는 같은 코드면 바이트 단위로 같다([ci.md](ci.md) 4장).
 - 다시 돌린 옛 실행이 새 릴리스 위에 옛 코드를 배포하지 않게, `release-image`와 `deploy-prod`는 그 실행의 커밋이 지금 `production` 끝 커밋일 때만 진행한다. 연속으로 머지하면 앞 실행은 이 확인에서 실패하고 뒤 실행이 배포한다.
@@ -630,7 +631,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 
 | 경보 | 대응 |
 | --- | --- |
-| 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 시각의 ERROR 로그를 본다. `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
+| 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 `jobId`·`attempt`의 ERROR 줄 `예상하지 못한 예외로 작업이 실패했다`를 펼쳐 스택을 본다. 예외 메시지는 빼고 남기지만 줄 끝 예외 종류에는 잡힌 예외의 원래 이름이 보이고(위 "개발 서버 로그"의 `MessageRemovedException` 설명), 스택은 가장 안쪽 원인부터 적힌다(`stacktrace.root: first`). `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
 | Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
 | `checkout-prod-jobs-oldest-age` | 앱이 떠 있는지(`docker compose ps`), 워커가 켜져 있는지, 앱 로그에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
@@ -658,10 +659,12 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 
 운영 앱만 켠다(`application-prod.yml`). 개발 서버와 로컬은 끈다. 요청을 모두 남긴다(표본 비율 1.0). 앱은 Alloy 주소(`alloy:4318`)만 알고, Alloy가 Tempo로 넘긴다.
 
+- API별로 보기: 왼쪽 메뉴 Drilldown → Traces. 구간 이름(API)별 요청 수 · 에러 · 걸린 시간 그래프가 나오고, Traces 탭에서 트레이스 목록을, 오른쪽 위 Trace ID 칸에서 `traceId`로 바로 연다. Tempo가 최근 구간을 따로 모아(`local-blocks`) 그리고, 지난 시간대는 저장된 트레이스 블록에서 그린다. 모은 구간을 저장소에 한 번 더 쓰지 않는다(`flush_to_storage: false`). 에러 그래프는 구간 상태가 에러인 것만 세므로 예외 처리기가 응답으로 바꾼 500은 빠진다. 필터 `status`(응답 코드)로 찾는다.
 - 보기: Explore에서 앱 로그 원본 줄(`{container="checkout-app-1"}`)을 펼치면 `traceId` 옆 "트레이스 보기"로 그 요청의 트레이스가 열린다. `운영 로그` 대시보드는 줄을 `도메인 · 위치 · 메시지`로 다시 써서 이 버튼이 없다. 줄을 펼쳐 `traceId` 값을 복사하고, Explore에서 데이터 소스 `Tempo`를 골라 그 값을 넣으면 열린다. 트레이스에서 구간을 고르면 "Logs for this span"으로 같은 `traceId`의 앱 로그를 본다. 직접 찾으려면 Explore에서 데이터 소스 `Tempo`를 고르고 Search에서 이름(`http post /api/v1/items` 등)이나 걸린 시간으로 찾는다.
-- 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다.
+- 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`), 메서드(`ItemService.summary`처럼 `클래스.메서드`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다.
+- 메서드 구간: core 서비스와 infra 경계 구현(저장소 · LLM 등)의 public 메서드를 다른 빈에서 부를 때마다 생기고, 그 메서드의 쿼리 · 외부 호출이 아래에 붙는다(`api`의 `MethodTracingConfig`). 같은 클래스 안에서 부른 메서드, `@Bean`으로 만든 닫힌 클래스(링크 수집기 등)는 구간이 없다. 목록 항목마다 불리는 계산 빈(`GuavaRegistrableDomains`)은 요청 하나에 구간이 백 개 넘게 생겨 뺀다. 메서드가 예외를 던지면 응답이 4xx여도 그 메서드 구간은 에러로 표시된다.
 - 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 로그인.
-- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업(멈춘 답변 정리 · 작업 다시 발행), 요청 · 작업 밖에서 돈 쿼리(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
+- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업(멈춘 답변 정리 · 작업 다시 발행), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
 - 예외는 종류(`exception.type`)만 남는다. 예외 메시지 · 스택에는 외부 응답 본문이나 쿼리 값이 섞일 수 있어 Alloy가 Tempo로 넘기기 전에 지운다(`config.alloy`의 `scrub`). 스택은 같은 `traceId`의 앱 로그에서 본다.
 - 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너를 다시 만들므로 수 초 동안 API가 멈춘다.
 

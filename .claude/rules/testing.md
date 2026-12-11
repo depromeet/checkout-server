@@ -17,6 +17,7 @@ paths:
 
 - 서비스·워커 테스트는 Spring 없이 생성자로 조립하고, 바깥 의존은 직접 만든 가짜 구현으로 바꾼다. 목을 쓰지 않는다.
 - 예외: 워커·스케줄러를 설정 플래그로 켜고 끄는 테스트만 최소 Spring 컨텍스트(`AnnotationConfigApplicationContext`)를 띄운다. 켜고 끄기가 Spring 조건으로만 동작해서다.
+- 예외: 서비스의 `@Transactional` 경계(실패하면 함께 되돌리는지, 잠금이 트랜잭션 끝까지 유지되는지)는 `infra` 저장소 테스트에서 실제 DB 로 확인한다. 서비스를 생성자로 만들고 `transactionalProxy`로 Spring 트랜잭션 프록시를 입혀 부른다. `TransactionTemplate`으로 트랜잭션을 대신 열지 않는다. 그러면 애너테이션을 지워도 통과한다.
 - 목(Mockito)은 컨트롤러 테스트에서 서비스를 대신할 때만 쓴다.
 - 쿼리는 실제 PostgreSQL(`PostgreSqlContainerConfiguration`)에서 실행해 검증한다. `EntityManager`나 Spring Data 리포지토리를 목으로 만들지 않는다. H2를 쓰지 않는다.
 - 외부 연동 클라이언트는 가짜 HTTP 서버로 테스트한다. 실제 LLM을 호출하지 않는다.
@@ -28,6 +29,7 @@ paths:
 - 가짜 구현은 테스트 파일마다 만들지 않고 test-fixtures에 둔다. `core/src/testFixtures`에는 가짜 구현과 도메인 객체를 만드는 함수, `infra/src/testFixtures`에는 PostgreSQL 컨테이너 설정, 저장소 테스트 도우미, 외부 연동 테스트 도우미(가짜 DNS 해석기, robots.txt 요청을 페이지 요청과 나눠 답하는 가짜 HTTP 서버 Dispatcher)를 둔다.
 - 가짜 구현은 실제 구현의 계약(번호 발급, 유니크 제약 위반, 없는 대상 조회)을 따른다. 테스트 전용 조회 메서드는 둬도 된다.
 - 시각은 `Clock`을 주입받아 고정한다.
+  - 예외: DB 시각(`now()`)으로 판정하는 흐름(30초 지난 답변 등)을 실제 DB 테스트에서 부를 때는 넘기는 시각을 DB 에서 읽는다(`select now()`). 고정 시각은 DB 의 판정과 어긋난다.
 
 ## 실제 DB 테스트
 

@@ -27,6 +27,6 @@ class CurrentMemberIdArgumentResolver : HandlerMethodArgumentResolver {
         // 인증 없이 열어 둔 경로(인증 API 등)에서 쓰면 토큰이 없다.
         val authentication = SecurityContextHolder.getContext().authentication as? JwtAuthenticationToken
         return authentication?.token?.subject?.toLongOrNull()
-            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "현재 사용자 없음: ${webRequest.getDescription(false)}")
+            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "현재 사용자가 없다")
     }
 }

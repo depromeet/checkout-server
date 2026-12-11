@@ -36,7 +36,7 @@ class ActiveMemberFilter(
         if (authentication != null) {
             try {
                 val memberId = authentication.token.subject?.toLongOrNull()
-                    ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "토큰에 회원 번호가 없다: ${request.requestURI}")
+                    ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "토큰에 회원 번호가 없다")
                 userActiveService.record(memberStatusService.requireActive(memberId))
             } catch (e: Exception) {
                 exceptionResolver.resolveException(request, response, null, e) ?: throw e

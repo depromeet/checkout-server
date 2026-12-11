@@ -1,12 +1,11 @@
 package com.depromeet.checkout.core.chat
 
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 
 /**
  * 메모리에 저장하는 [ChatMessageRepository]. 번호 발급, 유일 제약(대화마다 GENERATING 하나), 조건부 갱신을 실제 구현처럼 지킨다.
- * 30초 판정의 "DB 시각"은 [clock] 이다. 관련 저장물의 지금 값은 [savedItems] 에 테스트가 넣는다.
+ * 30초 판정([ChatAnswerService.STALE_AFTER])의 "DB 시각"은 [clock] 이다. 관련 저장물의 지금 값은 [savedItems] 에 테스트가 넣는다.
  */
 class FakeChatMessageRepository(private val chatRepository: ChatRepository, private val clock: Clock) :
     ChatMessageRepository {
@@ -16,6 +15,12 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
 
     /** 저장물 id → 관련 저장물로 보일 값. [ChatAnswerReference.cited] 는 저장된 관련 저장물의 값으로 바뀐다. */
     val savedItems = mutableMapOf<Long, ChatAnswerReference>()
+
+    /** 주면 [complete] 가 실제 구현의 DB 오류처럼 저장하지 않고 이 예외를 던진다. */
+    var completeFailure: RuntimeException? = null
+
+    /** 설정하면 [fail] 이 이 예외를 던진다. 실패 기록까지 실패한 경우를 흉내 낸다. */
+    var failFailure: RuntimeException? = null
 
     override fun save(message: ChatMessage): ChatMessage {
         if (message.status == ChatMessageStatus.GENERATING) {
@@ -67,6 +72,7 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
         references: List<ChatMessageReference>,
         now: Instant,
     ): Boolean {
+        completeFailure?.let { throw it }
         val message = generating(id, attempt) ?: return false
         messages[id] = message.copy(content = content, status = ChatMessageStatus.DONE, updatedAt = now)
         saveReferences(references)
@@ -74,6 +80,7 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     }
 
     override fun fail(id: Long, attempt: Int, failCode: ChatMessageFailCode, now: Instant): Boolean {
+        failFailure?.let { throw it }
         val message = generating(id, attempt) ?: return false
         messages[id] =
             message.copy(content = "", status = ChatMessageStatus.FAILED, failCode = failCode, updatedAt = now)
@@ -100,7 +107,9 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     private fun failStaleWhere(filter: (ChatMessage) -> Boolean): Int {
         val now = clock.instant()
         val stale = messages.values.filter {
-            filter(it) && it.status == ChatMessageStatus.GENERATING && it.updatedAt.isBefore(now.minus(STALE_AFTER))
+            filter(it) &&
+                it.status == ChatMessageStatus.GENERATING &&
+                it.updatedAt.isBefore(now.minus(ChatAnswerService.STALE_AFTER))
         }
         stale.forEach { fail(it.id!!, it.attempt, ChatMessageFailCode.ERROR, now) }
         return stale.size
@@ -108,8 +117,4 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
 
     private fun generating(id: Long, attempt: Int): ChatMessage? =
         messages[id]?.takeIf { it.status == ChatMessageStatus.GENERATING && it.attempt == attempt }
-
-    companion object {
-        private val STALE_AFTER = Duration.ofSeconds(30)
-    }
 }

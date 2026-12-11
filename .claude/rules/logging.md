@@ -45,9 +45,10 @@ paths:
 
 - 예외를 응답이나 실패 기록으로 바꾸는 곳이 로그를 남긴다: API 는 `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`, 처리 작업은 `ProcessingJobService`, 채팅 답변은 `ChatAnswerService`.
 - 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 그 detail 을 넘긴다.
-- 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
+- 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보 · 대시보드가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
+- 예외: 외부 호출 실패 줄(`Claude 호출 실패:` 등, 아래 "경보 · 대시보드가 읽는 로그")은 대시보드가 건수를 세므로 던지는 쪽(외부 클라이언트)이 남긴다. 받는 쪽 실패 줄(채팅 답변 실패)은 어느 답변의 실패인지(`chatMessageId`) 잇기 위해 같은 사유를 `detail=`로 다시 남긴다. 처리 작업은 LLM 상세를 `JobFailure`로 넘기지 않아 작업 실패 줄에는 이 사유가 없다. 두 줄의 사유가 같아도 되고, 문구는 서로 다르게 둔다(클라이언트 줄 `Claude 호출 실패: status=…`, 상세 `Claude 호출이 실패했다: status=…`).
 - 받는 쪽 실패 로그는 detail 을 함께 남겨(`detail={}`) 한 줄로 원인을 알 수 있게 한다. 처리 작업은 `JobFailure`의 상세, 채팅 답변은 원인 `AppException`의 detail 이다.
-- 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `chatMessageId`)와 `attempt`를 남겨 서로 잇는다. 같은 결함이 한꺼번에 터져 ERROR 가 쏟아져도 경보는 위 "원칙"의 건수 기준과 묶어 보내기로 몇 건만 온다.
+- 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `chatMessageId`)와 `attempt`를 남겨 서로 잇는다. 처리 작업은 그사이 다른 워커가 작업을 다시 잡았거나 API · DLQ 처리가 먼저 끝내 실패 기록이 0건이면, 실패 WARN 줄 대신 INFO 줄 `차례가 지난 실행이라 실패 기록을 버린다`가 같은 번호로 남는다. 같은 결함이 한꺼번에 터져 ERROR 가 쏟아져도 경보는 위 "원칙"의 건수 기준과 묶어 보내기로 몇 건만 온다.
 
 ## 문구 형식
 
@@ -83,15 +84,18 @@ paths:
 | `sqsMessageId` | 작업 큐(SQS) 메시지 ID. 채팅 메시지 번호와 SQS 메시지 ID 가 둘 다 있는 줄은 둘 다 남긴다 |
 | `attempt` | 작업 · 답변의 시도 번호 |
 | `code` | 이 줄의 결과로 기록 · 응답하는 코드 이름. API 는 에러 코드, 처리 작업은 작업 실패 코드(`last_error_code`), 채팅 답변은 `ChatMessageFailCode`. `errorCode=`, `failCode=`로 쓰지 않는다. 원인의 에러 코드는 `cause`에 둔다 |
-| `cause` | 원인 예외의 종류. `AppException`이면 에러 코드 이름, 아니면 예외 클래스의 `simpleName` |
+| `cause` | 원인 예외의 종류. `AppException`이면 에러 코드 이름, 아니면 예외 클래스의 `simpleName`. `core/common/error`의 `causeName`으로 만든다 |
 | `detail` | `AppException.detail` |
 | `miss` | 링크 수집 누락 사유(`FetchMiss` 이름) |
 | `event` | 행동 이벤트 이름(`BehaviorEventName.code`) |
 | `count` | 바꾼 · 지운 건수 |
 | `used`, `limit` | 사용량과 상한 |
 | `size`, `length` | 요청 값의 개수 · 길이 |
+| `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`, 문자열에 NUL 문자가 있으면 `NulCharacter`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
 | `status` | 외부 HTTP 응답 상태 코드 |
 | `vendorType`, `vendorCode` | 외부 서비스가 준 오류 종류 · 오류 코드(카카오 `error` · `error_code`, Claude `type` · `error_code`) |
+| `callFailReason` | 외부 호출이 상태 코드 · 예외 없이 실패한 사유 이름(LLM 클라이언트의 `NO_API_KEY`, `EMPTY_BODY`, `NO_TEXT_OR_USAGE`, 임베딩의 `NO_VECTOR`, `DIMENSION_MISMATCH`) |
+| `dimension` | 받은 임베딩 벡터의 차원(`DIMENSION_MISMATCH`일 때) |
 | `step` | 외부 호출 단계(`토큰 발급`, `사용자 조회`, `연결 끊기`) |
 | `method`, `path` | HTTP 메서드, 쿼리 문자열을 뺀 요청 경로(`requestURI`) |
 | `retryAfterSeconds` | 다시 시도하기까지 기다리는 초 |
@@ -104,8 +108,8 @@ paths:
 | 처리 작업 한 건에 대한 로그(작업 핸들러, `ProcessingJobService`) | `jobId`, `savedItemId`. 작업 행을 읽기 전인 워커 `job/`은 `jobId`만 |
 | 처리 작업 · 채팅 답변 실패 | 위 번호와 `attempt`, `code`, `cause`. 상세가 있으면 `detail`. 실패 WARN 에 더해 남기는 ERROR 줄은 스택이 원인을 대신하므로 번호와 `attempt`(정해졌으면 `code`)만 |
 | 채팅 답변 경로 | `chatMessageId`. 대화 단위 처리면 `chatId` |
-| API 실패(`[코드]` 머리말, `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`) | `method`, `path`. 회원을 알면 `memberId`, 상세가 있으면 `detail`(탈취 감지의 `refreshTokenId` 등은 detail 에 담긴다) |
-| 외부 호출 실패 | `status` 또는 `cause`. 단계가 여럿이면 `step` |
+| API 실패(`[코드]` 머리말, `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`) | `method`, `path`. 회원을 알면 `memberId`, 상세가 있으면 `detail`(탈취 감지의 `refreshTokenId` 등은 detail 에 담긴다), `AppException`이 아니면 `cause`, 요청 검증 실패면 `fields` |
+| 외부 호출 실패 | `status`, `cause`, `callFailReason` 중 하나. 단계가 여럿이면 `step` |
 | 여러 건을 한 번에 바꾼 요약 로그(예약 작업 등) | `count`. 번호 목록은 아래 흐름 표가 정한 곳만(`jobIds`) |
 
 ## 요청 · 작업을 잇는 번호
@@ -132,13 +136,14 @@ paths:
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
 | 채팅 답변 | 답변 실패 | WARN | `chatMessageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
-| | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때) | INFO | `count`, 대화 단위면 `chatId` |
+| | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때). 쓰기 트랜잭션 안에서는 커밋 전에 남겨, 롤백되면 다음 판정이 한 줄 더 남긴다 | INFO | `count`, 대화 단위면 `chatId` |
 | | `ChatAnswerService`가 잡은 예상하지 못한 예외(`AppException`이 아닌 것) | 답변 실패 WARN 에 더해 ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt`, `code` |
-| | 실패 기록 · 완료 저장까지 실패해 실행기로 올라온 예외 | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |
+| | 종료 중 실행 칸을 기다리다 실패로 끝낸 답변(`ChatAnswerService.abandon`) | 답변 실패 WARN | `chatMessageId`, `attempt`, `code`, `cause` |
+| | 실패 기록까지 실패해 실행기로 올라온 예외(완료 저장 예외는 `ChatAnswerService`가 실패로 기록한다) | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
-| API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, `detail` |
+| API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
 | 기동 | 설정이 비어 기능이 꺼지거나 실패함 | WARN | 환경변수 이름(괄호) |
 | 예약 작업 | 바꾼 · 지운 건수(0건이면 남기지 않음) | INFO | `count` |
@@ -152,9 +157,9 @@ paths:
 - 탈퇴 사유. PRD COMMON-04 가 탈퇴 사유를 계정과 연결하지 않고 따로 저장하라고 정하므로 `memberId`와 함께 남기지 않는다
 - 요청이 보낸 임의 문자열(커서 등)의 원문. 길이(`length`)만 남긴다
 - 직접 만들지 않은 예외의 메시지(`e.message`). 주소나 사용자 데이터가 섞일 수 있어 종류(`cause`)만 남긴다. `AppException.detail`은 남길 수 있고, detail 에도 위 값을 넣지 않는다
-- 메시지에 위 값을 담을 수 있는 예외를 원인(`cause`)으로 붙여 스택 트레이스로 내보내지 않는다. 직접 만들지 않은 예외(DB 제약 오류, HTTP 클라이언트 I/O 오류, 링크 수집 · LLM 예외 등)는 값 · 주소 · 질문이 메시지에 섞일 수 있어, 경로와 상관없이 스택을 남길 때 메시지를 뺀다
+- 메시지에 위 값을 담을 수 있는 예외를 원인(`cause`)으로 붙여 스택 트레이스로 내보내지 않는다. 직접 만들지 않은 예외(DB 제약 오류, HTTP 클라이언트 I/O 오류, 링크 수집 · LLM 예외 등)는 값 · 주소 · 질문이 메시지에 섞일 수 있어, 경로와 상관없이 스택을 남길 때 메시지를 뺀다. 사본은 `core/common/error`의 `withoutForeignMessages()`로 만든다(원인 · suppressed 까지 `MessageRemovedException`으로 바꾸고, `AppException`은 detail 을 남긴다)
 
-남길 수 있는 것: 위 키 표의 번호, 에러 코드, 외부 상태 코드 · 오류 종류 · 오류 코드, 건수 · 길이, enum 이름(탈퇴 사유는 위에 따라 뺀다).
+남길 수 있는 것: 위 키 표의 번호, 에러 코드, 외부 상태 코드 · 오류 종류 · 오류 코드, 건수 · 길이, 요청 검증에서 틀린 필드 · 파라미터 이름과 어긴 규칙 이름(`fields`), enum 이름(탈퇴 사유는 위에 따라 뺀다).
 
 ## 경보 · 대시보드가 읽는 로그
 
@@ -162,12 +167,13 @@ paths:
 
 | 읽는 것 | 조회하는 곳 | 찍는 곳 |
 | --- | --- | --- |
-| 문구 `작업 실패로 끝낸다`와 `code=<코드>,` 형식(키 이름 `code`, 값 뒤 쉼표, `code`는 `detail`보다 앞), 제외하는 코드 이름. detail 안에는 `code=`를 쓰지 않는다(제외 정규식이 장애 줄까지 뺀다) | 경보 `job-failed`(`user-features.yaml`) | `ProcessingJobService` |
+| 문구 `작업 실패로 끝낸다`와 `code=<코드>,` 형식(키 이름 `code`, 값 뒤 쉼표, `code`는 `detail`보다 앞), 제외하는 코드 이름. detail 안에는 `code=`를 쓰지 않는다(제외 정규식이 장애 줄까지 뺀다). 문구 `정리 5분 마감으로 끝낸다`(코드 없이 함께 센다) | 경보 `job-failed`(`user-features.yaml`) | `ProcessingJobService`, `ItemService` |
 | 문구 `Claude 크레딧·지출 한도 소진`(가운뎃점 U+00B7) | 경보 `llm-credit-exhausted` | `ClaudeLlmClient` |
 | 문구 `하루 전체 토큰 상한에 걸렸다` | 경보 `llm-global-limit` | `LlmUsageGuard` |
 | 수준 ERROR 건수 | 경보 `app-error-spike`(`rules.yaml`) | 모든 `log.error` |
 | `[<에러 코드>] ` 머리말의 앞 단어, 없으면 스택(`error.stack_trace`)의 첫 우리 코드 프레임, 그것도 없으면 로거 패키지 이름 | 로그 대시보드의 도메인 분류(`prod-logs.json`, `dev-logs.json`). 스택을 빼면 분류가 로거 기준으로 바뀐다 | `GlobalExceptionHandler`, `AuthenticationErrorEntryPoint`, 모든 로거 |
-| 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:` · `카카오 <단계> 실패:`), 카카오 실패를 API 실패 로그로 남기면 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`, 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `GlobalExceptionHandler` |
+| 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:`), 카카오 실패는 API 실패 로그의 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`(카카오 클라이언트는 실패를 따로 로그로 남기지 않는다), 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `GlobalExceptionHandler` |
+| 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
 | 컨테이너 이름 `checkout-app-1` | 로그 경보 네 개, Alloy, 대시보드 | Compose 프로젝트 이름 |
 
 - `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 INFO 라 이 경보에 잡히지 않는다.

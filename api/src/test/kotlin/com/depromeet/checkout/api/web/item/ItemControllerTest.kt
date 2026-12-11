@@ -141,6 +141,19 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-2 저장 시각이 받는 범위 밖인 커서는 500 이 아니라 400 INVALID_INPUT 이다`() {
+        val cursor = ItemCursor(Instant.parse("+300000-01-01T00:00:00Z"), 55).encode()
+        given(itemService.list(42, ItemFilter.ALL, cursor, 20)).willAnswer {
+            ItemCursor.parse(cursor)
+            ItemCardPage(count = null, items = emptyList(), nextCursor = null)
+        }
+
+        mockMvc.perform(authorized(get("/api/v1/items")).param("cursor", cursor))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
     fun `S-2 서비스가 잘못된 입력으로 거절하면 400 INVALID_INPUT 이다`() {
         given(itemService.list(42, ItemFilter.ALL, null, 51)).willThrow(AppException(CommonError.INVALID_INPUT))
 

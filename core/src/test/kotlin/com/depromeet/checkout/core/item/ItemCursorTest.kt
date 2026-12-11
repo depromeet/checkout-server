@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class ItemCursorTest {
     @Test
@@ -29,5 +31,48 @@ class ItemCursorTest {
         val error = assertFailsWith<AppException> { ItemCursor.parse(encoded) }
 
         assertEquals(CommonError.INVALID_INPUT, error.errorCode)
+    }
+
+    @Test
+    fun `잘못된 커서는 원문 대신 길이만 상세에 남기고 원인 예외를 붙이지 않는다`() {
+        val raw = "raw-cursor-marker!!"
+
+        val error = assertFailsWith<AppException> { ItemCursor.parse(raw) }
+
+        assertEquals("커서를 읽을 수 없다: length=${raw.length}", error.detail)
+        assertFalse(raw in error.message.orEmpty())
+        assertNull(error.cause)
+    }
+
+    @Test
+    fun `저장 시각이 받는 범위 밖인 커서는 INVALID_INPUT 이고 상세에 길이만 남긴다`() {
+        val outOfRange = listOf(
+            "+300000-01-01T00:00:00Z",
+            "-5000-01-01T00:00:00Z",
+            "+1000000000-12-31T23:59:59Z",
+            "-1000000000-01-01T00:00:00Z",
+            "1969-12-31T23:59:59.999999999Z",
+            "9999-12-31T23:59:59.000000001Z",
+        )
+
+        outOfRange.forEach { savedAt ->
+            val encoded = ItemCursor(Instant.parse(savedAt), 55).encode()
+
+            val error = assertFailsWith<AppException>(savedAt) { ItemCursor.parse(encoded) }
+
+            assertEquals(CommonError.INVALID_INPUT, error.errorCode, savedAt)
+            assertEquals("커서를 읽을 수 없다: length=${encoded.length}", error.detail, savedAt)
+            assertNull(error.cause, savedAt)
+        }
+    }
+
+    @Test
+    fun `저장 시각이 받는 범위의 양 끝인 커서는 읽힌다`() {
+        val edges = listOf(
+            ItemCursor(Instant.parse("1970-01-01T00:00:00Z"), 55),
+            ItemCursor(Instant.parse("9999-12-31T23:59:59Z"), 55),
+        )
+
+        edges.forEach { assertEquals(it, ItemCursor.parse(it.encode())) }
     }
 }

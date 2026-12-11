@@ -102,6 +102,27 @@ class JpaSavedItemImportTest : StorageTest() {
     }
 
     @Test
+    fun `커서가 받는 범위의 양 끝이어도 조회가 DB 에서 거절되지 않는다`() {
+        val id = item(savedAt = NOW)
+
+        val afterMax = savedItemRepository.findImportItems(
+            MEMBER,
+            ImportFilter.ALL,
+            ItemCursor(MAX_CURSOR_AT, 1),
+            limit = 50,
+        )
+        val afterMin = savedItemRepository.findImportItems(
+            MEMBER,
+            ImportFilter.ALL,
+            ItemCursor(MIN_CURSOR_AT, 1),
+            limit = 50,
+        )
+
+        assertEquals(listOf(id), afterMax.ids())
+        assertEquals(emptyList(), afterMin.ids())
+    }
+
+    @Test
     fun `이어 받는 사이 저장과 정리 완료가 있어도 남은 카드를 겹치거나 건너뛰지 않고 준다`() {
         val ids = (0L..4).map { item(savedAt = NOW.plusSeconds(it)) }.reversed()
         val firstPage = savedItemRepository.findImportItems(MEMBER, ImportFilter.ALL, after = null, limit = 2)
@@ -117,6 +138,23 @@ class JpaSavedItemImportTest : StorageTest() {
 
         assertEquals(ids.subList(0, 2), firstPage.ids())
         assertEquals(ids.subList(2, 4), secondPage.ids())
+    }
+
+    @Test
+    fun `저장한 시각이 같은 저장물이 페이지 경계에 걸려도 겹치거나 건너뛰지 않고 이어 준다`() {
+        val older = item(savedAt = NOW)
+        val sameTime = (1..3).map { item(savedAt = NOW.plusSeconds(10)) }.reversed()
+
+        val firstPage = savedItemRepository.findImportItems(MEMBER, ImportFilter.ALL, after = null, limit = 2)
+        val secondPage = savedItemRepository.findImportItems(
+            MEMBER,
+            ImportFilter.ALL,
+            firstPage.last().cursor(),
+            limit = 2,
+        )
+
+        assertEquals(sameTime.subList(0, 2), firstPage.ids())
+        assertEquals(listOf(sameTime[2], older), secondPage.ids())
     }
 
     @Test
@@ -220,5 +258,9 @@ class JpaSavedItemImportTest : StorageTest() {
     companion object {
         private const val MEMBER = 1L
         private const val OTHER_MEMBER = 2L
+
+        /** ItemCursor.parse 가 받는 저장 시각의 양 끝. */
+        private val MIN_CURSOR_AT = Instant.parse("1970-01-01T00:00:00Z")
+        private val MAX_CURSOR_AT = Instant.parse("9999-12-31T23:59:59Z")
     }
 }

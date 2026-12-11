@@ -145,13 +145,13 @@ class HttpLinkContentFetcher(
             task.get(properties.totalTimeout.toNanos(), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
             task.cancel(true)
-            throw AppException(LinkError.LINK_UNAVAILABLE, "total timeout")
+            throw AppException(LinkError.LINK_UNAVAILABLE, "cause=TimeoutException")
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         } catch (e: InterruptedException) {
             task.cancel(true)
             Thread.currentThread().interrupt()
-            throw AppException(LinkError.LINK_UNAVAILABLE, "interrupted")
+            throw AppException(LinkError.LINK_UNAVAILABLE, "cause=InterruptedException")
         }
         return link.fitted()
     }
@@ -224,8 +224,10 @@ class HttpLinkContentFetcher(
         when (e.cause) {
             // UnsafeAddressException 도 UnknownHostException 이라 먼저 본다.
             is UnsafeAddressException -> throw e
-            is UnknownHostException -> throw AppException(unknownHost, "UnknownHostException")
-            else -> throw AppException(LinkError.LINK_UNAVAILABLE, e.javaClass.simpleName)
+            is UnknownHostException -> throw AppException(unknownHost, "cause=UnknownHostException")
+            // 연결 · 읽기 실패는 Spring 이 ResourceAccessException 으로 감싸므로 원인의 종류(시간 초과 · 연결 거부 · TLS 실패)를 남긴다.
+            // 원인의 메시지에는 주소가 들어 있어 넣지 않는다.
+            else -> throw AppException(LinkError.LINK_UNAVAILABLE, "cause=${(e.cause ?: e).javaClass.simpleName}")
         }
     }
 
@@ -298,7 +300,7 @@ class HttpLinkContentFetcher(
                         RobotsRules(ROBOTS_PARSER.failedFetch(response.statusCode.value()))
                     else -> throw AppException(
                         response.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE,
-                        "robots status=${response.statusCode.value()}",
+                        "robots.txt 를 받지 못했다: status=${response.statusCode.value()}",
                     )
                 }
             }

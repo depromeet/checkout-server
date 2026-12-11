@@ -1,5 +1,7 @@
 package com.depromeet.checkout.worker.job
 
+import com.depromeet.checkout.core.common.error.causeName
+import com.depromeet.checkout.core.job.JobQueueException
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import java.time.Duration
@@ -35,7 +37,13 @@ class JobReceiveLoop(private val receiver: JobReceiver) : SmartLifecycle {
                 return
             } catch (e: Exception) {
                 if (Thread.currentThread().isInterrupted) return
-                log.warn("작업 큐 받기 실패, {}초 뒤 다시 받는다: {}", ERROR_BACKOFF.toSeconds(), e.message)
+                // 예외 메시지는 남기지 않고 종류만 남긴다. 큐 구현은 SDK 예외를 JobQueueException 으로 감싸므로 감싸기 전 종류를 남긴다.
+                val cause = if (e is JobQueueException) e.cause ?: e else e
+                log.warn(
+                    "작업 큐 받기에 실패했다. 잠시 뒤 다시 받는다: retryAfterSeconds={}, cause={}",
+                    ERROR_BACKOFF.toSeconds(),
+                    causeName(cause),
+                )
                 try {
                     Thread.sleep(ERROR_BACKOFF)
                 } catch (_: InterruptedException) {

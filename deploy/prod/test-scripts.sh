@@ -469,6 +469,10 @@ for f in "${logs_dash[@]}"; do
   var_features=$(sed -nE 's/^ +"query": "(.+ : .+)",?$/\1/p' "$f" | tr ',' '\n' | sed -E 's/.* : //' | grep -vxE 'common|기타' | xargs || true)
   [[ -n $var_features && $var_features == "$rule_features" ]] || fail "grafana: $(basename "$f") 도메인 칸 목록($var_features)과 규칙 안 기능 목록($rule_features)이 같음"
 done
+# 예외 종류 칸: 앱은 스택을 메시지를 뺀 사본(MessageRemovedException)으로 남기고 원래 클래스 이름을 메시지에 둔다.
+# 클래스 이름이 바뀌면 칸이 오류 없이 사본 이름만 보이므로, 두 대시보드의 조건과 앱의 클래스 이름이 같은지 본다.
+[[ $(grep -ohF 'hasSuffix \".MessageRemovedException\" $t }}{{ $t = .error_message }}' "${logs_dash[@]}" | wc -l) -eq 2 ]] || fail "grafana: 로그 대시보드 두 곳의 예외 종류 칸이 MessageRemovedException 이면 메시지를 보임"
+grep -q '^class MessageRemovedException ' "$here/../../core/src/main/kotlin/com/depromeet/checkout/core/common/error/ExceptionLogs.kt" || fail "grafana: 대시보드가 찾는 MessageRemovedException 이 앱에 있음"
 
 ### 트레이스: 앱 → Alloy(OTLP) → Tempo, 보관은 로그와 같게
 service_block tempo >"$work/svc-tempo"
@@ -481,6 +485,9 @@ contains "$here/../../api/src/main/resources/application-prod.yml" "endpoint: ht
 contains "$here/observability/alloy/config.alloy" 'endpoint = "0.0.0.0:4318"' "alloy: 앱이 보낸 트레이스(OTLP http)를 받음"
 contains "$here/observability/alloy/config.alloy" 'endpoint = "tempo:4317"' "alloy: 트레이스를 Tempo 로 넘김"
 contains "$here/observability/tempo/config.yaml" "endpoint: 0.0.0.0:4317" "tempo: Alloy 가 넘긴 트레이스(OTLP gRPC)를 받음"
+contains "$here/observability/tempo/config.yaml" "processors: [local-blocks]" "tempo: Drilldown 의 API별 그래프를 위해 최근 구간을 모음"
+lacks "$here/observability/tempo/config.yaml" "remote_write" "tempo: 트레이스에서 만든 지표를 Prometheus 로 보내지 않음"
+contains "$here/observability/tempo/config.yaml" "flush_to_storage: false" "tempo: Drilldown 용으로 모은 구간을 저장소에 한 번 더 쓰지 않음"
 # 로그 → 트레이스 링크는 로그가 남은 동안 열려야 한다. 트레이스 보관이 짧으면 오래된 로그의 링크가 빈 화면이 된다.
 tempo_retention=$(sed -nE 's/^ +block_retention: (.+)$/\1/p' "$here/observability/tempo/config.yaml")
 loki_retention=$(sed -nE 's/^ +retention_period: (.+)$/\1/p' "$here/observability/loki/config.yaml")

@@ -86,7 +86,7 @@ class AnalyzeJobHandler(
         }
         if (job.reason == JobReason.MEMO_CLASSIFY) return classifyByMemo(job, item)
 
-        val fetched = fetch(item)
+        val fetched = fetch(job, item)
         val analysis = analyze(job, item, fetched)
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
         // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리(메모 자동 분류 · 기타)도 그대로 둔다.
@@ -225,14 +225,20 @@ class AnalyzeJobHandler(
         }
     }
 
-    private fun fetch(item: SavedItem): FetchedLink {
+    /**
+     * 링크를 받는다. 수집기의 상세(상태 코드 · 오류 종류)는 작업 실패 상세로 넘겨 작업 기록에 남긴다. 상세에는 주소가 없다.
+     * 비공개(BLOCKED)는 실패로 끝내고, 그 밖의 누락은 본문 없이 진행하되 사유를 남긴다. 주소 · 호스트는 남기지 않는다.
+     */
+    private fun fetch(job: ProcessingJob, item: SavedItem): FetchedLink {
         val fetched = try {
             fetcher.fetch(item.originalUrl)
         } catch (e: AppException) {
             val code = e.errorCode as? LinkError ?: throw e
-            throw JobFailure(code.name, retryable = code in RETRYABLE_LINK, cause = e)
+            throw JobFailure(code.name, retryable = code in RETRYABLE_LINK, detail = e.detail, cause = e)
         }
-        if (fetched.miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.name, retryable = false)
+        val miss = fetched.miss ?: return fetched
+        if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.name, retryable = false)
+        log.info("링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}", job.id, item.id, miss)
         return fetched
     }
 
@@ -324,7 +330,7 @@ class AnalyzeJobHandler(
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
         log.info(
-            "자동 분류가 오류로 끝나 기타로 둔다: jobId={}, savedItemId={}, errorCode={}",
+            "자동 분류가 오류로 끝나 기타로 둔다: jobId={}, savedItemId={}, code={}",
             job.id,
             job.savedItemId,
             failure.errorCode,
