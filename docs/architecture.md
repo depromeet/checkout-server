@@ -184,7 +184,7 @@ worker      com.depromeet.checkout.worker
 
 ## 7. 도메인 모델
 
-프리런칭 범위의 테이블 12개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
+프리런칭 범위의 테이블 13개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
 
 ### 공통 규칙
 
@@ -194,7 +194,7 @@ worker      com.depromeet.checkout.worker
 - 해시 값을 넣는 컬럼은 `_hash`로 끝낸다(`token_hash`, `normalized_url_hash`).
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
-- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`은 예외.
+- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`는 예외.
 - 삭제는 소프트 딜리트(`deleted_at`). 탈퇴해도 프리런칭 기간에는 데이터를 보관한다.
 
 ### 애그리거트와 테이블
@@ -365,7 +365,7 @@ erDiagram
 
 ### 컬럼
 
-모든 테이블의 `id`(bigint identity PK)는 생략했다. Y = NULL 허용.
+`id`(bigint identity PK)가 있는 테이블은 `id`를 생략했다. Y = NULL 허용.
 
 #### member
 
