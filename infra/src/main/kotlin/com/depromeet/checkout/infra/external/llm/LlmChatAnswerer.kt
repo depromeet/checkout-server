@@ -43,7 +43,7 @@ class LlmChatAnswerer(
         )
         val parsed = readChatAnswerJson(response.text) ?: throw invalid("JSON 아님")
         // 건수를 셀 수 있게 남긴다. 질문 · 답변 원문은 넣지 않는다.
-        if (parsed.recovered) log.warn("채팅 답변 형식이 어긋나 글 속의 JSON 을 찾아 읽음 chatMessageId={}", request.chatMessageId)
+        if (parsed.recovered) log.warn("채팅 답변 형식이 어긋나 글 속의 JSON 을 찾아 읽었다: chatMessageId={}", request.chatMessageId)
         val root = parsed.root
         val content = root.path("answer").asString("").trim().ifBlank { throw invalid("답변 없음") }
         val cited = root.path("cited").takeIf { it.isArray }?.values()

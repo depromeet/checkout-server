@@ -19,6 +19,9 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     /** 주면 [complete] 가 실제 구현의 DB 오류처럼 저장하지 않고 이 예외를 던진다. */
     var completeFailure: RuntimeException? = null
 
+    /** 설정하면 [fail] 이 이 예외를 던진다. 실패 기록까지 실패한 경우를 흉내 낸다. */
+    var failFailure: RuntimeException? = null
+
     override fun save(message: ChatMessage): ChatMessage {
         if (message.status == ChatMessageStatus.GENERATING) {
             check(!existsGenerating(message.chatId)) { "만드는 중인 답변 중복" }
@@ -77,6 +80,7 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     }
 
     override fun fail(id: Long, attempt: Int, failCode: ChatMessageFailCode, now: Instant): Boolean {
+        failFailure?.let { throw it }
         val message = generating(id, attempt) ?: return false
         messages[id] =
             message.copy(content = "", status = ChatMessageStatus.FAILED, failCode = failCode, updatedAt = now)
