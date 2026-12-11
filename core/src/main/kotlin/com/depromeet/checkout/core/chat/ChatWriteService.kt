@@ -45,7 +45,7 @@ class ChatWriteService(
         }
         val canAsk = dailyLimit(memberId, now).canAsk()
         val retried = message.retry(now)
-        check(messageRepository.retry(retried)) { "잠근 대화의 답변을 다시 묻지 못했다 messageId=$messageId" }
+        check(messageRepository.retry(retried)) { "잠근 대화의 답변을 다시 묻지 못했다: chatMessageId=$messageId" }
         if (!canAsk) messageRepository.fail(messageId, retried.attempt, ChatMessageFailCode.LIMIT_EXCEEDED, now)
         return checkNotNull(messageRepository.findById(messageId))
     }

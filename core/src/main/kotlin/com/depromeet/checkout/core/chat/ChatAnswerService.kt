@@ -50,7 +50,7 @@ class ChatAnswerService(
         val message = messageRepository.findById(messageId)
         if (message == null || message.status != ChatMessageStatus.GENERATING || message.attempt != attempt) return
         val memberId = checkNotNull(chatRepository.findById(message.chatId)) {
-            "답변의 대화가 없다 messageId=$messageId"
+            "답변의 대화가 없다: chatMessageId=$messageId"
         }.memberId
         val question = messageRepository.findPage(message.chatId, messageId, 1).single()
 

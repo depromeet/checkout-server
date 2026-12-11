@@ -46,7 +46,7 @@ class GeminiLlmClient(
 
     override fun generate(request: LlmRequest): LlmResponse {
         // local 에서는 키 없이도 뜬다(LlmClientConfiguration). 이때는 Gemini 를 부르지 않고 실패시킨다.
-        if (!properties.isConfigured()) throw unavailable("reason=NO_API_KEY")
+        if (!properties.isConfigured()) throw unavailable("NO_API_KEY")
         val response = call {
             restClient(request.timeout).post()
                 .uri("${properties.baseUrl}/v1beta/models/{model}:generateContent", properties.model)
@@ -55,8 +55,8 @@ class GeminiLlmClient(
                 .body(GeminiRequest.of(request))
                 .retrieve()
                 .body(GeminiResponse::class.java)
-        } ?: throw unavailable("reason=EMPTY_BODY")
-        return response.toLlmResponse(properties.model) ?: throw unavailable("reason=NO_TEXT_OR_USAGE")
+        } ?: throw unavailable("EMPTY_BODY")
+        return response.toLlmResponse(properties.model) ?: throw unavailable("NO_TEXT_OR_USAGE")
     }
 
     /**
@@ -71,15 +71,28 @@ class GeminiLlmClient(
             log.warn("Gemini 호출 한도 초과: status={}", status)
             throw AppException(LlmError.LLM_RATE_LIMITED, "gemini status=$status")
         }
-        throw unavailable("status=$status")
+        throw unavailable(status)
     } catch (e: RestClientException) {
-        throw unavailable("cause=${e.javaClass.simpleName}")
+        throw unavailable(e)
     }
 
-    /** [keyValues] 는 `status=`, `cause=`, `reason=` 중 하나다. 로그와 예외 상세에 같은 키로 담는다. */
-    private fun unavailable(keyValues: String): AppException {
-        log.warn("Gemini 호출 실패: {}", keyValues)
-        return AppException(LlmError.LLM_UNAVAILABLE, "gemini $keyValues")
+    /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `failReason` 키로 담는다. */
+    private fun unavailable(failReason: String): AppException {
+        log.warn("Gemini 호출 실패: failReason={}", failReason)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini failReason=$failReason")
+    }
+
+    /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */
+    private fun unavailable(e: RestClientException): AppException {
+        val cause = e.javaClass.simpleName
+        log.warn("Gemini 호출 실패: cause={}", cause)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini cause=$cause")
+    }
+
+    /** 상태 코드로 끝난 실패(429 제외). */
+    private fun unavailable(status: Int): AppException {
+        log.warn("Gemini 호출 실패: status={}", status)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini status=$status")
     }
 
     companion object {

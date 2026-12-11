@@ -42,19 +42,14 @@ class FallbackLlmClientTest {
     }
 
     @Test
-    fun `대체 벤더로 넘길 때 소진 사유만 경고로 남긴다`(output: CapturedOutput) {
+    fun `대체 벤더로 넘길 때 소진 사유를 되풀이하지 않고 경고 한 줄을 남긴다`(output: CapturedOutput) {
         primary.failWith = LlmCreditExhaustedException("claude status=402, vendorType=billing_error, vendorCode=null")
 
         client.generate(request)
 
         val warn = output.out.lines().single { "대체 LLM" in it }
         assertTrue(" WARN " in warn, warn)
-        assertTrue(
-            warn.endsWith(
-                "기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다: detail=claude status=402, vendorType=billing_error, vendorCode=null",
-            ),
-            warn,
-        )
+        assertTrue(warn.endsWith("기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다"), warn)
     }
 
     @Test

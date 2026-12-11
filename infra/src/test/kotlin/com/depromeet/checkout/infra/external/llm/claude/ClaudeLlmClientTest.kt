@@ -364,16 +364,16 @@ class ClaudeLlmClientTest {
     }
 
     @Test
-    fun `키가 없거나 응답에 쓸 값이 없는 실패는 reason 키로 남긴다`(output: CapturedOutput) {
+    fun `키가 없거나 응답에 쓸 값이 없는 실패는 failReason 키로 남긴다`(output: CapturedOutput) {
         server.enqueue(json(200, """{"model":"m","content":[]}"""))
 
         assertFailsWith<AppException> { clientWith(apiKey = "", readTimeout = Duration.ofSeconds(5)).generate(request) }
         val error = assertFailsWith<AppException> { client.generate(request) }
 
         val warns = output.out.lines().filter { "Claude 호출 실패" in it }
-        assertTrue(warns[0].endsWith("Claude 호출 실패: reason=NO_API_KEY"), warns[0])
-        assertTrue(warns[1].endsWith("Claude 호출 실패: reason=NO_TEXT_OR_USAGE"), warns[1])
-        assertEquals("claude reason=NO_TEXT_OR_USAGE", error.detail)
+        assertTrue(warns[0].endsWith("Claude 호출 실패: failReason=NO_API_KEY"), warns[0])
+        assertTrue(warns[1].endsWith("Claude 호출 실패: failReason=NO_TEXT_OR_USAGE"), warns[1])
+        assertEquals("claude failReason=NO_TEXT_OR_USAGE", error.detail)
     }
 
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()

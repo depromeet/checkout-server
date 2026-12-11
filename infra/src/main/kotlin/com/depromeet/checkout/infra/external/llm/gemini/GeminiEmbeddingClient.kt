@@ -44,7 +44,7 @@ class GeminiEmbeddingClient(
         .build()
 
     override fun embed(request: EmbeddingRequest): EmbeddingResponse {
-        if (!properties.isConfigured()) throw unavailable("reason=NO_API_KEY")
+        if (!properties.isConfigured()) throw unavailable("NO_API_KEY")
         val restClient = when (request.task) {
             EmbeddingTask.DOCUMENT -> documentClient
             EmbeddingTask.QUERY -> queryClient
@@ -62,10 +62,14 @@ class GeminiEmbeddingClient(
                 )
                 .retrieve()
                 .body(EmbedResponse::class.java)
-        } ?: throw unavailable("reason=EMPTY_BODY")
-        val values = response.embedding?.values ?: throw unavailable("reason=NO_VECTOR")
+        } ?: throw unavailable("EMPTY_BODY")
+        val values = response.embedding?.values ?: throw unavailable("NO_VECTOR")
         if (values.size != properties.embeddingDimension) {
-            throw unavailable("reason=DIMENSION_MISMATCH, dimension=${values.size}")
+            log.warn("Gemini 임베딩 호출 실패: failReason={}, dimension={}", DIMENSION_MISMATCH, values.size)
+            throw AppException(
+                LlmError.LLM_UNAVAILABLE,
+                "gemini embed failReason=$DIMENSION_MISMATCH, dimension=${values.size}",
+            )
         }
         return EmbeddingResponse(
             vector = FloatArray(values.size) { values[it] },
@@ -90,18 +94,32 @@ class GeminiEmbeddingClient(
             log.warn("Gemini 임베딩 호출 한도 초과: status={}", status)
             throw AppException(LlmError.LLM_RATE_LIMITED, "gemini embed status=$status")
         }
-        throw unavailable("status=$status")
+        throw unavailable(status)
     } catch (e: RestClientException) {
-        throw unavailable("cause=${e.javaClass.simpleName}")
+        throw unavailable(e)
     }
 
-    /** [keyValues] 는 `status=`, `cause=`, `reason=`(+ `dimension=`) 중 하나다. 로그와 예외 상세에 같은 키로 담는다. */
-    private fun unavailable(keyValues: String): AppException {
-        log.warn("Gemini 임베딩 호출 실패: {}", keyValues)
-        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed $keyValues")
+    /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `failReason` 키로 담는다. */
+    private fun unavailable(failReason: String): AppException {
+        log.warn("Gemini 임베딩 호출 실패: failReason={}", failReason)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed failReason=$failReason")
+    }
+
+    /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */
+    private fun unavailable(e: RestClientException): AppException {
+        val cause = e.javaClass.simpleName
+        log.warn("Gemini 임베딩 호출 실패: cause={}", cause)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed cause=$cause")
+    }
+
+    /** 상태 코드로 끝난 실패(429 제외). */
+    private fun unavailable(status: Int): AppException {
+        log.warn("Gemini 임베딩 호출 실패: status={}", status)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed status=$status")
     }
 
     companion object {
+        private const val DIMENSION_MISMATCH = "DIMENSION_MISMATCH"
         private const val API_KEY_HEADER = "x-goog-api-key"
         private val log = LoggerFactory.getLogger(GeminiEmbeddingClient::class.java)
     }
