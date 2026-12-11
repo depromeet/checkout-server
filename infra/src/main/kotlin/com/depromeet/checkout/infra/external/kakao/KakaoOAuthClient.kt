@@ -100,9 +100,9 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(form)
                 .retrieve()
-                .body(KakaoTokenResponse::class.java)
+                .toEntity(KakaoTokenResponse::class.java)
         }
-        return response?.accessToken ?: throw emptyResponse("토큰 발급")
+        return response.body?.accessToken ?: throw emptyResponse("토큰 발급", response.statusCode.value())
     }
 
     /**
@@ -114,13 +114,16 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         return AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "카카오가 인가 코드를 거절했다: step=토큰 발급, $reason")
     }
 
-    private fun requestUser(accessToken: String): KakaoUserResponse = call("사용자 조회") {
-        restClient.get()
-            .uri("${properties.apiBaseUrl}/v2/user/me")
-            .header("Authorization", "Bearer $accessToken")
-            .retrieve()
-            .body(KakaoUserResponse::class.java)
-    } ?: throw emptyResponse("사용자 조회")
+    private fun requestUser(accessToken: String): KakaoUserResponse {
+        val response = call("사용자 조회") {
+            restClient.get()
+                .uri("${properties.apiBaseUrl}/v2/user/me")
+                .header("Authorization", "Bearer $accessToken")
+                .retrieve()
+                .toEntity(KakaoUserResponse::class.java)
+        }
+        return response.body ?: throw emptyResponse("사용자 조회", response.statusCode.value())
+    }
 
     /**
      * 카카오 호출의 오류를 내부 예외로 바꾸는 한 곳. 이미 바꾼 [AppException] 은 그대로 던진다.
@@ -152,8 +155,8 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
     private fun unavailable(step: String, reason: String) =
         AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 호출이 실패했다: step=$step, $reason")
 
-    private fun emptyResponse(step: String) =
-        AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 응답에 값이 없다: step=$step")
+    private fun emptyResponse(step: String, status: Int) =
+        AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 응답에 값이 없다: step=$step, status=$status")
 
     companion object {
         private val log = LoggerFactory.getLogger(KakaoOAuthClient::class.java)

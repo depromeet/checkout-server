@@ -212,12 +212,24 @@ class KakaoOAuthClientTest {
     }
 
     @Test
-    fun `토큰 발급 응답에 토큰이 없으면 연동 실패로 바꾼다`() {
+    fun `토큰 발급 응답에 토큰이 없으면 연동 실패로 바꾸고 상세에 단계와 상태를 담는다`() {
         server.enqueue(json(200, "{}"))
 
         val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+        assertEquals("카카오 응답에 값이 없다: step=토큰 발급, status=200", error.detail)
+    }
+
+    @Test
+    fun `사용자 조회 응답 본문이 비면 연동 실패로 바꾸고 상세에 단계와 상태를 담는다`() {
+        server.enqueue(json(200, """{"access_token":"kakao-access"}"""))
+        server.enqueue(MockResponse.Builder().code(204).build())
+
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+        assertEquals("카카오 응답에 값이 없다: step=사용자 조회, status=204", error.detail)
     }
 
     @Test
