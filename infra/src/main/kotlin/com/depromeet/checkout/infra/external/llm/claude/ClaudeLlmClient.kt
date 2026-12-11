@@ -127,10 +127,10 @@ class ClaudeLlmClient(
         else -> false
     }
 
-    /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `failReason` 키로 담는다. */
-    private fun unavailable(failReason: String): AppException {
-        log.warn("Claude 호출 실패: failReason={}", failReason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "claude failReason=$failReason")
+    /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `callFailReason` 키로 담는다. */
+    private fun unavailable(callFailReason: String): AppException {
+        log.warn("Claude 호출 실패: callFailReason={}", callFailReason)
+        return AppException(LlmError.LLM_UNAVAILABLE, "claude callFailReason=$callFailReason")
     }
 
     /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */

@@ -231,7 +231,7 @@ class GeminiLlmClientTest {
 
         val warns = output.out.lines().filter { "Gemini 호출 실패" in it }
         assertTrue(warns[0].endsWith("Gemini 호출 실패: status=500"), warns[0])
-        assertTrue(warns[1].endsWith("Gemini 호출 실패: failReason=NO_TEXT_OR_USAGE"), warns[1])
+        assertTrue(warns[1].endsWith("Gemini 호출 실패: callFailReason=NO_TEXT_OR_USAGE"), warns[1])
         assertEquals("gemini status=500", error.detail)
     }
 

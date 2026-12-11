@@ -93,7 +93,7 @@ paths:
 | `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
 | `status` | 외부 HTTP 응답 상태 코드 |
 | `vendorType`, `vendorCode` | 외부 서비스가 준 오류 종류 · 오류 코드(카카오 `error` · `error_code`, Claude `type` · `error_code`) |
-| `failReason` | 외부 호출이 상태 코드 · 예외 없이 실패한 사유 이름(LLM 클라이언트의 `NO_API_KEY`, `EMPTY_BODY`, `NO_TEXT_OR_USAGE`, 임베딩의 `NO_VECTOR`, `DIMENSION_MISMATCH`) |
+| `callFailReason` | 외부 호출이 상태 코드 · 예외 없이 실패한 사유 이름(LLM 클라이언트의 `NO_API_KEY`, `EMPTY_BODY`, `NO_TEXT_OR_USAGE`, 임베딩의 `NO_VECTOR`, `DIMENSION_MISMATCH`) |
 | `dimension` | 받은 임베딩 벡터의 차원(`DIMENSION_MISMATCH`일 때) |
 | `step` | 외부 호출 단계(`토큰 발급`, `사용자 조회`, `연결 끊기`) |
 | `method`, `path` | HTTP 메서드, 쿼리 문자열을 뺀 요청 경로(`requestURI`) |
@@ -108,7 +108,7 @@ paths:
 | 처리 작업 · 채팅 답변 실패 | 위 번호와 `attempt`, `code`, `cause`. 상세가 있으면 `detail`. 실패 WARN 에 더해 남기는 ERROR 줄은 스택이 원인을 대신하므로 번호와 `attempt`(정해졌으면 `code`)만 |
 | 채팅 답변 경로 | `chatMessageId`. 대화 단위 처리면 `chatId` |
 | API 실패(`[코드]` 머리말, `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`) | `method`, `path`. 회원을 알면 `memberId`, 상세가 있으면 `detail`(탈취 감지의 `refreshTokenId` 등은 detail 에 담긴다), `AppException`이 아니면 `cause`, 요청 검증 실패면 `fields` |
-| 외부 호출 실패 | `status`, `cause`, `failReason` 중 하나. 단계가 여럿이면 `step` |
+| 외부 호출 실패 | `status`, `cause`, `callFailReason` 중 하나. 단계가 여럿이면 `step` |
 | 여러 건을 한 번에 바꾼 요약 로그(예약 작업 등) | `count`. 번호 목록은 아래 흐름 표가 정한 곳만(`jobIds`) |
 
 ## 요청 · 작업을 잇는 번호

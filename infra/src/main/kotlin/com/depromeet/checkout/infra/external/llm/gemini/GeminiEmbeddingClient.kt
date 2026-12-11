@@ -65,10 +65,10 @@ class GeminiEmbeddingClient(
         } ?: throw unavailable("EMPTY_BODY")
         val values = response.embedding?.values ?: throw unavailable("NO_VECTOR")
         if (values.size != properties.embeddingDimension) {
-            log.warn("Gemini 임베딩 호출 실패: failReason={}, dimension={}", DIMENSION_MISMATCH, values.size)
+            log.warn("Gemini 임베딩 호출 실패: callFailReason={}, dimension={}", DIMENSION_MISMATCH, values.size)
             throw AppException(
                 LlmError.LLM_UNAVAILABLE,
-                "gemini embed failReason=$DIMENSION_MISMATCH, dimension=${values.size}",
+                "gemini embed callFailReason=$DIMENSION_MISMATCH, dimension=${values.size}",
             )
         }
         return EmbeddingResponse(
@@ -99,10 +99,10 @@ class GeminiEmbeddingClient(
         throw unavailable(e)
     }
 
-    /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `failReason` 키로 담는다. */
-    private fun unavailable(failReason: String): AppException {
-        log.warn("Gemini 임베딩 호출 실패: failReason={}", failReason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed failReason=$failReason")
+    /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `callFailReason` 키로 담는다. */
+    private fun unavailable(callFailReason: String): AppException {
+        log.warn("Gemini 임베딩 호출 실패: callFailReason={}", callFailReason)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed callFailReason=$callFailReason")
     }
 
     /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */
