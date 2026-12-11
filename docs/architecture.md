@@ -514,7 +514,7 @@ erDiagram
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
 | event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent`, `member_withdrawn` ([metrics.md](metrics.md) 3절) |
-| member_id | bigint | N | 단순 값. 도메인 테이블과 조인하지 않음 |
+| member_id | bigint | N | 단순 값. 앱 코드가 도메인 테이블과 조인하지 않음 |
 | properties | jsonb | Y | `entryPath`, `resultCount` |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
 
@@ -713,7 +713,7 @@ stateDiagram-v2
 | 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 읽을 때 저장물을 조인해 지금 제목 · 저장일 · 원문 주소를 준다. 지운 저장물은 지운 것으로 보인다. 답변에 쓴 것과 관련 자료를 `cited`로 나눔 |
 | 20 | 메시지 `seq` 없음 | id 정렬로 충분 |
 | 21 | 지운 대화는 남기고 살아 있는 대화는 회원당 하나(부분 유일 인덱스) | 새 대화를 시작하면 지금 대화를 지운다. 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 보관만 |
-| 22 | `analytics` 스키마, 이벤트는 [metrics.md](metrics.md) 3절 | 도메인이 조인하지 않는다는 규칙을 구조로 |
+| 22 | `analytics` 스키마, 이벤트는 [metrics.md](metrics.md) 3절 | 앱 코드가 도메인 테이블과 조인하지 않는다는 규칙을 구조로. 사람이 쓰는 집계 SQL은 analytics와 도메인 테이블을 함께 읽을 수 있다([metrics.md](metrics.md) 4절) |
 | 23 | `acquisition_channel` | 가입 경로를 받을 예정 |
 | 24 | `created_at`·`status` 통일 | 시각·상태 컬럼 이름을 하나로 |
 | 25 | 소프트 딜리트 | `scope.md` 탈퇴·삭제 데이터 보관 |
