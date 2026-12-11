@@ -4,6 +4,9 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
+import com.depromeet.checkout.infra.external.ObservationRecorder
+import com.depromeet.checkout.infra.external.value
+import io.micrometer.observation.ObservationRegistry
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach
@@ -34,7 +37,25 @@ class GeminiLlmClientTest {
         server.close()
     }
 
-    private fun clientWith(apiKey: String, readTimeout: Duration) = GeminiLlmClient(
+    @Test
+    fun `호출을 트레이스 구간으로 남긴다`() {
+        server.enqueue(json(200, SUCCESS_BODY))
+        val recorder = ObservationRecorder()
+
+        clientWith(
+            apiKey = "test-api-key",
+            readTimeout = Duration.ofSeconds(5),
+            observationRegistry = recorder.registry,
+        ).generate(request)
+
+        assertEquals(listOf(server.hostName), recorder.named("http.client.requests").map { it.value("client.name") })
+    }
+
+    private fun clientWith(
+        apiKey: String,
+        readTimeout: Duration,
+        observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+    ) = GeminiLlmClient(
         GeminiProperties(
             apiKey = apiKey,
             model = "gemini-test",
@@ -42,6 +63,7 @@ class GeminiLlmClientTest {
             connectTimeout = Duration.ofMillis(500),
             readTimeout = readTimeout,
         ),
+        observationRegistry = observationRegistry,
     )
 
     @Test

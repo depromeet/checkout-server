@@ -70,10 +70,14 @@ class SecurityConfig {
     }
 
     companion object {
-        /** 토큰 없이 부르는 경로. Swagger 는 prod 에서 꺼져 있다. */
+        /**
+         * 토큰 없이 부르는 경로. Swagger 는 prod 에서 꺼져 있다.
+         * 앱 지표(`/actuator/prometheus`)는 prod 에서만 열고, 서버 안 Alloy 만 읽는다. 바깥 요청은 Caddy 가 막는다(deploy/prod/Caddyfile).
+         */
         private val PUBLIC_PATHS = arrayOf(
             "/actuator/health",
             "/actuator/health/**",
+            "/actuator/prometheus",
             "/swagger-ui.html",
             "/swagger-ui/**",
             "/v3/api-docs/**",

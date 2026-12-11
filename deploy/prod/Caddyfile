@@ -29,6 +29,13 @@
 	@health path /actuator/health
 	log_skip @health
 
+	# 앱의 /actuator 는 상태 확인만 바깥에 연다. 앱 지표(/actuator/prometheus)는 서버 안 Alloy 만 읽는다.
+	@actuator {
+		path /actuator /actuator/*
+		not path /actuator/health /actuator/health/*
+	}
+	respond @actuator 404
+
 	reverse_proxy app:8080
 }
 

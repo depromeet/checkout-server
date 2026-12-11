@@ -83,6 +83,21 @@ for name in GRAFANA_SITE_ADDRESS COGNITO_DOMAIN OAUTH2_PROXY_OIDC_ISSUER_URL OAU
   [[ "$(json_field Type)" == "String" ]] || fail "$name 은 String 이어야 함"
 done
 
+# 운영 트레이싱을 끄는 스위치(true/false)는 비밀이 아니다.
+for name in TRACING_ENABLED TRACING_DB_ENABLED; do
+  run "$name" "false"
+  [[ $status -eq 0 ]] || fail "$name 저장이 성공해야 함"
+  [[ "$(json_field Type)" == "String" ]] || fail "$name 은 String 이어야 함"
+  run "$name" "true"
+  [[ $status -eq 0 ]] || fail "$name 에 true 저장이 성공해야 함"
+  # true/false 가 아니면 앱이 설정을 읽지 못해 뜨지 않는다. 오타는 SSM 에 넣기 전에 막는다.
+  for bad in flase False 0 "false "; do
+    run "$name" "$bad"
+    [[ $status -ne 0 ]] || fail "$name 에 '$bad' 는 거절해야 함"
+    [[ -e "$work/args" ]] && fail "$name 에 '$bad' 일 때 aws 를 부르면 안 됨"
+  done
+done
+
 # 3. Terraform 이 관리하는 이름이나 모르는 이름은 받지 않고 aws 를 부르지 않는다.
 for name in JWT_SECRET DB_PASSWORD SQS_QUEUE_URL NOT_A_PARAM "../ANTHROPIC_API_KEY"; do
   run "$name" "anything"

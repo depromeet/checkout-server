@@ -6,6 +6,7 @@ import com.depromeet.checkout.core.chat.ChatAnswerRequest
 import com.depromeet.checkout.core.chat.ChatAnswerService
 import com.depromeet.checkout.core.chat.ChatAnswerer
 import com.depromeet.checkout.core.chat.ChatMessage
+import com.depromeet.checkout.core.chat.ChatMessageFailCode
 import com.depromeet.checkout.core.chat.ChatMessageStatus
 import com.depromeet.checkout.core.chat.FakeChatMessageRepository
 import com.depromeet.checkout.core.chat.FakeChatRepository
@@ -100,6 +101,21 @@ class ExecutorChatAnswerRunnerTest {
         assertEquals(1, asked.size)
         release.countDown()
         awaitUntil { listOf(first, second).all { messageRepository.findById(it)!!.status == ChatMessageStatus.DONE } }
+    }
+
+    @Test
+    fun `실행 칸을 기다리다 멈추면 기다리던 답변을 바로 ERROR 로 끝낸다`() {
+        val first = generatingAnswer(memberId = 1, question = "첫 질문")
+        val waiting = generatingAnswer(memberId = 2, question = "둘째 질문")
+        runner.start(first, 0)
+        awaitUntil { asked.isNotEmpty() }
+        runner.start(waiting, 0)
+        Thread.sleep(100)
+
+        runner.shutdown(Duration.ofMillis(100))
+
+        awaitUntil { messageRepository.findById(waiting)!!.status == ChatMessageStatus.FAILED }
+        assertEquals(ChatMessageFailCode.ERROR, messageRepository.findById(waiting)!!.failCode)
     }
 
     private fun generatingAnswer(memberId: Long, question: String): Long {

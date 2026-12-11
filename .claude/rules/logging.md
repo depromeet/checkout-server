@@ -110,7 +110,8 @@ paths:
 
 ## 요청 · 작업을 잇는 번호
 
-- 번호는 문구의 키로 직접 남긴다. MDC(요청 ID)는 쓰지 않는다.
+- 번호는 문구의 키로 직접 남긴다. 코드에서 MDC(요청 ID)에 값을 넣지 않는다.
+- 운영은 트레이싱이 켜져 있어 Spring 이 로그 줄에 `traceId` · `spanId`를 자동으로 붙인다. 이것은 Grafana 에서 로그와 트레이스를 오가는 데만 쓴다(docs/deployment.md 7절 "트레이스"). 로그끼리는 아래 번호로 잇는다. 개발 서버 · 로컬은 트레이싱이 꺼져 있어 붙지 않는다.
 - 처리 작업은 `jobId`, 채팅 답변은 `chatMessageId`, API 요청은 `method` · `path`(+ `memberId`)로 잇는다. 그래서 API 실패 로그는 위 필수 키대로 메서드 · 경로 · 회원 번호를 남긴다. 저장물 하나의 흐름은 `savedItemId`로 모은다.
 - 외부 클라이언트(LLM · 링크 수집 · 카카오)는 어느 작업 · 메시지의 호출인지 모른다. 그래서 외부 실패 사유는 `AppException.detail`에 담고, 받는 쪽이 번호와 함께 `detail=`로 남긴다.
 
@@ -133,7 +134,8 @@ paths:
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
 | | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때) | INFO | `count`, 대화 단위면 `chatId` |
 | | `ChatAnswerService`가 잡은 예상하지 못한 예외(`AppException`이 아닌 것) | 답변 실패 WARN 에 더해 ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt`, `code` |
-| | 실패 기록 · 완료 저장까지 실패해 실행기로 올라온 예외 | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |
+| | 종료 중 실행 칸을 기다리다 실패로 끝낸 답변(`ChatAnswerService.abandon`) | 답변 실패 WARN | `chatMessageId`, `attempt`, `code`, `cause` |
+| | 실패 기록까지 실패해 실행기로 올라온 예외(완료 저장 예외는 `ChatAnswerService`가 실패로 기록한다) | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |

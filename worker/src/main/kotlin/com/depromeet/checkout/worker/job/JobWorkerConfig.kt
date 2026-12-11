@@ -2,6 +2,8 @@ package com.depromeet.checkout.worker.job
 
 import com.depromeet.checkout.core.job.JobQueue
 import com.depromeet.checkout.core.job.ProcessingJobService
+import io.micrometer.observation.ObservationRegistry
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Condition
@@ -20,8 +22,16 @@ class JobWorkerConfig {
         jobQueue: JobQueue,
         service: ProcessingJobService,
         @Value("\${worker.concurrency}") concurrency: Int,
-    ): JobReceiveLoop =
-        JobReceiveLoop(JobReceiver(jobQueue, service, concurrency, Executors.newVirtualThreadPerTaskExecutor()))
+        observationRegistry: ObjectProvider<ObservationRegistry>,
+    ): JobReceiveLoop = JobReceiveLoop(
+        JobReceiver(
+            jobQueue,
+            service,
+            concurrency,
+            Executors.newVirtualThreadPerTaskExecutor(),
+            observationRegistry.getIfAvailable { ObservationRegistry.NOOP },
+        ),
+    )
 }
 
 class WorkerEnabledCondition : Condition {

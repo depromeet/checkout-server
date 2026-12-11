@@ -4,6 +4,9 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.infra.external.ObservationRecorder
+import com.depromeet.checkout.infra.external.value
+import io.micrometer.observation.ObservationRegistry
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach
@@ -11,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -121,21 +125,66 @@ class GeminiEmbeddingClientTest {
         assertEquals(0, server.requestCount)
     }
 
+    @Test
+    fun `질문 벡터는 질문용 타임아웃 안에 응답이 없으면 연동 실패다`() {
+        server.enqueue(delayedVector(Duration.ofSeconds(1)))
+
+        val e = assertFailsWith<AppException> { client.embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문")) }
+
+        assertEquals(LlmError.LLM_UNAVAILABLE, e.errorCode)
+    }
+
+    @Test
+    fun `저장물 벡터는 질문용 타임아웃을 넘어도 응답 타임아웃 안이면 받는다`() {
+        server.enqueue(delayedVector(Duration.ofSeconds(1)))
+
+        val response = client.embed(EmbeddingRequest(EmbeddingTask.DOCUMENT, "요약"))
+
+        assertContentEquals(floatArrayOf(0.6f, 0.8f, 0f), response.vector)
+    }
+
     private fun sentText(): String = JsonMapper.builder().build()
         .readTree(server.takeRequest().body!!.utf8())
         .at("/content/parts/0/text")
         .asString()
 
-    private fun clientWith(apiKey: String, dimension: Int) = GeminiEmbeddingClient(
+    @Test
+    fun `호출을 트레이스 구간으로 남긴다`() {
+        server.enqueue(json(200, """{"embedding":{"values":[0.6,0.8,0.0]},"usageMetadata":{"promptTokenCount":12}}"""))
+        val recorder = ObservationRecorder()
+
+        clientWith(
+            apiKey = "test-api-key",
+            dimension = 3,
+            observationRegistry = recorder.registry,
+        ).embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문"))
+
+        assertEquals(listOf(server.hostName), recorder.named("http.client.requests").map { it.value("client.name") })
+    }
+
+    private fun clientWith(
+        apiKey: String,
+        dimension: Int,
+        observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
+    ) = GeminiEmbeddingClient(
         GeminiProperties(
             apiKey = apiKey,
             baseUrl = server.url("/").toString().removeSuffix("/"),
             connectTimeout = Duration.ofMillis(500),
             readTimeout = Duration.ofSeconds(5),
+            queryEmbeddingTimeout = Duration.ofMillis(300),
             embeddingModel = "embedding-test",
             embeddingDimension = dimension,
         ),
+        observationRegistry = observationRegistry,
     )
+
+    private fun delayedVector(delay: Duration): MockResponse = MockResponse.Builder()
+        .code(200)
+        .addHeader("Content-Type", "application/json")
+        .headersDelay(delay.toMillis(), TimeUnit.MILLISECONDS)
+        .body("""{"embedding":{"values":[0.6,0.8,0.0]}}""")
+        .build()
 
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()
         .code(code)
