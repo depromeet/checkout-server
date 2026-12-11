@@ -91,7 +91,7 @@ paths:
 | `count` | 바꾼 · 지운 건수 |
 | `used`, `limit` | 사용량과 상한 |
 | `size`, `length` | 요청 값의 개수 · 길이 |
-| `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
+| `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`, 문자열에 NUL 문자가 있으면 `NulCharacter`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
 | `status` | 외부 HTTP 응답 상태 코드 |
 | `vendorType`, `vendorCode` | 외부 서비스가 준 오류 종류 · 오류 코드(카카오 `error` · `error_code`, Claude `type` · `error_code`) |
 | `callFailReason` | 외부 호출이 상태 코드 · 예외 없이 실패한 사유 이름(LLM 클라이언트의 `NO_API_KEY`, `EMPTY_BODY`, `NO_TEXT_OR_USAGE`, 임베딩의 `NO_VECTOR`, `DIMENSION_MISMATCH`) |
