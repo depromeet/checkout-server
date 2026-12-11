@@ -116,7 +116,7 @@ class ProcessingJobService(
     private fun notifyFailed(job: ProcessingJob, failure: JobFailure) {
         val handler = handlers[job.jobType] ?: return
         try {
-            handler.onFailed(job, failure)
+            handler.onFailed(job, failure).forEach { publishNext(job.id!!, it) }
         } catch (e: Exception) {
             log.warn("작업 실패 후처리를 하지 못했다: jobId={}, cause={}", job.id, e.javaClass.simpleName)
         }

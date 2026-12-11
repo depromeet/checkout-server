@@ -99,6 +99,13 @@ data class SavedItem(
     fun startsMemoClassify(newMemo: String?): Boolean =
         newMemo != null && processStatus == ProcessStatus.FAILED && categorySource != CategorySource.USER
 
+    /**
+     * 처음 정리 · 다시 정리가 정리 실패로 끝날 때 실패 직후 메모로 자동 분류하는가(PRD PROCESS-02, spec `be/api-import.md` 2절).
+     * 메모가 있고 카테고리가 없으면 실패 원인과 관계없이 그렇다. 직접 고른 카테고리도 카테고리가 있는 것이라 하지 않는다.
+     * 실패로 바꾸기 전(정리 중)의 저장물로 보므로 정리 실패 저장물에만 참인 [startsMemoClassify] 와 따로 둔다.
+     */
+    fun classifiesMemoOnFailure(): Boolean = memo != null && category == null
+
     /** 상세(S-3) · 다시 정리(I-3)가 보는 정리 실패 원인. 정리 실패가 아니면 null, 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다. */
     fun failReason(): ItemFailReason? =
         if (processStatus == ProcessStatus.FAILED) failCode ?: ItemFailReason.TEMPORARY else null

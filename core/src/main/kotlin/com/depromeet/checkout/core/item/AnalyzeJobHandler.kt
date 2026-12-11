@@ -126,19 +126,41 @@ class AnalyzeJobHandler(
         }
     }
 
-    override fun onFailed(job: ProcessingJob, failure: JobFailure) {
-        if (failure.errorCode == ERROR_ITEM_DELETED || failure.errorCode == ERROR_RETRY_WITHDRAWN) return
+    /**
+     * 처음 정리 · 다시 정리가 실패로 끝나면 저장물을 정리 실패로 바꾼다. 메모가 있고 카테고리가 없으면([SavedItem.classifiesMemoOnFailure])
+     * 그 전에 메모 자동 분류 작업과 메모 벡터 작업을 만들고 돌려준다(PRD PROCESS-02, spec `be/api-import.md` 2절). 카드가 처음 정리 실패로
+     * 보일 때 이미 분류 중이게 하려고 먼저 만든다. 서비스가 바로 발행한다. 재발행(10분)에 맡기면 분류 5분 제한에 걸린다.
+     * 작업을 만들다 실패해도 정리 실패로는 바꾼다.
+     */
+    override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
+        if (failure.errorCode == ERROR_ITEM_DELETED || failure.errorCode == ERROR_RETRY_WITHDRAWN) return emptyList()
         if (job.classifies()) {
             fallBackToEtc(job, failure)
-            return
+            return emptyList()
         }
-        if (!job.changesScreenStatus()) return
-        itemRepository.updateProcessStatus(
-            job.savedItemId,
-            ProcessStatus.FAILED,
-            failReasonOf(failure),
-            clock.instant(),
-        )
+        if (!job.changesScreenStatus()) return emptyList()
+        try {
+            return startMemoClassify(job)
+        } finally {
+            itemRepository.updateProcessStatus(
+                job.savedItemId,
+                ProcessStatus.FAILED,
+                failReasonOf(failure),
+                clock.instant(),
+            )
+        }
+    }
+
+    /** 정리 실패 직후 메모 자동 분류 작업과 메모 벡터 작업을 만든다. 메모 벡터 작업은 메모를 고칠 때와 같다([ItemWriteService.changeMemo]). */
+    private fun startMemoClassify(job: ProcessingJob): List<Long> {
+        val item = itemRepository.findById(job.savedItemId)
+        if (item == null || item.deletedAt != null || !item.classifiesMemoOnFailure()) return emptyList()
+        val now = clock.instant()
+        val classifyJobId =
+            jobRepository.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, now))?.id
+        val embedJobId =
+            jobRepository.create(ProcessingJob.create(item.id, JobType.EMBED, JobReason.MEMO_CHANGED, now))?.id
+        return listOfNotNull(classifyJobId, embedJobId)
     }
 
     /**
