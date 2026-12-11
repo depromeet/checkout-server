@@ -715,6 +715,7 @@ class HttpLinkContentFetcherTest {
         val (error, elapsed) = timed { assertFailsWith<AppException> { limited.fetch(localUrl("busy.example/post")) } }
 
         assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
+        assertEquals("robots.txt 를 받지 못했다: status=429", error.detail)
         assertTrue(elapsed < QUICK, "429 $elapsed")
     }
 
@@ -928,7 +929,24 @@ class HttpLinkContentFetcherTest {
         val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
 
         assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+        assertEquals("cause=TimeoutException", error.detail)
         assertTrue(elapsed < Duration.ofSeconds(2), "전체 시간 상한에서 멈춰야 한다: $elapsed")
+    }
+
+    @Test
+    fun `수집을 기다리던 스레드가 인터럽트되면 '받을 수 없음' 예외를 던지고 인터럽트 상태를 남긴다`() {
+        // robots.txt 를 천천히 보내 수집이 끝나기 전에 기다리기 시작하게 한다.
+        pages.robotsByHost["slow.example"] = slowBody(200)
+        Thread.currentThread().interrupt()
+
+        val error = try {
+            assertFailsWith<AppException> { fetcher.fetch(localUrl("slow.example/post")) }
+        } finally {
+            assertTrue(Thread.interrupted(), "인터럽트 상태를 되살려야 한다")
+        }
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+        assertEquals("cause=InterruptedException", error.detail)
     }
 
     @Test
@@ -1035,6 +1053,9 @@ class HttpLinkContentFetcherTest {
 
         assertEquals(LinkError.LINK_UNAVAILABLE, slow.errorCode)
         assertEquals(LinkError.LINK_UNAVAILABLE, refused.errorCode)
+        // 상세에는 Spring 이 감싼 예외가 아니라 원인 예외의 종류만 남긴다. 원인의 메시지에는 주소가 들어 있다.
+        assertEquals("cause=SocketTimeoutException", slow.detail)
+        assertEquals("cause=HttpHostConnectException", refused.detail)
     }
 
     @Test
@@ -1045,6 +1066,7 @@ class HttpLinkContentFetcherTest {
         val error = assertFailsWith<AppException> { fetcher.fetch(localUrl("nowhere.example/post")) }
 
         assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+        assertEquals("cause=UnknownHostException", error.detail)
         assertEquals(0, pages.pageRequests)
     }
 
