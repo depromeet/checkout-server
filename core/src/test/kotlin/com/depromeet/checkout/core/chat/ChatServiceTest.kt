@@ -525,7 +525,7 @@ class ChatServiceTest {
     @Test
     fun `답변기가 AppException 으로 실패하면 원인 코드와 상세를 담은 WARN 한 줄만 남긴다`(output: CapturedOutput) {
         searchable(10)
-        answerer.failWith = AppException(LlmError.LLM_UNAVAILABLE, "claude status=500")
+        answerer.failWith = AppException(LlmError.LLM_UNAVAILABLE, "Claude 호출이 실패했다: status=500")
         val answer = service.ask(memberId, "질문").answer.message
 
         answerService.generate(answer.id!!, answer.attempt)
@@ -534,7 +534,7 @@ class ChatServiceTest {
         assertTrue("WARN" in line, line)
         assertTrue(
             "답변을 만들지 못했다: chatMessageId=${answer.id}, attempt=0, code=ERROR, cause=LLM_UNAVAILABLE, " +
-                "detail=claude status=500" in line,
+                "detail=Claude 호출이 실패했다: status=500" in line,
             line,
         )
         assertFalse(output.out.lines().any { " ERROR " in it }, output.out)

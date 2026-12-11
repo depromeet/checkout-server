@@ -45,7 +45,8 @@ paths:
 
 - 예외를 응답이나 실패 기록으로 바꾸는 곳이 로그를 남긴다: API 는 `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`, 처리 작업은 `ProcessingJobService`, 채팅 답변은 `ChatAnswerService`.
 - 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 그 detail 을 넘긴다.
-- 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
+- 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보 · 대시보드가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
+- 예외: 외부 호출 실패 줄(`Claude 호출 실패:` 등, 아래 "경보 · 대시보드가 읽는 로그")은 대시보드가 건수를 세므로 던지는 쪽(외부 클라이언트)이 남긴다. 받는 쪽 실패 줄(채팅 답변 실패)은 어느 답변의 실패인지(`chatMessageId`) 잇기 위해 같은 사유를 `detail=`로 다시 남긴다. 처리 작업은 LLM 상세를 `JobFailure`로 넘기지 않아 작업 실패 줄에는 이 사유가 없다. 두 줄의 사유가 같아도 되고, 문구는 서로 다르게 둔다(클라이언트 줄 `Claude 호출 실패: status=…`, 상세 `Claude 호출이 실패했다: status=…`).
 - 받는 쪽 실패 로그는 detail 을 함께 남겨(`detail={}`) 한 줄로 원인을 알 수 있게 한다. 처리 작업은 `JobFailure`의 상세, 채팅 답변은 원인 `AppException`의 detail 이다.
 - 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `chatMessageId`)와 `attempt`를 남겨 서로 잇는다. 처리 작업은 그사이 다른 워커가 작업을 다시 잡았거나 API · DLQ 처리가 먼저 끝내 실패 기록이 0건이면, 실패 WARN 줄 대신 INFO 줄 `차례가 지난 실행이라 실패 기록을 버린다`가 같은 번호로 남는다. 같은 결함이 한꺼번에 터져 ERROR 가 쏟아져도 경보는 위 "원칙"의 건수 기준과 묶어 보내기로 몇 건만 온다.
 
@@ -135,7 +136,7 @@ paths:
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
 | 채팅 답변 | 답변 실패 | WARN | `chatMessageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
-| | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때) | INFO | `count`, 대화 단위면 `chatId` |
+| | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때). 쓰기 트랜잭션 안에서는 커밋 전에 남겨, 롤백되면 다음 판정이 한 줄 더 남긴다 | INFO | `count`, 대화 단위면 `chatId` |
 | | `ChatAnswerService`가 잡은 예상하지 못한 예외(`AppException`이 아닌 것) | 답변 실패 WARN 에 더해 ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt`, `code` |
 | | 종료 중 실행 칸을 기다리다 실패로 끝낸 답변(`ChatAnswerService.abandon`) | 답변 실패 WARN | `chatMessageId`, `attempt`, `code`, `cause` |
 | | 실패 기록까지 실패해 실행기로 올라온 예외(완료 저장 예외는 `ChatAnswerService`가 실패로 기록한다) | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |

@@ -327,7 +327,12 @@ class ClaudeLlmClientTest {
         val warn = output.out.lines().single { "크레딧" in it }
         assertTrue(" WARN " in warn, warn)
         assertTrue("Claude 크레딧\u00B7지출 한도 소진: status=402, vendorType=billing_error, vendorCode=null" in warn, warn)
-        assertEquals("claude status=402, vendorType=billing_error, vendorCode=null", error.message)
+        assertEquals(
+            "Claude 크레딧\u00B7지출 한도가 소진됐다: status=402, vendorType=billing_error, vendorCode=null",
+            error.message,
+        )
+        // 상세가 다른 줄(대체 LLM 없음 등)에 실려도 경보 문구로 세지지 않게 한다.
+        assertFalse("Claude 크레딧\u00B7지출 한도 소진" in error.message!!, error.message)
     }
 
     @Test
@@ -338,7 +343,7 @@ class ClaudeLlmClientTest {
 
         val warn = output.out.lines().single { "Claude 호출 한도 초과" in it }
         assertTrue("Claude 호출 한도 초과: status=429, vendorType=rate_limit_error, vendorCode=null" in warn, warn)
-        assertEquals("claude status=429, vendorType=rate_limit_error, vendorCode=null", error.detail)
+        assertEquals("Claude 호출 한도를 넘었다: status=429, vendorType=rate_limit_error, vendorCode=null", error.detail)
     }
 
     @Test
@@ -349,7 +354,7 @@ class ClaudeLlmClientTest {
 
         val warn = output.out.lines().single { "Claude 호출 실패" in it }
         assertTrue("Claude 호출 실패: status=500, vendorType=api_error, vendorCode=null" in warn, warn)
-        assertEquals("claude status=500, vendorType=api_error, vendorCode=null", error.detail)
+        assertEquals("Claude 호출이 실패했다: status=500, vendorType=api_error, vendorCode=null", error.detail)
     }
 
     @Test
@@ -360,7 +365,7 @@ class ClaudeLlmClientTest {
 
         val warn = output.out.lines().single { "Claude 호출 실패" in it }
         assertTrue(Regex("Claude 호출 실패: cause=[A-Za-z]+Exception$").containsMatchIn(warn), warn)
-        assertTrue(error.detail!!.matches(Regex("claude cause=[A-Za-z]+Exception")), error.detail)
+        assertTrue(error.detail!!.matches(Regex("Claude 호출이 실패했다: cause=[A-Za-z]+Exception")), error.detail)
     }
 
     @Test
@@ -373,7 +378,7 @@ class ClaudeLlmClientTest {
         val warns = output.out.lines().filter { "Claude 호출 실패" in it }
         assertTrue(warns[0].endsWith("Claude 호출 실패: callFailReason=NO_API_KEY"), warns[0])
         assertTrue(warns[1].endsWith("Claude 호출 실패: callFailReason=NO_TEXT_OR_USAGE"), warns[1])
-        assertEquals("claude callFailReason=NO_TEXT_OR_USAGE", error.detail)
+        assertEquals("Claude 호출이 실패했다: callFailReason=NO_TEXT_OR_USAGE", error.detail)
     }
 
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()

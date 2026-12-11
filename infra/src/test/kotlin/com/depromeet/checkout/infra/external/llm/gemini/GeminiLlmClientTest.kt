@@ -137,6 +137,7 @@ class GeminiLlmClientTest {
 
         val error = assertFailsWith<AppException> { client.generate(request) }
 
+        assertEquals("Gemini 호출 한도를 넘었다: status=429", error.detail)
         assertEquals(LlmError.LLM_RATE_LIMITED, error.errorCode)
     }
 
@@ -232,7 +233,7 @@ class GeminiLlmClientTest {
         val warns = output.out.lines().filter { "Gemini 호출 실패" in it }
         assertTrue(warns[0].endsWith("Gemini 호출 실패: status=500"), warns[0])
         assertTrue(warns[1].endsWith("Gemini 호출 실패: callFailReason=NO_TEXT_OR_USAGE"), warns[1])
-        assertEquals("gemini status=500", error.detail)
+        assertEquals("Gemini 호출이 실패했다: status=500", error.detail)
     }
 
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()

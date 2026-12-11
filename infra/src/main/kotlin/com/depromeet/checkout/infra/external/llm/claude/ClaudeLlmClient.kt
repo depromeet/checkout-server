@@ -1,6 +1,7 @@
 package com.depromeet.checkout.infra.external.llm.claude
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.llm.LlmClient
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmRequest
@@ -82,7 +83,10 @@ class ClaudeLlmClient(
         throw unavailable(e)
     }
 
-    /** 로그는 값마다 키를 붙이고(`status`, `vendorType`, `vendorCode`), 예외 상세에는 같은 키를 이어 담는다. */
+    /**
+     * 로그는 값마다 키를 붙이고(`status`, `vendorType`, `vendorCode`), 예외 상세는 "<한국어 문장>: <같은 키>"로 담는다.
+     * 상세 문장은 경보 · 대시보드가 찾는 로그 문구(`Claude 크레딧·지출 한도 소진` 등)와 겹치지 않게 쓴다.
+     */
     private fun translate(status: Int, error: ClaudeError): RuntimeException {
         val reason = "status=$status, vendorType=${error.type}, vendorCode=${error.errorCode}"
         return when {
@@ -94,7 +98,7 @@ class ClaudeLlmClient(
                     error.type,
                     error.errorCode,
                 )
-                LlmCreditExhaustedException("claude $reason")
+                LlmCreditExhaustedException("Claude 크레딧·지출 한도가 소진됐다: $reason")
             }
             status == 429 -> {
                 log.warn(
@@ -103,11 +107,11 @@ class ClaudeLlmClient(
                     error.type,
                     error.errorCode,
                 )
-                AppException(LlmError.LLM_RATE_LIMITED, "claude $reason")
+                AppException(LlmError.LLM_RATE_LIMITED, "Claude 호출 한도를 넘었다: $reason")
             }
             else -> {
                 log.warn("Claude 호출 실패: status={}, vendorType={}, vendorCode={}", status, error.type, error.errorCode)
-                AppException(LlmError.LLM_UNAVAILABLE, "claude $reason")
+                AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: $reason")
             }
         }
     }
@@ -130,17 +134,19 @@ class ClaudeLlmClient(
     /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `callFailReason` 키로 담는다. */
     private fun unavailable(callFailReason: String): AppException {
         log.warn("Claude 호출 실패: callFailReason={}", callFailReason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "claude callFailReason=$callFailReason")
+        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: callFailReason=$callFailReason")
     }
 
     /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */
     private fun unavailable(e: RestClientException): AppException {
-        val cause = e.javaClass.simpleName
+        val cause = causeName(e)
         log.warn("Claude 호출 실패: cause={}", cause)
-        return AppException(LlmError.LLM_UNAVAILABLE, "claude cause=$cause")
+        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: cause=$cause")
     }
 
     companion object {
+        /** 실패 상세의 문장. 대시보드가 찾는 로그 문구 `Claude 호출 실패: `와 겹치지 않는다. */
+        private const val FAILED = "Claude 호출이 실패했다"
         private const val API_KEY_HEADER = "x-api-key"
         private const val VERSION_HEADER = "anthropic-version"
         private const val API_VERSION = "2026-10-21"

@@ -109,6 +109,7 @@ class GeminiEmbeddingClientTest {
         val e = assertFailsWith<AppException> { client.embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문")) }
 
         assertEquals(LlmError.LLM_RATE_LIMITED, e.errorCode)
+        assertEquals("Gemini 임베딩 호출 한도를 넘었다: status=429", e.detail)
     }
 
     @Test
@@ -154,12 +155,13 @@ class GeminiEmbeddingClientTest {
         server.enqueue(json(200, """{"embedding":{"values":[0.6,0.8]}}"""))
 
         val error = assertFailsWith<AppException> { client.embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문")) }
-        assertFailsWith<AppException> { client.embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문")) }
+        val mismatch = assertFailsWith<AppException> { client.embed(EmbeddingRequest(EmbeddingTask.QUERY, "질문")) }
 
+        assertEquals("Gemini 임베딩 호출이 실패했다: callFailReason=DIMENSION_MISMATCH, dimension=2", mismatch.detail)
         val warns = output.out.lines().filter { "Gemini 임베딩 호출 실패" in it }
         assertTrue(warns[0].endsWith("Gemini 임베딩 호출 실패: status=500"), warns[0])
         assertTrue(warns[1].endsWith("Gemini 임베딩 호출 실패: callFailReason=DIMENSION_MISMATCH, dimension=2"), warns[1])
-        assertEquals("gemini embed status=500", error.detail)
+        assertEquals("Gemini 임베딩 호출이 실패했다: status=500", error.detail)
     }
 
     private fun sentText(): String = JsonMapper.builder().build()
