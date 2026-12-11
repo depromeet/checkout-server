@@ -213,6 +213,7 @@ worker      com.depromeet.checkout.worker
 | 메시지 | chat_message_reference | 답변의 관련 저장물. 답변에 쓴 것(`cited`)과 관련 자료를 함께 둔다. 메시지 1 : N |
 | LLM 사용량 | llm_usage | LLM 호출 한 건의 토큰 |
 | 행동 이벤트 | analytics.behavior_event | `docs/metrics.md`의 이벤트. 도메인 코드가 읽지 않는다 |
+| 집계 제외 회원 | analytics.excluded_member | 지표 집계에서 뺄 팀원·테스트 계정(`docs/metrics.md` 4절). 운영에서 사람이 넣고, 앱 코드는 읽지도 쓰지도 않는다 |
 
 ### 카테고리와 상세 정보
 
@@ -343,7 +344,7 @@ erDiagram
     }
 ```
 
-모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`는 어떤 테이블도 참조하지 않아 그림에서 뺐다.
+모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`와 `analytics.excluded_member`는 어떤 테이블도 참조하지 않아 그림에서 뺐다.
 
 | 참조하는 쪽 | 대상 | 관계 | 애그리거트 | 대상이 삭제·탈퇴되면 |
 | --- | --- | --- | --- | --- |
@@ -360,6 +361,7 @@ erDiagram
 | chat_message_reference.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 화면에 "삭제된 저장물" |
 | llm_usage.member_id / processing_job_id / chat_message_id | member / processing_job / chat_message | N : 1 | 다른 애그리거트 | 보관 |
 | analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관 |
+| analytics.excluded_member.member_id | (참조 아님) | | 분리 | 사람이 지울 때까지 보관 |
 
 ### 컬럼
 
@@ -515,6 +517,14 @@ erDiagram
 | member_id | bigint | N | 단순 값. 도메인 테이블과 조인하지 않음 |
 | properties | jsonb | Y | `entryPath`, `resultCount` |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
+
+#### analytics.excluded_member
+
+| 컬럼 | 타입 | NULL | 설명 |
+| --- | --- | --- | --- |
+| member_id | bigint | N | PK. 단순 값. FK 없음 |
+| note | varchar(50) | Y | `팀원`, `QA 계정` 같은 짧은 메모 |
+| created_at | timestamptz | N | 기본값 `now()` |
 
 ### 인덱스와 제약
 
