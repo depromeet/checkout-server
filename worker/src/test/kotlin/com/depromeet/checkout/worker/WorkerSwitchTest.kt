@@ -10,7 +10,11 @@ import com.depromeet.checkout.core.chat.FakeChatMessageRepository
 import com.depromeet.checkout.core.chat.FakeChatRepository
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.awaitUntil
+import com.depromeet.checkout.core.item.FakeSavedItemRepository
+import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobReason
@@ -27,6 +31,7 @@ import com.depromeet.checkout.core.member.FakeRefreshTokenRepository
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberWithdrawalService
 import com.depromeet.checkout.core.member.RefreshToken
+import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import com.depromeet.checkout.worker.job.ChatAnswerRunnerConfig
@@ -34,6 +39,7 @@ import com.depromeet.checkout.worker.job.JobReceiveLoop
 import com.depromeet.checkout.worker.job.JobWorkerConfig
 import com.depromeet.checkout.worker.schedule.ChatStaleAnswerScheduler
 import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
+import com.depromeet.checkout.worker.schedule.ProcessingDeadlineScheduler
 import com.depromeet.checkout.worker.schedule.RefreshTokenCleanupScheduler
 import com.depromeet.checkout.worker.schedule.SchedulingConfig
 import org.junit.jupiter.api.Test
@@ -66,6 +72,10 @@ class WorkerSwitchTest {
         BehaviorEventService(FakeBehaviorEventRepository(), clock),
         MemberWithdrawalService(memberRepository, refreshTokenRepository),
     )
+    private val savedItems = FakeSavedItemRepository()
+    private val deadlineMembers = FakeMemberRepository()
+    private val deadlineJobs = FakeProcessingJobRepository { savedItems.findById(it)?.memberId }
+    private val deadlineItemService = itemService(savedItems, deadlineMembers, deadlineJobs, clock = clock)
     private val chatRepository = FakeChatRepository()
     private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
     private val chatAnswerService = ChatAnswerService(
@@ -136,6 +146,27 @@ class WorkerSwitchTest {
     }
 
     @Test
+    fun `SCHEDULER_ENABLED 가 false 면 정리 5분 마감 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(ProcessingDeadlineScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 5분이 지나도 정리 중인 저장물을 주기적으로 정리 실패로 끝낸다`() {
+        val memberId = deadlineMembers.save(agreedMember(now = clock.instant())).id!!
+        val item = savedItems.put(
+            savedItem(memberId = memberId, processStatus = ProcessStatus.PROCESSING, createdAt = clock.instant()),
+        )
+        deadlineJobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.INITIAL, clock.instant()))
+        clock.advance(Duration.ofMinutes(5))
+
+        context("scheduler.enabled" to "true", "item.processing-deadline-check-interval" to "PT0.05S").use {
+            awaitUntil { savedItems.findById(item.id!!)!!.processStatus == ProcessStatus.FAILED }
+        }
+    }
+
+    @Test
     fun `SCHEDULER_ENABLED 가 false 면 만료 토큰 정리 예약 작업이 뜨지 않는다`() {
         context("scheduler.enabled" to "false").use { context ->
             assertTrue(context.getBeansOfType(RefreshTokenCleanupScheduler::class.java).isEmpty())
@@ -168,12 +199,14 @@ class WorkerSwitchTest {
                 "auth.expired-refresh-token-cleanup-interval" to "PT1H",
                 "chat.answer-concurrency" to "2",
                 "chat.stale-answer-check-interval" to "PT1H",
+                "item.processing-deadline-check-interval" to "PT1H",
             )
             environment.propertySources.addFirst(MapPropertySource("test", defaults + properties.toMap()))
             registerBean(ProcessingJobService::class.java, Supplier { service })
             registerBean(FakeJobQueue::class.java, Supplier { jobQueue })
             registerBean(AuthService::class.java, Supplier { authService })
             registerBean(ChatAnswerService::class.java, Supplier { chatAnswerService })
+            registerBean(ItemService::class.java, Supplier { deadlineItemService })
             register(
                 ChatAnswerRunnerConfig::class.java,
                 ChatStaleAnswerScheduler::class.java,
@@ -181,6 +214,7 @@ class WorkerSwitchTest {
                 SchedulingConfig::class.java,
                 JobRepublishScheduler::class.java,
                 RefreshTokenCleanupScheduler::class.java,
+                ProcessingDeadlineScheduler::class.java,
             )
             refresh()
         }

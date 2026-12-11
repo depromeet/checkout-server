@@ -271,6 +271,14 @@ class JpaSavedItemRepository(
     @Transactional
     override fun resetForRetry(id: Long, now: Instant): Int = savedItemJpaRepository.resetForRetry(id, now)
 
+    @Transactional
+    override fun startProcessing(id: Long, now: Instant): Int = savedItemJpaRepository.startProcessing(id, now)
+
+    override fun findProcessingIds(limit: Int): List<Long> = savedItemJpaRepository.findProcessingIds(Limit.of(limit))
+
+    @Transactional
+    override fun failByDeadline(id: Long, now: Instant): Int = savedItemJpaRepository.failByDeadline(id, now)
+
     companion object {
         /** 카테고리가 있으면 컬렉션에 들어가는 처리 상태(spec `be/api-collection.md` 2절). 가져오기 목록은 이 상태의 카테고리 있는 저장물을 뺀다. */
         private val COLLECTED = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)

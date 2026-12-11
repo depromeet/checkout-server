@@ -11,6 +11,7 @@ import com.depromeet.checkout.core.item.ItemSaveOutcome
 import com.depromeet.checkout.core.item.ItemWriteService
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemRepository
@@ -23,6 +24,7 @@ import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -54,6 +56,7 @@ class ItemSaveStorageTest : StorageTest() {
             savedItemRepository,
             jobRepository,
             ItemLimitSettings(saveDaily = LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT),
+            ProcessingDeadline(Duration.ofMinutes(5)),
         )
     }
 

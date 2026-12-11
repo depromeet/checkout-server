@@ -129,11 +129,12 @@ class AnalyzeJobHandlerTest {
 
     @Test
     fun `정리 실패 저장물의 다시 정리가 시작할 때는 철회였고 실행 전에 다시 동의했으면 정리 중으로 바꾼다`() {
+        // 카테고리가 없는 정리 실패 저장물은 다시 정리를 받아들일 때 정리 전으로 되돌아간다(I-3).
         val item = items.put(
             savedItem(
                 memberId = WITHDRAWN_MEMBER,
-                processStatus = ProcessStatus.FAILED,
-                failCode = ItemFailReason.TEMPORARY,
+                processStatus = ProcessStatus.PENDING,
+                failCode = null,
                 category = null,
             ),
         )

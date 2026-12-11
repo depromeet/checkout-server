@@ -51,7 +51,7 @@ class AnalyzeJobHandler(
         if (item != null && job.keepsCollection(item)) return
         val memberId = item?.memberId
         if (memberId != null && !consentService.canSendToExternalAi(memberId)) return
-        itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PROCESSING, null, clock.instant())
+        itemRepository.startProcessing(job.savedItemId, clock.instant())
     }
 
     override fun handle(job: ProcessingJob): JobResult {
@@ -74,8 +74,9 @@ class AnalyzeJobHandler(
         }
         // 시작할 때 철회 상태라 정리 중으로 바꾸지 않았는데 그사이 다시 동의했으면 여기서 맞춘다.
         // 정리 완료는 이어지는 벡터 작업이 정리 중인 저장물에만 하고, 다시 동의할 때의 이어 가기는 이 작업이 실행 중이라 넣지 못한다.
-        if (job.changesScreenStatus() && !keepsCollection && item.processStatus != ProcessStatus.PROCESSING) {
-            itemRepository.updateProcessStatus(item.id!!, ProcessStatus.PROCESSING, null, clock.instant())
+        // 정리 전인 저장물만 바꾼다. 실행 중에 정리 5분 마감으로 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다.
+        if (job.changesScreenStatus() && !keepsCollection && item.processStatus == ProcessStatus.PENDING) {
+            itemRepository.startProcessing(item.id!!, clock.instant())
         }
         // 재분류 중에 카테고리를 직접 고르면 고른 값을 따르고 재분류 결과는 버린다(PRD PROCESS-02). 결과를 저장할 때 version 이
         // 어긋나 다시 실행되는 때도 여기서 끝난다.
@@ -371,6 +372,9 @@ class AnalyzeJobHandler(
 
         /** 요청하고 [ReclassifyTimeLimit.LIMIT] 이 지난 자동 분류 작업. 분류 중 오류다. */
         const val ERROR_RECLASSIFY_TIME_LIMIT = "RECLASSIFY_TIME_LIMIT"
+
+        /** 처음 정리 · 다시 정리를 요청하고 [ProcessingDeadline] 이 지나 정리 5분 마감 예약 작업이 끝낸 작업. */
+        const val ERROR_PROCESSING_TIME_LIMIT = "PROCESSING_TIME_LIMIT"
 
         /** LLM 을 부르지 않은 결과의 프롬프트 버전. */
         const val NO_LLM_VERSION = "none"

@@ -59,6 +59,12 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
             jobJpaRepository.findLatestAnalyzeCreatedAt(savedItemIds).associate { it.savedItemId to it.createdAt }
         }
 
+    override fun findActive(savedItemId: Long): List<ProcessingJob> =
+        jobJpaRepository.findBySavedItemIdAndStatusInOrderById(savedItemId, ACTIVE).map { it.toDomain() }
+
+    override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> =
+        jobJpaRepository.findSavedItemIdsWithActiveProcessing(requestedUntil, limit)
+
     override fun existsActiveAnalyze(savedItemId: Long): Boolean = jobJpaRepository.existsActiveAnalyze(savedItemId)
 
     override fun existsActiveEmbed(savedItemId: Long): Boolean = jobJpaRepository.existsActiveEmbed(savedItemId)
@@ -97,4 +103,8 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
                     it.completedAt
             }
         }
+
+    companion object {
+        private val ACTIVE = listOf(JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING)
+    }
 }

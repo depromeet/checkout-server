@@ -15,10 +15,12 @@ class ProcessingJobConfig {
         @Value("\${job.visibility-timeout}") visibilityTimeout: Duration,
         @Value("\${job.republish-after}") republishAfter: Duration,
         @Value("\${job.republish-batch-size}") republishBatchSize: Int,
+        @Value("\${job.retry-delay}") retryDelay: Duration,
     ): ProcessingJobSettings = ProcessingJobSettings(
         maxAttempts = maxAttempts,
         runningTimeout = visibilityTimeout,
         republishAfter = republishAfter,
         republishBatchSize = republishBatchSize,
+        retryDelay = retryDelay,
     )
 }

@@ -9,6 +9,7 @@ val TEST_PROCESSING_JOB_SETTINGS = ProcessingJobSettings(
     runningTimeout = Duration.ofMinutes(5),
     republishAfter = Duration.ofMinutes(10),
     republishBatchSize = 100,
+    retryDelay = Duration.ofSeconds(30),
 )
 
 /** 가짜 저장소·큐로 조립한 처리 작업 서비스. */

@@ -133,6 +133,42 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun findLatestAnalyzeCreatedAt(@Param("savedItemIds") savedItemIds: Collection<Long>): List<LatestJobCreatedAt>
 
+    /** 저장물의 진행 중인 작업. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    fun findBySavedItemIdAndStatusInOrderById(
+        savedItemId: Long,
+        statuses: Collection<JobStatus>,
+    ): List<ProcessingJobJpaEntity>
+
+    /**
+     * 정리 5분 마감 후보. [requestedUntil] 까지 요청한 진행 중인 처음 정리 · 다시 정리 · 벡터 작업이 있는 저장물을 오래된 요청 순서로.
+     * 처음 정리 · 다시 정리의 벡터 작업은 요청 시각이 그 저장물의 가장 최근 정리 작업을 만든 때다(없으면 벡터 작업을 만든 때).
+     * 진행 중인 작업만 담는 idx_processing_job_unfinished 로 고르고, 정리 작업은 idx_processing_job_saved_item 으로 찾는다.
+     */
+    @Query(
+        value = """
+            select c.saved_item_id from (
+                select j.saved_item_id,
+                    case when j.job_type = 'EMBED' and j.reason in ('INITIAL', 'RETRY') then coalesce(
+                        (select max(a.created_at) from processing_job a
+                         where a.saved_item_id = j.saved_item_id and a.job_type = 'ANALYZE'),
+                        j.created_at
+                    ) else j.created_at end as requested_at
+                from processing_job j
+                where j.status in ('PENDING', 'QUEUED', 'RUNNING')
+                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY'))
+            ) c
+            where c.requested_at <= :requestedUntil
+            group by c.saved_item_id
+            order by min(c.requested_at), c.saved_item_id
+            limit :limit
+        """,
+        nativeQuery = true,
+    )
+    fun findSavedItemIdsWithActiveProcessing(
+        @Param("requestedUntil") requestedUntil: Instant,
+        @Param("limit") limit: Int,
+    ): List<Long>
+
     /** 진행 중인 정리 작업이 있는가. uk_processing_job_active_analyze 를 탄다. */
     @Query(
         """
