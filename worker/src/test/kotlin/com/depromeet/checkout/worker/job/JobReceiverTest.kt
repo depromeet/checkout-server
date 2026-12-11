@@ -28,6 +28,7 @@ import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -146,6 +147,9 @@ class JobReceiverTest {
         awaitUntil { "java.lang.IllegalStateException" in output.out }
         assertFalse("private.example" in output.out, output.out)
         assertEquals(1, jobQueue.inFlight.size)
+        executor.shutdown()
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS))
+        assertFalse("작업 처리 구간에서 예외가 났다" in output.out, output.out)
     }
 
     @Test
