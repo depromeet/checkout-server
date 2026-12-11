@@ -47,7 +47,7 @@ paths:
 - 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 그 detail 을 넘긴다.
 - 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
 - 받는 쪽 실패 로그는 detail 을 함께 남겨(`detail={}`) 한 줄로 원인을 알 수 있게 한다. 처리 작업은 `JobFailure`의 상세, 채팅 답변은 원인 `AppException`의 detail 이다.
-- 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `chatMessageId`)와 `attempt`를 남겨 서로 잇는다. 같은 결함이 한꺼번에 터져 ERROR 가 쏟아져도 경보는 위 "원칙"의 건수 기준과 묶어 보내기로 몇 건만 온다.
+- 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `chatMessageId`)와 `attempt`를 남겨 서로 잇는다. 처리 작업은 그사이 다른 워커가 작업을 다시 잡았거나 API · DLQ 처리가 먼저 끝내 실패 기록이 0건이면, 실패 WARN 줄 대신 INFO 줄 `차례가 지난 실행이라 실패 기록을 버린다`가 같은 번호로 남는다. 같은 결함이 한꺼번에 터져 ERROR 가 쏟아져도 경보는 위 "원칙"의 건수 기준과 묶어 보내기로 몇 건만 온다.
 
 ## 문구 형식
 
