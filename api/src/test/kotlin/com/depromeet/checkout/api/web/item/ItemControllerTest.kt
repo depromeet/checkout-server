@@ -141,7 +141,7 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-2 저장 시각이 DB 가 받는 범위 밖인 커서는 500 이 아니라 400 INVALID_INPUT 이다`() {
+    fun `S-2 저장 시각이 받는 범위 밖인 커서는 500 이 아니라 400 INVALID_INPUT 이다`() {
         val cursor = ItemCursor(Instant.parse("+300000-01-01T00:00:00Z"), 55).encode()
         given(itemService.list(42, ItemFilter.ALL, cursor, 20)).willAnswer {
             ItemCursor.parse(cursor)

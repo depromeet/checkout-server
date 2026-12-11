@@ -19,16 +19,13 @@ data class ItemCursor(val savedAt: Instant, val id: Long) {
         private val ENCODER = Base64.getUrlEncoder().withoutPadding()
 
         /*
-         * 커서는 서명이 없어 누구나 만들 수 있고, Instant.parse 는 ±10억 년까지 읽는다. PostgreSQL timestamptz 가 받는 범위
-         * (문서 "Date/Time Types": 4713 BC ~ 294276 AD, 1 마이크로초 단위) 밖이면 DB 나 Hibernate 바인딩이 거절해 500 이 되므로 여기서 400 으로 거절한다.
-         * - 하한: 문서의 4713 BC 첫날(ISO 연도 -4712). JDBC 드라이버가 기원전 시각을 율리우스력 문자열로 보내 실제로 받는 하한이 문서 값(율리우스 일 0)과 어긋나므로,
-         *   실제 DB 에서 통과를 확인한 이 값으로 둔다.
-         * - 상한: 294276 AD 마지막 마이크로초. 그보다 0.5 마이크로초 이상 크면 마이크로초로 반올림되며 294277 년이 되어 거절된다.
+         * 커서는 서명이 없어 누구나 만들 수 있고, Instant.parse 는 ±10억 년까지 읽는다. 저장 시각이 이 범위 밖이면 400 으로 거절한다.
+         * 서버가 만든 커서는 실제 저장 시각이라 이 안에 있고, 이 범위는 어느 DB 든 받는 범위다.
          */
-        private val MIN_SAVED_AT: Instant = Instant.parse("-4712-01-01T00:00:00Z")
-        private val MAX_SAVED_AT: Instant = Instant.parse("+294276-12-31T23:59:59.999999Z")
+        private val MIN_SAVED_AT: Instant = Instant.parse("1970-01-01T00:00:00Z")
+        private val MAX_SAVED_AT: Instant = Instant.parse("9999-12-31T23:59:59Z")
 
-        /** 서버가 만든 모양이 아니거나 저장 시각이 DB 가 받는 범위 밖이면 400 INVALID_INPUT. 상세에는 웹이 보낸 원문 대신 길이만 남긴다. */
+        /** 서버가 만든 모양이 아니거나 저장 시각이 받는 범위 밖이면 400 INVALID_INPUT. 상세에는 웹이 보낸 원문 대신 길이만 남긴다. */
         fun parse(value: String): ItemCursor {
             val decoded = try {
                 String(Base64.getUrlDecoder().decode(value))

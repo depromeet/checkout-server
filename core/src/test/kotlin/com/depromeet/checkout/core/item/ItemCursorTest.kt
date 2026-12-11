@@ -45,14 +45,14 @@ class ItemCursorTest {
     }
 
     @Test
-    fun `저장 시각이 DB 가 받는 범위 밖인 커서는 INVALID_INPUT 이고 상세에 길이만 남긴다`() {
+    fun `저장 시각이 받는 범위 밖인 커서는 INVALID_INPUT 이고 상세에 길이만 남긴다`() {
         val outOfRange = listOf(
             "+300000-01-01T00:00:00Z",
             "-5000-01-01T00:00:00Z",
             "+1000000000-12-31T23:59:59Z",
             "-1000000000-01-01T00:00:00Z",
-            "+294276-12-31T23:59:59.999999001Z",
-            "-4713-12-31T23:59:59.999999999Z",
+            "1969-12-31T23:59:59.999999999Z",
+            "9999-12-31T23:59:59.000000001Z",
         )
 
         outOfRange.forEach { savedAt ->
@@ -67,10 +67,10 @@ class ItemCursorTest {
     }
 
     @Test
-    fun `저장 시각이 DB 가 받는 범위의 양 끝인 커서는 읽힌다`() {
+    fun `저장 시각이 받는 범위의 양 끝인 커서는 읽힌다`() {
         val edges = listOf(
-            ItemCursor(Instant.parse("-4712-01-01T00:00:00Z"), 55),
-            ItemCursor(Instant.parse("+294276-12-31T23:59:59.999999Z"), 55),
+            ItemCursor(Instant.parse("1970-01-01T00:00:00Z"), 55),
+            ItemCursor(Instant.parse("9999-12-31T23:59:59Z"), 55),
         )
 
         edges.forEach { assertEquals(it, ItemCursor.parse(it.encode())) }
