@@ -117,6 +117,12 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .take(limit)
 
     @Synchronized
+    override fun markRepublished(id: Long, queuedBefore: Instant, now: Instant): Int =
+        update(id, { it.status in WAITING && it.statusChangedAt.isBefore(queuedBefore) }) {
+            it.copy(status = JobStatus.QUEUED, statusChangedAt = now)
+        }
+
+    @Synchronized
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
             it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY

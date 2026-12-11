@@ -2,11 +2,15 @@ package com.depromeet.checkout.core.job
 
 import com.depromeet.checkout.core.common.FixedClock
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ProcessingJobServiceTest {
     private val clock = FixedClock(Instant.parse("2026-11-21T03:00:00Z"))
     private val jobRepository = FakeProcessingJobRepository()
@@ -159,6 +163,112 @@ class ProcessingJobServiceTest {
         assertEquals(setOf(notPublished.id, lost.id, stuck.id), jobQueue.published.toSet())
         assertEquals(JobStatus.QUEUED, statusOf(notPublished))
         assertEquals(JobStatus.PENDING, statusOf(fresh))
+    }
+
+    @Test
+    fun `다시 발행한 대기 작업은 다음 주기에 또 발행하지 않는다`() {
+        val notPublished = newJob()
+        val lost = publishedJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+        service.republishStale()
+        jobQueue.published.clear()
+        clock.advance(Duration.ofMinutes(5))
+
+        val count = service.republishStale()
+
+        assertEquals(0, count)
+        assertEquals(emptyList(), jobQueue.published)
+        assertEquals(JobStatus.QUEUED, statusOf(notPublished))
+        assertEquals(JobStatus.QUEUED, statusOf(lost))
+    }
+
+    @Test
+    fun `다시 발행한 대기 작업도 재발행 대기 시간이 또 지나면 다시 발행한다`() {
+        val lost = publishedJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+        service.republishStale()
+        jobQueue.published.clear()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+
+        service.republishStale()
+
+        assertEquals(listOf(lost.id), jobQueue.published)
+    }
+
+    @Test
+    fun `다시 발행한 작업의 번호와 상태를 로그에 남긴다`(output: CapturedOutput) {
+        val notPublished = newJob()
+        val stuck = publishedJob()
+        jobRepository.start(stuck.id!!, clock.instant(), clock.instant())
+        clock.advance(settings.republishAfter.plusSeconds(1))
+
+        service.republishStale()
+
+        assertTrue(
+            output.out.contains("멈춘 작업을 다시 발행했다: count=2, jobs=${notPublished.id}:PENDING,${stuck.id}:RUNNING"),
+        )
+    }
+
+    @Test
+    fun `다시 발행하지 못한 작업은 빼고 나머지는 발행해 로그에 남긴다`(output: CapturedOutput) {
+        val failing = publishedJob()
+        val other = publishedJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+        jobQueue.onPublish = { if (it == failing.id) throw RuntimeException("큐 장애") }
+
+        val count = service.republishStale()
+
+        assertEquals(1, count)
+        assertTrue(output.out.contains("멈춘 작업을 다시 발행하지 못했다: jobId=${failing.id}"))
+        assertTrue(output.out.contains("멈춘 작업을 다시 발행했다: count=1, jobs=${other.id}:QUEUED"))
+    }
+
+    @Test
+    fun `다시 발행하지 못한 작업은 재발행 대기 시간이 지나면 다시 발행한다`() {
+        val job = publishedJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+        jobQueue.publishFailure = RuntimeException("큐 장애")
+        service.republishStale()
+        jobQueue.publishFailure = null
+        jobQueue.published.clear()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+
+        service.republishStale()
+
+        assertEquals(listOf(job.id), jobQueue.published)
+    }
+
+    @Test
+    fun `대상이 묶음 크기보다 많으면 다음 주기에 뒤의 작업을 발행한다`() {
+        val small = processingJobService(
+            jobRepository,
+            jobQueue,
+            listOf(handler),
+            clock,
+            settings.copy(republishBatchSize = 2),
+        )
+        val jobs = List(3) { publishedJob().also { clock.advance(Duration.ofSeconds(1)) } }
+        clock.advance(settings.republishAfter)
+        jobQueue.published.clear()
+
+        small.republishStale()
+        clock.advance(Duration.ofMinutes(5))
+        small.republishStale()
+
+        assertEquals(jobs.map { it.id }, jobQueue.published)
+    }
+
+    @Test
+    fun `멈춘 실행 중 작업을 다시 발행하면 그 메시지로 다시 실행을 잡는다`() {
+        val stuck = publishedJob()
+        jobQueue.delete(jobQueue.receive(1).single())
+        jobRepository.start(stuck.id!!, clock.instant(), clock.instant())
+        clock.advance(settings.runningTimeout.plusSeconds(1))
+
+        service.republishStale()
+        service.process(jobQueue.receive(1).single())
+
+        assertEquals(JobStatus.DONE, statusOf(stuck))
     }
 
     @Test

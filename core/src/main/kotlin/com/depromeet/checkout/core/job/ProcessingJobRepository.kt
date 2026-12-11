@@ -49,6 +49,13 @@ interface ProcessingJobRepository {
     fun findStale(queuedBefore: Instant, runningBefore: Instant, limit: Int): List<ProcessingJob>
 
     /**
+     * 전이 8(재발행). [queuedBefore] 전부터 PENDING·QUEUED 그대로인 작업을 QUEUED 로 두고 상태 바뀐 시각을 [now] 로 올린다.
+     * 1 이면 이 호출이 재발행을 맡았다. 다른 스케줄러가 먼저 올렸거나 그사이 워커가 잡았으면 0 이다.
+     * 시각을 올려 다음 주기의 [findStale] 에서 빠지고, 뒤에 있던 작업이 묶음에 들어온다.
+     */
+    fun markRepublished(id: Long, queuedBefore: Instant, now: Instant): Int
+
+    /**
      * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
      * 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기가 모두 정리 작업을 만들므로, 정리를 마지막으로 요청한 시각이다.
      * 메모 자동 분류(`MEMO_CLASSIFY`) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).

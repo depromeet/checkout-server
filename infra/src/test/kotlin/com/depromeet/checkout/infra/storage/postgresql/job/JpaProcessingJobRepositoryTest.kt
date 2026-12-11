@@ -1,10 +1,14 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.job.TEST_PROCESSING_JOB_SETTINGS
+import com.depromeet.checkout.core.job.processingJobService
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -253,6 +257,54 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
         )
 
         assertEquals(setOf(stalePending, staleRunning), stale.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `재발행 대상이 묶음 크기보다 많으면 다음 주기에 뒤의 작업을 발행한다`() {
+        val clock = FixedClock(NOW)
+        val jobQueue = FakeJobQueue()
+        val service = processingJobService(
+            jobRepository,
+            jobQueue,
+            emptyList(),
+            clock,
+            TEST_PROCESSING_JOB_SETTINGS.copy(republishBatchSize = 2),
+        )
+        val jobs = (1L..3L).map { savedItemId ->
+            jobRepository.create(analyze(savedItemId = savedItemId, now = clock.instant()))!!.id!!
+                .also { jobRepository.markQueued(it, clock.instant()) }
+                .also { clock.advance(Duration.ofSeconds(1)) }
+        }
+        clock.advance(TEST_PROCESSING_JOB_SETTINGS.republishAfter)
+
+        service.republishStale()
+        clock.advance(Duration.ofMinutes(5))
+        service.republishStale()
+
+        assertEquals(jobs, jobQueue.published)
+    }
+
+    @Test
+    fun `여러 스케줄러가 동시에 재발행해도 작업마다 한 번만 발행한다`() {
+        val jobs = (1L..20L).map { jobRepository.create(analyze(savedItemId = it))!!.id!! }
+        val clock = FixedClock(NOW.plus(TEST_PROCESSING_JOB_SETTINGS.republishAfter).plusSeconds(1))
+        val jobQueue = FakeJobQueue()
+        val ready = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(4)
+
+        val results = (1..4).map {
+            executor.submit(
+                Callable {
+                    ready.await()
+                    processingJobService(jobRepository, jobQueue, emptyList(), clock).republishStale()
+                },
+            )
+        }
+        ready.countDown()
+        results.forEach { it.get() }
+        executor.shutdown()
+
+        assertEquals(jobs.sorted(), jobQueue.published.sorted())
     }
 
     @Test
