@@ -24,6 +24,8 @@ type_of() {
     DEV_LOKI_PASSWORD) echo SecureString ;;
     KAKAO_ALLOWED_REDIRECT_URIS) echo String ;;
     GRAFANA_SITE_ADDRESS | COGNITO_DOMAIN | OAUTH2_PROXY_OIDC_ISSUER_URL | OAUTH2_PROXY_CLIENT_ID) echo String ;;
+    # 운영 트레이싱을 끄는 스위치(true/false). 넣지 않으면 켜진 채다(docs/deployment.md 7절 "트레이스").
+    TRACING_ENABLED | TRACING_DB_ENABLED) echo String ;;
     *) return 1 ;;
   esac
 }
@@ -36,6 +38,7 @@ usage() {
   echo "      GRAFANA_SITE_ADDRESS COGNITO_DOMAIN OAUTH2_PROXY_OIDC_ISSUER_URL OAUTH2_PROXY_CLIENT_ID" >&2
   echo "      OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET" >&2
   echo "      DEV_LOKI_PASSWORD" >&2
+  echo "      TRACING_ENABLED TRACING_DB_ENABLED" >&2
   exit 2
 }
 

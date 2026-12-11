@@ -1,4 +1,4 @@
-// 운영 서버의 로그와 지표를 모아 Loki·Prometheus 로 보낸다(docs/deployment.md 7절 "운영 서버 관측").
+// 운영 서버의 로그 · 지표 · 트레이스를 모아 Loki · Prometheus · Tempo 로 보낸다(docs/deployment.md 7절 "운영 서버 관측").
 
 // ── 로그: journald ──────────────────────────────────────────────
 // 컨테이너 로그(journald 로그 드라이버)와 서버 서비스 로그(백업·로그 보관·SSM 에이전트)를 함께 읽는다.
@@ -95,8 +95,81 @@ prometheus.scrape "all" {
   forward_to      = [prometheus.remote_write.local.receiver]
 }
 
+// 앱 지표. DB 커넥션 풀 · JVM 힙만 남긴다. 앱이 내는 나머지(요청 시간 · 쿼리 시간 등)는 Caddy 로그 · 트레이스로 보고,
+// 모두 남기면 Prometheus 메모리(상한 192MB)를 많이 쓴다. 상태 확인과 같이 서버 안 app:8080 으로 부른다(Caddy 는 막는다).
+prometheus.scrape "app" {
+  targets         = [{"__address__" = "app:8080", "job" = "app"}]
+  metrics_path    = "/actuator/prometheus"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.app.receiver]
+}
+
+prometheus.relabel "app" {
+  forward_to = [prometheus.remote_write.local.receiver]
+
+  rule {
+    source_labels = ["__name__"]
+    regex         = "hikaricp_connections(_active|_idle|_pending|_max|_timeout_total)?|jvm_memory_(used|max)_bytes"
+    action        = "keep"
+  }
+}
+
 prometheus.remote_write "local" {
   endpoint {
     url = "http://prometheus:9090/api/v1/write"
+  }
+}
+
+// ── 트레이스 ───────────────────────────────────────────────────
+// 앱이 OTLP(http)로 보낸 구간을 Tempo 로 넘긴다. 앱은 Alloy 주소(alloy:4318)만 알아, Tempo 를 옮겨도 여기만 바꾼다.
+// 포트는 Compose 망 안에서만 열린다(compose.yaml 에 ports 없음).
+otelcol.receiver.otlp "app" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces = [otelcol.processor.transform.scrub.input]
+  }
+}
+
+// 예외 메시지와 스택은 지우고 예외 종류(exception.type)만 남긴다. 외부 응답 본문 · 요청 주소 · 쿼리 값이 메시지에 섞일 수 있어서다
+// (.claude/rules/logging.md "남기면 안 되는 것"). 앱 어디서 난 예외든 여기서 한 번에 지운다. 스택은 같은 trace ID 의 Loki 로그에서 본다.
+otelcol.processor.transform "scrub" {
+  error_mode = "ignore"
+
+  trace_statements {
+    context    = "spanevent"
+    statements = [
+      `delete_key(attributes, "exception.message")`,
+      `delete_key(attributes, "exception.stacktrace")`,
+    ]
+  }
+
+  trace_statements {
+    context    = "span"
+    statements = [
+      `set(status.message, "") where status.message != ""`,
+    ]
+  }
+
+  output {
+    traces = [otelcol.processor.batch.traces.input]
+  }
+}
+
+otelcol.processor.batch "traces" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+
+    tls {
+      insecure = true
+    }
   }
 }

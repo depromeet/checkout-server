@@ -1,0 +1,32 @@
+# 운영 트레이스 저장(docs/deployment.md 7절 "운영 서버 관측"). 한 프로세스(단일 실행)로 받고 · 저장하고 · 찾는다.
+# Alloy 가 OTLP(gRPC)로 넘긴 구간을 받는다. 앱은 Tempo 를 직접 모른다.
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+ingester:
+  # 받은 구간을 메모리에 모으는 시간. 짧게 둬 메모리를 덜 쓴다.
+  max_block_duration: 5m
+
+compactor:
+  compaction:
+    # 보관 15일. 로그(Loki)와 같게 둬, 로그에서 트레이스로 넘어가는 링크가 끊기지 않게 한다.
+    block_retention: 360h
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+usage_report:
+  reporting_enabled: false

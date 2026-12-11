@@ -38,7 +38,7 @@
         "x": 0,
         "y": 1,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -121,7 +121,7 @@
         "x": 6,
         "y": 1,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -196,7 +196,7 @@
         "x": 12,
         "y": 1,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -335,7 +335,7 @@
     {
       "id": 104,
       "title": "포화 (지금)",
-      "description": "지금 자원을 얼마나 쓰는지. 70% 넘으면 노랑, 85% 넘으면 빨강. 앱 메모리는 앱 컨테이너 상한(compose.yaml mem_limit) 대비다. 넘으면 앱이 OOM 으로 죽고 다시 뜬다.",
+      "description": "지금 자원을 얼마나 쓰는지. 70% 넘으면 노랑, 85% 넘으면 빨강. 앱 메모리는 앱 컨테이너 상한(compose.yaml mem_limit) 대비다. 넘으면 앱이 OOM 으로 죽고 다시 뜬다. DB 풀은 쓰고 있는 DB 커넥션 / 풀 크기다. 다 차면 요청이 커넥션을 기다리며 느려진다. JVM 힙은 앱 힙 사용 / 최대다.",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -345,13 +345,33 @@
         "x": 18,
         "y": 1,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
+          "expr": "max(hikaricp_connections_active) / max(hikaricp_connections_max)",
+          "legendFormat": "DB 풀",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        },
+        {
+          "expr": "sum(jvm_memory_used_bytes{area=\"heap\"}) / sum(jvm_memory_max_bytes{area=\"heap\"} > 0)",
+          "legendFormat": "JVM 힙",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        },
+        {
           "expr": "max(container_memory_working_set_bytes{name=\"checkout-app-1\"}) / max(container_spec_memory_limit_bytes{name=\"checkout-app-1\"})",
           "legendFormat": "앱 메모리",
-          "refId": "A",
+          "refId": "C",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -361,7 +381,7 @@
         {
           "expr": "1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[2m]))",
           "legendFormat": "서버 CPU",
-          "refId": "B",
+          "refId": "D",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -371,7 +391,7 @@
         {
           "expr": "1 - avg(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
           "legendFormat": "서버 메모리",
-          "refId": "C",
+          "refId": "E",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -414,7 +434,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "앱 메모리"
+                "value": "DB 풀"
               }
             ]
           },
@@ -426,7 +446,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "서버 CPU"
+                "value": "JVM 힙"
               }
             ]
           },
@@ -434,6 +454,30 @@
             "matcher": {
               "id": "byFrameRefID",
               "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "앱 메모리"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "서버 CPU"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
             },
             "properties": [
               {
@@ -470,7 +514,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 7,
         "w": 12,
         "h": 8
       },
@@ -587,7 +631,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 6,
+        "y": 7,
         "w": 12,
         "h": 8
       },
@@ -705,7 +749,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 15,
         "w": 12,
         "h": 8
       },
@@ -806,7 +850,7 @@
     {
       "id": 108,
       "title": "포화: 자원 사용률",
-      "description": "앱 메모리(컨테이너 상한 대비), 서버 CPU · 메모리 · 디스크. 85% 선을 넘으면 사람이 볼 일이다.",
+      "description": "DB 풀(쓰고 있는 커넥션 / 풀 크기), JVM 힙, 앱 메모리(컨테이너 상한 대비), 서버 CPU · 메모리 · 디스크. 85% 선을 넘으면 사람이 볼 일이다. DB 풀 대기(오른쪽 축)는 커넥션을 기다리는 요청 수다. 0 이 아니면 풀이 모자란다.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -814,16 +858,34 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 15,
         "w": 12,
         "h": 8
       },
       "interval": "1m",
       "targets": [
         {
+          "expr": "max(hikaricp_connections_active) / max(hikaricp_connections_max)",
+          "legendFormat": "DB 풀",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "sum(jvm_memory_used_bytes{area=\"heap\"}) / sum(jvm_memory_max_bytes{area=\"heap\"} > 0)",
+          "legendFormat": "JVM 힙",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
           "expr": "max(container_memory_working_set_bytes{name=\"checkout-app-1\"}) / max(container_spec_memory_limit_bytes{name=\"checkout-app-1\"})",
           "legendFormat": "앱 메모리",
-          "refId": "A",
+          "refId": "C",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -832,7 +894,7 @@
         {
           "expr": "1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[2m]))",
           "legendFormat": "서버 CPU",
-          "refId": "B",
+          "refId": "D",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -841,7 +903,7 @@
         {
           "expr": "1 - avg(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
           "legendFormat": "서버 메모리",
-          "refId": "C",
+          "refId": "E",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -850,7 +912,16 @@
         {
           "expr": "max(1 - node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})",
           "legendFormat": "디스크",
-          "refId": "D",
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "max(hikaricp_connections_pending)",
+          "legendFormat": "DB 풀 대기",
+          "refId": "G",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -869,7 +940,8 @@
             "spanNulls": true,
             "thresholdsStyle": {
               "mode": "line+area"
-            }
+            },
+            "axisSoftMax": 1
           },
           "thresholds": {
             "mode": "absolute",
@@ -887,10 +959,55 @@
                 "value": 0.85
               }
             ]
-          },
-          "max": 1
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DB 풀 대기"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisSoftMax",
+                "value": 5
+              },
+              {
+                "id": "custom.thresholdsStyle",
+                "value": {
+                  "mode": "off"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 60
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -911,7 +1028,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 23,
         "w": 24,
         "h": 1
       },

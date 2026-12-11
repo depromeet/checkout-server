@@ -10,9 +10,13 @@ import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.processingJobService
+import io.micrometer.observation.Observation
+import io.micrometer.observation.ObservationHandler
+import io.micrometer.observation.ObservationRegistry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
@@ -29,6 +33,33 @@ class JobReceiverTest {
     fun tearDown() {
         handler.release()
         executor.shutdownNow()
+    }
+
+    @Test
+    fun `작업 하나를 작업 번호가 붙은 처리 구간으로 남긴다`() {
+        handler.release()
+        val stopped = CopyOnWriteArrayList<Observation.Context>()
+        val registry = ObservationRegistry.create().apply {
+            observationConfig().observationHandler(
+                object : ObservationHandler<Observation.Context> {
+                    override fun supportsContext(context: Observation.Context) = true
+
+                    override fun onStop(context: Observation.Context) {
+                        stopped += context
+                    }
+                },
+            )
+        }
+        val jobId = jobRepository.create(
+            ProcessingJob.create(1L, JobType.ANALYZE, JobReason.INITIAL, clock.instant()),
+        )!!.id!!
+        service.publish(jobId)
+
+        JobReceiver(jobQueue, service, concurrency = 1, executor, observationRegistry = registry).pollOnce()
+
+        awaitUntil { stopped.any { it.name == "job.process" } }
+        val process = stopped.single { it.name == "job.process" }
+        assertEquals(jobId.toString(), process.highCardinalityKeyValues.single { it.key == "job.id" }.value)
     }
 
     @Test
