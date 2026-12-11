@@ -271,6 +271,18 @@ class ChatConversationStorageTest : StorageTest() {
     }
 
     @Test
+    fun `한 대화의 30초가 지나지 않은 답변은 끝내지 않는다`() {
+        val chatId = chatRepository.save(Chat.create(1, NOW)).id!!
+        val fresh = messageRepository.save(ChatMessage.answer(chatId, NOW))
+        jdbcTemplate.update("update chat_message set updated_at = now() - interval '10 seconds' where id = ?", fresh.id)
+
+        val count = messageRepository.failStale(chatId)
+
+        assertEquals(0, count)
+        assertEquals(ChatMessageStatus.GENERATING, messageRepository.findById(fresh.id!!)!!.status)
+    }
+
+    @Test
     fun `관련 저장물은 지금 저장물 값으로 순서대로 읽는다`() {
         val chatId = chatRepository.save(Chat.create(1, NOW)).id!!
         val answerId = messageRepository.save(done(chatId, ChatMessageRole.ASSISTANT, "답변")).id!!

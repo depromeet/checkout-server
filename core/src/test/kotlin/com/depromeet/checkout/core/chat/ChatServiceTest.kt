@@ -470,6 +470,28 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `질문 벡터를 받는 사이 다시 묻기로 시도가 바뀌면 답변기를 부르지 않는다`() {
+        searchable(10)
+        val answer = service.ask(memberId, "질문").answer.message
+        var retried = false
+        embeddingClient.vectorOf = {
+            if (!retried) {
+                retried = true
+                messageRepository.fail(answer.id!!, answer.attempt, ChatMessageFailCode.ERROR, clock.instant())
+                service.retry(memberId, answer.id!!)
+            }
+            floatArrayOf(1f, 0f)
+        }
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.GENERATING, stored.status)
+        assertEquals(answer.attempt + 1, stored.attempt)
+    }
+
+    @Test
     fun `결과 저장이 예외를 내면 바로 ERROR 로 끝낸다`() {
         searchable(10)
         answerer.cites(10)
