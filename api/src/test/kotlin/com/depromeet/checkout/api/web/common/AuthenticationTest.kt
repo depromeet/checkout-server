@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.member.MemberStatusService
 import com.depromeet.checkout.core.metric.UserActiveService
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
 import org.mockito.Mockito
@@ -16,6 +17,8 @@ import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
@@ -29,8 +32,11 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RestController
 import java.time.Duration
 import javax.crypto.spec.SecretKeySpec
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** 요청 인증, 활성 회원 확인과 현재 사용자 해석. 보안 설정과 테스트용 컨트롤러만 띄운다. */
+@ExtendWith(OutputCaptureExtension::class)
 @WebMvcTest(controllers = [AuthenticationTest.SampleController::class])
 @Import(
     SecurityConfig::class,
@@ -183,6 +189,41 @@ class AuthenticationTest {
             .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer $expired"))
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("AUTH_TOKEN_EXPIRED"))
+    }
+
+    @Test
+    fun `만료된 토큰은 웹이 재발급하는 정상 흐름이라 로그를 남기지 않는다`(output: CapturedOutput) {
+        val expired = TestJwt.token(42, issuedAt = TestJwt.NOW.minus(Duration.ofMinutes(31)))
+
+        mockMvc.perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer $expired"))
+
+        assertFalse("AUTH_TOKEN_EXPIRED" in output.out, output.out)
+    }
+
+    @Test
+    fun `만료가 아닌 인증 실패는 요청의 메서드 · 경로와 원인 종류를 WARN 으로 남긴다`(output: CapturedOutput) {
+        mockMvc.perform(
+            get("/sample/me").queryParam("q", "query-marker").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"),
+        )
+
+        val line = output.out.lines().single { "[AUTH_UNAUTHORIZED]" in it }
+        assertTrue("WARN" in line, line)
+        assertTrue(
+            "[AUTH_UNAUTHORIZED] API 요청이 실패했다: method=GET, path=/sample/me, cause=InvalidBearerTokenException" in line,
+            line,
+        )
+        assertFalse("not-a-jwt" in output.out, output.out)
+        assertFalse("query-marker" in output.out, output.out)
+    }
+
+    @Test
+    fun `탈퇴한 회원의 토큰으로 막힌 요청은 실패 로그에 회원 번호를 남긴다`(output: CapturedOutput) {
+        willThrow(AppException(AuthError.AUTH_UNAUTHORIZED, "탈퇴")).given(memberStatusService).requireActive(77)
+
+        mockMvc.perform(get("/sample/without-member").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(77)}"))
+
+        val line = output.out.lines().single { "[AUTH_UNAUTHORIZED]" in it }
+        assertTrue("method=GET, path=/sample/without-member, memberId=77, detail=탈퇴" in line, line)
     }
 
     @Test

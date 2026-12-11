@@ -135,7 +135,7 @@ core        com.depromeet.checkout.core
 ├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 인증 서비스, 외부 AI 전송 동의 확인 서비스
 ├── llm/                LLM · 임베딩 호출 인터페이스, 사용량 상한
 ├── metric/             지표용 행동 이벤트
-└── common/             공통 에러 타입(error/), 한국 시간 하루 경계(KoreanDay)
+└── common/             공통 에러 타입과 로그용 예외 값(error/: cause 이름, 메시지를 뺀 스택 사본), 한국 시간 하루 경계(KoreanDay)
 
 infra       com.depromeet.checkout.infra
 ├── storage/postgresql/
