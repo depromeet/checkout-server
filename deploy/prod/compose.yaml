@@ -14,8 +14,8 @@ x-logging: &logging
 # 메모리 상한(MB). 4GB 서버에서 쓸 수 있는 메모리 3,832 를 상한 합으로 나눈다(docs/deployment.md 7절 "운영 서버").
 # memswap_limit 을 mem_limit 과 같게 둬 컨테이너가 swap 을 쓰지 못하게 한다. 상한을 넘으면 그 컨테이너만 OOM 으로 죽고 다시 뜬다.
 # 두지 않으면 Docker 가 상한만큼 swap 을 더 허용해(서버 swap 2GB), 넘쳐도 죽지 않고 서버 전체가 느려진다.
-# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 768(alloy 160, loki 192, prometheus 192, grafana 224)
-# + oauth2-proxy 64 + 여유 636 = 3,832.
+# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 1,088(alloy 224, loki 192, prometheus 192, tempo 256, grafana 224)
+# + oauth2-proxy 64 + 여유 316 = 3,832.
 services:
   app:
     image: ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 가 없습니다. write-env.sh 를 실행하세요}
@@ -80,11 +80,11 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # ── 관측 ── 서버 안에서 로그·지표를 모아 Grafana 로 본다(docs/deployment.md 7절 "운영 서버 관측").
+  # ── 관측 ── 서버 안에서 로그·지표·트레이스를 모아 Grafana 로 본다(docs/deployment.md 7절 "운영 서버 관측").
   # Grafana 는 공개 주소(GRAFANA_SITE_ADDRESS)에서 Cognito 로그인(oauth2-proxy)을 거쳐서만 닿는다.
   # 서버의 127.0.0.1:3000 은 비상 접속(SSM 포트 포워딩 + 관리자 비밀번호)용이다.
 
-  # 수집: journald 로그, 서버·컨테이너 지표, 앱 상태 검사, 스크립트가 남긴 성공 시각(metrics/).
+  # 수집: journald 로그, 서버·컨테이너 지표, 앱 상태 검사, 스크립트가 남긴 성공 시각(metrics/), 앱이 보낸 트레이스(→ Tempo).
   alloy:
     image: grafana/alloy:v1.22.0
     # 서버 지표의 instance 라벨. 컨테이너를 다시 만들어도 같은 이름이라 지표가 이어진다.
@@ -94,8 +94,9 @@ services:
     command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data", "--disable-reporting"]
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?.env 에 SITE_ADDRESS 가 없습니다}
-    mem_limit: 160m
-    memswap_limit: 160m
+    # 트레이스 받기(OTLP) 전 운영 실측 104MB. 트레이스와 앱 지표 수집이 더해져 160MB 에서 올렸다.
+    mem_limit: 224m
+    memswap_limit: 224m
     volumes:
       - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
       - alloy-data:/var/lib/alloy/data
@@ -116,6 +117,7 @@ services:
     depends_on:
       - loki
       - prometheus
+      - tempo
     restart: unless-stopped
     logging: *logging
 
@@ -143,6 +145,21 @@ services:
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
+    restart: unless-stopped
+    logging: *logging
+
+  # 트레이스 저장. Alloy 가 넘긴 구간을 받아 로컬 디스크에 15일 둔다(observability/tempo/config.yaml).
+  tempo:
+    image: grafana/tempo:2.10.11
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    environment:
+      # Go 는 메모리 목표가 없으면 쓴 메모리를 늦게 돌려준다(로컬 실측: 힙 82MB 일 때 RSS 169MB). 상한의 약 80% 에서 GC 를 서두르게 한다.
+      GOMEMLIMIT: 200MiB
+    mem_limit: 256m
+    memswap_limit: 256m
+    volumes:
+      - ./observability/tempo/config.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
     restart: unless-stopped
     logging: *logging
 
@@ -193,6 +210,7 @@ services:
     depends_on:
       - loki
       - prometheus
+      - tempo
     restart: unless-stopped
     logging: *logging
 
@@ -242,6 +260,7 @@ volumes:
   alloy-data:
   loki-data:
   prometheus-data:
+  tempo-data:
   grafana-data:
 
 networks:

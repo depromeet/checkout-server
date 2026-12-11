@@ -116,6 +116,32 @@ management:
       exposure:
         # 상태 확인만 연다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
         include: health
+  tracing:
+    export:
+      # 트레이싱은 운영에서만 켠다(docs/deployment.md 7절). 끄면 구간을 내보내지 않고, DB 쿼리 구간도 만들지 않는다.
+      # 켜면 구간을 OTLP(http)로 보낸다. 받는 주소는 application-prod.yml 에 있다.
+      enabled: ${TRACING_ENABLED:false}
+    sampling:
+      # 프리런칭 요청 수가 적어 모든 요청을 남긴다.
+      probability: 1.0
+  # OpenTelemetry 스타터는 지표 · 로그도 OTLP 로 내보내려 한다. 지표는 Prometheus, 로그는 Loki 가 맡으므로 끈다.
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
+
+# 트레이스의 DB 쿼리 구간(datasource-micrometer). DataSource 를 감싸므로, 트레이싱을 켠 채로 이것만 끌 수 있게 따로 둔다.
+jdbc:
+  datasource-proxy:
+    enabled: ${TRACING_DB_ENABLED:${TRACING_ENABLED:false}}
+    # 쿼리 파라미터 값은 남기지 않는다. 쿼리 문장(db.query.text)은 그대로 남으므로, 사용자 값을 문장에 이어 붙이지 않고 늘 바인딩으로 넣는다.
+    include-parameter-values: false
+  # 커넥션을 잡은 구간과 쿼리 구간만 남긴다. 결과 행을 읽는 구간은 쿼리마다 하나씩 더 생겨 뺀다.
+  includes: connection, query
 
 logging:
   level:

@@ -7,7 +7,9 @@ import com.depromeet.checkout.infra.external.llm.claude.ClaudeProperties
 import com.depromeet.checkout.infra.external.llm.gemini.GeminiEmbeddingClient
 import com.depromeet.checkout.infra.external.llm.gemini.GeminiLlmClient
 import com.depromeet.checkout.infra.external.llm.gemini.GeminiProperties
+import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -27,9 +29,15 @@ import org.springframework.core.env.Profiles
 @EnableConfigurationProperties(ClaudeProperties::class, GeminiProperties::class)
 class LlmClientConfiguration {
     @Bean
-    fun llmClient(claude: ClaudeProperties, gemini: GeminiProperties, environment: Environment): LlmClient {
-        val claudeClient = ClaudeLlmClient(claude)
-        val geminiClient = GeminiLlmClient(gemini)
+    fun llmClient(
+        claude: ClaudeProperties,
+        gemini: GeminiProperties,
+        environment: Environment,
+        observationRegistry: ObjectProvider<ObservationRegistry>,
+    ): LlmClient {
+        val registry = observationRegistry.getIfAvailable { ObservationRegistry.NOOP }
+        val claudeClient = ClaudeLlmClient(claude, registry)
+        val geminiClient = GeminiLlmClient(gemini, registry)
         return when {
             claude.isConfigured() && gemini.isConfigured() -> FallbackLlmClient(
                 primary = claudeClient,
@@ -58,9 +66,12 @@ class LlmClientConfiguration {
      * 임베딩은 Gemini 만 쓴다. 키가 없어도 뜨고, 호출만 실패한다(저장물은 벡터를 만들지 못해 정리 실패가 된다).
      */
     @Bean
-    fun embeddingClient(gemini: GeminiProperties): EmbeddingClient {
+    fun embeddingClient(
+        gemini: GeminiProperties,
+        observationRegistry: ObjectProvider<ObservationRegistry>,
+    ): EmbeddingClient {
         if (!gemini.isConfigured()) log.warn("GEMINI_API_KEY 가 비어 있다. 임베딩 호출은 실패한다")
-        return GeminiEmbeddingClient(gemini)
+        return GeminiEmbeddingClient(gemini, observationRegistry.getIfAvailable { ObservationRegistry.NOOP })
     }
 
     companion object {
