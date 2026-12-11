@@ -43,4 +43,36 @@ class ItemCursorTest {
         assertFalse(raw in error.message.orEmpty())
         assertNull(error.cause)
     }
+
+    @Test
+    fun `저장 시각이 DB 가 받는 범위 밖인 커서는 INVALID_INPUT 이고 상세에 길이만 남긴다`() {
+        val outOfRange = listOf(
+            "+300000-01-01T00:00:00Z",
+            "-5000-01-01T00:00:00Z",
+            "+1000000000-12-31T23:59:59Z",
+            "-1000000000-01-01T00:00:00Z",
+            "+294276-12-31T23:59:59.999999001Z",
+            "-4713-12-31T23:59:59.999999999Z",
+        )
+
+        outOfRange.forEach { savedAt ->
+            val encoded = ItemCursor(Instant.parse(savedAt), 55).encode()
+
+            val error = assertFailsWith<AppException>(savedAt) { ItemCursor.parse(encoded) }
+
+            assertEquals(CommonError.INVALID_INPUT, error.errorCode, savedAt)
+            assertEquals("커서를 읽을 수 없다: length=${encoded.length}", error.detail, savedAt)
+            assertNull(error.cause, savedAt)
+        }
+    }
+
+    @Test
+    fun `저장 시각이 DB 가 받는 범위의 양 끝인 커서는 읽힌다`() {
+        val edges = listOf(
+            ItemCursor(Instant.parse("-4712-01-01T00:00:00Z"), 55),
+            ItemCursor(Instant.parse("+294276-12-31T23:59:59.999999Z"), 55),
+        )
+
+        edges.forEach { assertEquals(it, ItemCursor.parse(it.encode())) }
+    }
 }
