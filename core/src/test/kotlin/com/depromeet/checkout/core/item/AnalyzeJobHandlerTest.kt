@@ -903,15 +903,26 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `메모 자동 분류 작업을 만들다 실패해도 정리 실패로 바꾼다`() {
+    fun `메모 벡터 작업을 만들다 실패해도 먼저 만든 메모 자동 분류 작업은 돌려주고 정리 실패로 바꾼다`() {
         val item = pendingItem(memo = "나트랑 숙소")
         val job = failedJobFor(item)
-        jobs.createFailure = IllegalStateException("DB 장애")
+        jobs.createFailureFor = { if (it.jobType == JobType.EMBED) IllegalStateException("DB 장애") else null }
 
-        assertThrows<IllegalStateException> {
-            handler.onFailed(job, JobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
-        }
+        val nextJobIds = handler.onFailed(job, JobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
 
+        assertEquals(listOf(JobReason.MEMO_CLASSIFY), nextJobIds.map { jobs.findById(it)!!.reason })
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `메모 자동 분류 작업을 만들다 실패해도 메모 벡터 작업은 만들어 돌려주고 정리 실패로 바꾼다`() {
+        val item = pendingItem(memo = "나트랑 숙소")
+        val job = failedJobFor(item)
+        jobs.createFailureFor = { if (it.jobType == JobType.ANALYZE) IllegalStateException("DB 장애") else null }
+
+        val nextJobIds = handler.onFailed(job, JobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
+
+        assertEquals(listOf(JobReason.MEMO_CHANGED), nextJobIds.map { jobs.findById(it)!!.reason })
         assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
     }
 
