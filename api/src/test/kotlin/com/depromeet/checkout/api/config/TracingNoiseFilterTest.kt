@@ -65,6 +65,17 @@ class TracingNoiseFilterTest {
         assertTrue(security.isNoop)
     }
 
+    // 워커 받기 루프처럼 요청 · 작업 구간 밖에서 부른 서비스 메서드가 트레이스 하나씩을 차지하지 않게 한다.
+    @Test
+    fun `메서드 구간은 요청이나 작업 안에서만 남긴다`() {
+        val request = Observation.start("http.server.requests", registry)
+
+        val inRequest = request.openScope().use { Observation.start(MethodTracingConfig.OBSERVATION_NAME, registry) }
+
+        assertFalse(inRequest.isNoop)
+        assertTrue(Observation.start(MethodTracingConfig.OBSERVATION_NAME, registry).isNoop)
+    }
+
     // 멈춘 답변 정리는 10초마다 돈다. 예약 작업은 트레이스로 보지 않는다.
     @Test
     fun `예약 작업은 남기지 않는다`() {
