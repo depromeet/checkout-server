@@ -77,20 +77,21 @@ class EmbedJobHandler(
     }
 
     /** 정리를 마무리할 벡터 작업이 끝내 실패하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
-    override fun onFailed(job: ProcessingJob, failure: JobFailure) {
+    override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
         if (failure.errorCode == ERROR_ITEM_DELETED ||
             failure.errorCode == AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN
         ) {
-            return
+            return emptyList()
         }
-        val item = itemRepository.findById(job.savedItemId) ?: return
-        if (!embedFinishesProcessing(job, item, jobRepository) || !keptRetryConsent(item)) return
+        val item = itemRepository.findById(job.savedItemId) ?: return emptyList()
+        if (!embedFinishesProcessing(job, item, jobRepository) || !keptRetryConsent(item)) return emptyList()
         val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name) {
             ItemFailReason.DAILY_LIMIT
         } else {
             ItemFailReason.TEMPORARY
         }
         itemRepository.updateProcessStatus(item.id!!, ProcessStatus.FAILED, reason, clock.instant())
+        return emptyList()
     }
 
     /**

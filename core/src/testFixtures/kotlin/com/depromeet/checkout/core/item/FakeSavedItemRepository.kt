@@ -18,6 +18,9 @@ class FakeSavedItemRepository : SavedItemRepository {
     /** [findEmbeddings] 가 벡터를 읽은 직후에 부른다. 읽은 뒤 그사이 저장물이 지워지는 경합을 흉내 낸다. */
     var afterFindEmbeddings: (() -> Unit)? = null
 
+    /** [updateProcessStatus] 가 갱신하기 직전에 부른다. 처리 상태를 바꾸는 순간 다른 저장소의 상태(만든 작업 등)를 볼 때 쓴다. */
+    var beforeUpdateProcessStatus: ((id: Long, status: ProcessStatus) -> Unit)? = null
+
     override fun insert(item: SavedItem): SavedItemInsertResult {
         require(item.id == null && item.category == null && item.categoryData == null) { "새 저장물만 삽입한다" }
         items.values.firstOrNull {
@@ -70,8 +73,12 @@ class FakeSavedItemRepository : SavedItemRepository {
             )
         }
 
-    override fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int =
-        update(id, { it.deletedAt == null }) { it.copy(processStatus = status, failCode = failCode, updatedAt = now) }
+    override fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int {
+        beforeUpdateProcessStatus?.invoke(id, status)
+        return update(id, { it.deletedAt == null }) {
+            it.copy(processStatus = status, failCode = failCode, updatedAt = now)
+        }
+    }
 
     override fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword> {
         val replaced = keywords.distinct().mapIndexed { index, keyword ->
