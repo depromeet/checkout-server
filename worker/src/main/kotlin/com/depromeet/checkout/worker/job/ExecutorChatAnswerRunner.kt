@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 채팅 답변을 같은 프로세스의 스레드에서 만든다. 동시에 만드는 수는 [concurrency] 를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다.
  * 기다리다 30초가 지나면 예약 작업이나 읽기가 그 답변을 실패로 끝내고, 차례가 와도 [ChatAnswerService.generate] 가 건너뛴다.
+ * 종료 중이라 기다리던 답변이 칸을 받지 못하면 [ChatAnswerService.abandon] 으로 바로 실패로 끝낸다.
  */
 class ExecutorChatAnswerRunner(
     private val service: ChatAnswerService,
@@ -25,7 +26,15 @@ class ExecutorChatAnswerRunner(
 
     override fun start(messageId: Long, attempt: Int) {
         executor.execute {
-            slots.acquire()
+            try {
+                slots.acquire()
+            } catch (e: InterruptedException) {
+                // 종료 중이라 칸을 받지 못했다. 30초를 기다리지 않고 실패로 끝낸 뒤 인터럽트 상태를 되돌린다.
+                // 실패 로그는 ChatAnswerService.abandon 이 한 줄로 남긴다.
+                abandon(messageId, attempt, e)
+                Thread.currentThread().interrupt()
+                return@execute
+            }
             try {
                 service.generate(messageId, attempt)
             } catch (e: Exception) {
@@ -37,7 +46,24 @@ class ExecutorChatAnswerRunner(
         }
     }
 
-    /** 새 실행을 받지 않고, 진행 중인 실행을 [wait] 만큼 기다린 뒤 멈춘다. 끝나지 못한 답변은 30초 뒤 실패로 끝난다. */
+    private fun abandon(messageId: Long, attempt: Int, cause: InterruptedException) {
+        try {
+            service.abandon(messageId, attempt, cause)
+        } catch (e: Exception) {
+            // 실패로 기록하지 못한 답변은 30초 뒤 실패로 끝난다. 예외 메시지에 값이 섞일 수 있어 스택 없이 종류만 남긴다.
+            log.error(
+                "실행하지 못한 답변을 실패로 기록하지 못했다: chatMessageId={}, attempt={}, cause={}",
+                messageId,
+                attempt,
+                e.javaClass.simpleName,
+            )
+        }
+    }
+
+    /**
+     * 새 실행을 받지 않고, 진행 중인 실행을 [wait] 만큼 기다린 뒤 멈춘다. 멈출 때 칸을 기다리던 답변은 바로 실패로 끝낸다.
+     * [ExecutorService.shutdownNow] 뒤에는 기다리지 않으므로, 실패로 기록하기 전에 프로세스가 끝난 답변은 30초 뒤 실패로 끝난다.
+     */
     fun shutdown(wait: Duration) {
         executor.shutdown()
         if (!executor.awaitTermination(wait.toMillis(), TimeUnit.MILLISECONDS)) executor.shutdownNow()

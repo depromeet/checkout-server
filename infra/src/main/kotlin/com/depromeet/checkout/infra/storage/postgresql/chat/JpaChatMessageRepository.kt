@@ -1,6 +1,7 @@
 package com.depromeet.checkout.infra.storage.postgresql.chat
 
 import com.depromeet.checkout.core.chat.ChatAnswerReference
+import com.depromeet.checkout.core.chat.ChatAnswerService
 import com.depromeet.checkout.core.chat.ChatMessage
 import com.depromeet.checkout.core.chat.ChatMessageFailCode
 import com.depromeet.checkout.core.chat.ChatMessageReference
@@ -84,12 +85,13 @@ class JpaChatMessageRepository(
     }
 
     @Transactional
-    override fun failStale(): Int = messageJpaRepository.failStale()
+    override fun failStale(): Int = messageJpaRepository.failStale(STALE_SECONDS)
 
     @Transactional
-    override fun failStale(chatId: Long): Int = messageJpaRepository.failStale(chatId)
+    override fun failStale(chatId: Long): Int = messageJpaRepository.failStaleInChat(chatId, STALE_SECONDS)
 
     companion object {
         private val COUNTED = listOf(ChatMessageStatus.DONE, ChatMessageStatus.GENERATING)
+        private val STALE_SECONDS = ChatAnswerService.STALE_AFTER.toSeconds()
     }
 }

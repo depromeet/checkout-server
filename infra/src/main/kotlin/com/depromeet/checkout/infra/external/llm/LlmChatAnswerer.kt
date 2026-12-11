@@ -25,8 +25,9 @@ import java.time.ZoneId
  * 저장물은 번호(1부터)로 주고, LLM 이 답한 번호를 저장물 ID 로 바꾼다. 후보 밖의 번호는 버린다.
  * 응답은 JSON 객체 하나여야 하지만, 앞뒤에 글이 섞여 와도 그 안의 JSON 을 찾아 읽는다([readChatAnswerJson]).
  *
- * 호출은 [LlmService] 를 거쳐 사용량 상한 검사와 사용량 기록(CHAT)을 한다. 응답 타임아웃은 [chatTimeout] 이고,
- * 답변을 30초 넘게 만드는 중이면 실패로 끝내는 기준보다 짧게 둔다. 질문 · 답변 원문은 로그 · 예외 메시지에 남기지 않는다.
+ * 호출은 [LlmService] 를 거쳐 사용량 상한 검사와 사용량 기록(CHAT)을 한다. 응답 타임아웃은 [chatTimeout] 이다.
+ * Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로, 질문 벡터 타임아웃(`gemini.query-embedding-timeout`) + [chatTimeout] × 2 를
+ * 만드는 중인 답변을 실패로 끝내는 기준(`ChatAnswerService.STALE_AFTER`, 30초)보다 짧게 둔다. 질문 · 답변 원문은 로그 · 예외 메시지에 남기지 않는다.
  */
 @Component
 class LlmChatAnswerer(

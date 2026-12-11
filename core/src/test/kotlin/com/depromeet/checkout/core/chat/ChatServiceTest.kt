@@ -452,6 +452,70 @@ class ChatServiceTest {
         assertEquals(emptyList(), messageRepository.findReferences(answer.id!!))
     }
 
+    @Test
+    fun `질문 벡터를 받는 사이 30초가 지나면 답변기를 부르지 않고 ERROR 로 끝낸다`() {
+        searchable(10)
+        embeddingClient.vectorOf = {
+            clock.advance(Duration.ofSeconds(31))
+            floatArrayOf(1f, 0f)
+        }
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
+    @Test
+    fun `질문 벡터를 받는 사이 다시 묻기로 시도가 바뀌면 답변기를 부르지 않는다`() {
+        searchable(10)
+        val answer = service.ask(memberId, "질문").answer.message
+        var retried = false
+        embeddingClient.vectorOf = {
+            if (!retried) {
+                retried = true
+                messageRepository.fail(answer.id!!, answer.attempt, ChatMessageFailCode.ERROR, clock.instant())
+                service.retry(memberId, answer.id!!)
+            }
+            floatArrayOf(1f, 0f)
+        }
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.GENERATING, stored.status)
+        assertEquals(answer.attempt + 1, stored.attempt)
+    }
+
+    @Test
+    fun `결과 저장이 예외를 내면 바로 ERROR 로 끝낸다`() {
+        searchable(10)
+        answerer.cites(10)
+        messageRepository.completeFailure = IllegalStateException("DB 오류")
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
+    @Test
+    fun `실행하지 못한 답변을 ERROR 로 끝낸다`() {
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.abandon(answer.id!!, answer.attempt, InterruptedException())
+
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
     /** 질문 벡터(1, 0)와 같은 방향의 벡터가 있는 저장물. [vector] 를 바꾸면 관련도가 달라진다. */
     private fun searchable(id: Long, owner: Long = memberId, vector: FloatArray = floatArrayOf(1f, 0f)) {
         items.put(savedItem(id = id, memberId = owner, summary = "요약"))
