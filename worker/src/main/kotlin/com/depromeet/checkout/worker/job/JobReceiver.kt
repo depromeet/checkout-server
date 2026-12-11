@@ -1,9 +1,9 @@
 package com.depromeet.checkout.worker.job
 
+import com.depromeet.checkout.core.common.error.withoutForeignMessages
 import com.depromeet.checkout.core.job.JobMessage
 import com.depromeet.checkout.core.job.JobQueue
 import com.depromeet.checkout.core.job.ProcessingJobService
-import com.depromeet.checkout.core.job.StackOnlyException
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
@@ -63,7 +63,7 @@ class JobReceiver(
                         log.error(
                             "작업 처리 구간에서 예외가 났다. 메시지는 큐가 다시 보낸다: jobId={}",
                             message.jobId,
-                            StackOnlyException.of(e),
+                            e.withoutForeignMessages(),
                         )
                     }
                 } finally {
@@ -87,7 +87,7 @@ class JobReceiver(
             log.error(
                 "작업 처리 중 예외가 실행기로 올라왔다. 메시지는 큐가 다시 보낸다: jobId={}",
                 message.jobId,
-                StackOnlyException.of(e),
+                e.withoutForeignMessages(),
             )
             onLogged(e)
             throw e

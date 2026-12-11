@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.job
 
+import com.depromeet.checkout.core.common.error.causeName
+import com.depromeet.checkout.core.common.error.withoutForeignMessages
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -72,7 +74,7 @@ class ProcessingJobService(
                 job.savedItemId,
                 attempt,
                 ERROR_UNEXPECTED,
-                StackOnlyException.of(e),
+                e.withoutForeignMessages(),
             )
             JobFailure(ERROR_UNEXPECTED, retryable = true, detail = e.javaClass.simpleName, cause = e)
         }

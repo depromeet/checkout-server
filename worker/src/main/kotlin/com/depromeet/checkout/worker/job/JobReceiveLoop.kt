@@ -1,7 +1,7 @@
 package com.depromeet.checkout.worker.job
 
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.job.JobQueueException
-import com.depromeet.checkout.core.job.causeName
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import java.time.Duration
