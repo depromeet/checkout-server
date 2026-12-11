@@ -2,7 +2,8 @@ package com.depromeet.checkout.core.item
 
 import java.time.Instant
 
-// 컬렉션 조회 모델. 컬렉션에는 정리가 끝났고(DONE) 지우지 않은 내 저장물만 들어간다(spec `be/api-collection.md` 2절).
+// 컬렉션 조회 모델. 컬렉션에는 지우지 않은 내 저장물 중 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이 들어간다
+// (`SavedItem.isInCollection`, spec `be/api-collection.md` 2절).
 
 /**
  * 저장물 카드 하나. 카테고리는 넣지 않는다. 원문 주소는 플랫폼 이름을 정하는 데만 쓰고 응답에 넣지 않는다.

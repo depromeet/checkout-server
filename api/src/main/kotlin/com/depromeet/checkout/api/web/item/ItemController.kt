@@ -21,7 +21,6 @@ import org.springframework.web.bind.annotation.RestController
 
 /**
  * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11).
- * 모두 동작한다.
  */
 @Tag(
     name = "컬렉션",

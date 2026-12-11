@@ -15,8 +15,9 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
 /**
- * 저장물과 첫 정리 작업을 한 트랜잭션으로 만든다. [ItemService] 와 따로 둔 것은 작업 발행을 커밋 뒤에 하기 위해서다.
- * 같은 회원의 저장은 회원 행의 잠금(`for update`)으로 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
+ * 저장물 변경과 그에 따른 작업을 한 트랜잭션으로 만든다. 저장(I-1)의 저장물과 첫 정리 작업, 재분류(S-9)와 다시 정리(I-3)의 작업,
+ * 메모 변경(S-6)의 임베딩 · 메모 자동 분류 작업이다. [ItemService] 와 따로 둔 것은 작업 발행을 커밋 뒤에 하기 위해서다.
+ * 저장 · 재분류 · 다시 정리는 회원 행의 잠금(`for update`)으로 같은 회원의 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
  */
 @Service
 class ItemWriteService(
