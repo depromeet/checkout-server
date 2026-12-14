@@ -209,13 +209,13 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 
 새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):
 
-1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고, `deploy_node_id`는 지운 채로 apply한다(새 노드 ID는 등록한 뒤에 생긴다. 그동안 배포 역할은 명령을 보낼 수 없다). 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다.
+1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고, `deploy_node_id`는 지운 채로 apply한다(새 노드 ID는 등록한 뒤에 생긴다. 그동안 배포 역할은 명령을 보낼 수 없다). 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다(`ssh_enabled`가 꺼져 있을 때. 켜져 있으면 모든 주소에 열린다).
 2. 내 터미널에서 활성화를 만든다. 코드는 1회용, 1시간 유효다. state에 남지 않게 Terraform이 아니라 CLI로 만든다.
    `aws ssm create-activation --profile checkout-prod --region ap-northeast-2 --iam-role checkout-prod-node --registration-limit 1 --default-instance-name checkout-prod --expiration-date <1시간 뒤 UTC>`
 3. Lightsail 콘솔의 브라우저 SSH에서 `cloud-init status --long`이 `done`인지 보고 등록한다.
    `sudo snap stop amazon-ssm-agent` → `sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -code "<코드>" -id "<ID>" -region ap-northeast-2 -y` → `sudo snap start amazon-ssm-agent`
 4. `aws ssm describe-instance-information`에서 Online을 확인하고, 다 쓴 활성화를 지운다(`aws ssm delete-activation`). 내 터미널에서 `aws ssm start-session`으로 실제로 들어가지는지 확인한다. 들어가지지 않으면 다음 단계로 가지 않는다(22번을 닫으면 다시 열어야 들어갈 수 있다).
-5. tfvars의 `browser_ssh_enabled`를 지우고, 4번의 노드 ID를 `deploy_node_id`에 넣어 apply한다. 22번이 닫히고 배포 역할이 새 노드에 명령을 보낼 수 있게 된다. GitHub Environment `production`의 `DEPLOY_NODE_ID`도 바꾼다(아래 "운영 배포").
+5. tfvars의 `browser_ssh_enabled`를 지우고, 4번의 노드 ID를 `deploy_node_id`에 넣어 apply한다. 22번이 닫히고(`ssh_enabled`도 꺼져 있을 때) 배포 역할이 새 노드에 명령을 보낼 수 있게 된다. GitHub Environment `production`의 `DEPLOY_NODE_ID`도 바꾼다(아래 "운영 배포").
 
 앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 사용자당 키는 두 개까지라 교체할 때는 새 키를 만든 뒤 아래 순서로 옛 키를 지운다.
 
