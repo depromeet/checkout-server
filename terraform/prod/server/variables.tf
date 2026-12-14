@@ -48,6 +48,12 @@ variable "browser_ssh_enabled" {
   default     = false
 }
 
+variable "ssh_enabled" {
+  description = "22번 포트를 모든 주소에 연다. 정식 런칭 전까지 DB 조회(SSH 터널)용으로만 켜고, 런칭 전에 끈다(docs/deployment.md 7절 \"DB 조회\")"
+  type        = bool
+  default     = false
+}
+
 variable "bundle_id" {
   description = "Lightsail 요금제. medium_3_0 = 4GB·2 vCPU·80GB, 월 $24. 바꾸면 인스턴스를 새로 만들어야 한다(런북: 스냅샷으로 옮기기)"
   type        = string

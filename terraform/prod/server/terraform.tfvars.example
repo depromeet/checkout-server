@@ -3,3 +3,4 @@ account_id     = "000000000000"
 state_bucket   = "checkout-prod-tfstate-000000000000"
 deploy_node_id = "mi-00000000000000000" # aws ssm describe-instance-information 의 운영 노드
 # browser_ssh_enabled = true   # 새 서버를 SSM 에 등록할 때만
+# ssh_enabled = true           # 정식 런칭 전까지 DB 조회용. 런칭 전에 지운다
