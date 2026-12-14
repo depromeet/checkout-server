@@ -437,6 +437,9 @@ grep -qF 'GF_SERVER_ROOT_URL: https://${GRAFANA_SITE_ADDRESS:?' "$work/svc-grafa
 grep -qF 'GF_AUTH_SIGNOUT_REDIRECT_URL: https://${COGNITO_DOMAIN:?' "$work/svc-grafana" || fail "compose: Grafana 로그아웃은 Cognito 로그인도 끊음"
 contains "$work/svc-grafana" "%2Foauth2%2Fsign_out" "compose: Cognito 로그아웃 뒤 oauth2-proxy 로그인도 끊음"
 has_line "$work/svc-grafana" '- "127.0.0.1:3000:3000"' "compose: 비상 접속(포트 포워딩) 길은 서버 안에서만 열림"
+service_block postgres >"$work/svc-postgres"
+has_line "$work/svc-postgres" '- "127.0.0.1:5432:5432"' "compose: DB 조회(포트 포워딩) 길은 서버 안에서만 열림"
+[[ $(grep -c '^      - "' "$work/svc-postgres") -eq 1 ]] || fail "compose: postgres 가 여는 포트는 서버 안 5432 하나"
 grep -qF 'GRAFANA_SITE_ADDRESS: ${GRAFANA_SITE_ADDRESS:?' "$work/svc-caddy" || fail "compose: Caddy 가 Grafana 주소를 받음"
 # Caddy 는 Grafana 주소를 oauth2-proxy 로만 넘기고, Grafana 로 바로 넘기는 곳은 없다.
 awk '$0 == "{$GRAFANA_SITE_ADDRESS} {" {f = 1} f {print} f && $0 == "}" {exit}' "$here/Caddyfile" >"$work/caddy-grafana"
