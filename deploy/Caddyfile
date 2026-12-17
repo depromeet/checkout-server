@@ -18,7 +18,11 @@
 		}
 	}
 
+	# 요청 본문 상한은 운영과 같다(deploy/prod/Caddyfile). Loki 길은 GET 만 넘겨 본문이 없어 걸지 않는다.
 	handle {
+		request_body {
+			max_size 64KB
+		}
 		reverse_proxy app:8080
 	}
 }

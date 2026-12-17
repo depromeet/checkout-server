@@ -505,6 +505,8 @@ awk '$0 == "{$SITE_ADDRESS} {" {f = 1} f {print} f && $0 == "}" {exit}' "$here/C
 has_line "$work/caddy-api" "path /actuator /actuator/*" "Caddyfile: API 사이트는 /actuator 를 막음"
 has_line "$work/caddy-api" "not path /actuator/health /actuator/health/*" "Caddyfile: /actuator 중 상태 확인만 넘김"
 has_line "$work/caddy-api" "respond @actuator 404" "Caddyfile: 막은 /actuator 는 404"
+# 앱에는 요청 본문 전체 상한이 없다. Caddy 가 64KB 를 넘는 본문을 앱으로 넘기지 않고 413 으로 거절한다(#271).
+has_line "$work/caddy-api" "max_size 64KB" "Caddyfile: API 사이트는 요청 본문을 64KB 까지만 받음"
 contains "$here/observability/alloy/config.alloy" 'targets         = [{"__address__" = "app:8080", "job" = "app"}]' "alloy: 앱 지표는 서버 안 app:8080 에서 읽음"
 
 ### 개발 Caddyfile: 운영 Grafana 가 개발 Loki 를 읽는 길
@@ -520,6 +522,8 @@ for want in 'route {' '@outside not remote_ip {$LOKI_READER_IP}' 'respond @outsi
   prev=${n:-$prev}
 done
 [[ $(grep -c 'loki:3100' "$dev_caddy" || true) -eq 1 ]] || fail "dev Caddyfile: Loki 로 넘기는 곳은 /loki/api/v1/* 한 곳뿐"
+sed -E 's/^[[:space:]]+//' "$dev_caddy" | awk '$0 == "handle {" {f = 1} f {print} f && $0 == "}" {exit}' >"$work/caddy-dev-app"
+has_line "$work/caddy-dev-app" "max_size 64KB" "dev Caddyfile: 앱으로 가는 요청 본문은 운영과 같이 64KB 까지만 받음"
 
 ### install.sh
 repo_root="$(cd "$here/../.." && pwd)"
