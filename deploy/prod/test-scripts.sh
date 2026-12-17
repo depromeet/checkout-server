@@ -507,6 +507,14 @@ has_line "$work/caddy-api" "not path /actuator/health /actuator/health/*" "Caddy
 has_line "$work/caddy-api" "respond @actuator 404" "Caddyfile: 막은 /actuator 는 404"
 contains "$here/observability/alloy/config.alloy" 'targets         = [{"__address__" = "app:8080", "job" = "app"}]' "alloy: 앱 지표는 서버 안 app:8080 에서 읽음"
 
+### 컨테이너 지표: cAdvisor 가 containerd 가 다시 시작한 뒤에도 새 컨테이너를 잡는다
+# containerd 는 다시 시작할 때 소켓 파일을 새로 만든다. 소켓 파일 하나를 연결하면 Alloy 는 지워진 옛 소켓을 계속 봐서
+# 그 뒤에 뜬 컨테이너를 등록하지 못한다(#251). 폴더를 연결해야 새 소켓이 보인다.
+service_block alloy >"$work/svc-alloy"
+has_line "$work/svc-alloy" "- /run/containerd:/run/containerd:ro" "compose: alloy 는 containerd 소켓 폴더를 연결함"
+lacks "$work/svc-alloy" "/run/containerd/containerd.sock:" "compose: alloy 는 containerd 소켓 파일 하나를 연결하지 않음"
+contains "$here/observability/grafana/provisioning/alerting/rules.yaml" "uid: app-container-metrics-missing" "grafana: 앱 컨테이너 지표가 없으면 경보"
+
 ### 개발 Caddyfile: 운영 Grafana 가 개발 Loki 를 읽는 길
 # 개발 Loki 를 바깥에서 지키는 유일한 관문이다. 운영 서버 IP → GET 만 → Basic 인증 → Loki 순서여야 한다.
 # 운영 서버의 링크 수집기도 같은 IP 에서 나가므로 IP 검사만으로는 막지 못한다.

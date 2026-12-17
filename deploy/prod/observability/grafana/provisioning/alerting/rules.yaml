@@ -212,6 +212,42 @@ groups:
     annotations:
       summary: Alloy 가 서버 지표를 보내지 않는다. 다른 경보도 울리지 않을 수 있다. alloy 컨테이너를 확인한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
+  # 원인과 상관없이 "앱 컨테이너 지표가 없다"는 결과를 본다. 앱이 죽어도 cAdvisor 는 지표를 내지 않으므로
+  # 앱 상태 검사 실패와 함께 울릴 수 있다. 배포로 컨테이너가 바뀌는 동안(1분 안쪽)은 10분 기다림으로 넘긴다.
+  - uid: app-container-metrics-missing
+    title: 앱 컨테이너 지표 없음
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: count(container_memory_working_set_bytes{name="checkout-app-1"})
+        instant: true
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: lt
+            params:
+            - 1
+    noDataState: Alerting
+    execErrState: Error
+    for: 10m
+    labels:
+      severity: warning
+    annotations:
+      summary: cAdvisor 가 앱 컨테이너(checkout-app-1) 지표를 내지 않는다. 앱이 떠 있으면 alloy 로그에서 containerd.sock 오류를 찾고, 서버와 alloy 안의 /run/containerd/containerd.sock inode 를 비교한다.
+      runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
 - orgId: 1
   name: 앱
   folder: 운영 경보

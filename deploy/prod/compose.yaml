@@ -111,9 +111,13 @@ services:
       - /sys:/host/sys:ro
       - /:/host/root:ro,rslave
       # cAdvisor 는 Docker·containerd 소켓과 서버 cgroup(/sys/fs/cgroup)을 그 경로 그대로 읽는다.
-      # 소켓은 :ro 여도 접속은 되므로 /var/run 전체가 아니라 필요한 두 개만 연결한다.
+      # Docker 가 이미지를 containerd 에 두므로(저장 드라이버 overlayfs) cAdvisor 는 Docker 컨테이너를 등록할 때도 containerd 소켓을 쓴다.
+      # 소켓은 :ro 여도 접속은 되므로 /var/run 전체가 아니라 필요한 것만 연결한다.
+      # containerd 는 소켓 파일 하나가 아니라 폴더로 연결한다. containerd 가 다시 시작하면(자동 업데이트의 needrestart 등) 소켓 파일을
+      # 새로 만드는데, 파일 하나를 연결하면 Alloy 는 지워진 옛 소켓을 계속 봐서 그 뒤에 뜬 컨테이너의 지표가 빠진다(#251).
+      # Docker 데몬이 다시 시작하면 Alloy 컨테이너도 함께 다시 시작하므로 docker.sock 은 파일로 둔다.
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /run/containerd:/run/containerd:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
     depends_on:
