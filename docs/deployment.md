@@ -283,7 +283,7 @@ terraform apply account.tfplan
 | --- | --- | --- | --- | --- |
 | `app` | `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG}` | 768MB | 없음 | 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
 | `postgres` | `postgres:16` | 640MB | 없음 | `max_connections=30` (앱 풀 10 + 백업·수동 접속 여유) |
-| `caddy` | `caddy:2` | 없음 | 80, 443 | `SITE_ADDRESS`의 HTTPS 인증서를 자동으로 받고 `app:8080`으로 넘긴다. `/loki/api/v1/*`만 `loki:3100`으로 넘긴다(아래 "개발 서버 로그") |
+| `caddy` | `caddy:2` | 없음 | 80, 443 | `SITE_ADDRESS`의 HTTPS 인증서를 자동으로 받고 `app:8080`으로 넘긴다. 앱으로 가는 요청 본문은 64KB까지만 받는다. 넘으면 Caddy가 앱으로 넘기지 않고 413으로 거절한다(앱의 JSON 에러 형식이 아니다). 앱에는 본문 전체 상한이 없고 필드 길이만 검사한다. 운영도 같다. `/loki/api/v1/*`만 `loki:3100`으로 넘긴다(아래 "개발 서버 로그") |
 | `loki` | `grafana/loki:3.7.11` | 192MB | 없음 | 개발 앱 로그를 7일 보관한다. 로컬 실측 약 130MB(질의 뒤) |
 | `alloy` | `grafana/alloy:v1.22.0` | 128MB | 없음 | 앱 컨테이너 로그만 Docker API로 읽어 `loki`에 넣는다. 로컬 실측 약 50MB |
 

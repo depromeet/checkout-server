@@ -36,6 +36,12 @@
 	}
 	respond @actuator 404
 
+	# 요청 본문은 64KB까지만 받는다. 넘으면 Caddy 가 413 으로 거절한다(우리 JSON 에러 형식이 아니다).
+	# 가장 큰 정상 요청은 링크 저장(글이 섞인 링크 + 메모 200자)이다. 앱에는 본문 전체 상한이 없다.
+	request_body {
+		max_size 64KB
+	}
+
 	reverse_proxy app:8080
 }
 
