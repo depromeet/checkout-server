@@ -5,7 +5,7 @@ paths:
 
 # API 규칙
 
-- 경로는 `/api/v1/...`로 시작한다.
+- 경로는 `/api/v1/...`로 시작한다. 운영 Caddy가 이 아래 경로만 앱으로 넘기고, `ApiPathPrefixTest`가 확인한다(docs/deployment.md 운영 서버 "바깥에 여는 경로").
 - 탈퇴했거나 없는 회원의 거절과 방문 기록은 인증 필터(`ActiveMemberFilter`)가 인증된 모든 요청에서 한다. 컨트롤러 · 현재 사용자 해석기에서 회원 상태를 다시 확인하지 않는다.
 - 컨트롤러는 요청 DTO를 도메인 값이나 명령 객체로 바꿔 서비스에 넘기고, 결과를 응답 DTO로 바꿔 `ApiResponse`로 감싼다.
 - 요청 본문(JSON) 문자열의 NUL 문자(U+0000)는 입구 한 곳(`web/common`의 `NulRejectingStringDeserializer`)에서 400 `INVALID_INPUT`으로 거절한다. PostgreSQL 이 저장하지 못하는 문자라 도메인 모델 `init`이나 DTO 필드마다 검사하지 않는다. 새 DTO 에 따로 붙일 것은 없다.
