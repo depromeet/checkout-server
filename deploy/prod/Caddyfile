@@ -16,7 +16,7 @@
 
 {$SITE_ADDRESS} {
 	# 접속 로그. 상태 확인 요청은 남기지 않는다. 대시보드 "운영 서버 한눈에"의 지연 · 트래픽 · 에러가 이 로그의
-	# status · duration · request.host 를 센다. 형식을 바꾸면 그 질의도 고친다(docs/deployment.md "운영 서버 관측").
+	# status · duration · request.host · blocked 를 센다. 형식을 바꾸면 그 질의도 고친다(docs/deployment.md "운영 서버 관측").
 	log {
 		format filter {
 			wrap json
@@ -29,12 +29,14 @@
 	@health path /actuator/health
 	log_skip @health
 
-	# 앱의 /actuator 는 상태 확인만 바깥에 연다. 앱 지표(/actuator/prometheus)는 서버 안 Alloy 만 읽는다.
-	@actuator {
-		path /actuator /actuator/*
-		not path /actuator/health /actuator/health/*
-	}
-	respond @actuator 404
+	# 우리 API(/api/v1/*)와 상태 확인(/actuator/health)만 앱으로 넘긴다. 나머지는 앱까지 보내지 않고 404로 끝낸다.
+	# 막은 요청도 접속 로그에 남기되 blocked 필드를 붙여, 대시보드의 지연 · 트래픽 · 에러가 이 요청을 빼고 센다.
+	# 인터넷 전체를 훑는 스캐너의 경로(/wp-login.php, /api/app/config 등)가 앱 로그를 채우지 않게 하려는 것이다.
+	# 앱 지표(/actuator/prometheus)도 여기서 막히고, 서버 안 Alloy 만 app:8080 에서 읽는다.
+	# /api/v1 밖에 API 를 만들면 여기도 고친다(api 의 ApiPathPrefixTest 가 알려 준다).
+	@notApi not path /api/v1/* /actuator/health
+	log_append @notApi blocked true
+	respond @notApi 404
 
 	reverse_proxy app:8080
 }
