@@ -4,6 +4,7 @@ name: Claude review
 #   - 자동 리뷰: PR 당 한 번. Claude review trigger 워크플로(PR 열림, draft → ready)가 끝나면 돈다. 이미 리뷰 댓글이 있거나 skip-ai-review 라벨이 있으면 건너뛴다.
 #   - 다시 리뷰: 쓰기 권한이 있는 사람이 PR 에 `/claude-review` 댓글을 쓰면 돈다. 이전 리뷰 댓글에서 지적한 것은 모두 빼고 새 문제만 찾는다.
 #   - 리뷰를 시작하면 "리뷰 중" 댓글을 달고, 끝나면 그 댓글을 결과로 고쳐 쓴다. 리뷰 한 번에 댓글 하나.
+#   - 리뷰하는 동안 PR 에 커밋이 들어오면 결과를 올리지 않고 최신 커밋으로 한 번만 더 리뷰한다. 그 뒤에도 들어오면 빠진 커밋을 댓글에 적는다.
 # 잡: target(읽기) → start(댓글 쓰기) → review(읽기 + OIDC 토큰) → comment(댓글 쓰기). Claude 토큰을 받는 잡은 댓글을 쓰지 못한다.
 # 인증 (저장한 키 없음): GitHub OIDC 토큰을 Anthropic Workload Identity Federation 으로 바꾼다.
 #   Console 의 federation rule 은 기본 브랜치(main)에 있는 이 파일(job_workflow_ref)만 받는다.
@@ -46,7 +47,6 @@ jobs:
       run: ${{ steps.target.outputs.run }}
       number: ${{ steps.target.outputs.number }}
       base: ${{ steps.target.outputs.base }}
-      head_sha: ${{ steps.target.outputs.head_sha }}
       rereview: ${{ steps.target.outputs.rereview }}
     steps:
       - name: 대상 PR
@@ -93,12 +93,12 @@ jobs:
           rereview=true
           [[ -s "$RUNNER_TEMP/input/previous.md" ]] || { rm -f "$RUNNER_TEMP/input/previous.md"; rereview=false; }
 
-          jq '{number, title, body, base: {ref: .base.ref}, head: {sha: .head.sha}}' <<< "$pr" > "$RUNNER_TEMP/input/pr.json"
+          # 커밋 번호는 넘기지 않는다. 리뷰할 커밋은 review 잡이 받은 것이고, 그사이 푸시가 들어올 수 있다.
+          jq '{number, title, body, base: {ref: .base.ref}}' <<< "$pr" > "$RUNNER_TEMP/input/pr.json"
           {
             echo "run=true"
             echo "number=$number"
             echo "base=$base"
-            echo "head_sha=$(jq -r .head.sha <<< "$pr")"
             echo "rereview=$rereview"
           } >> "$GITHUB_OUTPUT"
           echo "PR #$number ($mode)" >> "$GITHUB_STEP_SUMMARY"
@@ -110,6 +110,7 @@ jobs:
           path: ${{ runner.temp }}/input/
 
   # 리뷰를 시작했다고 바로 알린다. 이 댓글을 comment 잡이 결과로 고쳐 쓴다.
+  # 리뷰할 커밋은 아직 받지 않았으므로 커밋 번호를 적지 않는다. 리뷰한 커밋은 결과 댓글 맨 위에 적는다.
   start:
     needs: target
     if: needs.target.outputs.run == 'true'
@@ -125,7 +126,6 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ needs.target.outputs.number }}
           BASE: ${{ needs.target.outputs.base }}
-          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
           REREVIEW: ${{ needs.target.outputs.rereview }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -135,7 +135,7 @@ jobs:
             "<!-- claude-review -->" \
             "## $title (진행 중)" \
             "" \
-            "기준 커밋 \`${HEAD_SHA:0:7}\` (\`$BASE\` 대상)으로 리뷰하고 있습니다. 보통 몇 분 걸리고, 끝나면 이 댓글이 결과로 바뀝니다." \
+            "PR의 최신 커밋을 \`$BASE\` 대상으로 리뷰하고 있습니다. 보통 몇 분 걸리고, 끝나면 이 댓글이 결과로 바뀝니다. 리뷰하는 동안 커밋이 들어오면 그 커밋까지 한 번 더 리뷰합니다." \
             "" \
             "[실행 보기]($RUN_URL)")
           id=$(gh api --method POST "repos/$REPO/issues/$PR/comments" -f "body=$body" --jq .id)
@@ -161,7 +161,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # PR head 를 git 객체로만 받는다. 체크아웃하지 않으므로 PR 의 파일이 실행되지 않는다.
+      # PR head 를 git 객체로만 받는다. 체크아웃하지 않으므로 PR 의 파일이 실행되지 않는다. 리뷰하는 커밋은 여기서 받은 것이다.
       - name: PR 받기
         env:
           NUMBER: ${{ needs.target.outputs.number }}
@@ -200,12 +200,60 @@ jobs:
           python3 scripts/ci/claude-review.py --base "origin/$BASE" --head pr/head \
             --pr "$RUNNER_TEMP/input/pr.json" --previous "$RUNNER_TEMP/input/previous.md" --out "$RUNNER_TEMP/result.json"
 
+      # 리뷰하는 동안 PR 에 커밋이 들어왔으면 결과를 버리고 최신 커밋으로 한 번만 더 리뷰한다(앞 커밋의 변경도 함께 본다).
+      # 한 번으로 묶는 것은 푸시가 이어질 때 비용이 끝없이 늘지 않게 하기 위해서다. 그 뒤에 들어온 커밋은 댓글에 빠졌다고 적는다.
+      - name: 새 커밋 확인
+        id: recheck
+        env:
+          NUMBER: ${{ needs.target.outputs.number }}
+        run: scripts/ci/claude-review-head.sh "$NUMBER" pr/head >> "$GITHUB_OUTPUT"
+
+      # 지난 커밋의 결과는 올리지 않는다. 다시 리뷰가 어떻게 실패하든(토큰, 거절, 시간 초과, 취소) "리뷰하지 못했습니다"로 끝나게 먼저 지운다.
+      - name: 첫 결과 버리기
+        if: steps.recheck.outputs.changed == 'true'
+        run: rm -f "$RUNNER_TEMP/result.json"
+
+      # 첫 토큰은 리뷰가 끝나면 지웠고, 교환한 Anthropic 토큰은 10분짜리라 새로 받는다.
+      - name: OIDC 토큰 (다시 리뷰)
+        if: steps.recheck.outputs.changed == 'true'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const token = await core.getIDToken('https://api.anthropic.com');
+            core.setSecret(token);
+            fs.writeFileSync(`${process.env.RUNNER_TEMP}/oidc.jwt`, token, { mode: 0o600 });
+
+      - name: Claude 리뷰 (최신 커밋)
+        if: steps.recheck.outputs.changed == 'true'
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/oidc.jwt
+          BASE: ${{ needs.target.outputs.base }}
+          LATEST: ${{ steps.recheck.outputs.latest }}
+        run: |
+          trap 'rm -f "$ANTHROPIC_IDENTITY_TOKEN_FILE"' EXIT
+          python3 scripts/ci/claude-review.py --base "origin/$BASE" --head "$LATEST" \
+            --pr "$RUNNER_TEMP/input/pr.json" --previous "$RUNNER_TEMP/input/previous.md" --out "$RUNNER_TEMP/result.json"
+
+      - name: 새 커밋 확인 (다시 리뷰 뒤)
+        id: recheck_again
+        if: steps.recheck.outputs.changed == 'true'
+        env:
+          NUMBER: ${{ needs.target.outputs.number }}
+          LATEST: ${{ steps.recheck.outputs.latest }}
+        run: scripts/ci/claude-review-head.sh "$NUMBER" "$LATEST" >> "$GITHUB_OUTPUT"
+
       # 파이프(| tee)를 쓰지 않는다. shell 을 정하지 않은 단계는 pipefail 없이 돌아 스크립트의 실패가 가려진다.
       - name: 결과
         if: always()
         env:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEWER_HEAD: ${{ steps.recheck_again.outputs.changed == 'true' && steps.recheck_again.outputs.latest || '' }}
         run: |
           scripts/ci/claude-review-report.sh "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/full.md"
           cat "$RUNNER_TEMP/full.md" >> "$GITHUB_STEP_SUMMARY"
