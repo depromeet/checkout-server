@@ -168,6 +168,13 @@ class ImportControllerTest {
     }
 
     @Test
+    fun `I-2 정리 상태 목록의 filter 를 순서 번호로 보내면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(get("/api/v1/import/items").param("filter", "0")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
     fun `I-2 정리 상태 목록의 filter 가 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
         mockMvc.perform(authorized(get("/api/v1/import/items").param("filter", "DONE")))
             .andExpect(status().isBadRequest)

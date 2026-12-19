@@ -31,6 +31,7 @@ import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.then
 import org.mockito.BDDMockito.willThrow
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
@@ -263,6 +264,15 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-2 목록의 filter 를 순서 번호로 보내면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(get("/api/v1/items").param("filter", "0")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+
+        verifyNoInteractions(itemService)
+    }
+
+    @Test
     fun `S-2 목록의 filter 가 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
         mockMvc.perform(authorized(get("/api/v1/items").param("filter", "UNCLASSIFIED")))
             .andExpect(status().isBadRequest)
@@ -362,6 +372,17 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"MUSIC"}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-7 카테고리를 이름 대신 순서 번호(숫자 · 숫자 문자열)로 보내면 400 INVALID_INPUT 이고 바꾸지 않는다`() {
+        listOf("""{"category":0}""", """{"category":"0"}""").forEach { body ->
+            mockMvc.perform(authorized(post("/api/v1/items/55/category")).json(body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(itemService)
     }
 
     @Test
