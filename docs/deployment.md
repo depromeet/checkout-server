@@ -612,6 +612,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | swap 사용 | 서버 swap 256MB 초과, 10분 이어질 때. 컨테이너는 swap을 못 쓰므로 호스트 쪽을 본다 |
 | 메모리 부족으로 프로세스가 죽음 | 커널 OOM 횟수(`node_vmstat_oom_kill`)가 10분 안에 늘어남. 컨테이너 상한 초과도 여기 잡힌다. 어느 컨테이너인지는 대시보드와 `docker compose ps`로 본다 |
 | 지표 수집 멈춤 | Alloy가 서버 지표를 보내지 않음(다른 경보도 울리지 않을 수 있다) |
+| 앱 컨테이너 지표 없음 | cAdvisor가 앱 컨테이너(`checkout-app-1`) 메모리 지표를 10분 넘게 내지 않음. 앱이 죽어도 울리므로 앱 상태 검사 실패와 함께 올 수 있다 |
 | 앱 상태 검사 실패 | 서버 안 `app:8080/actuator/health`가 2분 넘게 200이 아님 |
 | 바깥 주소 상태 검사 실패 | `https://api.check-out.dev/actuator/health`가 2분 넘게 200이 아님. 앱은 정상인데 이것만 울리면 Caddy·인증서·DNS |
 | 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
@@ -643,6 +644,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 `jobId`·`attempt`의 ERROR 줄 `예상하지 못한 예외로 작업이 실패했다`를 펼쳐 스택을 본다. 예외 메시지는 빼고 남기지만 줄 끝 예외 종류에는 잡힌 예외의 원래 이름이 보이고(위 "개발 서버 로그"의 `MessageRemovedException` 설명), 스택은 가장 안쪽 원인부터 적힌다(`stacktrace.root: first`). `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
 | Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
+| 앱 컨테이너 지표 없음 | 앱 상태 검사 실패도 울렸으면 앱부터 본다. 앱이 떠 있는데 이것만 울리면 cAdvisor가 앱 컨테이너를 등록하지 못한 것이다. `docker compose logs alloy`에서 `containerd.sock` 오류를 찾고, 서버의 `stat -c %i /run/containerd/containerd.sock`과 `docker compose exec -T alloy stat -c %i /run/containerd/containerd.sock`이 같은지 본다. 다르면 `docker compose up -d --force-recreate alloy`로 다시 만든다. Alloy는 containerd 소켓을 폴더(`/run/containerd`)로 연결해 containerd가 다시 시작해도 새 소켓을 보므로, 이 숫자가 다르면 compose 연결부터 확인한다 |
 | `checkout-prod-jobs-oldest-age` | 앱이 떠 있는지(`docker compose ps`), 워커가 켜져 있는지, 앱 로그에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
 | `checkout-prod-jobs-dlq-messages` | 앱이 작업 메시지를 받은 뒤 지우지 못하고 5번 넘게 다시 받았다. 콘솔에서 DLQ 메시지를 열어 작업 번호를 보고 DB의 `processing_job` 상태를 확인한다. 원인을 고친 뒤 메시지는 지운다(작업은 DB 기준으로 다시 발행된다) |
 
