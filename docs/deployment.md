@@ -201,21 +201,20 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 
 **DB 조회**
 
-- postgres는 서버 안(`127.0.0.1:5432`)에서만 열려 있다. 바깥에서는 SSH 터널이나 SSM 포트 포워딩으로 붙는다.
-- SSH 터널(정식 런칭 전까지): `terraform/prod/server/terraform.tfvars`의 `ssh_enabled = true`로 22번을 모든 주소에 열고, 정식 런칭 전에 이 줄을 지우고 apply해 닫는다. 서버는 비밀번호 로그인을 받지 않고 키로만 들어간다. 키는 서울 리전 Lightsail 기본 키(콘솔 → 계정 → SSH 키), 사용자는 `ubuntu`다. sudo가 되므로 키는 운영 관리자만 갖는다. DataGrip은 SSH/SSL 탭에서 SSH 터널을 켜고(호스트 = 운영 고정 IP, 사용자 `ubuntu`, 인증 Key pair) 일반 탭에 `localhost:5432`를 적는다.
-- SSM 포트 포워딩(22번을 닫은 뒤에도 쓴다): 내 터미널에서 아래 명령을 켜 둔 동안 `localhost:15432`로 붙는다.
+- postgres는 서버 안(`127.0.0.1:5432`)에서만 열려 있다. 바깥에서는 SSM 포트 포워딩으로 붙는다. 22번은 닫혀 있어 SSH 터널은 쓰지 않는다.
+- SSM 포트 포워딩: 내 터미널에서 아래 명령을 켜 둔 동안 `localhost:15432`로 붙는다.
   `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID> --document-name AWS-StartPortForwardingSession --parameters 'portNumber=5432,localPortNumber=15432'`
 - DB 이름·사용자·비밀번호는 SSM `/checkout/prod/env/`의 `DB_NAME`·`DB_USERNAME`·`DB_PASSWORD`다. 비밀번호는 관리자가 자기 터미널에서 읽는다(`aws ssm get-parameter --name /checkout/prod/env/DB_PASSWORD --with-decryption --profile checkout-prod`). 이 계정은 앱 계정이라 쓰기가 되므로 데이터 소스의 Read-only를 켠다.
 
 새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):
 
-1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고, `deploy_node_id`는 지운 채로 apply한다(새 노드 ID는 등록한 뒤에 생긴다. 그동안 배포 역할은 명령을 보낼 수 없다). 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다(`ssh_enabled`가 꺼져 있을 때. 켜져 있으면 모든 주소에 열린다).
+1. `terraform/prod/server/terraform.tfvars`에 `browser_ssh_enabled = true`를 넣고, `deploy_node_id`는 지운 채로 apply한다(새 노드 ID는 등록한 뒤에 생긴다. 그동안 배포 역할은 명령을 보낼 수 없다). 22번이 Lightsail 콘솔의 브라우저 SSH(`lightsail-connect`)에만 열린다.
 2. 내 터미널에서 활성화를 만든다. 코드는 1회용, 1시간 유효다. state에 남지 않게 Terraform이 아니라 CLI로 만든다.
    `aws ssm create-activation --profile checkout-prod --region ap-northeast-2 --iam-role checkout-prod-node --registration-limit 1 --default-instance-name checkout-prod --expiration-date <1시간 뒤 UTC>`
 3. Lightsail 콘솔의 브라우저 SSH에서 `cloud-init status --long`이 `done`인지 보고 등록한다.
    `sudo snap stop amazon-ssm-agent` → `sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -code "<코드>" -id "<ID>" -region ap-northeast-2 -y` → `sudo snap start amazon-ssm-agent`
 4. `aws ssm describe-instance-information`에서 Online을 확인하고, 다 쓴 활성화를 지운다(`aws ssm delete-activation`). 내 터미널에서 `aws ssm start-session`으로 실제로 들어가지는지 확인한다. 들어가지지 않으면 다음 단계로 가지 않는다(22번을 닫으면 다시 열어야 들어갈 수 있다).
-5. tfvars의 `browser_ssh_enabled`를 지우고, 4번의 노드 ID를 `deploy_node_id`에 넣어 apply한다. 22번이 닫히고(`ssh_enabled`도 꺼져 있을 때) 배포 역할이 새 노드에 명령을 보낼 수 있게 된다. GitHub Environment `production`의 `DEPLOY_NODE_ID`도 바꾼다(아래 "운영 배포").
+5. tfvars의 `browser_ssh_enabled`를 지우고, 4번의 노드 ID를 `deploy_node_id`에 넣어 apply한다. 22번이 닫히고 배포 역할이 새 노드에 명령을 보낼 수 있게 된다. GitHub Environment `production`의 `DEPLOY_NODE_ID`도 바꾼다(아래 "운영 배포").
 
 앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 사용자당 키는 두 개까지라 교체할 때는 새 키를 만든 뒤 아래 순서로 옛 키를 지운다.
 
