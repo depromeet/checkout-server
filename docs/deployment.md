@@ -180,7 +180,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
 | `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 작업 큐 경보(CloudWatch 경보 2개, 운영 경보 SNS 토픽 `checkout-prod-ops-alerts`, 디스코드로 보내는 Lambda `checkout-prod-alarm-to-discord`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443. 정식 런칭 전까지 22), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
 - 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 Gradle 테스트를 돌리지 않는다([ci.md](ci.md) 2장). `terraform/` 아래 스크립트·Lambda 테스트는 문서 검사 잡이 항상 돌린다.
@@ -191,7 +191,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 
 **운영 서버 접속** (`prod/server`)
 
-- 공개 포트는 80, 443이다. 정식 런칭 전까지는 DB 조회용으로 22번도 연다(아래 "DB 조회"). 접속과 서버 명령은 SSM으로 한다. 맥에는 Session Manager 플러그인(`brew install --cask session-manager-plugin`)이 필요하다.
+- 공개 포트는 80, 443이다. 접속과 서버 명령은 SSM으로 한다. 맥에는 Session Manager 플러그인(`brew install --cask session-manager-plugin`)이 필요하다.
   - 접속: `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID>`. 노드 ID(`mi-…`)는 `aws ssm describe-instance-information`으로 본다. `ssm-user`로 들어간다.
   - 명령만 보낼 때: `aws ssm send-command --document-name AWS-RunShellScript`. 명령은 `sh`로 실행된다.
 - 서버의 AWS CLI는 SSM 노드 역할(`checkout-prod-node`) 자격 증명을 쓴다. 이 자격 증명은 root에만 있어서 Run Command(root로 실행)에서는 바로 쓰이고, Session Manager 세션(`ssm-user`)에서는 `sudo`로 실행해야 한다.
@@ -388,7 +388,7 @@ pbcopy </dev/null
 | --- | --- |
 | 서버 | Lightsail `checkout-prod`, 서울, 4GB 메모리(쓸 수 있는 메모리 3,832MB)·2 vCPU·80GB |
 | 주소 | `api.check-out.dev`(API), `grafana.check-out.dev`(Grafana). Porkbun A 레코드 둘이 같은 고정 IP를 가리킨다(AAAA 레코드는 두지 않는다. 서버를 새로 만들면 IPv6 주소가 바뀐다) |
-| 접속·실행 | SSM으로 접속한다(위 "운영 서버 접속"). 정식 런칭 전까지는 DB 조회용 SSH도 연다(위 "DB 조회"). 파일·스크립트·`docker compose`는 root로 실행한다 |
+| 접속·실행 | SSM으로 접속한다(위 "운영 서버 접속"). 파일·스크립트·`docker compose`는 root로 실행한다 |
 | `.env` | `write-env.sh`가 SSM Parameter Store에서 만든다(root 600). 서버에서 손으로 고치지 않는다 |
 | 이미지 태그 | `production` 이력 태그@digest(`production-<UTC 시각>-<커밋 7자리>@sha256:<64자리>`). 배포·되돌리기(`deploy.sh`)가 `.env`의 `APP_IMAGE_TAG`를 바꾸고, `write-env.sh`는 이 값을 유지한다(`.env`가 없을 때만 `production`) |
 | 바깥에 여는 경로 | API 주소는 우리 API(`/api/v1/*`)와 상태 확인(`/actuator/health`)만 앱으로 넘긴다. 나머지 경로(Swagger, `/actuator`의 다른 경로, 인터넷 전체를 훑는 스캐너의 경로 등)는 Caddy가 앱까지 보내지 않고 404로 끝낸다. 허용 목록은 접두어라 `/api/v1` 아래에 API를 추가할 때는 Caddyfile을 고치지 않는다. `/api/v1` 밖에 경로를 만들면 `ApiPathPrefixTest`(api)가 실패하므로, 그때 Caddyfile의 허용 목록을 같은 PR에서 고친다. `test-scripts.sh`가 Caddyfile의 허용 목록을 확인한다 |
