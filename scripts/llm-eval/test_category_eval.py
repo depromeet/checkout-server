@@ -49,6 +49,21 @@ class OperationalParityTest(unittest.TestCase):
         self.assertEqual(ce.OPERATIONAL_SUMMARY, f["instruction"])
 
 
+class ModelChoiceTest(unittest.TestCase):
+    def test_run_falls_back_when_primary_key_is_missing(self):
+        self.assertEqual("gemini-3.5-flash-lite", ce.pick_model(CONFIG, None, environ={"GEMINI_API_KEY": "x"})["id"])
+        self.assertEqual("claude-haiku-5-5", ce.pick_model(CONFIG, None, environ={"ANTHROPIC_API_KEY": "x"})["id"])
+
+    def test_later_steps_pick_the_model_that_has_results(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.assertEqual("gemini-3.5-flash-lite", ce.result_model(CONFIG, None, out_root=root)["id"])
+            (root / "claude-haiku-5-5").mkdir()
+            self.assertEqual("claude-haiku-5-5", ce.result_model(CONFIG, None, out_root=root)["id"])
+            self.assertEqual("gemini-3.5-flash-lite", ce.result_model(CONFIG, "gemini-3.5-flash-lite", out_root=root)["id"])
+
+
 class PromptTest(unittest.TestCase):
     def test_b_asks_generic_summary(self):
         p = ce.prompt_b(CONFIG)

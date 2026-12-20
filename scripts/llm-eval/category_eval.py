@@ -93,6 +93,16 @@ def pick_model(config: dict, wanted: str | None, environ=os.environ) -> dict:
     return model_config(config, s["fallback_model"])
 
 
+def result_model(config: dict, wanted: str | None, out_root: Path | None = None) -> dict:
+    """judge · embed · score가 읽을 요약 모델. 키가 아니라 결과가 있는지로 고른다(임베딩만 할 때는 요약 키를 넘기지 않으므로)."""
+    s = settings(config)
+    if wanted:
+        return model_config(config, wanted)
+    root = out_root or OUT_ROOT
+    primary = model_config(config, s["model"])
+    return primary if (root / primary["id"]).exists() else model_config(config, s["fallback_model"])
+
+
 def pick_judge(config: dict, environ=os.environ) -> dict:
     s = settings(config)
     judge = model_config(config, s["judge_model"])
@@ -619,7 +629,7 @@ def cmd_run(args, config) -> int:
 
 
 def cmd_judge(args, config) -> int:
-    model = pick_model(config, args.model)
+    model = result_model(config, args.model)
     judge = pick_judge(config)
     if not os.environ.get(judge["key_env"]):
         print(f"{judge['key_env']}가 비어 있어 실행하지 않는다")
@@ -689,7 +699,7 @@ def query_inputs(queries: list[Query]) -> dict[tuple[str, str], str]:
 def cmd_embed(args, config) -> int:
     if ee.require_key() != 0:
         return 2
-    model = pick_model(config, args.model)
+    model = result_model(config, args.model)
     docs, _ = build_docs(config, model["id"])
     texts = [t for c in SUMMARIES for t in docs[c].values()] + list(query_inputs(load_queries()).values())
     cache = ee.EmbeddingCache(ee.EMBED_CACHE_DIR, ee.MODEL, settings(config)["embedding_dim"])
@@ -705,7 +715,7 @@ def pct(n: int, d: int) -> str:
 
 
 def cmd_score(args, config) -> int:
-    model = pick_model(config, args.model)
+    model = result_model(config, args.model)
     links = {l.id: l for l in ev.load_links()}
     queries = load_queries()
     check_queries(queries, links)
