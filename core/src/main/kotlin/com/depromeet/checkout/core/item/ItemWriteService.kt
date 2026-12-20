@@ -189,10 +189,10 @@ class ItemWriteService(
         return ItemRetryOutcome(jobId, used + 1)
     }
 
-    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.canSendToExternalAi`). */
     /** 하루 한도를 셀 회원들. 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 기록도 센다([MemberAccountService]). */
     private fun sameAccount(memberId: Long): Set<Long> = memberAccountService.sameAccountMemberIds(memberId)
 
+    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.canSendToExternalAi`). */
     private fun requireTermsAgreed(memberId: Long): Member {
         val member = memberRepository.lockById(memberId)
             ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")

@@ -562,7 +562,7 @@ erDiagram
 - 저장물에는 카테고리별 인덱스를 두지 않는다. 카테고리 필터가 보류라서다.
 - 저장물 삽입은 `ON CONFLICT (member_id, normalized_url_hash) WHERE deleted_at IS NULL DO NOTHING`. 부분 인덱스 조건까지 적어야 동작한다. 삽입된 행이 없으면 처리 작업을 만들지 않고 기존 저장물을 "이미 저장됨"으로 돌려준다.
 - 목록 페이지네이션은 (created_at, id) 커서.
-- 탈퇴 처리(`member_credential.member_id`)와 탈취 감지(`refresh_token.member_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32).
+- 탈퇴 처리(`member_credential.member_id`)와 탈취 감지(`refresh_token.member_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32). 같은 계정 회원 찾기(`member_credential`의 `member_id`와, 끊은 행까지 보는 `provider` · `provider_user_id`)는 하루 한도를 셀 때마다 쓰지만, 같은 규모라 인덱스 없이 둔다.
 
 ### 처리 작업 상태 전이
 
@@ -693,7 +693,7 @@ stateDiagram-v2
   - `AuthService`: 로그인 · 토큰 · 약관 동의 · 탈퇴(A-1 ~ A-8). 진입점이 부르는 서비스다.
   - `MemberConsentService`: 외부 AI 로 보내도 되는지 확인한다. `AuthService`는 다시 동의할 때 `ItemService`를 부르고, `ItemService`가 쓰는 처리 작업 서비스는 분석 · 임베딩 작업을 통해 동의 확인을 부르므로, 한 클래스에 두면 서로를 의존한다. 회원 저장소 말고는 의존하지 않는다.
   - `MemberStatusService`: 활성 회원인지 확인하고, 가입을 마쳤는지(남은 필수 약관 동의가 없는지)를 함께 돌려준다(`ActiveMember`). api 의 인증 필터가 인증된 요청마다 부른다. `AuthService`를 받으면 api 의 모든 요청 처리가 로그인 제공자 · 저장물 서비스까지 의존하게 되므로, 회원 저장소만 의존하게 나눴다.
-  - `MemberAccountService`: 같은 제공자 계정으로 가입했던 회원 ID(탈퇴한 회원 포함, 자신 포함)를 찾는다. 탈퇴하고 같은 카카오 계정으로 다시 가입하면 새 회원 ID 를 받으므로, 하루 한도(저장 · 다시 정리 · 재분류 · 질문 · LLM 사용자별 토큰)를 회원 ID 하나로 세면 다시 찬다. 그래서 한도를 세는 곳(`ItemWriteService` · `ItemService` · `ChatWriteService` · `ChatService` · `LlmUsageGuard`)은 이 서비스가 준 회원 ID 모두의 기록을 센다. 끊은 로그인 수단(`member_credential`의 `revoked_at`이 있는 행)으로 찾는다. 끊은 행은 부분 유일 인덱스에 없어 표를 훑지만, 프리런칭 규모에서는 인덱스를 두지 않는다(V8 과 같은 판단). 카카오 회원번호는 연결을 끊었다가 다시 연결해도 같은 앱에서 바뀌지 않는다는 카카오 FAQ 에 기댄다(2018-09-19 전에 만든 앱은 콘솔의 "사용자 아이디 고정"이 켜져 있어야 한다). 저장물 · 채팅 · LLM 이 부르므로 회원 저장소 말고는 의존하지 않는다.
+  - `MemberAccountService`: 같은 제공자 계정으로 가입했던 회원 ID(탈퇴한 회원 포함, 자신 포함)를 찾는다. 탈퇴하고 같은 카카오 계정으로 다시 가입하면 새 회원 ID 를 받으므로, 하루 한도(저장 · 다시 정리 · 재분류 · 질문 · LLM 사용자별 토큰)를 회원 ID 하나로 세면 다시 찬다. 그래서 한도를 세는 곳(`ItemWriteService` · `ItemService` · `ChatWriteService` · `ChatService` · `LlmUsageGuard`)은 이 서비스가 준 회원 ID 모두의 기록을 센다. 회원의 로그인 수단과 `provider` · `provider_user_id`가 같은 로그인 수단을, 연결을 끊은 행(`revoked_at`이 있는 행)까지 포함해 찾는다. 이 조회는 인덱스 없이 표를 훑는다(결정 32). 카카오 회원번호는 연결을 끊었다가 다시 연결해도 같은 앱에서 바뀌지 않는다는 카카오 FAQ 에 기댄다(2018-09-19 전에 만든 앱은 콘솔의 "사용자 아이디 고정"이 켜져 있어야 한다). 저장물 · 채팅 · LLM 이 부르므로 회원 저장소 말고는 의존하지 않는다.
   - `MemberWithdrawalService`: 탈퇴 저장(회원 상태 · 로그인 수단 끊기 · 리프레시 토큰 삭제)을 한 트랜잭션으로 커밋한다. `AuthService.withdraw`는 카카오 연결 끊기(외부 호출)를 트랜잭션 밖에서 먼저 부르고 이 서비스를 부른다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않는다(`ItemWriteService`와 같은 이유).
 - 회원 확인 서비스 셋의 규칙은 `.claude/rules/architecture.md` "호출" · "서비스와 조회"에 있다.
 
@@ -731,7 +731,7 @@ stateDiagram-v2
 | 29 | 임베딩 실패는 재생성 | 완료로 보이는데 검색 안 되는 저장물 방지 |
 | 30 | saved_item 컬럼 최소화 | item_type, resolved_url, description, site_name, categorized_at, analysis_model, analyzed_at은 두지 않음. 필요하면 컬럼 추가 |
 | 31 | 약관 동의는 테이블 대신 `member.terms_agreements` json | 약관 셋, 회원 100명 규모라 테이블로 나눌 이유가 없고, 로그인 때 회원 조회 한 번으로 동의 여부를 판단해 조회가 하나 준다. 동의·철회를 쌓기만 하고 마지막 원소를 지금 상태로 본다. SQL로 뒤에 붙여 동시 요청에도 기록이 사라지지 않는다 |
-| 32 | 드물게 쓰는 조회에는 인덱스를 두지 않음 | 탈퇴·탈취 감지 때만 쓰는 회원별 조회는 프리런칭 규모(회원 100명)에서 인덱스 없이 충분하다 |
+| 32 | 드물게 쓰는 조회와 작은 표의 조회에는 인덱스를 두지 않음 | 탈퇴·탈취 감지 때만 쓰는 회원별 조회와, 하루 한도를 셀 때마다 쓰지만 회원 수만큼만 행이 있는 `member_credential`의 같은 계정 회원 찾기는 프리런칭 규모(회원 100명)에서 인덱스 없이 충분하다 |
 | 33 | 채팅 테이블은 `chat_` 접두 | 대화·메시지·관련 저장물이 한 기능임을 이름으로 묶는다. PK·인덱스·시퀀스 이름도 테이블 이름에 맞춘다 |
 | 34 | 다시 묻기는 같은 답변 행의 `attempt`를 올림 | 새 행을 만들지 않아 대화 순서와 하루 질문 수가 흔들리지 않는다. 늦게 끝난 옛 시도는 `attempt` 조건에 걸려 결과를 버린다 |
 | 35 | 임베딩은 저장물 `version` 조건부로 덮어씀, 대기 중 EMBED 작업은 하나 | 분석이 연달아 끝나도 작업이 쌓이지 않고, 늦게 끝난 옛 작업이 새 벡터를 덮지 않는다. 실행 중 작업은 묶지 않아 그 뒤 바뀐 저장물도 다시 임베딩된다 |
