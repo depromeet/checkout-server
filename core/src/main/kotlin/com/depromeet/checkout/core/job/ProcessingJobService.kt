@@ -126,7 +126,12 @@ class ProcessingJobService(
         jobQueue.publish(job.id!!)
         true
     } catch (e: Exception) {
-        log.warn("멈춘 작업을 다시 발행하지 못했다: jobId={}, cause={}", job.id, e.javaClass.simpleName)
+        log.warn(
+            "멈춘 작업을 다시 발행하지 못했다: jobId={}, savedItemId={}, cause={}",
+            job.id,
+            job.savedItemId,
+            causeName(e),
+        )
         false
     }
 

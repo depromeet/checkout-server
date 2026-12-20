@@ -259,8 +259,24 @@ class ProcessingJobServiceTest {
         val count = service.republishStale()
 
         assertEquals(1, count)
-        assertTrue(output.out.contains("멈춘 작업을 다시 발행하지 못했다: jobId=${failing.id}"))
-        assertTrue(output.out.contains("멈춘 작업을 다시 발행했다: count=1, jobs=${other.id}:QUEUED"))
+        val failed = output.lineWith("멈춘 작업을 다시 발행하지 못했다")
+        assertTrue(" WARN " in failed, failed)
+        assertTrue(
+            failed.endsWith("jobId=${failing.id}, savedItemId=${failing.savedItemId}, cause=RuntimeException"),
+            failed,
+        )
+        assertTrue(output.lineWith("멈춘 작업을 다시 발행했다").endsWith("count=1, jobIds=${listOf(other.id)}"))
+    }
+
+    @Test
+    fun `다시 발행하지 못한 로그는 원인이 AppException 이면 에러 코드 이름을 남긴다`(output: CapturedOutput) {
+        val failing = publishedJob()
+        clock.advance(settings.republishAfter.plusSeconds(1))
+        jobQueue.onPublish = { throw AppException(LlmError.LLM_UNAVAILABLE, "status=503") }
+
+        service.republishStale()
+
+        assertTrue(output.lineWith("멈춘 작업을 다시 발행하지 못했다").endsWith("cause=LLM_UNAVAILABLE"))
     }
 
     @Test
