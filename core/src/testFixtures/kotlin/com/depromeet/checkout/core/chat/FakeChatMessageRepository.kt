@@ -43,8 +43,8 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     override fun existsGenerating(chatId: Long): Boolean =
         messages.values.any { it.chatId == chatId && it.status == ChatMessageStatus.GENERATING }
 
-    override fun countAnswersSince(memberId: Long, since: Instant): Int = messages.values.count {
-        chatRepository.findById(it.chatId)?.memberId == memberId &&
+    override fun countAnswersSince(memberIds: Collection<Long>, since: Instant): Int = messages.values.count {
+        chatRepository.findById(it.chatId)?.memberId in memberIds &&
             it.role == ChatMessageRole.ASSISTANT &&
             it.status != ChatMessageStatus.FAILED &&
             !it.createdAt.isBefore(since)

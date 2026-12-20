@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.llm
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.MemberAccountService
 import org.springframework.stereotype.Service
 import java.time.Clock
 
@@ -15,10 +16,11 @@ class LlmService(
     private val llmClient: LlmClient,
     private val embeddingClient: EmbeddingClient,
     private val usageRepository: LlmUsageRepository,
+    memberAccountService: MemberAccountService,
     settings: LlmUsageSettings,
     private val clock: Clock,
 ) {
-    private val usageGuard = LlmUsageGuard(usageRepository, settings, clock)
+    private val usageGuard = LlmUsageGuard(usageRepository, memberAccountService, settings, clock)
 
     /**
      * 상한에 걸리면 호출하지 않고 [LlmError.LLM_LIMIT_EXCEEDED] 를 던진다. 호출 실패는 [LlmClient] 가 던진 예외가 그대로 나가고

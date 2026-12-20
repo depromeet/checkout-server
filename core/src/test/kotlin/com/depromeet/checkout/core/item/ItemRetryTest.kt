@@ -14,6 +14,8 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
@@ -306,6 +308,17 @@ class ItemRetryTest {
         val itemId = failed(ItemFailReason.DAILY_LIMIT, failedAt = TODAY_START)
 
         assertEquals(ItemRetryState.WAIT_NEXT_DAY, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 다시 정리 횟수를 이어 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        repeat(2) { service.retry(before, failed(ItemFailReason.TEMPORARY, owner = before)) }
+        val after = members.withdrawAndSignUpAgain(before)
+        val itemId = failed(ItemFailReason.TEMPORARY, owner = after)
+
+        assertError(ItemError.ITEM_RETRY_LIMIT_EXCEEDED) { service.retry(after, itemId) }
+        assertEquals(2, service.limits(after).retry.used)
     }
 
     @Test

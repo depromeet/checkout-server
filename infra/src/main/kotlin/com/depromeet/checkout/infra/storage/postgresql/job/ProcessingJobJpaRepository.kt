@@ -227,31 +227,31 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     fun findActiveRetry(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
 
     /**
-     * 회원의 재분류 작업 수. 회원의 저장물(idx_saved_item_member_created_all)에서 저장물의 작업(idx_processing_job_saved_item)으로 간다.
+     * 회원들의 재분류 작업 수. 회원의 저장물(idx_saved_item_member_created_all)에서 저장물의 작업(idx_processing_job_saved_item)으로 간다.
      * 지운 저장물도 센다.
      */
     @Query(
         value = """
             select count(*) from processing_job j
             join saved_item i on i.id = j.saved_item_id
-            where i.member_id = :memberId and j.job_type = 'ANALYZE' and j.reason = 'CATEGORY_CHANGED'
+            where i.member_id in (:memberIds) and j.job_type = 'ANALYZE' and j.reason = 'CATEGORY_CHANGED'
               and j.created_at >= :since
         """,
         nativeQuery = true,
     )
-    fun countReclassifySince(@Param("memberId") memberId: Long, @Param("since") since: Instant): Long
+    fun countReclassifySince(@Param("memberIds") memberIds: Collection<Long>, @Param("since") since: Instant): Long
 
-    /** 회원의 다시 정리 작업 수. [countReclassifySince] 와 같은 길로 간다. 지운 저장물도 센다. */
+    /** 회원들의 다시 정리 작업 수. [countReclassifySince] 와 같은 길로 간다. 지운 저장물도 센다. */
     @Query(
         value = """
             select count(*) from processing_job j
             join saved_item i on i.id = j.saved_item_id
-            where i.member_id = :memberId and j.job_type = 'ANALYZE' and j.reason = 'RETRY'
+            where i.member_id in (:memberIds) and j.job_type = 'ANALYZE' and j.reason = 'RETRY'
               and j.created_at >= :since
         """,
         nativeQuery = true,
     )
-    fun countRetrySince(@Param("memberId") memberId: Long, @Param("since") since: Instant): Long
+    fun countRetrySince(@Param("memberIds") memberIds: Collection<Long>, @Param("since") since: Instant): Long
 
     /** 저장물마다 마지막으로 [errorCode] 로 실패한 작업이 끝난 시각. 자동 분류 정리 작업은 뺀다. idx_processing_job_saved_item 을 탄다. */
     @Query(

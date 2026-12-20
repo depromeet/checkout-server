@@ -64,7 +64,7 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
         val itemId = item()
         jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
 
-        assertEquals(0, jobRepository.countReclassifySince(MEMBER, TODAY_START))
+        assertEquals(0, jobRepository.countReclassifySince(setOf(MEMBER), TODAY_START))
     }
 
     @Test
@@ -111,7 +111,7 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
         jobRepository.create(ProcessingJob.create(item(), JobType.ANALYZE, JobReason.RETRY, NOW))
         create(item(memberId = OTHER_MEMBER))
 
-        val count = jobRepository.countReclassifySince(MEMBER, TODAY_START)
+        val count = jobRepository.countReclassifySince(setOf(MEMBER), TODAY_START)
 
         assertEquals(3, count)
     }

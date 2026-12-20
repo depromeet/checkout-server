@@ -129,6 +129,27 @@ class JpaMemberRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `같은 카카오 계정으로 탈퇴하고 다시 가입한 회원들을 함께 찾는다`() {
+        val first = signUp("kakao-same-account")
+        memberRepository.withdraw(first.withdraw(LATER))
+        val second = signUp("kakao-same-account")
+        memberRepository.withdraw(second.withdraw(LATER))
+        val third = signUp("kakao-same-account")
+        signUp("kakao-other-account")
+
+        val ids = memberRepository.findSameAccountMemberIds(third.id!!)
+
+        assertEquals(setOf(first.id, second.id, third.id), ids)
+    }
+
+    @Test
+    fun `로그인 수단이 없는 회원은 같은 계정 회원이 없다`() {
+        val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
+
+        assertEquals(emptySet(), memberRepository.findSameAccountMemberIds(memberId))
+    }
+
+    @Test
     fun `연결을 끊은 카카오 계정으로 다시 가입할 수 있다`() {
         val oldMemberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
         memberRepository.saveCredential(
@@ -284,6 +305,9 @@ class JpaMemberRepositoryTest : StorageTest() {
 
         assertEquals(emptyList(), memberRepository.findById(member.id!!)!!.termsAgreements)
     }
+
+    private fun signUp(providerUserId: String): Member =
+        memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, providerUserId).signedUpMember()
 
     private fun record(type: TermsType, action: TermsAction, secondsAfter: Long) =
         TermsAgreement(type, type.currentVersion, action, NOW.plusSeconds(secondsAfter))

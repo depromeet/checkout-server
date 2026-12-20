@@ -12,6 +12,8 @@ import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
@@ -122,6 +124,18 @@ class ItemReclassifyTest {
 
         assertEquals(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, error.errorCode)
         assertEquals(1, service.limits(memberId).reclassify.used)
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 재분류 횟수를 이어 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        repeat(2) { service.reclassify(before, unclassified(owner = before)) }
+        val after = members.withdrawAndSignUpAgain(before)
+
+        val error = assertFailsWith<AppException> { service.reclassify(after, unclassified(owner = after)) }
+
+        assertEquals(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED, error.errorCode)
+        assertEquals(2, service.limits(after).reclassify.used)
     }
 
     @Test
@@ -288,8 +302,8 @@ class ItemReclassifyTest {
     }
 
     /** 정리가 끝난 미분류 저장물. 저장할 때 쓴 메모가 있고 분류한 적이 없어 재분류를 요청할 수 있다. */
-    private fun unclassified(): Long = items.put(
-        savedItem(memberId = memberId, category = null, memo = "메모", memoWrittenAt = SAVED_AT, createdAt = SAVED_AT),
+    private fun unclassified(owner: Long = memberId): Long = items.put(
+        savedItem(memberId = owner, category = null, memo = "메모", memoWrittenAt = SAVED_AT, createdAt = SAVED_AT),
     ).id!!
 
     private fun finishLatestJob(itemId: Long) {

@@ -16,6 +16,7 @@ import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import org.junit.jupiter.api.Test
@@ -45,6 +46,7 @@ class ItemMemoClassifyOnFailureTest {
         FakeLlmClient(),
         embeddingClient,
         FakeLlmUsageRepository(),
+        MemberAccountService(FakeMemberRepository()),
         LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         clock,
     )

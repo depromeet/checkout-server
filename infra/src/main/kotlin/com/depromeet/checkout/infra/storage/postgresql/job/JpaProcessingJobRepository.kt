@@ -92,11 +92,11 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
         jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.ANALYZE)
             ?.toDomain()
 
-    override fun countReclassifySince(memberId: Long, since: Instant): Long =
-        jobJpaRepository.countReclassifySince(memberId, since)
+    override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long =
+        jobJpaRepository.countReclassifySince(memberIds, since)
 
-    override fun countRetrySince(memberId: Long, since: Instant): Long =
-        jobJpaRepository.countRetrySince(memberId, since)
+    override fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long =
+        jobJpaRepository.countRetrySince(memberIds, since)
 
     override fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
         if (savedItemIds.isEmpty()) {

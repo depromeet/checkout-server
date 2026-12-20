@@ -42,8 +42,8 @@ class JpaChatMessageRepository(
     override fun existsGenerating(chatId: Long): Boolean =
         messageJpaRepository.existsByChatIdAndStatus(chatId, ChatMessageStatus.GENERATING)
 
-    override fun countAnswersSince(memberId: Long, since: Instant): Int =
-        messageJpaRepository.countAnswers(memberId, ChatMessageRole.ASSISTANT, COUNTED, since).toInt()
+    override fun countAnswersSince(memberIds: Collection<Long>, since: Instant): Int =
+        messageJpaRepository.countAnswers(memberIds, ChatMessageRole.ASSISTANT, COUNTED, since).toInt()
 
     @Transactional
     override fun saveReferences(references: List<ChatMessageReference>): List<ChatMessageReference> =

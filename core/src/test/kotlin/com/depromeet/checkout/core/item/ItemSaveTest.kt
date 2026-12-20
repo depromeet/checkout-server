@@ -11,6 +11,8 @@ import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -172,6 +174,28 @@ class ItemSaveTest {
 
         assertEquals(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, e.errorCode)
         assertEquals(3, items.all().size)
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 저장 개수를 이어 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        (1..3).forEach { service.save(before, "https://example.com/$it", null) }
+        val after = members.withdrawAndSignUpAgain(before)
+
+        val e = assertFailsWith<AppException> { service.save(after, "https://example.com/4", null) }
+
+        assertEquals(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, e.errorCode)
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입한 회원의 오늘 남은 한도는 예전 회원의 저장을 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        service.save(before, "https://example.com/a", null)
+        val after = members.withdrawAndSignUpAgain(before)
+
+        val limits = service.limits(after)
+
+        assertEquals(1, limits.save.used)
     }
 
     @Test
