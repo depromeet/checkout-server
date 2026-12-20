@@ -4,7 +4,7 @@ package com.depromeet.checkout.core.item
  * 채팅 검색 설정. 값은 실행 모듈이 채운다(`item.search.*`).
  *
  * @property minSimilarity 질문 벡터와의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다.
- *   기본값은 실험(docs/llm-evaluation.md 9절)의 잠정값 0.62 다
+ *   기본값은 실험(docs/llm-evaluation.md 9절)으로 정한 0.62 다
  */
 data class ItemSearchSettings(val minSimilarity: Double) {
     init {

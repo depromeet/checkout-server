@@ -96,7 +96,7 @@ worker:
 item:
   # 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다(spec be/api-import.md 2절).
   processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
-  # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 5초마다 확인하는 것에 맞춘다.
+  # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 확인하는 기본 간격(5초)에 맞춘다.
   processing-deadline-check-interval: PT5S
   limit:
     # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. 값은 PRD 4-1 하루 한도를 따른다.
