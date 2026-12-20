@@ -108,7 +108,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 | `core` | 도메인 모델, 서비스, 경계 인터페이스(저장소 · 외부 연동), 에러 코드 |
 | `infra` | 경계 인터페이스 구현: DB(`storage`), LLM · 링크 · 카카오 · SQS(`external`), 토큰(`security`) |
 | `api` | 컨트롤러, 요청 · 응답 DTO, 설정. 지금 유일한 실행 모듈 |
-| `worker` | 작업 큐 수신(`job`), 예약 작업(`schedule`). 지금은 `api`에 포함돼 실행된다 |
+| `worker` | 작업 큐 수신(`job`), 예약 작업(`schedule`) |
 
 `api`는 `infra` · `worker`를 `runtimeOnly`로만 의존한다. 컨트롤러가 JPA 엔티티나 LLM 클라이언트를 직접 쓰면 컴파일되지 않는다.
 
@@ -120,11 +120,9 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 | --- | --- |
 | 의존이 안쪽(`core`)을 향한다 | 서비스마다 두는 입력 인터페이스. 컨트롤러가 서비스 클래스를 직접 부른다 |
 | 바깥으로 나가는 경계의 인터페이스 | 유스케이스마다 클래스 하나. 기능 단위 서비스에 메서드로 둔다 |
-| 도메인 모델과 JPA 엔티티 분리 | 계층마다의 모델 변환. 컨트롤러와 저장소 구현 두 곳에서만 변환한다 |
+| 도메인 모델과 JPA 엔티티 분리 | 계층마다의 모델 변환. 주로 컨트롤러와 저장소 구현에서 변환한다 |
 
 **Boundaries enforced by the compiler.** 코드 대부분을 AI 에이전트와 함께 쓰기 때문에, 지키려는 규칙을 문서가 아니라 Gradle 모듈 경계로 강제한다. 문서로 둔 규칙은 잊히지만 컴파일 오류는 무시할 수 없다.
-
-**Room to scale without rewrites.** 진입점이 `api` · `worker` 모듈로 나뉘어 있어, worker를 따로 띄워도 서비스 코드는 그대로다. 지금은 한 컨테이너로 운영 비용을 줄인다.
 
 경계마다 막는 것, 패키지 규칙, 정한 이유는 [docs/architecture.md](docs/architecture.md) 5 · 6 · 10절에 있다.
 
@@ -136,7 +134,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 CLAUDE.md              항상 읽힘     프로젝트 소개, 빌드, 공통 작업 규칙, 아래로 가는 표
 .claude/rules/         규칙의 원본
 ├── architecture.md    항상 읽힘     모듈, 위치와 이름, 호출, 도메인 모델, 트랜잭션
-├── api.md · worker.md 그 모듈을 다룰 때
+├── api.md · worker.md 그 모듈의 main 코드를 다룰 때
 ├── storage.md         DB · 마이그레이션을 다룰 때
 ├── external.md        외부 연동을 다룰 때
 ├── testing.md         테스트를 다룰 때
