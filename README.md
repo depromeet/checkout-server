@@ -52,7 +52,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 | --- | --- | --- |
 | `DB_NAME` · `DB_USERNAME` · `DB_PASSWORD` | 필수. Compose가 이 값으로 DB를 만든다 | 필수 |
 | `DB_URL` | 필수. 예: `jdbc:postgresql://localhost:5432/<DB_NAME>` | 넣지 않는다. Compose가 `DB_NAME`으로 만든다 |
-| `SQS_QUEUE_URL` · `SQS_REGION` · `SQS_ENDPOINT` | 비우면 로컬 ElasticMQ(`team1-jobs`)를 쓴다 | URL · 리전은 필수, `SQS_ENDPOINT`는 비운다 |
+| `SQS_QUEUE_URL` · `SQS_REGION` · `SQS_ENDPOINT` | `.env`에 없으면 로컬 ElasticMQ(`team1-jobs`)를 쓴다 | URL · 리전은 필수, `SQS_ENDPOINT`는 비운다 |
 | `JWT_SECRET` | 비우면 임시 키로 뜬다. 재시작하면 토큰이 무효가 된다 | 없으면 뜨지 않는다 |
 | `KAKAO_CLIENT_ID` · `KAKAO_CLIENT_SECRET` · `KAKAO_ALLOWED_REDIRECT_URIS` | 비우면 경고만 남기고 로그인이 실패한다 | 없으면 뜨지 않는다 |
 | `ANTHROPIC_API_KEY` · `GEMINI_API_KEY` | 비우면 경고만 남기고 LLM 호출이 실패한다. 임베딩은 Gemini 키가 있어야 한다 | 둘 다 없으면 뜨지 않는다 |
@@ -94,7 +94,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 큐 설정과 재시도, 서버 구성의 세부는 [docs/deployment.md](docs/deployment.md) 6 · 7절, 배포 구성의 이유는 [docs/architecture.md](docs/architecture.md) 4절에 있다.
 
 > [!NOTE]
-> api와 worker는 코드에서 나뉜 모듈이고, 배포 단위는 지금 `app` 컨테이너 하나다. 역할은 `WORKER_ENABLED`(작업 큐 수신)와 `SCHEDULER_ENABLED`(예약 작업)로 켜고 끈다. 같은 이미지를 역할 플래그만 바꿔 컨테이너 둘로 띄우는 것은 코드 변경 없이 가능하다. worker 증설은 이 방식을 전제로 한다.
+> api와 worker는 코드에서 나뉜 모듈이고, 배포 단위는 지금 `app` 컨테이너 하나다. 역할은 `WORKER_ENABLED`(작업 큐 수신)와 `SCHEDULER_ENABLED`(예약 작업)로 켜고 끈다. 지금도 같은 이미지를 역할 플래그만 바꿔 컨테이너 둘로 띄울 수 있다. worker를 따로 배포할 때 하는 일은 [docs/architecture.md](docs/architecture.md) 5절 "확장할 때 하는 일"에 있다.
 
 ## Module Architecture
 
@@ -140,7 +140,7 @@ CLAUDE.md              항상 읽힘     프로젝트 소개, 빌드, 공통 작
 ├── storage.md         DB · 마이그레이션을 다룰 때
 ├── external.md        외부 연동을 다룰 때
 ├── testing.md         테스트를 다룰 때
-└── logging.md         로그 · 관측 설정을 다룰 때
+└── logging.md         main 코드 · 관측 설정을 다룰 때
 .claude/skills/        next-story · plan-sync · doc-check
 docs/                  필요할 때만   구조 설명, 그림, 정한 이유
 ```
