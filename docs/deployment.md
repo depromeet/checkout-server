@@ -191,13 +191,20 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 
 **운영 서버 접속** (`prod/server`)
 
-- 공개 포트는 80, 443뿐이다. SSH(22)는 열지 않고, 접속과 서버 명령은 SSM으로 한다. 맥에는 Session Manager 플러그인(`brew install --cask session-manager-plugin`)이 필요하다.
+- 공개 포트는 80, 443이다. 접속과 서버 명령은 SSM으로 한다. 맥에는 Session Manager 플러그인(`brew install --cask session-manager-plugin`)이 필요하다.
   - 접속: `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID>`. 노드 ID(`mi-…`)는 `aws ssm describe-instance-information`으로 본다. `ssm-user`로 들어간다.
   - 명령만 보낼 때: `aws ssm send-command --document-name AWS-RunShellScript`. 명령은 `sh`로 실행된다.
 - 서버의 AWS CLI는 SSM 노드 역할(`checkout-prod-node`) 자격 증명을 쓴다. 이 자격 증명은 root에만 있어서 Run Command(root로 실행)에서는 바로 쓰이고, Session Manager 세션(`ssm-user`)에서는 `sudo`로 실행해야 한다.
 - 노드 역할로는 앱 환경변수(`/checkout/prod/env/`) 읽기, 백업 버킷 `postgres/`(DB 덤프)·`logs/`(로그 원본)에 없는 이름으로 올리기(`aws s3api put-object --if-none-match '*'`, 덮어쓰기 불가)만 된다. 다른 경로의 파라미터 읽기는 명시적으로 거부한다(SSM 에이전트용 AWS 관리 정책이 파라미터 읽기를 넓게 허용하기 때문). 앱 SQS 키는 고정 IP에서만 쓸 수 있다.
 - 인스턴스를 새로 만들면(요금제 변경 등) 고정 IP 연결과 공개 포트 설정도 다시 만든다(`replace_triggered_by`). 새 인스턴스는 Lightsail 기본 포트(22 포함)로 뜨기 때문이다. 고정 IP는 따로 된 자원이라 주소는 그대로다.
 - user_data는 Lightsail이 자기 스크립트를 앞에 붙여 `sh`로 실행한다. 그래서 `sh` 껍데기가 설치 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`, bash)를 써서 실행한다. 설치가 중간에 멈추면 고쳐서 이 파일을 다시 실행한다.
+
+**DB 조회**
+
+- postgres는 서버 안(`127.0.0.1:5432`)에서만 열려 있다. 바깥에서는 SSM 포트 포워딩으로 붙는다. 22번은 닫혀 있어 SSH 터널은 쓰지 않는다.
+- SSM 포트 포워딩: 내 터미널에서 아래 명령을 켜 둔 동안 `localhost:15432`로 붙는다.
+  `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID> --document-name AWS-StartPortForwardingSession --parameters 'portNumber=5432,localPortNumber=15432'`
+- DB 이름·사용자·비밀번호는 SSM `/checkout/prod/env/`의 `DB_NAME`·`DB_USERNAME`·`DB_PASSWORD`다. 비밀번호는 관리자가 자기 터미널에서 읽는다(`aws ssm get-parameter --name /checkout/prod/env/DB_PASSWORD --with-decryption --profile checkout-prod`). 이 계정은 앱 계정이라 쓰기가 되므로 데이터 소스의 Read-only를 켠다.
 
 새 서버를 SSM에 등록하는 순서(서버를 새로 만들 때만):
 
@@ -381,10 +388,11 @@ pbcopy </dev/null
 | --- | --- |
 | 서버 | Lightsail `checkout-prod`, 서울, 4GB 메모리(쓸 수 있는 메모리 3,832MB)·2 vCPU·80GB |
 | 주소 | `api.check-out.dev`(API), `grafana.check-out.dev`(Grafana). Porkbun A 레코드 둘이 같은 고정 IP를 가리킨다(AAAA 레코드는 두지 않는다. 서버를 새로 만들면 IPv6 주소가 바뀐다) |
-| 접속·실행 | SSM으로만 접속한다(위 "운영 서버 접속"). 파일·스크립트·`docker compose`는 root로 실행한다 |
+| 접속·실행 | SSM으로 접속한다(위 "운영 서버 접속"). 파일·스크립트·`docker compose`는 root로 실행한다 |
 | `.env` | `write-env.sh`가 SSM Parameter Store에서 만든다(root 600). 서버에서 손으로 고치지 않는다 |
 | 이미지 태그 | `production` 이력 태그@digest(`production-<UTC 시각>-<커밋 7자리>@sha256:<64자리>`). 배포·되돌리기(`deploy.sh`)가 `.env`의 `APP_IMAGE_TAG`를 바꾸고, `write-env.sh`는 이 값을 유지한다(`.env`가 없을 때만 `production`) |
-| 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다 |
+| 바깥에 여는 경로 | API 주소는 우리 API(`/api/v1/*`)와 상태 확인(`/actuator/health`)만 앱으로 넘긴다. 나머지 경로(Swagger, `/actuator`의 다른 경로, 인터넷 전체를 훑는 스캐너의 경로 등)는 Caddy가 앱까지 보내지 않고 404로 끝낸다. 허용 목록은 접두어라 `/api/v1` 아래에 API를 추가할 때는 Caddyfile을 고치지 않는다. `/api/v1` 밖에 경로를 만들면 `ApiPathPrefixTest`(api)가 실패하므로, 그때 Caddyfile의 허용 목록을 같은 PR에서 고친다. `test-scripts.sh`가 Caddyfile의 허용 목록을 확인한다 |
+| 로그 | 모든 컨테이너가 journald 드라이버(태그는 컨테이너 이름). 앱은 JSON 한 줄씩(ECS 형식, `application-prod.yml`). Caddy 접속 로그는 JSON이고, 상태 확인 요청은 남기지 않으며 주소의 쿼리 문자열과 요청 헤더를 지운다. 허용 목록 밖이라 막은 요청은 남기되 `"blocked":"true"`를 붙인다 |
 | DB 백업 | `backup.sh`를 systemd 타이머 `checkout-backup.timer`가 매일 18:30 UTC(03:30 KST, 자동 스냅샷 30분 뒤)에 실행한다 |
 | 서버 스냅샷 | 자동 스냅샷 매일 18:00 UTC(03:00 KST), 최근 7개. 인스턴스를 지우면 함께 지워져서 주간 수동 스냅샷을 따로 둔다: 매주 월요일 04:10 KST에 Scheduler가 Step Functions(`snapshots.tf`)를 실행해 `checkout-prod-weekly-<KST 날짜>`를 찍고, 새 스냅샷이 available이 된 뒤에만(2분 간격으로 45번, 90분 남짓 확인) available인 weekly 스냅샷 최신 4개를 남기고 지운다. error 상태 weekly 스냅샷도 지운다. 찍지 못하거나 새 스냅샷이 error가 되면 아무것도 지우지 않는다. 매일 04:30 KST에는 같은 상태 머신이 점검으로 돌아(`mode=check`) 만든 지 30일 넘은 weekly 스냅샷을 개수와 상관없이 지우고(백업 보관 30일. 완성 확인 없이 돌아서, 새로 찍지 못하는 상태가 30일 넘게 이어지면 마지막 것도 지워진다. 아래 "죽은 서버 조사" 4), available인 weekly 스냅샷 가운데 최근 8일 안에 찍은 것이 없으면 알린다. 스냅샷 목록이 한 페이지를 넘으면 아무것도 지우지 않고 알린다. 상태 머신 안에서 실패하면 보안 알림 메일로 온다. Scheduler가 상태 머신을 시작하지 못하면 메일이 오지 않는다. 주간 찍기가 시작되지 않은 것은 매일 점검의 8일 알림으로 잡히지만, 매일 점검 자체가 시작되지 않는 것은 잡지 못한다. 지우기는 태그 `checkout-snapshot=weekly`가 붙은 스냅샷만 할 수 있다. 확인은 `aws lightsail get-instance-snapshots`, 손으로 찍기는 `aws stepfunctions start-execution --state-machine-arn <checkout-prod-weekly-snapshot ARN> --input '{"mode":"take"}'`(같은 날 두 번이면 이름이 겹쳐 실패한다), 점검은 `{"mode":"check"}` |
 | 관측 | 서버 안 Alloy·Loki·Prometheus·Tempo·Grafana. Grafana는 Cognito 로그인을 거쳐 공개 주소로 본다. 로그 원본은 `log-archive.sh`가 30분마다 S3 `logs/`에 올린다(아래 "운영 서버 관측") |
@@ -563,8 +571,8 @@ cd /srv/checkout && docker inspect --format '{{index .RepoDigests 0}}' "$(docker
 | 에러 | 5xx 비율과 건수(1건 노랑, 1% 빨강). 4xx 는 요청 쪽 사정이라 넣지 않는다 | Caddy 접속 로그의 `status` |
 | 포화 | DB 커넥션 풀(쓰는 커넥션 / 풀 크기), JVM 힙, 앱 메모리(컨테이너 상한 `mem_limit` 대비), 서버 CPU · 메모리, 그래프에는 디스크와 커넥션을 기다리는 요청 수도(70% 노랑, 85% 빨강) | Prometheus(앱 지표 · cAdvisor · node exporter) |
 
-- 지연 · 트래픽 · 에러는 사용자가 받은 응답 그대로를 Caddy 접속 로그(`{container="checkout-caddy-1"}`, 문구 `handled request`)로 센다. Grafana 주소로 온 요청은 뺀다. 상태 확인(`/actuator/health`)은 Caddy 가 접속 로그에 남기지 않는다.
-- Caddyfile 의 접속 로그 형식(`status` · `duration` · `request.host` 필드, `wrap json`)을 바꾸면 이 네 패널의 질의도 고친다.
+- 지연 · 트래픽 · 에러는 사용자가 받은 응답 그대로를 Caddy 접속 로그(`{container="checkout-caddy-1"}`, 문구 `handled request`)로 센다. Grafana 주소로 온 요청과 Caddy 가 막은 요청(`blocked` 필드가 `true`, 위 "바깥에 여는 경로")은 뺀다. 상태 확인(`/actuator/health`)은 Caddy 가 접속 로그에 남기지 않는다.
+- Caddyfile 의 접속 로그 형식(`status` · `duration` · `request.host` · `blocked` 필드, `wrap json`)을 바꾸면 이 네 패널의 질의도 고친다.
 
 **Grafana 접속**: `https://grafana.check-out.dev`. Caddy → oauth2-proxy → Grafana 순서로 간다. oauth2-proxy가 Cognito 로그인(이메일·비밀번호·OTP 앱)을 통과한 요청만 Grafana로 넘기고, Grafana는 oauth2-proxy가 붙인 이메일 헤더(`X-Forwarded-Email`)로 사람을 알아본다.
 
@@ -653,7 +661,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 
 **앱 지표**
 
-운영 앱만 `/actuator/prometheus`를 연다(`application-prod.yml`). 서버 안 Alloy가 30초마다 `app:8080`에서 읽고, DB 커넥션 풀(`hikaricp_connections*`)과 JVM 힙(`jvm_memory_*_bytes`의 `area="heap"`)만 Prometheus에 남긴다(시계열 약 12개). 나머지(요청 · 쿼리 시간 등)는 Caddy 로그와 트레이스로 보고, 모두 남기면 Prometheus 메모리를 많이 써서 버린다. Caddy는 `/actuator` 중 상태 확인(`/actuator/health`)만 바깥으로 넘기고 나머지는 404로 막는다(`test-scripts.sh`가 확인). 앱 보안 설정은 이 경로를 토큰 없이 받는다.
+운영 앱만 `/actuator/prometheus`를 연다(`application-prod.yml`). 서버 안 Alloy가 30초마다 `app:8080`에서 읽고, DB 커넥션 풀(`hikaricp_connections*`)과 JVM 힙(`jvm_memory_*_bytes`의 `area="heap"`)만 Prometheus에 남긴다(시계열 약 12개). 나머지(요청 · 쿼리 시간 등)는 Caddy 로그와 트레이스로 보고, 모두 남기면 Prometheus 메모리를 많이 써서 버린다. Caddy는 `/actuator` 중 상태 확인(`/actuator/health`)만 바깥으로 넘기고 나머지는 404로 막는다(위 "바깥에 여는 경로", `test-scripts.sh`가 확인). 앱 보안 설정은 이 경로를 토큰 없이 받는다.
 
 **트레이스**
 

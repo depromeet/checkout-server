@@ -28,7 +28,7 @@
     {
       "id": 101,
       "title": "지연",
-      "description": "위 기간 API 응답 시간의 p95(100번 중 95번은 이보다 빨랐다). 1초 넘으면 노랑, 3초 넘으면 빨강. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청과 상태 확인은 뺀다.",
+      "description": "위 기간 API 응답 시간의 p95(100번 중 95번은 이보다 빨랐다). 1초 넘으면 노랑, 3초 넘으면 빨강. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청, 상태 확인, Caddy 가 막은 요청(우리 API 경로가 아닌 것)은 뺀다.",
       "type": "stat",
       "datasource": {
         "type": "loki",
@@ -42,7 +42,7 @@
       },
       "targets": [
         {
-          "expr": "quantile_over_time(0.95, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | unwrap duration [$__range]) by ()",
+          "expr": "quantile_over_time(0.95, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | unwrap duration [$__range]) by ()",
           "legendFormat": "p95",
           "refId": "A",
           "datasource": {
@@ -111,7 +111,7 @@
     {
       "id": 102,
       "title": "트래픽",
-      "description": "위 기간 API 요청 수. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청과 상태 확인은 뺀다.",
+      "description": "위 기간 API 요청 수. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청, 상태 확인, Caddy 가 막은 요청(우리 API 경로가 아닌 것)은 뺀다.",
       "type": "stat",
       "datasource": {
         "type": "loki",
@@ -125,7 +125,7 @@
       },
       "targets": [
         {
-          "expr": "sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" [$__range]))",
+          "expr": "sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" [$__range]))",
           "legendFormat": "요청",
           "refId": "A",
           "datasource": {
@@ -186,7 +186,7 @@
     {
       "id": 103,
       "title": "에러 (5xx)",
-      "description": "위 기간 API 요청 중 5xx 응답 비율과 건수. 한 건이라도 있으면 노랑, 1% 넘으면 빨강. 5xx 는 서버 쪽 실패다(4xx 는 요청 쪽 사정이라 넣지 않는다). API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청과 상태 확인은 뺀다.",
+      "description": "위 기간 API 요청 중 5xx 응답 비율과 건수. 한 건이라도 있으면 노랑, 1% 넘으면 빨강. 5xx 는 서버 쪽 실패다(4xx 는 요청 쪽 사정이라 넣지 않는다). API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청, 상태 확인, Caddy 가 막은 요청(우리 API 경로가 아닌 것)은 뺀다.",
       "type": "stat",
       "datasource": {
         "type": "loki",
@@ -200,7 +200,7 @@
       },
       "targets": [
         {
-          "expr": "(sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | status >= 500 [$__range])) or vector(0)) / sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" [$__range]))",
+          "expr": "(sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | status >= 500 [$__range])) or vector(0)) / sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" [$__range]))",
           "legendFormat": "비율",
           "refId": "A",
           "datasource": {
@@ -210,7 +210,7 @@
           "queryType": "instant"
         },
         {
-          "expr": "sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | status >= 500 [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | status >= 500 [$__range])) or vector(0)",
           "legendFormat": "건수",
           "refId": "B",
           "datasource": {
@@ -506,7 +506,7 @@
     {
       "id": 105,
       "title": "지연: API 응답 시간",
-      "description": "1분마다 p50 · p95 · p99. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청과 상태 확인은 뺀다.",
+      "description": "1분마다 p50 · p95 · p99. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청, 상태 확인, Caddy 가 막은 요청(우리 API 경로가 아닌 것)은 뺀다.",
       "type": "timeseries",
       "datasource": {
         "type": "loki",
@@ -521,7 +521,7 @@
       "interval": "1m",
       "targets": [
         {
-          "expr": "quantile_over_time(0.5, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | unwrap duration [$__auto]) by ()",
+          "expr": "quantile_over_time(0.5, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | unwrap duration [$__auto]) by ()",
           "legendFormat": "p50",
           "refId": "A",
           "datasource": {
@@ -530,7 +530,7 @@
           }
         },
         {
-          "expr": "quantile_over_time(0.95, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | unwrap duration [$__auto]) by ()",
+          "expr": "quantile_over_time(0.95, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | unwrap duration [$__auto]) by ()",
           "legendFormat": "p95",
           "refId": "B",
           "datasource": {
@@ -539,7 +539,7 @@
           }
         },
         {
-          "expr": "quantile_over_time(0.99, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | unwrap duration [$__auto]) by ()",
+          "expr": "quantile_over_time(0.99, {container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | unwrap duration [$__auto]) by ()",
           "legendFormat": "p99",
           "refId": "C",
           "datasource": {
@@ -623,7 +623,7 @@
     {
       "id": 106,
       "title": "트래픽: API 요청 수",
-      "description": "1분마다 응답 상태별 요청 수. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청과 상태 확인은 뺀다.",
+      "description": "1분마다 응답 상태별 요청 수. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청, 상태 확인, Caddy 가 막은 요청(우리 API 경로가 아닌 것)은 뺀다.",
       "type": "timeseries",
       "datasource": {
         "type": "loki",
@@ -638,7 +638,7 @@
       "interval": "1m",
       "targets": [
         {
-          "expr": "sum by (class)(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | label_format class=`{{ regexReplaceAll \"^(.).*$\" .status \"${1}xx\" }}` [$__auto]))",
+          "expr": "sum by (class)(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | label_format class=`{{ regexReplaceAll \"^(.).*$\" .status \"${1}xx\" }}` [$__auto]))",
           "legendFormat": "{{class}}",
           "refId": "A",
           "datasource": {
@@ -741,7 +741,7 @@
     {
       "id": 107,
       "title": "에러: 5xx",
-      "description": "1분마다 5xx 건수(막대)와 비율(선, 오른쪽 축). 5xx 가 난 요청은 `운영 로그`에서 같은 시각의 ERROR 를 찾는다. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청과 상태 확인은 뺀다.",
+      "description": "1분마다 5xx 건수(막대)와 비율(선, 오른쪽 축). 5xx 가 난 요청은 `운영 로그`에서 같은 시각의 ERROR 를 찾는다. API 주소로 온 요청의 Caddy 접속 로그로 센다(사용자가 받은 그대로). Grafana 주소로 온 요청, 상태 확인, Caddy 가 막은 요청(우리 API 경로가 아닌 것)은 뺀다.",
       "type": "timeseries",
       "datasource": {
         "type": "loki",
@@ -756,7 +756,7 @@
       "interval": "1m",
       "targets": [
         {
-          "expr": "sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | status >= 500 [$__auto])) or vector(0)",
+          "expr": "sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | status >= 500 [$__auto])) or vector(0)",
           "legendFormat": "5xx 건수",
           "refId": "A",
           "datasource": {
@@ -765,7 +765,7 @@
           }
         },
         {
-          "expr": "(sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" | status >= 500 [$__auto])) or vector(0)) / sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\" | host !~ \"grafana[.].*\" [$__auto]))",
+          "expr": "(sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" | status >= 500 [$__auto])) or vector(0)) / sum(count_over_time({container=\"checkout-caddy-1\"} |= \"handled request\" | json status=\"status\", host=\"request.host\", duration=\"duration\", blocked=\"blocked\" | host !~ \"grafana[.].*\" | blocked != \"true\" [$__auto]))",
           "legendFormat": "5xx 비율",
           "refId": "B",
           "datasource": {

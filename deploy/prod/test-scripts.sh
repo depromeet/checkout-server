@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # deploy/prod 의 서버 스크립트(write-env.sh, backup.sh, log-archive.sh, deploy.sh, install.sh)를 가짜 aws·docker·journalctl 로 검사한다.
 # compose.yaml·Caddyfile 의 Grafana 로그인 경로(누구의 헤더를 믿는지)와 개발 Caddyfile 의 Loki 경로, 로그 대시보드의 도메인 규칙,
-# 트레이스 경로(앱 → Alloy → Tempo), 앱 지표를 바깥에 열지 않는지도 본다.
+# 트레이스 경로(앱 → Alloy → Tempo), 앱 지표를 바깥에 열지 않는지, 운영 Caddy 가 /api/v1/* 와 상태 확인만 앱으로 넘기는지도 본다.
 # 실행: deploy/prod/test-scripts.sh
 set -euo pipefail
 
@@ -437,6 +437,9 @@ grep -qF 'GF_SERVER_ROOT_URL: https://${GRAFANA_SITE_ADDRESS:?' "$work/svc-grafa
 grep -qF 'GF_AUTH_SIGNOUT_REDIRECT_URL: https://${COGNITO_DOMAIN:?' "$work/svc-grafana" || fail "compose: Grafana 로그아웃은 Cognito 로그인도 끊음"
 contains "$work/svc-grafana" "%2Foauth2%2Fsign_out" "compose: Cognito 로그아웃 뒤 oauth2-proxy 로그인도 끊음"
 has_line "$work/svc-grafana" '- "127.0.0.1:3000:3000"' "compose: 비상 접속(포트 포워딩) 길은 서버 안에서만 열림"
+service_block postgres >"$work/svc-postgres"
+has_line "$work/svc-postgres" '- "127.0.0.1:5432:5432"' "compose: DB 조회(포트 포워딩) 길은 서버 안에서만 열림"
+[[ $(grep -c '^      - "' "$work/svc-postgres") -eq 1 ]] || fail "compose: postgres 가 여는 포트는 서버 안 5432 하나"
 grep -qF 'GRAFANA_SITE_ADDRESS: ${GRAFANA_SITE_ADDRESS:?' "$work/svc-caddy" || fail "compose: Caddy 가 Grafana 주소를 받음"
 # Caddy 는 Grafana 주소를 oauth2-proxy 로만 넘기고, Grafana 로 바로 넘기는 곳은 없다.
 awk '$0 == "{$GRAFANA_SITE_ADDRESS} {" {f = 1} f {print} f && $0 == "}" {exit}' "$here/Caddyfile" >"$work/caddy-grafana"
@@ -499,9 +502,21 @@ contains "$here/observability/grafana/provisioning/datasources/datasources.yaml"
 contains "$here/../../api/src/main/resources/application-prod.yml" "include: health, prometheus" "app: 운영 앱은 앱 지표를 엶"
 grep -qE '^ +include: health$' "$here/../../api/src/main/resources/application.yml" || fail "app: 운영 밖(개발 서버 · 로컬)은 상태 확인만 엶"
 awk '$0 == "{$SITE_ADDRESS} {" {f = 1} f {print} f && $0 == "}" {exit}' "$here/Caddyfile" >"$work/caddy-api"
-has_line "$work/caddy-api" "path /actuator /actuator/*" "Caddyfile: API 사이트는 /actuator 를 막음"
-has_line "$work/caddy-api" "not path /actuator/health /actuator/health/*" "Caddyfile: /actuator 중 상태 확인만 넘김"
-has_line "$work/caddy-api" "respond @actuator 404" "Caddyfile: 막은 /actuator 는 404"
+
+### Caddyfile: API 사이트는 /api/v1/* 와 상태 확인만 앱으로 넘긴다(허용 목록)
+has_line "$work/caddy-api" "@notApi not path /api/v1/* /actuator/health" "Caddyfile: API 사이트는 /api/v1/* 와 /actuator/health 만 허용"
+has_line "$work/caddy-api" "respond @notApi 404" "Caddyfile: 허용 목록 밖 경로는 404"
+has_line "$work/caddy-api" "log_append @notApi blocked true" "Caddyfile: 막은 요청은 접속 로그에 blocked 를 붙임"
+dash="$here/observability/grafana/dashboards/overview.json"
+n_caddy=$({ grep -oF 'handled request' "$dash" || true; } | wc -l | tr -d ' ')
+n_unblocked=$({ grep -oF '| blocked != \"true\"' "$dash" || true; } | wc -l | tr -d ' ')
+n_extract=$({ grep -oF 'blocked=\"blocked\"' "$dash" || true; } | wc -l | tr -d ' ')
+[[ $n_caddy -gt 0 && $n_caddy -eq $n_unblocked && $n_caddy -eq $n_extract ]] || fail "대시보드: Caddy 접속 로그를 세는 질의($n_caddy)는 모두 blocked 를 꺼내($n_extract) 막은 요청을 뺌($n_unblocked)"
+[[ $(grep -c 'reverse_proxy' "$work/caddy-api") -eq 1 ]] || fail "Caddyfile: API 사이트는 한 곳으로만 넘김"
+[[ $(grep -c 'log_skip' "$work/caddy-api") -eq 1 ]] || fail "Caddyfile: 접속 로그에서 빼는 건 한 가지뿐(막은 요청은 남김)"
+has_line "$work/caddy-api" "log_skip @health" "Caddyfile: 접속 로그에서 빼는 건 상태 확인"
+has_line "$work/caddy-api" "@health path /actuator/health" "Caddyfile: 상태 확인은 /actuator/health 하나"
+
 contains "$here/observability/alloy/config.alloy" 'targets         = [{"__address__" = "app:8080", "job" = "app"}]' "alloy: 앱 지표는 서버 안 app:8080 에서 읽음"
 
 ### 개발 Caddyfile: 운영 Grafana 가 개발 Loki 를 읽는 길

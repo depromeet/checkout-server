@@ -71,6 +71,18 @@ class MemberControllerTest {
     }
 
     @Test
+    fun `약관 종류를 이름 대신 순서 번호로 보내면 400 으로 응답하고 동의하지 않는다`() {
+        listOf("""{"termsTypes":[0,1,2]}""", """{"termsTypes":["0","1"]}""").forEach { body ->
+            mockMvc
+                .perform(agree(TestJwt.token(42), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(authService)
+    }
+
+    @Test
     fun `약관 종류가 비어 있으면 400 으로 응답한다`() {
         mockMvc
             .perform(agree(TestJwt.token(42), """{"termsTypes":[]}"""))
