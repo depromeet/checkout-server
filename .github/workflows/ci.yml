@@ -5,7 +5,7 @@ name: CI
 #   - 그 밖의 브랜치 푸시(기능 브랜치, develop): 바뀐 모듈과 그 모듈에 의존하는 모듈의 테스트. 구조 테스트는 항상
 #   - production 푸시: 테스트를 돌리지 않는다. 트리가 같은 main 커밋의 CI 가 성공했는지 본다(release-image)
 # 이미지: develop·main 에 푸시되고 검사(test, docs)를 통과하면 GHCR 에 올린다. 지문(실행 jar, Dockerfile, .dockerignore 의 sha256)이 같은 이미지가 있으면 새로 만들지 않고 태그만 옮긴다.
-#   올린 뒤 브랜치별 최근 5개를 넘는 오래된 이미지를 정리한다(scripts/ci/cleanup-images.sh). production 이미지는 지우지 않는다.
+#   올린 뒤 브랜치별 최근 5개를 넘는 오래된 이미지를 정리한다(scripts/ci/cleanup-images.sh). production 이미지는 지우지 않는다. 지금은 DRY_RUN 이라 지울 목록만 출력한다.
 # 배포: develop 이미지를 올리면 개발 서버에 반영하고 상태 확인(/actuator/health)이 UP 인지 본다.
 #   production 에 푸시되면 main CI 가 성공한 같은 트리를 그 실행이 직접 빌드해 올리고, 올린 digest 로 운영 서버에 SSM 으로 반영한다.
 on:

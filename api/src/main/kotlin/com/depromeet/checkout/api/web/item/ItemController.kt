@@ -132,7 +132,7 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-8 카테고리 목록",
-        description = "고정 8개를 이 순서로 보여 준다. 구성은 PRD PROCESS-02 '구성 논의'가 닫힐 때까지 임시다.",
+        description = "고정 8개를 이 순서로 보여 준다. 구성과 이름은 PRD PROCESS-02 를 따른다.",
     )
     @GetMapping("/categories")
     fun categories(): ApiResponse<CategoryListResponse> =

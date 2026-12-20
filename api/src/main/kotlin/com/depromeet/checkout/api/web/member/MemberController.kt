@@ -51,8 +51,7 @@ class MemberController(private val authService: AuthService) {
 
     @Operation(
         summary = "A-6 약관 동의 상태",
-        description = "'개인정보 및 데이터 관리' 화면이 쓴다. 약관 종류마다 필수 여부, 지금 버전, 동의 여부, 마지막 동의 시각을 준다. " +
-            "spec 초안 모양이다.",
+        description = "'개인정보 및 데이터 관리' 화면이 쓴다. 약관 종류마다 필수 여부, 지금 버전, 동의 여부, 마지막 동의 시각을 준다.",
     )
     @GetMapping("/terms-agreements")
     fun termsAgreements(

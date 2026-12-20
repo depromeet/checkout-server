@@ -139,7 +139,7 @@ management:
       # 켜면 구간을 OTLP(http)로 보낸다. 받는 주소는 application-prod.yml 에 있다.
       enabled: ${TRACING_ENABLED:false}
     sampling:
-      # 프리런칭 요청 수가 적어 모든 요청을 남긴다.
+      # 요청 수가 적어 모든 요청을 남긴다.
       probability: 1.0
   # OpenTelemetry 스타터는 지표 · 로그도 OTLP 로 내보내려 한다. 지표는 Prometheus, 로그는 Loki 가 맡으므로 끈다.
   otlp:
