@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.metric.BehaviorEvent
@@ -33,7 +34,8 @@ class ChatQuestionSentEventTest {
         chatRepository,
         messageRepository,
         MemberConsentService(memberRepository),
-        ChatWriteService(chatRepository, messageRepository),
+        MemberAccountService(memberRepository),
+        ChatWriteService(chatRepository, messageRepository, MemberAccountService(memberRepository)),
         FakeChatAnswerRunner(),
         clock,
     )

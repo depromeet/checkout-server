@@ -29,6 +29,9 @@ class JpaMemberRepository(
     override fun findCredentials(memberId: Long): List<MemberCredential> =
         credentialJpaRepository.findByMemberId(memberId).map { it.toDomain() }
 
+    override fun findSameAccountMemberIds(memberId: Long): Set<Long> =
+        credentialJpaRepository.findSameAccountMemberIds(memberId).toSet()
+
     @Transactional
     override fun withdraw(member: Member): Boolean {
         val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다 id=${member.id}" }

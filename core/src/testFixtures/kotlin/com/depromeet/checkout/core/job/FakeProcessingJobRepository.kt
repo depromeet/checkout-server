@@ -189,16 +189,16 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
 
     @Synchronized
-    override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {
-        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) == memberId
+    override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
+        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) in memberIds
     }.toLong()
 
     @Synchronized
-    override fun countRetrySince(memberId: Long, since: Instant): Long = jobs.values.count {
+    override fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
         it.jobType == JobType.ANALYZE &&
             it.reason == JobReason.RETRY &&
             !it.createdAt.isBefore(since) &&
-            memberOf(it.savedItemId) == memberId
+            memberOf(it.savedItemId) in memberIds
     }.toLong()
 
     @Synchronized

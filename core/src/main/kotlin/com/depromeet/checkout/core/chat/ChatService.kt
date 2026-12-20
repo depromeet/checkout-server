@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -19,6 +20,7 @@ class ChatService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
     private val consentService: MemberConsentService,
+    private val memberAccountService: MemberAccountService,
     private val writer: ChatWriteService,
     private val runner: ChatAnswerRunner,
     private val clock: Clock,
@@ -111,8 +113,14 @@ class ChatService(
         return messages.map { ChatMessageView(it, it.isRetryable(lastId), references[it.id].orEmpty()) }
     }
 
-    private fun dailyLimit(memberId: Long, now: Instant) =
-        ChatDailyLimit.of(messageRepository.countAnswersSince(memberId, ChatDailyLimit.dayStart(now)), now)
+    /** 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 질문도 센다([MemberAccountService]). */
+    private fun dailyLimit(memberId: Long, now: Instant) = ChatDailyLimit.of(
+        messageRepository.countAnswersSince(
+            memberAccountService.sameAccountMemberIds(memberId),
+            ChatDailyLimit.dayStart(now),
+        ),
+        now,
+    )
 
     private fun notFound(memberId: Long, messageId: Long) =
         AppException(ChatError.CHAT_MESSAGE_NOT_FOUND, "memberId=$memberId, chatMessageId=$messageId")

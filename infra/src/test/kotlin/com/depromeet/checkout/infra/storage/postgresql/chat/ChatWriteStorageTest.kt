@@ -12,6 +12,8 @@ import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import com.depromeet.checkout.infra.storage.postgresql.transactionalProxy
 import org.junit.jupiter.api.Test
@@ -41,6 +43,9 @@ class ChatWriteStorageTest : StorageTest() {
     private lateinit var savedItemRepository: SavedItemRepository
 
     @Autowired
+    private lateinit var memberRepository: MemberRepository
+
+    @Autowired
     private lateinit var beanFactory: AutowireCapableBeanFactory
 
     /**
@@ -65,7 +70,9 @@ class ChatWriteStorageTest : StorageTest() {
                 if (isFirst()) releaseFirst.await(TIMEOUT_SECONDS, TimeUnit.SECONDS) else secondChecked.countDown()
             }
         }
-        val service = beanFactory.transactionalProxy(ChatWriteService(chats, messages))
+        val service = beanFactory.transactionalProxy(
+            ChatWriteService(chats, messages, MemberAccountService(memberRepository)),
+        )
         val askedAt = dbNow()
         val results = ConcurrentHashMap<String, Result<Pair<ChatMessage, ChatMessage>>>()
 
@@ -97,7 +104,9 @@ class ChatWriteStorageTest : StorageTest() {
                 messageRepository.save(message)
             }
         }
-        val service = beanFactory.transactionalProxy(ChatWriteService(chatRepository, messages))
+        val service = beanFactory.transactionalProxy(
+            ChatWriteService(chatRepository, messages, MemberAccountService(memberRepository)),
+        )
 
         assertFailsWith<IllegalStateException> { service.ask(MEMBER_ID, "질문", NOW) }
 

@@ -389,7 +389,7 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         jdbcTemplate.update("update saved_item set deleted_at = now() where id = ?", deleted)
         savedItemRepository.insert(newItem())
 
-        assertEquals(2, savedItemRepository.countCreatedSince(1, NOW))
+        assertEquals(2, savedItemRepository.countCreatedSince(setOf(1), NOW))
     }
 
     @Test
@@ -397,7 +397,16 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         savedItemRepository.insert(newItem(createdAt = NOW.minusMillis(1)))
         savedItemRepository.insert(newItem(memberId = 2))
 
-        assertEquals(0, savedItemRepository.countCreatedSince(1, NOW))
+        assertEquals(0, savedItemRepository.countCreatedSince(setOf(1), NOW))
+    }
+
+    @Test
+    fun `그 시각 이후 만든 저장물 수는 여러 회원의 것을 함께 센다`() {
+        savedItemRepository.insert(newItem(memberId = 1))
+        savedItemRepository.insert(newItem(memberId = 3))
+        savedItemRepository.insert(newItem(memberId = 2))
+
+        assertEquals(2, savedItemRepository.countCreatedSince(setOf(1, 3), NOW))
     }
 
     @Test

@@ -42,8 +42,8 @@ class FakeSavedItemRepository : SavedItemRepository {
         it.memberId == memberId && it.normalizedUrlHash == normalizedUrlHash && it.deletedAt == null
     }
 
-    override fun countCreatedSince(memberId: Long, since: Instant): Long =
-        items.values.count { it.memberId == memberId && !it.createdAt.isBefore(since) }.toLong()
+    override fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long =
+        items.values.count { it.memberId in memberIds && !it.createdAt.isBefore(since) }.toLong()
 
     override fun saveAnalysisResult(id: Long, expectedVersion: Long, result: AnalysisResult, now: Instant): Int =
         update(id, { it.version == expectedVersion && it.deletedAt == null }) {

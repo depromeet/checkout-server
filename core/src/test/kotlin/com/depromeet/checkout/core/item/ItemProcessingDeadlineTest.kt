@@ -15,6 +15,7 @@ import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
@@ -50,6 +51,7 @@ class ItemProcessingDeadlineTest {
             FakeLlmClient(),
             FakeEmbeddingClient(vectorOf = { floatArrayOf(0.6f, 0.8f) }),
             FakeLlmUsageRepository(),
+            MemberAccountService(FakeMemberRepository()),
             LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
             clock,
         ),

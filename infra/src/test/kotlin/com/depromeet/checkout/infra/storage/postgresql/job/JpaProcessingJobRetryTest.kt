@@ -38,9 +38,20 @@ class JpaProcessingJobRetryTest : StorageTest() {
         create(item(), JobReason.CATEGORY_CHANGED)
         create(item(memberId = OTHER_MEMBER), JobReason.RETRY)
 
-        val count = jobRepository.countRetrySince(MEMBER, TODAY_START)
+        val count = jobRepository.countRetrySince(setOf(MEMBER), TODAY_START)
 
         assertEquals(3, count)
+    }
+
+    @Test
+    fun `오늘 다시 정리 요청 수는 여러 회원의 것을 함께 센다`() {
+        create(item(), JobReason.RETRY)
+        create(item(memberId = REJOINED_MEMBER), JobReason.RETRY)
+        create(item(memberId = OTHER_MEMBER), JobReason.RETRY)
+
+        val count = jobRepository.countRetrySince(setOf(MEMBER, REJOINED_MEMBER), TODAY_START)
+
+        assertEquals(2, count)
     }
 
     @Test
@@ -150,6 +161,7 @@ class JpaProcessingJobRetryTest : StorageTest() {
     companion object {
         private const val MEMBER = 1L
         private const val OTHER_MEMBER = 2L
+        private const val REJOINED_MEMBER = 3L
 
         /** [NOW](2026-11-21T03:00Z)의 한국 시간 하루 시작. */
         private val TODAY_START: Instant = Instant.parse("2026-11-20T15:00:00Z")

@@ -67,8 +67,8 @@ class JpaSavedItemRepository(
             normalizedUrlHash,
         )?.toDomain()
 
-    override fun countCreatedSince(memberId: Long, since: Instant): Long =
-        savedItemJpaRepository.countCreatedSince(memberId, since)
+    override fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long =
+        savedItemJpaRepository.countCreatedSince(memberIds, since)
 
     @Transactional
     override fun saveAnalysisResult(id: Long, expectedVersion: Long, result: AnalysisResult, now: Instant): Int =

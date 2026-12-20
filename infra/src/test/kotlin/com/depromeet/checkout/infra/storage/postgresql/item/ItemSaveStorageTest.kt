@@ -18,6 +18,7 @@ import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
@@ -57,6 +58,7 @@ class ItemSaveStorageTest : StorageTest() {
             jobRepository,
             ItemLimitSettings(saveDaily = LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT),
             ProcessingDeadline(Duration.ofMinutes(5)),
+            MemberAccountService(memberRepository),
         )
     }
 

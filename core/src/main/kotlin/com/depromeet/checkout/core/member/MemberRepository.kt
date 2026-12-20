@@ -29,6 +29,12 @@ interface MemberRepository {
     fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult
 
     /**
+     * [memberId] 의 로그인 수단과 같은 제공자 계정으로 가입한 회원 ID. 연결을 끊은 로그인 수단도 본다.
+     * 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원들이 나온다. 로그인 수단이 있으면 [memberId] 자신도 들어 있고, 없으면 빈 집합이다.
+     */
+    fun findSameAccountMemberIds(memberId: Long): Set<Long>
+
+    /**
      * 탈퇴한 회원([Member.withdraw] 의 결과)의 상태와 탈퇴 시각을 저장하고, 그 회원의 연결을 끊지 않은 로그인 수단을 탈퇴 시각으로 끊는다.
      * DB 의 회원 행이 아직 활성일 때만 바꾸는 조건부 갱신이라, 같은 회원의 탈퇴가 동시에 와도 하나만 참을 돌려준다.
      * 이미 탈퇴한 회원이면 아무것도 바꾸지 않고 거짓이다. 끊은 로그인 수단의 제공자 계정으로는 새로 가입할 수 있다.

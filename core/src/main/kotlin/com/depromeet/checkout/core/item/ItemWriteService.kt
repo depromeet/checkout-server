@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -26,6 +27,7 @@ class ItemWriteService(
     private val jobRepository: ProcessingJobRepository,
     private val settings: ItemLimitSettings,
     private val deadline: ProcessingDeadline,
+    private val memberAccountService: MemberAccountService,
 ) {
     /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). */
     @Transactional
@@ -34,7 +36,7 @@ class ItemWriteService(
         val link = SavedLink.of(SaveInput.extractUrl(url))
         val itemMemo = SaveInput.memo(memo)
 
-        val used = savedItemRepository.countCreatedSince(memberId, KoreanDay.start(now)).toInt()
+        val used = savedItemRepository.countCreatedSince(sameAccount(memberId), KoreanDay.start(now)).toInt()
         savedItemRepository.findActiveByUrlHash(memberId, link.normalizedUrlHash)
             ?.let { return ItemSaveOutcome.AlreadySaved(it, used) }
         if (used >= settings.saveDaily) {
@@ -109,7 +111,7 @@ class ItemWriteService(
                 savedItemRepository.fallBackToEtc(itemId, now)
             }
         }
-        val used = jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
+        val used = jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
         if (used >= settings.reclassifyDaily) {
             throw AppException(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED, "memberId=$memberId used=$used")
         }
@@ -143,7 +145,7 @@ class ItemWriteService(
         } else {
             null
         }
-        val used = jobRepository.countRetrySince(memberId, KoreanDay.start(now)).toInt()
+        val used = jobRepository.countRetrySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
         val state = ItemRetryState.of(
             failReason,
             ItemRetryState.failedToday(failedAt, now),
@@ -186,6 +188,9 @@ class ItemWriteService(
             ?: throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId analyzing")
         return ItemRetryOutcome(jobId, used + 1)
     }
+
+    /** 하루 한도를 셀 회원들. 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 기록도 센다([MemberAccountService]). */
+    private fun sameAccount(memberId: Long): Set<Long> = memberAccountService.sameAccountMemberIds(memberId)
 
     /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.canSendToExternalAi`). */
     private fun requireTermsAgreed(memberId: Long): Member {
