@@ -23,7 +23,7 @@
 
 ## Project Status
 
-- **Current**: 프리런칭([scope.md](docs/plan/scope.md)). api · worker · 스케줄러가 컨테이너 하나에서 돈다
+- **Current**: 프리런칭(12/12) 출시 뒤 운영 중. 범위는 [scope.md](docs/plan/scope.md). api · worker · 스케줄러가 컨테이너 하나에서 돈다
 - **Planned**: worker 컨테이너 분리, 이미지 처리 · 저장소 추가(구성 미정)
 
 ## Tech Stack

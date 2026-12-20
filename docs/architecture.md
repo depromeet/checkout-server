@@ -5,16 +5,16 @@
 | 범위 | 배포 구성, 모듈·패키지 구조, 도메인 모델, 확장 지점, 공통 규약 |
 | 범위 밖 | 에이전트 작업 규칙([.claude/rules/](../.claude/rules/)), 테스트 전략([testing.md](testing.md)), 브랜치·커밋 규칙([conventions.md](conventions.md)), 빌드·배포([deployment.md](deployment.md)) |
 
-> 이 문서는 프리런칭 기준의 서버 구조다. 기능 범위의 원본은 [plan/scope.md](plan/scope.md)다.
-> 확정된 내용은 [10. 결정 기록](#10-결정-기록)에, 아직 정하지 않은 내용은 [11. 남은 결정](#11-남은-결정)에 모았다. 본문의 `[제안]`은 남은 결정에 해당하는 부분이다.
+> 이 문서는 서버의 지금 구조다. 기능의 원본은 PRD(`.spec/PRD.md`)이고, 서버가 맡는 범위는 [plan/scope.md](plan/scope.md)에 있다.
+> 결정과 이유는 [10. 결정 기록](#10-결정-기록)에 모았다.
 
 ---
 
 ## 1. 전제와 제약
 
 - **서비스**: 저장만 하고 다시 쓰지 않는 정보를 "저장 → 다시 꺼내기 → 재사용"하게 만든다.
-- **방향**: 사용자가 저장한 링크로 관심사를 해석하고, 목적이 생기면 내 저장물에서 찾아 묶어 준다. 입력은 링크만 받는다. 이미지 입력은 프리런칭 범위 밖이다.
-- **일정·인력**: 프리런칭 12/12(웹). 서버 2명, 퇴근 후 작업.
+- **방향**: 사용자가 저장한 링크로 관심사를 해석하고, 목적이 생기면 내 저장물에서 찾아 묶어 준다. 입력은 링크만 받는다. 이미지 입력은 범위 밖이다(PRD 5절).
+- **인력**: 서버 2명, 퇴근 후 작업. 프리런칭(웹)은 12/12에 열었다.
 - **규모**: 이후 확장을 전제로 한다.
 - **비용**: 서버·LLM 비용을 팀이 직접 부담한다. 서버는 최소 사양으로 시작한다.
 - **핵심 지표**: 방문(주간 재방문율). 지표와 이벤트는 [metrics.md](metrics.md)에 있다.
@@ -23,24 +23,24 @@
 ## 2. 설계 원칙
 
 1. **한 프로세스로 시작하고, 나눌 수 있게 만든다.** 실행 파일은 하나지만 코드는 모듈로 나눠, 배포 단위나 DB 기술이 늘어날 때 모듈 추가로 대응한다.
-2. **바뀔 수 있는 기술은 경계 뒤에.** LLM 벤더, 작업 큐, 링크 수집, 알림 채널처럼 바뀔 수 있는 부분은 경계 인터페이스 뒤에 둔다.
+2. **바뀔 수 있는 기술은 경계 뒤에.** LLM 벤더, 작업 큐, 링크 수집, 소셜 로그인처럼 바뀔 수 있는 부분은 경계 인터페이스 뒤에 둔다.
 3. **개인정보 최소 수집.** 서버는 필요한 것만 받고 남긴다. 링크 본문은 분석에만 쓰고 저장하지 않는다. 작업 큐 메시지에는 작업 ID만 싣는다.
 4. **비밀값은 환경변수로만.** 키·비밀번호·접속 문자열 실제값은 코드·설정·문서·커밋 어디에도 넣지 않는다. 저장소에는 `.env.example`(이름만)만 둔다.
 5. **LLM 비용 통제.** 팀 공용 키를 쓰므로 모든 LLM 호출은 사용량 상한 검사를 거친다. 예상 비용은 서버보다 LLM 쪽이 크다.
 
-## 3. 프리런칭 범위와 정해지지 않은 부분
+## 3. 만든 범위와 범위 밖
 
-결정 대기 번호는 [scope.md](plan/scope.md)의 "결정 대기" 표 번호다.
+범위 밖은 PRD 5절(이번 범위에서 뺀 것)을 따른다.
 
-| 영역 | 프리런칭에서 만든다 | 정해지지 않음, 나중 |
+| 영역 | 만든 것 | 범위 밖 |
 | --- | --- | --- |
-| 저장물 | 링크, 사용자 메모, 썸네일(대표 이미지 주소만), 요약·카테고리·주제어, 처리 상태, 확인 상태, 북마크. 삭제는 소프트 딜리트 | 썸네일 복사, 사용자가 만드는 카테고리(프리런칭 이후) |
-| 가져오기 | 링크 단건 저장 | 카카오톡·플랫폼 일괄 가져오기(결정 대기 2, 4) |
-| 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 플랫폼별 수집 범위(결정 대기 1) |
+| 저장물 | 링크, 사용자 메모, 썸네일(대표 이미지 주소만), 요약·카테고리·주제어, 처리 상태, 확인 상태, 북마크. 삭제는 소프트 딜리트 | 썸네일 복사, 컬렉션 목록 검색, 카테고리별 필터(PRD 5절) |
+| 가져오기 | 링크 단건 저장 | 기존 저장물 일괄 가져오기, 이미지 · 동영상 파일 저장(PRD 5절) |
+| 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 수집 범위와 수준은 PRD 4-1 데이터 표를 따른다 |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
 | 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 실패 처리 | — |
-| 인증 | 카카오 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | 구글 로그인(결정 대기 5) |
-| 탈퇴 | 카카오 연결 끊기. 데이터는 프리런칭 기간 동안 보관 | 보관 근거·기간·프리런칭 후 처리(결정 대기 11) |
+| 인증 | 카카오 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | — |
+| 탈퇴 | 카카오 연결 끊기, 로그인 수단 · 리프레시 토큰 정리. 회원 데이터는 남겨 둔다 | PRD COMMON-04의 30일 보관 뒤 삭제는 아직 없다(#190) |
 
 ## 4. 배포 구성
 
@@ -49,7 +49,7 @@
   - 예외: 채팅 답변 실행기(`worker/job/ExecutorChatAnswerRunner`)는 플래그와 상관없이 켠다. 질문을 받은 프로세스가 커밋 뒤 바로 답변을 만들어야 해서다(작업 큐를 거치지 않는다). 서버가 재시작해 만드는 중이던 답변이 사라지면 30초 실패 처리(예약 작업과 채팅 화면 읽기)가 `FAILED`로 끝낸다.
 - **환경**: `local`(각자 PC, Docker Compose) / `dev`(개발 서버) / `prod`(운영 서버). 운영 서버는 별도 AWS 계정의 서울 Lightsail 한 대(4GB)이고, 구성은 개발 서버와 같다(앱·PostgreSQL·Caddy Compose). 운영 AWS 자원은 Terraform(`terraform/`)으로 관리한다([deployment.md](deployment.md) 7절).
 - **개발 서버**: AWS Lightsail 서버 한 대(2GB)에 앱·PostgreSQL·Caddy(HTTPS) 컨테이너를 Docker Compose로 띄운다. 구성은 [deployment.md](deployment.md) 7절에 있다.
-- **도메인**: 웹과 API를 `check-out.dev`(Porkbun, DNS도 Porkbun) 한 도메인 아래에 둔다. API는 서브도메인이고, 웹은 루트 도메인이나 서브도메인이다. 개발 서버 API는 `dev-api.check-out.dev`다. 운영 API는 `api.check-out.dev`이고, 운영 웹의 호스트 이름은 웹팀 확인 전이다(11장).
+- **도메인**: 웹과 API를 `check-out.dev`(Porkbun, DNS도 Porkbun) 한 도메인 아래에 둔다. API는 서브도메인이고, 웹은 루트 도메인이나 서브도메인이다. 개발 서버 API는 `dev-api.check-out.dev`다. 개발 웹은 `dev.check-out.dev`다. 운영 API는 `api.check-out.dev`, 운영 웹은 루트 도메인 `check-out.dev`다.
 - **운영 배포**: `production` 브랜치에 올라온 것만 운영에 나간다. `main`에서 검사를 통과한 트리를 `production` 푸시에서 빌드하고, 서버는 그 digest로 받는다. 배포 직전에 DB를 덤프한다. GitHub에는 AWS 키를 두지 않고 OIDC로 배포 명령 하나만 보낼 수 있는 역할을 받는다([deployment.md](deployment.md) 7절 "운영 배포").
 - **배포 중 끊김 허용**: 무중단 배포는 하지 않는다. 배포로 중단된 처리 작업은 가시성 제한 시간 뒤 SQS가 다시 보낸다(8장).
 - **DB 위치**: 개발 서버는 PostgreSQL을 앱과 같은 서버에 컨테이너로 띄운다. 관리형 DB는 서버 한 대 분의 비용이 더 든다.
@@ -77,9 +77,9 @@ flowchart TB
 | 모듈 | 역할 | 의존 가능 대상 | 쓸 수 있는 기술 |
 | --- | --- | --- | --- |
 | `core` | 도메인 모델, 서비스, 경계 인터페이스 | 없음 | Spring은 `@Service`, `@Transactional`까지. JPA, 웹, HTTP 클라이언트, LLM SDK 금지 |
-| `infra` | 경계 인터페이스의 구현. DB(`storage`), 외부 연동(`external`), 토큰 서명·검증(`security`)을 패키지로 나눈다 | `core` | JPA, PostgreSQL 드라이버, Flyway, HTTP 클라이언트, HTML 파서(jsoup), robots.txt 파서(crawler-commons), 공용 접미사 목록(Guava, 등록 도메인 계산만), LLM SDK, AWS SDK(SQS), Spring Security JOSE(JWT) |
-| `api` | 요청으로 시작하는 진입점(컨트롤러)과 설정. 실행 모듈 | `core` (코드에서), `infra`·`worker` (실행 시 조립만) | Spring MVC, springdoc, actuator |
-| `worker` | 요청 없이 도는 진입점(작업 큐 수신, 스케줄러) | `core` | Spring의 스케줄링 |
+| `infra` | 경계 인터페이스의 구현. DB(`storage`), 외부 연동(`external`), 토큰 서명·검증(`security`)을 패키지로 나눈다 | `core` | JPA, PostgreSQL 드라이버, Flyway, HTTP 클라이언트(Spring `RestClient`, Apache HttpClient 5), HTML 파서(jsoup), robots.txt 파서(crawler-commons), 공용 접미사 목록(Guava, 등록 도메인 계산만), AWS SDK(SQS), Spring Security JOSE(JWT). LLM은 SDK 없이 HTTP로 부른다 |
+| `api` | 요청으로 시작하는 진입점(컨트롤러)과 설정. 실행 모듈 | `core` (코드에서), `infra`·`worker` (실행 시 조립만) | Spring MVC, Bean Validation, Spring Security Resource Server, springdoc, actuator, Micrometer(Prometheus) · OpenTelemetry 트레이싱 |
+| `worker` | 요청 없이 도는 진입점(작업 큐 수신, 스케줄러) | `core` | Spring 스케줄링, Micrometer Observation(트레이스 전파) |
 
 - 화살표는 전부 `core`를 향한다. `core`의 서비스는 자기 안의 경계 인터페이스만 알고, 구현이 어떤 기술인지 모른다.
 - `api`는 `infra`·`worker`를 Gradle `runtimeOnly`로 의존한다. 컨트롤러에서 JPA 엔티티나 LLM 클라이언트를 직접 쓰면 컴파일되지 않는다.
@@ -107,7 +107,7 @@ flowchart TB
 
 ## 6. 패키지 구조
 
-기본 패키지는 `com.depromeet.checkout`이다. `[제안]` 각 모듈 안에서는 기능 단위로 먼저 나눈다.
+기본 패키지는 `com.depromeet.checkout`이다. 각 모듈 안에서는 기능 단위로 먼저 나눈다.
 
 ```
 core        com.depromeet.checkout.core
@@ -116,12 +116,15 @@ core        com.depromeet.checkout.core
 │   ├── SavedItemRepository.kt             경계 인터페이스
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
 │   ├── RegistrableDomains.kt              경계 인터페이스 (등록 도메인, 화면 이름에 씀)
-│   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 · 재분류 · 채팅 검색 · 다시 동의 이어 가기 · 정리 5분 마감 서비스
+│   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 다시 정리 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 · 메모 · 카테고리 고르기 · 재분류 · 확인/북마크/삭제 · 원문 열기/조회 기록 · 채팅 검색(searchRelated) · 다시 동의 이어 가기(resumePendingItems) · 정리 5분 마감 서비스
 │   ├── ItemWriteService.kt                저장물과 첫 정리 작업, 메모와 임베딩 · 메모 자동 분류 작업, 재분류 작업, 다시 정리 작업을 함께 만들고, 정리 5분 마감으로 작업과 저장물을 함께 끝내는 트랜잭션
 │   ├── ItemCollection.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 상세)
 │   ├── ItemReclassify.kt                  재분류 요청 결과
 │   ├── ReclassifyProgress.kt              자동 분류(재분류 · 메모 자동 분류) 5분 제한, 마지막 분류 시각, 진행 상태(분류 중, 마지막 결과)
 │   ├── RetryProgress.kt                   카테고리가 있는 정리 실패 저장물의 다시 정리 진행 상태(S-3 `retry`의 `IN_PROGRESS`)
+│   ├── ProcessingDeadline.kt              정리 5분 마감(마감 판정, 마감으로 끝낸 저장물 · 단계)
+│   ├── ProcessingPause.kt, EmbedFinishesProcessing.kt  외부 AI 전송 철회로 건너뛴 작업의 마무리, 벡터 작업이 정리를 마무리하는지
+│   ├── AnalysisResult.kt, SavedItemKeyword.kt, SavedItemEmbedding.kt, SavedItemInsertResult.kt  분석 결과 · 주제어 · 벡터 · 저장물 삽입 결과
 │   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드 · 목록 페이지 · 확인 결과, 하루 한도
 │   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(목록 필터, 카드 유형, 실패 원인, 버튼 상태), 목록 커서
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
@@ -134,7 +137,7 @@ core        com.depromeet.checkout.core
 ├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
 ├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 인증 서비스, 외부 AI 전송 동의 확인 서비스
 ├── llm/                LLM · 임베딩 호출 인터페이스, 사용량 상한
-├── metric/             지표용 행동 이벤트
+├── metric/             지표용 행동 이벤트, 방문 기록(UserActiveService), 열람 경로(EntryPath)
 └── common/             공통 에러 타입과 로그용 예외 값(error/: cause 이름, 메시지를 뺀 스택 사본), 한국 시간 하루 경계(KoreanDay)
 
 infra       com.depromeet.checkout.infra
@@ -158,8 +161,8 @@ api         com.depromeet.checkout.api    (실행 클래스 ApiApplication 만 c
 ├── web/member/         인증 · 내 정보 컨트롤러, 요청·응답 DTO
 ├── web/chat/           채팅 컨트롤러, 요청·응답 DTO
 ├── web/item/           가져오기 · 컬렉션 컨트롤러, 요청·응답 DTO
-├── web/common/         응답 포맷, 예외 변환, 인증 실패 응답, 활성 회원 확인 필터, 현재 사용자 해석, 요청 본문 문자열의 NUL 거절
-└── config/             보안, Swagger, LLM 등 설정
+├── web/common/         응답 포맷, 예외 변환, API 실패 로그, 인증 실패 응답, 활성 회원 확인 필터, 현재 사용자 해석, 요청 본문 문자열의 NUL 거절
+└── config/             보안, Swagger, LLM · 저장물 · 인증 설정값, 트레이싱, 시계 등 설정
 
 worker      com.depromeet.checkout.worker
 ├── job/                작업 큐 수신, 작업 실행, 작업 수행 구현 빈 구성(JobHandlerConfig), 채팅 답변 실행기
@@ -189,7 +192,7 @@ worker      com.depromeet.checkout.worker
 
 ## 7. 도메인 모델
 
-프리런칭 범위의 테이블 13개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
+테이블 13개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
 
 ### 공통 규칙
 
@@ -200,7 +203,7 @@ worker      com.depromeet.checkout.worker
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
 - PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`는 예외.
-- 삭제는 소프트 딜리트(`deleted_at`). 탈퇴해도 프리런칭 기간에는 데이터를 보관한다.
+- 삭제는 소프트 딜리트(`deleted_at`). 탈퇴한 회원의 데이터도 지우지 않고 남아 있다. PRD COMMON-04의 30일 보관 뒤 삭제는 아직 없다(#190).
 
 ### 애그리거트와 테이블
 
@@ -225,7 +228,7 @@ worker      com.depromeet.checkout.worker
 - 카테고리는 테이블이 없다. `saved_item.category`에 코드 문자열을 넣고, 이름·분류 기준·카테고리별 속성 정의는 `core`의 enum에 둔다.
 - 저장물당 카테고리는 1개다. 여러 관점은 주제어(`saved_item_keyword`)가 맡는다.
 - 카테고리별 상세 정보(장소명, 유효기간 등)는 `saved_item.category_data` jsonb에 둔다. 키 정의와 검증은 코드가 한다.
-- 카테고리 목록과 카테고리별 필드 내용은 `scope.md` 결정 대기 7을 따른다. 바뀌어도 테이블은 그대로이고 enum과 키 정의만 바뀐다.
+- 카테고리 8개의 구성과 이름은 PRD PROCESS-02에서 정한다(결정 필요). 바뀌어도 테이블은 그대로이고 enum과 키 정의만 바뀐다.
 
 ### ERD
 
@@ -378,7 +381,7 @@ erDiagram
 | --- | --- | --- | --- |
 | nickname | varchar(30) | N | 카카오 닉네임으로 채움 |
 | email | varchar(320) | Y | 카카오 이메일은 선택 동의. 식별에 쓰지 않고 유일 제약 없음 |
-| acquisition_channel | varchar(30) | Y | 가입 경로(지인 소개, 인스타그램, 검색 등). 수집 화면 전까지 NULL |
+| acquisition_channel | varchar(30) | Y | 가입 경로(지인 소개, 인스타그램, 검색 등). 받는 API가 없어 늘 NULL |
 | status | varchar(20) | N | `ACTIVE`, `WITHDRAWN` |
 | created_at | timestamptz | N | 가입 시각 |
 | updated_at | timestamptz | N | |
@@ -414,7 +417,7 @@ erDiagram
 | normalized_url | text | N | 외부 호출 없는 문자열 변환(추적 파라미터 제거, 네이버 블로그 주소 변환 등)만 거친 값. 저장 요청 안에서 만들고 이후 바꾸지 않음 |
 | normalized_url_hash | varchar(64) | N | normalized_url의 SHA-256. 중복 판정 인덱스용 |
 | platform | varchar(30) | N | `YOUTUBE`, `BLOG`(블로그 전체), `NOTION`, `OTHER`. 저장 때 URL 문자열로 판별, 모르면 `OTHER`. 워커가 수집한 최종 주소와 페이지의 블로그 표시(JSON-LD)를 보고 고침 |
-| collect_level | varchar(20) | N | `AUTO`, `PARTIAL`, `LINK_MEMO`(`scope.md` 수집 수준). `PARTIAL`은 지금 쓰지 않음(scope.md에 해당 수준 없음). 값 정리는 수집 수준 이름과 함께 회의 안건. 플랫폼이 아니라 수집 경로로 정해서, 같은 platform도 주소에 따라 다름(유튜브 영상은 AUTO, 채널은 LINK_MEMO). 단축 링크를 풀면 함께 고침 |
+| collect_level | varchar(20) | N | `AUTO`, `PARTIAL`, `LINK_MEMO`(`scope.md` 수집 수준). `PARTIAL`은 쓰지 않는 값이다(만드는 곳이 없음). 플랫폼이 아니라 수집 경로로 정해서, 같은 platform도 주소에 따라 다름(유튜브 영상은 AUTO, 채널은 LINK_MEMO). 단축 링크를 풀면 함께 고침 |
 | memo | varchar(200) | Y | 모든 저장물에 선택으로 받는 사용자 메모. 분류와 채팅 검색 재료 |
 | memo_written_at | timestamptz | Y | 메모를 마지막으로 쓰거나 고친 시각. 지울 때는 바꾸지 않는다. 재분류(S-9)는 마지막 분류 뒤에 메모를 쓰거나 고친 저장물만 받는다(`SavedItem.memoWrittenAfter`). 처리 작업으로는 메모를 고친 시각을 알 수 없어(대기 중인 벡터 작업이 있으면 새 작업을 만들지 않고, 지우기와 쓰기를 나누지 못함) 둔다 |
 | title | varchar(500) | Y | 수집 단계에서 먼저 채움. 처리 중에도 화면에 표시 |
@@ -520,7 +523,7 @@ erDiagram
 | --- | --- | --- | --- |
 | event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent`, `member_withdrawn` ([metrics.md](metrics.md) 3절) |
 | member_id | bigint | N | 단순 값. 앱 코드가 도메인 테이블과 조인하지 않음 |
-| properties | jsonb | Y | `entryPath`, `resultCount` |
+| properties | jsonb | Y | `entryPath`(item_viewed · item_original_opened), `resultCount`(chat_question_sent), `reasons`(member_withdrawn) |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
 
 #### analytics.excluded_member
@@ -559,7 +562,7 @@ erDiagram
 - 처리 작업 삽입은 대상을 적지 않은 `ON CONFLICT DO NOTHING`이다. 두 부분 유일 인덱스(진행 중 ANALYZE, 대기 중 EMBED)를 한 대상으로 적을 수 없어서다. 이 테이블의 유일 제약은 PK와 이 둘뿐이다. ANALYZE가 삽입되지 않으면 API가 409, EMBED가 삽입되지 않으면 이미 대기 중인 작업이 있는 것이라 실패로 보지 않는다.
 - 임베딩 저장은 `ON CONFLICT (saved_item_id) DO UPDATE ... WHERE saved_item_embedding.saved_item_version < excluded.saved_item_version`. 늦게 끝난 옛 버전 작업이 새 벡터를 덮지 않는다.
 - 임베딩 작업이 벡터를 지울 때는 `saved_item_version <= 결과를 저장할 때 읽은 저장물 version` 조건을 건다(`SavedItemRepository.deleteEmbeddingUpTo`). 그 뒤 다시 쓴 메모로 만든 벡터는 지우지 않는다.
-- 저장물에는 카테고리별 인덱스를 두지 않는다. 카테고리 필터가 보류라서다.
+- 저장물에는 카테고리별 인덱스를 두지 않는다. 컬렉션 목록에 카테고리 필터가 없다(PRD 5절).
 - 저장물 삽입은 `ON CONFLICT (member_id, normalized_url_hash) WHERE deleted_at IS NULL DO NOTHING`. 부분 인덱스 조건까지 적어야 동작한다. 삽입된 행이 없으면 처리 작업을 만들지 않고 기존 저장물을 "이미 저장됨"으로 돌려준다.
 - 목록 페이지네이션은 (created_at, id) 커서.
 - 탈퇴 처리(`member_credential.member_id`)와 탈취 감지(`refresh_token.member_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32). 같은 계정 회원 찾기(`member_credential`의 `member_id`와, 끊은 행까지 보는 `provider` · `provider_user_id`)는 하루 한도를 셀 때마다 쓰지만, 같은 규모라 인덱스 없이 둔다.
@@ -603,7 +606,7 @@ stateDiagram-v2
 - 받은 메시지의 작업이 DONE·FAILED면 아무것도 하지 않고 메시지를 지운다. 저장물이 삭제돼 있으면 작업을 FAILED(`ITEM_DELETED`)로 끝낸다.
 - 실패 판정의 기준은 DB `attempt_count`다. 재발행된 메시지는 SQS 수신 횟수가 0부터 다시 시작한다. SQS 최대 수신 횟수는 DB 상한보다 크게 두고, DLQ는 알람용 안전망이다.
 - 재시도해도 소용없는 실패(404, 지원하지 않는 형식, LLM 사용량 상한 `LLM_LIMIT_EXCEEDED`)는 바로 FAILED.
-- 가시성 제한 시간 > 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 구체적인 값은 남은 질문 5.
+- 가시성 제한 시간 > 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 값은 [deployment.md](deployment.md)에 있다(가시성 제한 시간 5분, DB 시도 상한 3, SQS 최대 수신 5, 재발행 10분).
 - 카테고리 직접 고르기는 `process_status`가 DONE · FAILED일 때만 허용한다(정리 전 · 정리 중이면 409). 처리 작업을 만들지 않는다. UPDATE는 `category` · `category_source = USER`를 바꾸고 `category_data`를 비우고 `version`을 올린다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다(아래 `version` 규칙).
 - 다시 정리 API(I-3)는 `process_status`가 FAILED이고 진행 중인 처음 정리 · 다시 정리 ANALYZE 작업이 없을 때만 허용한다(아니면 409). 메모 자동 분류(`MEMO_CLASSIFY`) 중이면 그 작업을 끝내고(`MEMO_CLASSIFY_SUPERSEDED`) 받는다. 정리 작업은 저장물마다 하나만 진행하기 때문이다(정리 작업 유일 인덱스). 끝낸 메모 자동 분류는 이어 가지 않아, 고친 메모로 다시 분류하려면 메모를 다시 고친다. 원문 접근 제한(`ACCESS_DENIED`)과 정리 한도로 실패한 날(`DAILY_LIMIT`)도 409다. 카테고리가 없는 저장물은 받아들이면 한 트랜잭션에서 저장물을 정리 전(PENDING)으로 되돌리고 `fail_code`를 비운 뒤(`version` · 카테고리 · 메모는 그대로) ANALYZE · `RETRY` 작업을 넣는다. 수집부터 처음부터 다시 한다.
 - 카테고리가 있는 정리 실패 저장물(`SavedItem.keepsCollectionOnRetry`)은 다시 정리를 받아도 정리 전으로 되돌리지 않고 `FAILED` · `fail_code` 그대로 작업만 넣는다. 컬렉션에 남고 정리 상태 목록에는 나오지 않는다(spec `be/api-import.md` I-3). 워커는 실행할 때의 저장물로 이 경우를 알아본다. 정리 중으로 바꾸지 않고, 원문 결과(제목 · 요약 · 주제어)만 저장하고 카테고리 · 출처 · 카테고리 정보는 AI가 고른 것(메모 자동 분류 · 기타)도 그대로 둔다. 성공하면 RETRY EMBED가 `DONE`으로 바꾸고, 실패하면 `fail_code`만 바뀐다. 다시 정리하는 중(`RetryProgress`)은 다시 정리가 이어지는 중이고 그 요청부터 외부 AI 전송 동의를 줄곧 유지한 것이다(PRD 4-1 '정리 실패 · 카테고리 있음'의 버튼 로딩). 이어지는 중은 진행 중인 RETRY 작업(ANALYZE · EMBED, `findActiveRetry`)이 있거나, 가장 최근 정리 작업이 끝난 RETRY ANALYZE이고 진행 중인 EMBED가 있는 것이다(`existsActiveEmbed`). 뒤의 경우는 RETRY EMBED가 대기 중인 메모 벡터 작업에 막혀 생기지 않고 그 작업이 다시 정리를 마무리하는 때다(`embedFinishesProcessing`). 이렇게 마무리하는 메모 벡터 작업도 그 다시 정리를 요청한 뒤 동의를 줄곧 유지했을 때만 정리 완료 · 실패 원인을 바꾼다. 다시 정리하는 중이면 메모를 고쳐도 메모 자동 분류를 만들지 않는다(가장 최근 정리 작업이 메모 자동 분류가 되면 메모 벡터 작업이 다시 정리를 마무리하지 못한다). 상세 `retry=IN_PROGRESS`, 카드 `retryable=false`, I-3 409가 이 기준을 쓴다. 상태를 따로 저장하지 않고 처리 작업으로 정한다. 철회했으면 다시 동의했어도 다시 정리하는 중이 아니고, 워커도 실행할 때와 결과를 저장하기 전에 같은 기준으로 보고 결과 없이 끝낸다(`RETRY_WITHDRAWN`, 다시 시도하지 않음). 이어 가지 않으며 쓴 횟수는 그대로다(PRD COMMON-03). 벡터 단계에서 철회하면 앞 단계가 저장한 원문 결과는 남는다. 철회 뒤 다시 동의하고 I-3을 부르면 남은 작업을 끝내고 받는다.
@@ -614,7 +617,7 @@ stateDiagram-v2
 - 재분류 중인지는 저장물에 진행 중(PENDING · QUEUED · RUNNING)인 재분류 작업이 있고 저장물이 아직 재분류 대상인지로 본다. 카테고리를 직접 골랐으면 작업이 남아 있어도 재분류 중이 아니다. 요청부터 끝날 때까지 외부 AI 전송 동의를 유지하지 않은 회원의 작업(`ReclassifyTimeLimit.endsByWithdrawal`, `Member.keptAiTransferConsent`)과, 요청하고 5분(`ReclassifyTimeLimit`)이 지난 작업도 재분류 중이 아니다. 앞의 것은 결과 없이 끝날 작업이고(다시 동의해도 이어 가지 않음), 뒤의 것은 끝난 재분류(분류 중 오류)다. 철회를 먼저 본다. 끝날 때는 5분이 지났으면 5분이 되는 시각, 아니면 지금이다. 5분이 지난 뒤의 철회는 이미 끝난 재분류를 바꾸지 않는다. 상세(S-3)와 정리 상태 카드가 같은 기준(`ReclassifyProgress`)을 쓴다. 컬럼을 두지 않는다. 진행 중인 자동 분류 작업 조회(재분류 · 메모 자동 분류)는 `uk_processing_job_active_analyze`를, 상세의 가장 최근 정리 작업 조회(끝난 작업 포함)는 `idx_processing_job_saved_item`을 탄다. 하루 재분류 수는 그 회원의 저장물에 한국 시간 오늘 만든 재분류 작업(`CATEGORY_CHANGED`) 수다. 받아들인 요청을 세므로 카테고리를 찾았는지, 저장물을 지웠는지와 관계없다. 메모 자동 분류(`MEMO_CLASSIFY`)는 세지 않는다.
 - 상세(S-3)의 마지막 재분류 결과(`reclassifyResult`)는 자동 분류 대상(정리 완료면 미분류 · AI 기타, 정리 실패면 직접 고르지 않은 것, `SavedItem.isAutoClassifyTarget`)일 때만 가장 최근 정리 작업으로 정한다(`ReclassifyProgress`). 그 작업이 자동 분류 작업(재분류 · 메모 자동 분류)이 아니면 결과가 없다. 끝난 작업(DONE)이면 아직 미분류일 때 못 찾음(`NOT_FOUND`)이고 AI 기타를 찾았으면 결과가 없다. 실패한 작업이거나 요청하고 5분이 지나도 진행 중이면 분류 중 오류(`ERROR`)다. 철회로 결과 없이 끝났거나(`RECLASSIFY_WITHDRAWN`) 끝날 작업이면 결과가 없다. 대상이 아니면(직접 고른 카테고리, 정리 완료 저장물의 기타가 아닌 AI 카테고리) 읽지 않고 결과가 없다. 결과가 `ERROR`면 상세의 카테고리는 기타다.
 - 자동 분류(재분류 · 메모 자동 분류)가 오류로 끝나면(시도 3번 뒤 실패, 5분 제한) 워커의 실패 처리(`AnalyzeJobHandler.onFailed`)가 카테고리를 AI가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류'). 조건부 UPDATE로 직접 고른 카테고리는 덮지 않고, 철회로 결과 없이 끝났거나 새 메모로 대신한 작업은 그대로 둔다. 요청부터 실패까지(5분을 넘었으면 5분까지) 철회한 적이 있으면 다른 오류로 실패했어도 결과 없이 끝난 것으로 보고 그대로 둔다(상세의 `ReclassifyTimeLimit.withdrewBefore`와 같은 기준). 실패를 기록한 뒤 후처리 전에 같은 저장물에 더 나중 정리 작업이 생겼으면 그 작업이 결과를 정하므로 그대로 둔다. 작업 실패와 기타 저장은 한 트랜잭션이 아니다. 작업을 실패로 커밋한 뒤 후처리(`onFailed`)에서 저장하므로, 그 저장이 실패하면 상세는 기타로 보이지만 저장물의 카테고리는 그대로 남는다. 처리 상태를 정리 실패로 바꾸는 후처리와 같은 방식이다. 예약 작업을 두지 않아, 워커가 작업을 다시 잡기 전에는 저장이 늦을 수 있다. 상세는 결과가 `ERROR`면 워커가 저장하기 전에도 기타로 보인다. 정리 실패 저장물의 컬렉션 편입은 워커가 기타를 저장할 때다. 결과를 담는 컬럼을 두지 않고 작업 행의 상태와 오류 코드로 정한다.
-- 메모가 있고 카테고리가 없는 저장물이 처음 정리 · 다시 정리에 실패하면 실패 원인과 상관없이 실패 직후 그 메모로 자동 분류한다(PRD PROCESS-02, spec `be/api-import.md` 2절, `SavedItem.classifiesMemoOnFailure`). 워커의 실패 처리(`AnalyzeJobHandler.onFailed`)가 메모 자동 분류 작업과 메모 벡터 작업(`MEMO_CHANGED`)을 먼저 만들고 정리 실패로 바꿔, 카드가 처음 정리 실패로 보일 때 이미 분류 중이다. 만든 작업은 서비스가 바로 발행한다. 재발행(10분)에 맡기면 분류 5분 제한에 걸리기 때문이다. 그 뒤는 메모를 써서 시작한 메모 자동 분류와 같다. 두 작업은 따로 만들어 하나를 만들다 실패해도 다른 하나는 발행하고, 작업을 만들다 실패해도 정리 실패로는 바꾼다. 작업 생성과 정리 실패 변경은 한 트랜잭션이 아니다(정리 실패 변경은 지금도 후처리라 따로 커밋된다). 정리 5분 마감으로 정리 실패가 된 저장물도 메모 자동 분류를 시작한다. 마감은 워커의 실패 처리를 거치지 않아, 예약 작업(`ItemWriteService.failOverdueProcessing`)이 정리 실패로 바꾸는 트랜잭션에서 두 작업을 함께 만들고 커밋 뒤 발행한다. 하루 한도나 LLM 장애로 정리에 실패하면 메모 자동 분류도 같은 이유로 실패해 기타가 되고, 카테고리가 생겼으므로 그 뒤 다시 정리가 성공해도 기타가 남는다(카테고리가 있는 정리 실패 저장물의 다시 정리, 메모를 고치면 다시 분류한다). 하루 한도는 서비스가 정한 한도라 spec(원인과 상관없이 분류)대로 둔다(12/11 승환).
+- 메모가 있고 카테고리가 없는 저장물이 처음 정리 · 다시 정리에 실패하면 실패 원인과 상관없이 실패 직후 그 메모로 자동 분류한다(PRD PROCESS-02, spec `be/api-import.md` 2절, `SavedItem.classifiesMemoOnFailure`). 워커의 실패 처리(`AnalyzeJobHandler.onFailed`)가 메모 자동 분류 작업과 메모 벡터 작업(`MEMO_CHANGED`)을 먼저 만들고 정리 실패로 바꿔, 카드가 처음 정리 실패로 보일 때 이미 분류 중이다. 만든 작업은 서비스가 바로 발행한다. 재발행(10분)에 맡기면 분류 5분 제한에 걸리기 때문이다. 그 뒤는 메모를 써서 시작한 메모 자동 분류와 같다. 두 작업은 따로 만들어 하나를 만들다 실패해도 다른 하나는 발행하고, 작업을 만들다 실패해도 정리 실패로는 바꾼다. 작업 생성과 정리 실패 변경은 한 트랜잭션이 아니다(정리 실패 변경도 후처리라 따로 커밋된다). 정리 5분 마감으로 정리 실패가 된 저장물도 메모 자동 분류를 시작한다. 마감은 워커의 실패 처리를 거치지 않아, 예약 작업(`ItemWriteService.failOverdueProcessing`)이 정리 실패로 바꾸는 트랜잭션에서 두 작업을 함께 만들고 커밋 뒤 발행한다. 하루 한도나 LLM 장애로 정리에 실패하면 메모 자동 분류도 같은 이유로 실패해 기타가 되고, 카테고리가 생겼으므로 그 뒤 다시 정리가 성공해도 기타가 남는다(카테고리가 있는 정리 실패 저장물의 다시 정리, 메모를 고치면 다시 분류한다). 하루 한도는 서비스가 정한 한도라 spec(원인과 상관없이 분류)대로 둔다.
 - 재분류 작업은 실행할 때와 결과를 저장하기 전에, 먼저 요청부터 끝날 때까지 외부 AI 전송 동의를 유지했는지(5분 안이면 지금 보낼 수 있는지 포함), 다음으로 요청하고 5분이 지났는지 본다. 5분이 지난 뒤의 철회는 보지 않는다. 앞의 것이면 결과 없이(`RECLASSIFY_WITHDRAWN`), 뒤의 것이면 시간 초과(`RECLASSIFY_TIME_LIMIT`)로 분석 · 저장 없이 다시 시도하지 않는 실패로 끝난다. 저장하기 전의 동의 확인은 회원 행을 잠그지 않고 읽는다. 완료 트랜잭션은 작업 행을 먼저 바꾸고 S-9는 회원 행을 잠근 뒤 작업 행을 바꿔, 잠그면 서로 기다리다 교착될 수 있기 때문이다. 그래서 결과를 저장하는 순간과 겹쳐 커밋된 철회는 놓칠 수 있고, 그때는 결과가 저장된다. 재분류는 화면 상태(처리 상태 · 실패 원인)를 바꾸지 않는다. 오류로 끝나면 카테고리만 AI가 고른 기타가 되고(아래 자동 분류 오류), 철회로 결과 없이 끝나면 저장물은 그대로다.
 - 결과 저장은 작업 시작 때 읽은 `version`으로 하는 조건부 UPDATE(`WHERE id = ? AND version = ? AND deleted_at IS NULL`, `version + 1`, `updated_at` 갱신). 삭제는 `version`을 올리지 않으므로 `deleted_at` 조건을 함께 건다. 저장할 때 엔티티를 새로 읽어 필드를 복사하지 않는다.
 - `version`이 어긋나면 다시 읽어, 삭제됐으면 `ITEM_DELETED`로 끝내고, 아니면 다시 시도할 실패(`ITEM_VERSION_CONFLICT`)로 돌려 다음 실행이 새로 읽은 저장물로 다시 분석한다. 재분류 작업은 새로 읽은 저장물이 재분류 대상이 아니면 분석하지 않고 끝난다. 분석 결과는 사용자가 정한 값(`category_source = USER`인 `category`, `memo`)을 덮지 않는다.
@@ -646,14 +649,14 @@ stateDiagram-v2
 - 답변은 커밋 뒤 같은 프로세스에서 비동기로 만든다(`ChatAnswerRunner`, 작업 큐를 거치지 않는다). 동시에 만드는 수는 `chat.answer-concurrency`를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다. 실행기는 `WORKER_ENABLED`와 상관없이 켠다(4장). 웹은 답변을 폴링한다.
 - 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 관련 저장물 없음 문구(`ChatAnswer.NOT_FOUND_CONTENT`, PRD 4-4 확정 문구)로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
 - 검색은 회원의 지우지 않은 저장물의 벡터만 읽고(`SavedItemRepository.findEmbeddings`, 저장물 행과 조인) 코사인 유사도를 앱에서 계산한다. 다른 회원의 저장물과 지운 저장물은 나오지 않는다.
-- LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)에 걸린 답변은 `LIMIT_EXCEEDED`, 그 밖의 실패는 `ERROR`로 끝낸다. 결과 저장(`complete`)이 예외를 내도 `ERROR`로 끝낸다. 실행기가 멈출 때 칸을 기다리던 답변도 30초를 기다리지 않고 `ERROR`로 끝낸다(`ChatAnswerService.abandon`). 만들던 답변을 최대 10초 기다린 뒤라, 그 전에 프로세스가 내려가면 30초 실패 처리로 끝난다.
+- 하루 질문 한도를 넘었거나 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)에 걸린 답변은 `LIMIT_EXCEEDED`, 그 밖의 실패는 `ERROR`로 끝낸다. 결과 저장(`complete`)이 예외를 내도 `ERROR`로 끝낸다. 실행기가 멈출 때 칸을 기다리던 답변도 30초를 기다리지 않고 `ERROR`로 끝낸다(`ChatAnswerService.abandon`). 만들던 답변을 최대 10초 기다린 뒤라, 그 전에 프로세스가 내려가면 30초 실패 처리로 끝난다.
 - 질문 벡터를 받은 뒤 답변기를 부르기 전에 그 대화에 30초 실패 처리를 돌리고 답변이 아직 `GENERATING`이고 같은 시도인지 다시 본다. 아니면 답변기를 부르지 않는다.
 - 답변을 저장할 때는 `chat_message`를 `status = 'GENERATING' and attempt = :받은 번호` 조건으로 먼저 갱신하고, 1건일 때만 같은 트랜잭션에서 관련 저장물을 넣는다. 0건이면 버려진 시도로 보고 결과를 버린다. 스스로 실패 처리할 때도 같은 조건을 쓴다.
 - 30초 실패 처리는 조회 없이 UPDATE 한 문장으로 한다: `where status = 'GENERATING' and updated_at < now() - make_interval(secs => :staleSeconds)`. 30초는 `ChatAnswerService.STALE_AFTER` 하나에 두고 저장소 구현이 파라미터로 넘긴다. 가짜 구현도 같은 값을 쓴다. 시각은 DB 기준이다. 예약 작업(`ChatStaleAnswerScheduler`)이 모든 대화에 돌리고, 채팅 화면 불러오기(C-1) · 답변 하나(C-3)를 읽을 때와 질문(C-2) · 다시 묻기(C-4) · 새 대화(C-5) 전에도 그 대화에 돌린다. 예약 작업이 꺼져 있어도 멈춘 답변이 응답에 `GENERATING`으로 남거나 409를 계속 내지 않게 하기 위해서다.
 - 답변 하나의 외부 호출 응답 타임아웃 합은 30초보다 짧게 둔다. 질문 벡터 `gemini.query-embedding-timeout`(기본 3초, `GEMINI_QUERY_EMBEDDING_TIMEOUT`) + 답변 LLM `llm.chat-timeout`(기본 12초) × 2(Claude 소진 시 Gemini 재호출) = 27초다. 연결 타임아웃(호출마다 3초)과 실행 칸 대기는 이 합에 들지 않는다. 칸 대기가 길어 30초가 지나면, 관련 저장물이 있는 답변은 답변기 호출 전 확인에서 멈춘다. 관련 저장물이 없는 답변은 확인 없이 관련 저장물 없음 문구로 저장한다(LLM 을 부르지 않는다). 그 전에 30초 실패 처리가 돌았으면 조건부 저장이 0건이라 결과를 버린다.
 - LLM이 돌려준 저장물 번호는 검색으로 찾은 후보 안에 있는 것만 저장한다.
 - 다시 묻기는 새 행을 만들지 않는다. 대화의 마지막 메시지가 `ERROR` 실패일 때만, 그 행을 `GENERATING`으로 되돌리고 `attempt`를 1 올리고 관련 저장물 행을 지운다. `LIMIT_EXCEEDED`에는 다시 묻기가 없다.
-- 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜는 답변 행을 만든 시각(`created_at`)으로 정하고, 경계는 앱에서 한국 시간 자정으로 계산해 넘긴다. 다시 묻기는 같은 행을 쓰므로, 어제 실패한 답변을 오늘 다시 물어 받으면 어제 몫으로 센다.
+- 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜는 답변 행을 만든 시각(`created_at`)으로 정하고, 경계는 앱에서 한국 시간 자정으로 계산해 넘긴다. 한도는 하루 30개(`ChatDailyLimit.LIMIT`)이고, 넘으면 질문은 저장하되 답변을 `LIMIT_EXCEEDED`로 끝낸다(`ChatWriteService`). 다시 묻기는 같은 행을 쓰므로, 어제 실패한 답변을 오늘 다시 물어 받으면 어제 몫으로 센다.
 - 버려진 시도의 LLM 호출도 `llm_usage`에 기록한다. 질문 벡터 호출(`EMBED`)에도 `chat_message_id`를 채운다.
 - 찾은 저장물 중 답변에 쓴 것이 하나도 없으면 같은 관련 저장물 없음 문구만 저장하고 관련 저장물 행은 넣지 않는다.
 
@@ -697,6 +700,15 @@ stateDiagram-v2
   - `MemberWithdrawalService`: 탈퇴 저장(회원 상태 · 로그인 수단 끊기 · 리프레시 토큰 삭제)을 한 트랜잭션으로 커밋한다. `AuthService.withdraw`는 카카오 연결 끊기(외부 호출)를 트랜잭션 밖에서 먼저 부르고 이 서비스를 부른다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않는다(`ItemWriteService`와 같은 이유).
 - 회원 확인 서비스 셋의 규칙은 `.claude/rules/architecture.md` "호출" · "서비스와 조회"에 있다.
 
+### 처리 작업 · 지표 구현 규칙
+
+- 처리 작업 서비스는 둘이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다.
+  - `ProcessingJobService`: 실행 잡기 · 실패 기록 · 재발행. 워커와 스케줄러가 부른다.
+  - `JobCompletionService`: 작업 완료와 결과 저장을 한 트랜잭션으로 묶는다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않아 나눴다.
+- 지표 서비스는 둘이다.
+  - `BehaviorEventService`: 행동 이벤트를 남긴다. 기록 실패는 경고 로그만 남기고 삼킨다.
+  - `UserActiveService`: 방문 이벤트(`user_active`)를 남긴다. api 의 인증 필터가 요청마다 부르므로, 오늘 남긴 회원을 메모리에 기억해 요청마다 DB 를 읽지 않는다. 하루 한 번은 저장소 조건(`BehaviorEventRepository.saveIfAbsentSince`)이 지킨다. 요청마다 부르는 쪽과 이벤트를 남기는 쪽의 책임이 달라 나눴다.
+
 ### 결정
 
 | # | 결정 | 근거 |
@@ -712,8 +724,8 @@ stateDiagram-v2
 | 10 | 처음 읽은 version으로 조건부 UPDATE | 새로 읽어 복사하면 잠금이 무력해짐 |
 | 11 | 화면 상태는 최초 처리·재시도만 | 재분석 실패가 멀쩡한 저장물을 실패로 만들지 않게 |
 | 12 | `fail_code`는 `core` enum 세 값(`TEMPORARY`, `ACCESS_DENIED`, `DAILY_LIMIT`), 자세한 사유는 `processing_job` | 화면은 실패 원인 셋으로 문구와 다시 정리 가능 여부를 정한다. 워커의 사유는 더 자세해서 따로 남긴다 |
-| 13 | 플랫폼·수집 수준·메모 | `scope.md` 프리런칭 범위. 플랫폼은 워커가 고칠 수 있음 |
-| 14 | 썸네일은 `og_image_url`만 | 서버는 대표 이미지 주소만 모은다. 프리런칭은 목업 이미지를 화면이 붙인다(`scope.md` IMPORT-05 행) |
+| 13 | 플랫폼·수집 수준·메모 | `scope.md` 수집 수준 표. 플랫폼은 워커가 고칠 수 있음 |
+| 14 | 썸네일은 `og_image_url`만 | 서버는 대표 이미지 주소만 모은다. 없거나 불러오지 못하면 화면이 대체 이미지를 보여 준다(PRD IMPORT-05) |
 | 15 | 저장 시점 정규화는 문자열 변환만 | 응답 시간과 유일 인덱스. 단축·긴 주소 중복은 감수 |
 | 16 | 임베딩 bytea, 앱 계산 | 회원당 수백 건. pgvector는 필요할 때 |
 | 17 | `prompt_version` | 옛 기준 행만 골라 재분석 |
@@ -722,7 +734,7 @@ stateDiagram-v2
 | 20 | 메시지 `seq` 없음 | id 정렬로 충분 |
 | 21 | 지운 대화는 남기고 살아 있는 대화는 회원당 하나(부분 유일 인덱스) | 새 대화를 시작하면 지금 대화를 지운다. 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 보관만 |
 | 22 | `analytics` 스키마, 이벤트는 [metrics.md](metrics.md) 3절 | 앱 코드가 도메인 테이블과 조인하지 않는다는 규칙을 구조로. 사람이 쓰는 집계 SQL은 analytics와 도메인 테이블을 함께 읽을 수 있다([metrics.md](metrics.md) 4절) |
-| 23 | `acquisition_channel` | 가입 경로를 받을 예정 |
+| 23 | `acquisition_channel` | 가입 경로 컬럼만 둔다. 받는 API가 없어 늘 NULL |
 | 24 | `created_at`·`status` 통일 | 시각·상태 컬럼 이름을 하나로 |
 | 25 | 소프트 딜리트 | `scope.md` 탈퇴·삭제 데이터 보관 |
 | 26 | 모든 상태 전이에 WHERE 조건 | 늦은 갱신·중복 메시지가 상태를 덮지 않게 |
@@ -740,20 +752,12 @@ stateDiagram-v2
 
 | 항목 | 들어올 때 |
 | --- | --- |
-| 카톡 일괄 가져오기 | 묶음 테이블(총·중복 건수), saved_item에 묶음 ID·원래 저장 시각 |
 | 썸네일 복사 | `thumbnail_key`, S3·Lambda 파이프라인 |
 | 이미지 저장물 | `item_type`(기본값 LINK) 추가, URL 컬럼 NULL 허용, 이미지 키 컬럼 |
-| 개인 카테고리 | 개인 카테고리 테이블, saved_item에 개인 카테고리 ID·출처 |
-| 알림 발송·수신 설정·기기 | 프리런칭 범위 밖(E7). 다시 넣을 때 설계 |
+| 알림 발송·수신 설정·기기 | 범위 밖(PRD 5절). 다시 넣을 때 설계 |
 | 화면 이벤트 수집 | 클라이언트 이벤트 ID, 수신 시각 |
 | 외부용 ID | 공유가 생기면 공유 테이블 |
 | 회원별 동시 처리 제한 | `processing_job.member_id` |
-
-### 남은 질문
-
-| # | 질문 | 누구와 | 테이블 영향 |
-| --- | --- | --- | --- |
-| 5 | SQS 가시성 제한 시간, 최대 수신 횟수, DB 재시도 상한, 재발행 N분 값 | 서버 | 없음 (설정값) |
 
 ## 8. 확장 지점
 
@@ -762,12 +766,12 @@ stateDiagram-v2
 | 인터페이스 (`core`) | 역할 | 구현 (`infra`) |
 | --- | --- | --- |
 | `XxxRepository` | 도메인 모델 저장·조회 | PostgreSQL 구현. 필요하면 다른 DB 구현을 더한다 |
-| `OAuthClient` | 소셜 로그인 인가 코드 + 웹 콜백 주소 → 제공자 사용자 정보 | 제공자별 구현. 지금은 카카오만 (구글은 결정 대기 5) |
+| `OAuthClient` | 소셜 로그인 인가 코드 + 웹 콜백 주소 → 제공자 사용자 정보, 탈퇴 때 연결 끊기(`unlink`) | 제공자별 구현. 지금은 카카오만 |
 | `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
 | `ItemAnalyzer` | 수집한 내용 · 메모 → 카테고리 · 요약 · 주제어 · 상세 정보. 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 텍스트도 메모도 없으면 부르지 않고 카테고리를 정하지 않는다. 처음 정리면 미분류로 정리 완료가 되고, 재분류면 지금 카테고리를 그대로 둔다(`AnalyzeJobHandler`) | `external/llm`의 `LlmItemAnalyzer`. 프롬프트는 실험(`scripts/llm-eval/eval.py`)을 옮긴 것이고 JSON으로 받는다. `LlmService`를 거친다 |
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
 | `EmbeddingClient` | 문장 → 검색 벡터. 저장물(`DOCUMENT`)과 질문(`QUERY`)을 나눠 모델에 맞는 형식으로 보낸다. `LlmService.embed`를 거쳐 상한 검사와 사용량 기록(EMBED)을 한다 | `external/llm/gemini`의 `GeminiEmbeddingClient`(`gemini-embedding-2`, 768차원). 받은 벡터 차원이 다르면 실패다. 응답에 토큰 수가 없으면 0으로 기록한다 |
-| `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
+| `JobQueue` | 작업 발행·받기·메시지 삭제·재시도 대기 뒤 다시 받기(`retryLater`) | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다. 결과 저장이 만든 다음 작업은 서비스가 커밋 뒤 발행한다. 시작(`onStart`) · 최종 실패(`onFailed`) 때 저장물 화면 상태를 바꾼다. 최종 실패 후처리(`onFailed`)가 만든 작업은 그 ID 를 돌려받아 서비스가 바로 발행한다 | `core/item`의 `AnalyzeJobHandler`(ANALYZE), `EmbedJobHandler`(EMBED). 외부 연동은 경계 인터페이스로만 하므로 core에 둔다. 서비스가 아니라 Spring 애너테이션을 붙이지 않고, 빈은 `worker/job/JobHandlerConfig`가 만든다 |
 | `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
 | `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/item`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
@@ -809,7 +813,7 @@ sequenceDiagram
                 W->>Q: 메시지 삭제
             else 재시도할 수 있는 실패, 시도 횟수 상한 미만
                 W->>DB: QUEUED
-                Note over W,Q: 메시지를 지우지 않는다. 가시성 제한 시간 뒤 SQS가 다시 보낸다
+                Note over W,Q: 메시지를 지우지 않고 재시도 대기(15초) 뒤 다시 받게 한다(retryLater). 알리지 못하면 가시성 제한 시간 뒤 SQS가 다시 보낸다
             else 재시도해도 소용없는 실패, 또는 시도 횟수 상한
                 W->>DB: FAILED
                 W->>Q: 메시지 삭제
@@ -867,8 +871,8 @@ sequenceDiagram
   - 에러 코드는 `ErrorCode`를 구현한 기능별 enum으로 `core`의 해당 기능 패키지에 둔다. 응답의 `code`는 enum 이름이고, 기능 간 겹치지 않게 기능 이름으로 시작한다 (예: `ITEM_NOT_FOUND`). 공통 코드는 `core/common/error/CommonError`.
   - 서비스는 `AppException(에러 코드, 상세)`를 던진다.
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
-  - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 실패를 남기는 로그 수준은 `.claude/rules/logging.md`를 따른다. `UPSTREAM_RATE_LIMITED`는 503이어도 ERROR로 남기지 않는다. 사용자가 너무 자주 시도해 생기는 일이라 장애 경보(ERROR 로그 수)에 넣지 않는다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
-- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
+  - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 실패를 남기는 로그 수준은 `.claude/rules/logging.md`를 따른다. `UPSTREAM_RATE_LIMITED`는 503이어도 ERROR로 남기지 않는다. 사용자가 너무 자주 시도해 생기는 일이라 장애 경보(ERROR 로그 수)에 넣지 않는다. ERROR 건수는 경보 `app-error-spike`가 센다([.claude/rules/logging.md](../.claude/rules/logging.md)).
+- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다. 개발 서버 전용 API(개발용 하루 한도 초기화 `POST /api/v1/dev/members/{memberId}/daily-limits/reset`, `api/web/dev`)는 `develop`에만 있고 `main`에는 없다. `@Profile("!prod")`라 운영에서는 경로가 생기지 않고, Swagger "개발용" 태그에 보인다. develop에만 두는 규칙은 [conventions.md](conventions.md)에 있다.
 - **상태 확인**: actuator의 `/actuator/health`만 바깥에 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 운영은 앱 지표(`/actuator/prometheus`)도 열지만 서버 안 Alloy만 읽는다([deployment.md](deployment.md) 7절 "앱 지표"). 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: 수준, 문구 형식, 키, 남기면 안 되는 것, 경보가 읽는 문구는 `.claude/rules/logging.md`에 둔다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.
@@ -882,7 +886,7 @@ sequenceDiagram
 | --- | --- |
 | API·스케줄러·워커를 한 프로세스로 | 서버 비용이 메모리 크기로 정해진다. 프로세스를 나누면 서버 등급이 올라가는데 프리런칭 규모(회원 100명, 회원당 저장물 수백 건)에서 얻는 것이 없다. 역할 플래그로 나중에 나눌 수 있다 |
 | 배포 중 끊김 허용 | 무중단 배포의 복잡도를 감수할 규모가 아니다. 중단된 처리 작업은 SQS 재전송과 스케줄러 재발행으로 다시 처리된다 |
-| 환경은 local / dev / prod | 개발 서버를 먼저 두고, 운영 환경은 개발 환경에서 테스트하며 정한다 |
+| 환경은 local / dev / prod | 개발 서버에서 확인한 구성을 운영에 그대로 쓴다. 운영은 별도 AWS 계정의 Lightsail 한 대이고 Terraform으로 관리한다 |
 | 멀티모듈 4개 (`core`, `infra`, `api`, `worker`) | 지키려는 규칙을 컴파일러가 강제하게 한다. 코드 대부분을 에이전트가 쓰므로, 문서로만 둔 규칙보다 컴파일 오류가 확실하다 |
 | 화살표가 `core`를 향하는 의존 방향 | `core`가 DB 모듈을 알면 DB 기술을 더하거나 바꿀 때 `core`를 고쳐야 한다 |
 | DB와 외부 연동 구현을 `infra` 한 모듈에 패키지로 구분 | 둘 다 "`core`의 경계 인터페이스를 구현한다"는 같은 역할이다. 모듈을 나눠 얻는 것은 둘이 서로를 부르지 못하게 하는 것뿐인데, 2명 규모에서는 코드 리뷰로 충분하다 |
@@ -910,10 +914,10 @@ sequenceDiagram
 | 도메인 모델과 JPA 엔티티 분리 | `core`가 DB 기술을 모르게 하려면 필요하다. 비용은 변환 코드 |
 | 스케줄러는 `worker`의 진입점, 배치 프레임워크 미사용 | 예약 작업은 필요하지만 규모상 `@Scheduled`와 쿼리로 충분하다 |
 | JDK 25 + Spring Boot 4.1 + Kotlin 2.3 + Gradle 9 | 시작 시점의 최신 LTS JDK와 최신 안정 버전이다. Kotlin은 2.3부터 JDK 25를 지원한다. 서버는 컨테이너로 실행하므로 JDK 버전이 클라우드 선택에 영향을 주지 않는다 |
-| 기본 패키지는 `com.depromeet.checkout` | 서비스명이 CheckOut으로 정해지고 레포 이름도 checkout-server로 바뀌어, 열린 PR이 없는 프리런칭 전에 한 번 맞춘다. 이후 서비스명이 바뀌어도 패키지명은 다시 바꾸지 않는다 |
+| 기본 패키지는 `com.depromeet.checkout` | 서비스명(CheckOut)과 레포 이름(checkout-server)에 맞춘다. 서비스명이 바뀌어도 패키지명은 바꾸지 않는다 |
 | 실행 모듈 이름은 `api` | 배포 단위는 주된 역할로 이름 짓는다 |
 | 로컬 DB는 Docker Compose, 테스트 DB는 Testcontainers | 로컬과 테스트 모두 운영과 같은 PostgreSQL로 돌려, H2 같은 대체 DB와의 문법 차이를 없앤다 |
-| 작업 큐는 SQS | 프리런칭에는 DB 작업 테이블로도 충분하지만, 이미지 입력(프리런칭 이후)을 미리 고려했다. 이미지를 받으면 썸네일을 만드는 Lambda가 워커에 결과를 알릴 통로가 필요한데, Lambda가 서버의 PostgreSQL에 직접 쓰려면 DB 포트를 밖에 열어야 한다. 우리 규모의 요청 수는 SQS 무료 범위 안이다 |
+| 작업 큐는 SQS | 지금 규모에는 DB 작업 테이블로도 충분하지만, 이미지 입력(PRD 5절 범위 밖)을 미리 고려했다. 이미지를 받으면 썸네일을 만드는 Lambda가 워커에 결과를 알릴 통로가 필요한데, Lambda가 서버의 PostgreSQL에 직접 쓰려면 DB 포트를 밖에 열어야 한다. 우리 규모의 요청 수는 SQS 무료 범위 안이다 |
 | SQS는 작업을 가져오는 방법만, 상태·시도 횟수·실패 기록은 DB의 처리 작업에 | 재발행, 화면의 처리 상태, 재분석 실패 처리를 한 곳에서 푼다. 진행 상태와 시도 횟수는 큐에서 조회할 수 없다 |
 | 재시도는 SQS 재전송, 실패 판정은 DB의 시도 횟수 | 재시도 대기를 DB에 따로 두지 않고 메시지의 가시성 제한 시간을 줄여 정한다. SQS 수신 횟수는 재발행 때 0으로 돌아가 판정 기준이 될 수 없다 |
 | 모든 상태 전이에 현재 상태 조건, 실행 이후 전이는 차례 번호 조건 | 늦게 끝난 갱신이나 중복 메시지가 상태를 덮지 않게 한다 |
@@ -921,61 +925,54 @@ sequenceDiagram
 | 처리 결과는 작업 시작 때 읽은 저장물 버전으로 조건부 저장, 어긋나면 다시 읽어 다시 분석하고(재분류는 대상이 아니면 끝냄), 사용자 값은 덮지 않음 | 사용자가 정한 카테고리와 메모가 분석 결과에 덮이지 않게 한다. 저장할 때 새로 읽어 복사하면 잠금이 무력해진다 |
 | 카테고리 직접 고르기는 정리 완료 · 실패에서만 받고 다시 분석하지 않음. 정리 실패가 아닌 저장물의 다시 정리는 409 | 고르기는 사용자 값만 바꾸면 되고, 재분류 중에 고른 값은 `version` 규칙으로 살아남는다. 다시 정리는 처리 중 상태에 갇히는 경로를 막는다 |
 | 처리 상태는 웹이 폴링 | 화면이 열려 있을 때만 필요한 갱신이다. SSE는 서버가 여러 대가 되면 이벤트를 모든 서버에 퍼뜨릴 장치가 따로 필요하다 |
-| 입력은 링크만, 이미지 입력 제외 | 프리런칭 범위에서 뺐다([scope.md](plan/scope.md) 범위 밖) |
-| 링크 본문은 저장하지 않고 분석에만 쓴다 | 서비스에 필요한 건 본문에서 뽑은 제목·요약·주제어·카테고리별 정보·임베딩이고, 본문 원문은 분석이 끝나면 쓸 곳이 없다. 남의 글 원문을 서버에 쌓으면 저작권·약관 위험(결정 대기 1)이 커지고, 개인정보 최소 수집 원칙(2장)과도 어긋난다. 재분석이 필요하면 링크를 다시 수집한다 |
+| 입력은 링크만, 이미지 입력 제외 | PRD 5절 범위 밖(웹 OCR, 이미지 · 동영상 파일 저장) |
+| 링크 본문은 저장하지 않고 분석에만 쓴다 | 서비스에 필요한 건 본문에서 뽑은 제목·요약·주제어·카테고리별 정보·임베딩이고, 본문 원문은 분석이 끝나면 쓸 곳이 없다. 남의 글 원문을 서버에 쌓으면 저작권·약관 위험이 커지고, 개인정보 최소 수집 원칙(2장)과도 어긋난다. 재분석이 필요하면 링크를 다시 수집한다 |
 | 링크 수집기는 카테고리를 정하지 않음 | 수집기는 받은 값만 돌려주고, 주소로 정하는 카테고리는 분석(E4-6)이 정한다. 수집과 분류 규칙이 섞이지 않는다 |
 | 유튜브는 oEmbed만 쓰고 Data API는 쓰지 않음 | Data API 정책의 파생 데이터 조항(III.E.4.h)과 부딪힌다. oEmbed로 제목·채널·썸네일을 받는다 |
 | 링크 수집은 robots.txt를 지키고, 약관이나 봇 차단으로 막는 곳은 요청하지 않음 | 사용자가 저장한 링크를 한 번 받는 봇이어도 사이트가 정한 규칙을 따른다. 요청하지 않는 곳(SNS, 지도, 쇼핑·선물, 네이버 뉴스)은 도메인 단위로 막는다 |
 | 저장물 삭제는 소프트 딜리트 | 사용자에게서는 사라지고, 데이터는 남겨 분석에 쓴다 |
-| 탈퇴는 카카오 연결을 끊고 로그인 수단 · 리프레시 토큰을 정리하며, 회원 데이터는 지우지 않고 보관 | 프리런칭 데이터를 분석에 쓴다. PRD COMMON-04 는 30일 보관 뒤 삭제이고, 삭제 예약 작업은 프리런칭 뒤에 만든다(#134 후속). 보관 근거는 결정 대기 11 |
-| 푸시는 프리런칭에서 뺌 | 프리런칭 범위에서 뺐다([scope.md](plan/scope.md) 범위 밖). 웹팀은 웹 푸시를 구현하지 않고, 앱 푸시는 앱(프리런칭 이후)에서 다룬다 |
+| 탈퇴는 카카오 연결을 끊고 로그인 수단 · 리프레시 토큰을 정리하며, 회원 데이터는 지우지 않고 보관 | PRD COMMON-04는 30일 보관 뒤 삭제이고 보관 목적은 문의 · 분쟁 대응과 서비스 개선 분석이다. 30일 뒤 삭제하는 예약 작업은 아직 없다(#190) |
+| 푸시는 만들지 않음 | PRD 5절 범위 밖(관심사 분석 · 정기 푸시). 웹팀은 웹 푸시를 구현하지 않고, 앱 푸시는 앱에서 다룬다 |
 | 인증은 JWT(Spring Security OAuth2 Resource Server). 토큰은 응답 본문으로 주고 리프레시는 해시로 저장해 로테이션 | 앱이 붙어도 웹과 같은 API를 쓴다. 서명·검증은 Spring Security가 하고 라이브러리 버전은 BOM이 관리한다. 리프레시 원문을 저장하지 않아 DB가 유출돼도 토큰을 쓸 수 없고, 로테이션으로 탈취된 토큰의 재사용을 막는다. 토큰 세부(만료 시간, 전달 방식)는 관례대로 두고 웹 요청이 오면 바꾼다 |
 | 웹과 API는 같은 도메인 아래(루트 도메인 또는 서브도메인) | 같은 사이트로 취급돼 인증 쿠키가 서드파티 쿠키 차단(Safari 등)에 걸리지 않는다. 웹팀이 리프레시 토큰을 httpOnly 쿠키로 받기를 원할 때도 막히지 않는다. 도메인은 하나만 사면 되고, 인증서도 같은 도메인 아래에서 관리한다 |
 | 임베딩은 PostgreSQL `bytea`에 저장하고 유사도는 앱에서 계산 | 프리런칭 규모(회원 100명, 회원당 저장물 수백 건)면 앱 계산으로 충분하고, DB나 확장을 더하지 않아도 된다. 한계가 오면 pgvector를 붙인다 |
 | 개발 서버는 AWS Lightsail 한 대에 앱·PostgreSQL·Caddy를 Docker Compose로 | 요금이 고정이고 숨은 항목이 없다. 작업 큐가 SQS라 AWS 계정은 어차피 필요하다. EC2(서버·디스크·IP 따로 과금), NCP(2GB 상품 없음), Oracle 무료 서버(ARM, 재고 부족, 무료 한도 변동)를 검토했다. ECS·Kubernetes 대신 Compose를 쓰는 이유는 서버 2명이 관리할 것이 가장 적어서다 |
 | 개발 서버의 DB는 앱과 같은 서버의 컨테이너 | 관리형 DB는 서버 한 대 분의 비용이 더 든다 |
+| 운영 서버는 별도 AWS 계정의 Lightsail 한 대(4GB)에 개발 서버와 같은 Compose 구성, 관측 스택도 서버 안에 | 개발 서버에서 확인한 구성을 그대로 옮긴다. 외부 관측 서비스 비용이 들지 않는다. 자원은 Terraform으로 관리한다([deployment.md](deployment.md) 7절) |
 
-## 11. 남은 결정
-
-| # | 항목 | 제안 | 누구와 / 언제 |
-| --- | --- | --- | --- |
-| 2 | 모듈 안 패키지 배치 | 기능 우선 (6장) | 서버 |
-| 11 | 탈퇴자·삭제된 저장물 데이터 보관 | 결정 대기 11 | 팀 |
-| 12 | 운영 API · 웹 호스트 이름 | 운영 API `api.check-out.dev`, 웹 개발 `dev.check-out.dev` · 운영 `check-out.dev` | 서버 + 웹 |
-
-## 12. 지금 넣지 않는 것
+## 11. 지금 넣지 않는 것
 
 | 항목 | 넣지 않는 이유 | 도입 시점·확장 지점 |
 | --- | --- | --- |
 | 추가 DB (캐시, 검색, 벡터) | 하나 늘 때마다 서버 메모리가 는다. 임베딩 검색은 PostgreSQL과 앱 계산으로 한다 | 검색이 느려지면 pgvector부터. 다른 DB는 `infra`의 `storage`에 패키지 추가 |
-| 이미지 입력 | 프리런칭 범위 밖. 작업 큐(SQS)만 미리 고려했다 | 이미지 입력을 받을 때. `core`에 경계 인터페이스 추가 |
-| 푸시 (웹·앱) | 프리런칭 범위 밖. 웹팀은 웹 푸시를 구현하지 않는다 | 앱 출시 후. 그때 알림 발송 경계 인터페이스를 설계한다 |
+| 이미지 입력 | PRD 5절 범위 밖. 작업 큐(SQS)만 미리 고려했다 | 이미지 입력을 받을 때. `core`에 경계 인터페이스 추가 |
+| 푸시 (웹·앱) | PRD 5절 범위 밖. 웹팀은 웹 푸시를 구현하지 않는다 | 앱 출시 후. 그때 알림 발송 경계 인터페이스를 설계한다 |
 | SSE·WebSocket | 처리 상태는 웹이 폴링한다 | 화면 실시간 갱신이 필요해질 때 |
 | 워커·스케줄러 분리 배포 | 서버 비용 | 부하가 생기면. `worker`를 실행 모듈로 전환 |
 | 스케줄 중복 실행 잠금 | 환경마다 서버가 1대 | 서버를 2대 이상으로 늘릴 때 |
 | 정적 분석 (detekt) | 안정 버전(1.x)이 JDK 25에서 실행되지 않는다. 포맷 검사는 ktlint로 한다 | detekt 2.0 정식 출시 후 |
 | 커버리지 수치 기준 | 수치를 채우려는 테스트만 늘어난다 | 도입하지 않는다. 테스트 규칙은 [testing.md](testing.md) |
-| 무중단 배포, APM | 최소 구성 원칙 | 여유가 생기면 |
+| 무중단 배포, 외부 APM 서비스 | 최소 구성 원칙. 트레이스 · 앱 지표는 서버 안 Tempo · Prometheus로 본다(4장) | 여유가 생기면 |
 
-## 13. 인프라 전제
+## 12. 인프라 전제
 
 개발·운영 서버는 AWS Lightsail에 올렸다(4장). 애플리케이션은 아래만 전제하므로 다른 곳으로 옮겨도 코드는 바뀌지 않는다.
 
 - 산출물은 컨테이너 이미지 1개
 - 설정은 전부 환경변수 주입
 - 외부 의존은 PostgreSQL 1대와 SQS(작업 큐, DLQ). SQS는 AWS 계정이 필요하다
-- 서버 한 대에 앱 컨테이너와 PostgreSQL 컨테이너를 함께 올릴 수 있는 메모리(2GB 이상)
+- 서버 한 대에 앱 컨테이너와 PostgreSQL 컨테이너를 함께 올릴 수 있는 메모리. 개발 서버는 2GB, 관측 스택까지 올리는 운영 서버는 4GB다
 
 빌드 명령, 서버 구성, 배포 절차는 [deployment.md](deployment.md)에 있다.
 
-## 14. 기능 하나를 만드는 순서
+## 13. 기능 하나를 만드는 순서
 
 안쪽(`core`)에서 바깥쪽으로 작업한다. 파일 이름은 저장물(Item)을 예로 든 것이다.
 
 | 순서 | 모듈 | 만드는 것 | 위치 |
 | --- | --- | --- | --- |
-| 1 | `core` | 도메인 모델. 프레임워크 어노테이션 없이 규칙과 상태 변경을 담는다 | `core/item/Item.kt` |
-| 2 | `core` | 경계 인터페이스, 서비스, 에러 코드 | `core/item/ItemRepository.kt`, `ItemService.kt`, `ItemError.kt` |
+| 1 | `core` | 도메인 모델. 프레임워크 어노테이션 없이 규칙과 상태 변경을 담는다 | `core/item/SavedItem.kt` |
+| 2 | `core` | 경계 인터페이스, 서비스, 에러 코드 | `core/item/SavedItemRepository.kt`, `ItemService.kt`, `ItemError.kt` |
 | 3 | `core` | 가짜 구현과 서비스 테스트. Spring 없이 서비스를 조립한다 | `core/src/testFixtures`, `core/src/test` |
 | 4 | `infra` | JPA 엔티티, 인터페이스 구현, 변환 함수, Flyway 스크립트 | `infra/storage/postgresql/item/`, `resources/db/migration/` |
 | 5 | `infra` | 저장소 테스트. 실제 PostgreSQL에서 쿼리를 실행한다 | `infra/src/test` |
@@ -985,4 +982,4 @@ sequenceDiagram
 - 1~3이 끝나면 DB 없이도 업무 로직이 검증된 상태다. 테이블 설계는 4에서 사람의 확인을 받고 진행한다.
 - 단계마다 따르는 규칙은 `.claude/rules/`의 해당 파일에 있다.
 
-실제 코드 예시는 저장물(Item) 구현이 끝나면 이 장에 그 코드의 위치를 적는다.
+실제 예시는 저장물 구현이다: `core/item/SavedItem.kt` · `SavedItemRepository.kt` · `ItemService.kt` · `ItemError.kt`, `infra/storage/postgresql/item/`의 `SavedItemJpaEntity` · `JpaSavedItemRepository` · `SavedItemMapping`, `api/web/item/ItemController.kt`.

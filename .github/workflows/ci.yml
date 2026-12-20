@@ -196,7 +196,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             team1.fingerprint=${{ steps.fingerprint.outputs.value }}
 
-      # 브랜치(main, develop, production)별 최근 5개 이미지만 남긴다. DRY_RUN 이 true 면 지울 목록만 요약(Summary)에 출력한다.
+      # 브랜치(main, develop)별 최근 5개 이미지와 production 이미지 전부를 남긴다. DRY_RUN 이 true 면 지울 목록만 요약(Summary)에 출력한다.
       - name: 오래된 이미지 정리
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,6 +1,6 @@
 ---
 name: plan-sync
-description: Use when a team decision changes the plan — "카톡 가져오기 제외", "결정 대기 3번 정해짐", a meeting adds, drops or moves a feature, owner, week or dependency.
+description: Use when a team decision changes the plan — "애플 로그인 제외", "PRD OQ-49 정해짐", a meeting adds, drops or moves a feature, owner, week or dependency.
 argument-hint: "<바뀐 결정>"
 ---
 
@@ -14,7 +14,7 @@ argument-hint: "<바뀐 결정>"
 
 ## 2. 영향 찾기
 
-- `docs/plan/scope.md`에서 결정과 관련된 행을 찾는다. 대상은 PRD 기능, PRD 밖의 서버 범위, 범위 밖, 결정 대기 표다. 그 행의 스토리 ID가 영향받는 스토리다.
+- `docs/plan/scope.md`에서 결정과 관련된 행을 찾는다. 대상은 PRD 기능, PRD 밖의 서버 범위, 범위 밖 표다. 그 행의 스토리 ID가 영향받는 스토리다.
 - `docs/plan/roadmap.md`에서 그 스토리의 행을 찾는다. 그 스토리를 "선행"으로 둔 스토리도 함께 찾는다.
 - `ls docs/plan/stories/`로 진행 중인 스토리 파일을 확인한다.
 - 이슈 번호가 있는 스토리는 `gh issue view <번호>`로 본문을 읽는다.
@@ -23,7 +23,7 @@ argument-hint: "<바뀐 결정>"
 
 아래 순서로 수정안을 만든다. 항목마다 대상(파일 또는 이슈), 지금 문장, 바꿀 문장, 이유를 적는다.
 
-1. `scope.md`: 정해진 결정 대기 행은 지우고, 결과를 해당 표에 반영한다. 문서에는 현재 상태만 적는다.
+1. `scope.md`: 결정 결과를 해당 표에 반영한다. 아직 열린 결정은 서버 문서에 따로 두지 않고 PRD `결정 필요` · OQ를 가리킨다. 문서에는 현재 상태만 적는다.
 2. `roadmap.md`: 스토리 행(제목, 주차, 선행, 명세 ID, 담당)과 "밀리면 줄일 것"
 3. 진행 중인 스토리 파일의 세부 작업과 참고
 4. GitHub 이슈의 제목, 본문(무엇을, 완료 조건, 계획)

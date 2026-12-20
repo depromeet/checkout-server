@@ -9,13 +9,13 @@
 | 모듈 | 두는 것 | 코드에서 의존할 수 있는 것 |
 | --- | --- | --- |
 | `core` | 도메인 모델, 서비스, 경계 인터페이스, 에러 코드, 조회 모델 | 없음. Spring은 `@Service`, `@Transactional`까지 |
-| `infra` | 경계 인터페이스의 구현. `storage/postgresql`(DB), `external`(LLM·푸시·파일·소셜 로그인·링크 수집), `security`(토큰 서명·검증) | `core` |
+| `infra` | 경계 인터페이스의 구현. `storage/postgresql`(DB), `external`(LLM·작업 큐·소셜 로그인·링크 수집), `security`(토큰 서명·검증) | `core` |
 | `api` | 컨트롤러, 요청·응답 DTO, 예외 변환, 설정, 실행 클래스 | `core` (`infra`·`worker`는 실행 시에만 포함) |
 | `worker` | 작업 큐 수신(`job/`), 예약 작업(`schedule/`) | `core` |
 
 ## 위치와 이름
 
-- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `intake/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`). 연동 대상이 없는 경계 구현(임시 구현 등)은 `core`의 기능 이름을 쓴다(`chat/`).
+- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `chat/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`). 연동 대상이 없는 경계 구현은 `core`의 기능 이름을 쓴다(`item/`의 `GuavaRegistrableDomains`).
 - 경계 인터페이스는 `core`에, 구현은 `infra`에 둔다. 구현 이름은 기술 이름 + 인터페이스 이름이다. (`ItemRepository` → `JpaItemRepository`)
 - JPA 엔티티는 `infra`의 `storage` 패키지에 두고 이름을 `JpaEntity`로 끝낸다.
 - 컨트롤러는 `api`의 `web/<기능>/`에 두고 이름을 `Controller`로 끝낸다. 요청·응답 DTO는 `api`에만 둔다.
@@ -93,4 +93,4 @@
 ## 트랜잭션
 
 - 함께 저장돼야 하는 일은 서비스 메서드에 `@Transactional`을 붙여 한 번에 커밋한다.
-- 외부 호출(LLM, 푸시, 링크 수집)을 하는 서비스 메서드에는 `@Transactional`을 붙이지 않는다. "읽기 → 외부 호출 → 저장"으로 끊고, 단계마다 저장소 메서드가 스스로 커밋한다.
+- 외부 호출(LLM, 링크 수집, 소셜 로그인)을 하는 서비스 메서드에는 `@Transactional`을 붙이지 않는다. "읽기 → 외부 호출 → 저장"으로 끊고, 단계마다 저장소 메서드가 스스로 커밋한다.
