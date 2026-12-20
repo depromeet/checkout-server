@@ -52,13 +52,13 @@ class JpaDailyLimitResetRepositoryTest : StorageTest() {
         val result = resetRepository.reset(MEMBER, TODAY_START)
 
         assertEquals(DailyLimitResetResult(savedItems = 2, processingJobs = 2, chatMessages = 1), result)
-        assertEquals(0, savedItemRepository.countCreatedSince(MEMBER, TODAY_START))
-        assertEquals(0, jobRepository.countRetrySince(MEMBER, TODAY_START))
-        assertEquals(0, jobRepository.countReclassifySince(MEMBER, TODAY_START))
-        assertEquals(0, messageRepository.countAnswersSince(MEMBER, TODAY_START))
-        assertEquals(1, savedItemRepository.countCreatedSince(OTHER_MEMBER, TODAY_START))
-        assertEquals(1, jobRepository.countRetrySince(OTHER_MEMBER, TODAY_START))
-        assertEquals(1, messageRepository.countAnswersSince(OTHER_MEMBER, TODAY_START))
+        assertEquals(0, savedItemRepository.countCreatedSince(listOf(MEMBER), TODAY_START))
+        assertEquals(0, jobRepository.countRetrySince(listOf(MEMBER), TODAY_START))
+        assertEquals(0, jobRepository.countReclassifySince(listOf(MEMBER), TODAY_START))
+        assertEquals(0, messageRepository.countAnswersSince(listOf(MEMBER), TODAY_START))
+        assertEquals(1, savedItemRepository.countCreatedSince(listOf(OTHER_MEMBER), TODAY_START))
+        assertEquals(1, jobRepository.countRetrySince(listOf(OTHER_MEMBER), TODAY_START))
+        assertEquals(1, messageRepository.countAnswersSince(listOf(OTHER_MEMBER), TODAY_START))
     }
 
     @Test

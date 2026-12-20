@@ -13,6 +13,8 @@ import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
@@ -33,6 +35,7 @@ class LlmChatAnswererTest {
         llmClient,
         FakeEmbeddingClient(),
         usages,
+        MemberAccountService(FakeMemberRepository()),
         LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         FixedClock(Instant.parse("2026-12-04T03:00:00Z")),
     )

@@ -115,6 +115,24 @@ expect_contains "$out" "docs/a.md" "지운 표기 위치(문서)"
 expect_contains "$out" "infra/storage/mysql/A.kt" "지운 표기 위치(코드)"
 expect_missing "$out" "roadmap.md" "예외로 둔 roadmap 스토리 제목"
 
+# --- 미정 표기: 문서 · 코드에서 찾고, 마이그레이션 · 실험 기록 · roadmap 스토리 행은 뺀다
+new_repo stale
+echo "봇 이름은 임시값이다" >>"$repo/docs/a.md"
+mkdir -p "$repo/core/item" && echo "// 프리런칭 규모라 모두 읽는다" >"$repo/core/item/A.kt"
+echo "- 기준값은 [제안] 이다" >>"$repo/docs/a.md"
+mkdir -p "$repo/infra/src/main/resources/db/migration" && echo "-- 결정 대기 11 을 따른다" >"$repo/infra/src/main/resources/db/migration/V1__a.sql"
+echo "기준값은 잠정값이다" >"$repo/docs/llm-evaluation.md"
+echo "| E1-3 | 결정 대기 정리 | #2 | 나 | 1 | — | — |" >>"$repo/docs/plan/roadmap.md"
+git -C "$repo" add -A
+run "$repo"
+[ "$code" = 1 ] || fail "미정 표기: code=$code"
+expect_contains "$out" "docs/a.md:2 → '임시값'" "미정 표기 위치(문서)"
+expect_contains "$out" "core/item/A.kt:1 → '프리런칭 (기간|규모|전에|까지)'" "정규식에 | 가 있는 미정 표기"
+expect_contains "$out" "'\\[제안\\]'" "대괄호 미정 표기"
+expect_missing "$out" "db/migration" "예외로 둔 마이그레이션"
+expect_missing "$out" "llm-evaluation.md" "예외로 둔 실험 기록"
+expect_missing "$out" "roadmap.md" "예외로 둔 roadmap 스토리 제목"
+
 # --- 환경변수: 코드에서 쓰는데 문서 표·.env.example 에 없음
 new_repo env
 printf '  llm:\n    key: ${LLM_API_KEY}\n' >>"$repo/api/src/main/resources/application.yml"

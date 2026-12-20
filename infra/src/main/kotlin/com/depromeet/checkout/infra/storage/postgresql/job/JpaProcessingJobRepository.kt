@@ -52,6 +52,10 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun findStale(queuedBefore: Instant, runningBefore: Instant, limit: Int): List<ProcessingJob> =
         jobJpaRepository.findStale(queuedBefore, runningBefore, Limit.of(limit)).map { it.toDomain() }
 
+    @Transactional
+    override fun markRepublished(id: Long, queuedBefore: Instant, now: Instant): Int =
+        jobJpaRepository.markRepublished(id, queuedBefore, now)
+
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
         if (savedItemIds.isEmpty()) {
             emptyMap()
@@ -88,11 +92,11 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
         jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.ANALYZE)
             ?.toDomain()
 
-    override fun countReclassifySince(memberId: Long, since: Instant): Long =
-        jobJpaRepository.countReclassifySince(memberId, since)
+    override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long =
+        jobJpaRepository.countReclassifySince(memberIds, since)
 
-    override fun countRetrySince(memberId: Long, since: Instant): Long =
-        jobJpaRepository.countRetrySince(memberId, since)
+    override fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long =
+        jobJpaRepository.countRetrySince(memberIds, since)
 
     override fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
         if (savedItemIds.isEmpty()) {

@@ -45,6 +45,11 @@ class FakeMemberRepository : MemberRepository {
     override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
         credentials.find { it.provider == provider && it.providerUserId == providerUserId && it.revokedAt == null }
 
+    override fun findSameAccountMemberIds(memberId: Long): Set<Long> {
+        val accounts = findCredentials(memberId).map { it.provider to it.providerUserId }.toSet()
+        return credentials.filter { (it.provider to it.providerUserId) in accounts }.map { it.memberId }.toSet()
+    }
+
     override fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult {
         findActiveCredential(provider, providerUserId)?.let { return SignUpResult.AlreadySignedUp(it.memberId) }
         val saved = save(member)

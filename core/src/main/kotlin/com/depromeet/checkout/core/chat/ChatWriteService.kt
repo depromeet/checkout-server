@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.MemberAccountService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -14,6 +15,7 @@ import java.time.Instant
 class ChatWriteService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
+    private val memberAccountService: MemberAccountService,
 ) {
     /** 질문과 답변을 저장한다. 하루 한도를 넘었으면 답변은 LIMIT_EXCEEDED 로 저장한다. */
     @Transactional
@@ -70,8 +72,14 @@ class ChatWriteService(
         ChatAnswerService.logStale(log, chatId, messageRepository.failStale(chatId))
     }
 
-    private fun dailyLimit(memberId: Long, now: Instant) =
-        ChatDailyLimit.of(messageRepository.countAnswersSince(memberId, ChatDailyLimit.dayStart(now)), now)
+    /** 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 질문도 센다([MemberAccountService]). */
+    private fun dailyLimit(memberId: Long, now: Instant) = ChatDailyLimit.of(
+        messageRepository.countAnswersSince(
+            memberAccountService.sameAccountMemberIds(memberId),
+            ChatDailyLimit.dayStart(now),
+        ),
+        now,
+    )
 
     private fun notFound(memberId: Long, messageId: Long) =
         AppException(ChatError.CHAT_MESSAGE_NOT_FOUND, "memberId=$memberId, chatMessageId=$messageId")

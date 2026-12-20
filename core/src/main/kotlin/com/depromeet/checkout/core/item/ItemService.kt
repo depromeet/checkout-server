@@ -11,6 +11,7 @@ import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
@@ -38,6 +39,7 @@ class ItemService(
     private val llmService: LlmService,
     private val searchSettings: ItemSearchSettings,
     private val deadline: ProcessingDeadline,
+    private val memberAccountService: MemberAccountService,
     private val clock: Clock,
 ) {
     /**
@@ -60,7 +62,7 @@ class ItemService(
     fun limits(memberId: Long): ImportLimits {
         val now = clock.instant()
         val resetAt = KoreanDay.nextStart(now)
-        val saved = savedItemRepository.countCreatedSince(memberId, KoreanDay.start(now)).toInt()
+        val saved = savedItemRepository.countCreatedSince(sameAccount(memberId), KoreanDay.start(now)).toInt()
         return ImportLimits(
             save = ItemDailyLimit(saved, limitSettings.saveDaily, resetAt),
             retry = ItemDailyLimit(retriedToday(memberId, now), limitSettings.retryDaily, resetAt),
@@ -87,10 +89,13 @@ class ItemService(
         savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
 
     private fun reclassifiedToday(memberId: Long, now: Instant): Int =
-        jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
+        jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
 
     private fun retriedToday(memberId: Long, now: Instant): Int =
-        jobRepository.countRetrySince(memberId, KoreanDay.start(now)).toInt()
+        jobRepository.countRetrySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
+
+    /** 하루 한도를 셀 회원들. 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 기록도 센다([MemberAccountService]). */
+    private fun sameAccount(memberId: Long): Set<Long> = memberAccountService.sameAccountMemberIds(memberId)
 
     /**
      * I-3 다시 정리. 다시 정리 작업을 커밋한 뒤 발행한다. 카테고리가 없으면 저장물을 정리 전으로 되돌리고, 있으면 정리 실패 그대로 둔다.

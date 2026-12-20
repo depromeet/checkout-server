@@ -12,6 +12,7 @@ import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import java.time.Clock
@@ -47,9 +48,10 @@ fun itemService(
         ),
         clock,
     )
+    val memberAccountService = MemberAccountService(members)
     return ItemService(
         items,
-        ItemWriteService(members, items, jobs, settings, deadline),
+        ItemWriteService(members, items, jobs, settings, deadline, memberAccountService),
         jobService,
         jobs,
         settings,
@@ -60,11 +62,13 @@ fun itemService(
             FakeLlmClient(),
             embeddingClient,
             usages,
+            memberAccountService,
             LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
             clock,
         ),
         searchSettings,
         deadline,
+        memberAccountService,
         clock,
     )
 }

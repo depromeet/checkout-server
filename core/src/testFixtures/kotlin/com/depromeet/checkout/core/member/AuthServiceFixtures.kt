@@ -47,3 +47,14 @@ fun aiTransferWithdrawnMember(id: Long? = null, now: Instant = FIXTURE_NOW): Mem
 
 /** 새로 가입한 회원. 가입이 겹쳐 [SignUpResult.AlreadySignedUp] 이면 실패한다. 가입이 겹치지 않는 준비 단계에서 쓴다. */
 fun SignUpResult.signedUpMember(): Member = (this as? SignUpResult.SignedUp)?.member ?: error("새 가입이 아니다: $this")
+
+/** 모든 약관에 동의하고 카카오 계정 [providerUserId] 로 가입한 회원의 ID. */
+fun MemberRepository.signUpAgreed(providerUserId: String, now: Instant = FIXTURE_NOW): Long =
+    signUp(agreedMember(now = now), AuthProvider.KAKAO, providerUserId).signedUpMember().id!!
+
+/** [memberId] 를 탈퇴시키고 그 회원의 카카오 계정으로 다시 가입한 새 회원(모든 약관 동의)의 ID. */
+fun MemberRepository.withdrawAndSignUpAgain(memberId: Long, now: Instant = FIXTURE_NOW): Long {
+    val credential = findCredentials(memberId).single { it.revokedAt == null }
+    check(withdraw(checkNotNull(findById(memberId)).withdraw(now))) { "이미 탈퇴한 회원이다 memberId=$memberId" }
+    return signUpAgreed(credential.providerUserId, now)
+}

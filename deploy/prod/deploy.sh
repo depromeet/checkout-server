@@ -43,11 +43,11 @@ fi
 env_file="$dir/.env"
 [[ -f $env_file ]] || { echo ".env 가 없습니다. write-env.sh 를 먼저 실행하세요" >&2; exit 1; }
 previous=$(sed -n "s/^APP_IMAGE_TAG=//p" "$env_file" | tail -1 | tr -d "'\"")
-# 되돌리기는 이전 값이 이 스크립트가 받는 형식일 때만 알린다. 처음 전환 전의 main·production 은 받지 않는다.
+# 되돌리기는 이전 값이 이 스크립트가 받는 형식일 때만 알린다. 자동 배포 전 형식(main·production)은 받지 않는다.
 if [[ $previous =~ $pattern ]]; then
   rollback="되돌리기: deploy.sh $previous"
 else
-  rollback="되돌릴 이전 배포가 없다(이전 값이 배포 형식이 아님: 새 서버이거나 자동 배포 전). docs/deployment.md 7절 \"운영 배포\"의 되돌리기·처음 전환을 본다"
+  rollback="되돌릴 이전 배포가 없다(이전 값이 배포 형식이 아님: 새 서버이거나 자동 배포 전). docs/deployment.md 7절 \"운영 배포\"의 되돌리기를 본다"
 fi
 echo "배포 시작: $previous → $tag"
 

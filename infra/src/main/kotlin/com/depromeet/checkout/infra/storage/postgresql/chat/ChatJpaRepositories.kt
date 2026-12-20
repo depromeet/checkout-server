@@ -66,11 +66,11 @@ interface ChatMessageJpaRepository : JpaRepository<ChatMessageJpaEntity, Long> {
     @Query(
         """
         select count(m) from ChatMessageJpaEntity m join ChatJpaEntity c on c.id = m.chatId
-        where c.memberId = :memberId and m.role = :role and m.status in :statuses and m.createdAt >= :since
+        where c.memberId in :memberIds and m.role = :role and m.status in :statuses and m.createdAt >= :since
         """,
     )
     fun countAnswers(
-        @Param("memberId") memberId: Long,
+        @Param("memberIds") memberIds: Collection<Long>,
         @Param("role") role: ChatMessageRole,
         @Param("statuses") statuses: Collection<ChatMessageStatus>,
         @Param("since") since: Instant,

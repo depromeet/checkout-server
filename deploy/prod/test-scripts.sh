@@ -369,7 +369,7 @@ contains "$work/srv/.env" "APP_IMAGE_TAG='production-20261213-000000-bbbbbbb@$di
 contains "$work/out" "deploy.sh $new_ref" "deploy: 실패하면 되돌릴 값을 알림"
 rm -f "$work/health-down"
 
-# 이전 값이 배포 형식이 아니면(처음 전환 전의 main·production) 되돌리기 명령을 알리지 않는다. deploy.sh 가 받지 않는 값이다.
+# 이전 값이 배포 형식이 아니면(자동 배포 전 형식인 main·production) 되돌리기 명령을 알리지 않는다. deploy.sh 가 받지 않는 값이다.
 printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='main'\n" >"$work/srv/.env"
 run deploy.sh "$new_ref"
 [[ $status -eq 0 ]] || fail "deploy: 이전 값이 main 이어도 배포 ($(cat "$work/out"))"

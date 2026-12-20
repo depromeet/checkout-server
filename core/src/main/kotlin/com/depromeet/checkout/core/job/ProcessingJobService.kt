@@ -86,23 +86,55 @@ class ProcessingJobService(
         }
     }
 
-    /** 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다. */
+    /**
+     * 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다.
+     *
+     * PENDING·QUEUED 작업은 [ProcessingJobRepository.markRepublished] 로 시각을 올린 작업만 발행한다. 여러 스케줄러가 겹쳐도
+     * 하나만 발행하고, 다음 주기에 같은 작업을 또 발행하지 않는다.
+     *
+     * RUNNING 작업은 시각을 올리지 않고 발행한다. 시각을 올리면 [ProcessingJobRepository.start] 가 멈춘 작업으로 보지 않아
+     * 다시 발행한 메시지로 실행을 잡지 못한다.
+     */
     fun republishStale(): Int {
         val now = clock.instant()
+        val queuedBefore = now.minus(settings.republishAfter)
         val stale = jobRepository.findStale(
-            queuedBefore = now.minus(settings.republishAfter),
+            queuedBefore = queuedBefore,
             runningBefore = now.minus(settings.runningTimeout),
             limit = settings.republishBatchSize,
         )
-        stale.forEach { publish(it.id!!) }
-        if (stale.isNotEmpty()) {
+        val republished = mutableListOf<ProcessingJob>()
+        for (job in stale) {
+            // 대기 작업은 시각을 올린 스케줄러만 발행한다. 0 건이면 다른 스케줄러나 워커가 먼저 바꿨다.
+            val claimed =
+                job.status == JobStatus.RUNNING || jobRepository.markRepublished(job.id!!, queuedBefore, now) == 1
+            if (claimed && republish(job)) republished += job
+        }
+        if (republished.isNotEmpty()) {
             log.info(
                 "멈춘 작업을 다시 발행했다: count={}, jobIds={}",
-                stale.size,
-                stale.take(LOGGED_JOB_IDS_MAX).map { it.id },
+                republished.size,
+                republished.take(LOGGED_JOB_IDS_MAX).map { it.id },
             )
         }
-        return stale.size
+        return republished.size
+    }
+
+    /**
+     * 다시 발행한다. 실패해도 나머지 작업은 이어서 발행하고 실패한 작업만 빠진다. 시각을 이미 올린 작업은 [ProcessingJobSettings.republishAfter]
+     * 뒤 다음 재발행에서 다시 잡힌다.
+     */
+    private fun republish(job: ProcessingJob): Boolean = try {
+        jobQueue.publish(job.id!!)
+        true
+    } catch (e: Exception) {
+        log.warn(
+            "멈춘 작업을 다시 발행하지 못했다: jobId={}, savedItemId={}, cause={}",
+            job.id,
+            job.savedItemId,
+            causeName(e),
+        )
+        false
     }
 
     private fun recordFailure(job: ProcessingJob, attempt: Int, failure: JobFailure, message: JobMessage) {

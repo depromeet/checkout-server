@@ -56,6 +56,21 @@ interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntit
     )
     fun revokeActiveByMemberId(@Param("memberId") memberId: Long, @Param("revokedAt") revokedAt: Instant): Int
 
+    /**
+     * [memberId] 의 로그인 수단과 같은 제공자 계정인 로그인 수단의 회원 ID. 끊은 로그인 수단도 본다.
+     * 인덱스 없이 표를 훑는다. `member_id` 인덱스는 V8 에서 지웠고, 끊은 행은 부분 유일 인덱스에 없다. 회원 수만큼만 행이 있어 두지 않는다(docs/architecture.md 결정 32).
+     */
+    @Query(
+        value = """
+            select distinct other.member_id from member_credential mine
+            join member_credential other
+              on other.provider = mine.provider and other.provider_user_id = mine.provider_user_id
+            where mine.member_id = :memberId
+        """,
+        nativeQuery = true,
+    )
+    fun findSameAccountMemberIds(@Param("memberId") memberId: Long): List<Long>
+
     fun findByProviderAndProviderUserIdAndRevokedAtIsNull(
         provider: AuthProvider,
         providerUserId: String,

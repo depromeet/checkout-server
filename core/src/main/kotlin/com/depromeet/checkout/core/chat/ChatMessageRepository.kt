@@ -22,8 +22,8 @@ interface ChatMessageRepository {
 
     fun existsGenerating(chatId: Long): Boolean
 
-    /** 회원이 [since] 이후 만든 답변 중 DONE · GENERATING 인 것의 수. 지운 대화도 센다. */
-    fun countAnswersSince(memberId: Long, since: Instant): Int
+    /** [memberIds] 회원들이 [since] 이후 만든 답변 중 DONE · GENERATING 인 것의 수. 지운 대화도 센다. */
+    fun countAnswersSince(memberIds: Collection<Long>, since: Instant): Int
 
     fun saveReferences(references: List<ChatMessageReference>): List<ChatMessageReference>
 

@@ -4,7 +4,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import java.time.Instant
 
 /**
- * 회원. 탈퇴해도 프리런칭 기간에는 행을 지우지 않는다.
+ * 회원. 탈퇴해도 행을 지우지 않는다(30일 뒤 삭제는 #190).
  * [termsAgreements] 는 약관 동의·철회 이력이고 쌓기만 한다. 더할 때는 [MemberRepository.appendTermsAgreements] 로 뒤에 붙인다.
  */
 data class Member(

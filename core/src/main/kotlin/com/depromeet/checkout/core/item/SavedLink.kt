@@ -7,8 +7,8 @@ import java.security.MessageDigest
 /**
  * 저장할 링크와 주소로 정하는 값. 원문에 접속하지 않는다.
  *
- * 같은 링크는 [normalizedUrl] 로 가린다. 범위는 PRD 4-1 '같은 링크로 보는 범위' · '다른 링크로 보는 것'(논의, 12/2)이다.
- * 정해지면 [normalize] 만 고친다.
+ * 같은 링크는 [normalizedUrl] 로 가린다. 범위는 PRD 4-1 '같은 링크로 보는 범위' · '다른 링크로 보는 것'이다.
+ * 범위가 바뀌면 [normalize] 만 고친다.
  */
 data class SavedLink(
     /** 사용자가 넣은 링크 그대로. */

@@ -12,10 +12,13 @@ import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.BeforeEach
@@ -43,7 +46,8 @@ class ChatServiceTest {
         chatRepository,
         messageRepository,
         MemberConsentService(memberRepository),
-        ChatWriteService(chatRepository, messageRepository),
+        MemberAccountService(memberRepository),
+        ChatWriteService(chatRepository, messageRepository, MemberAccountService(memberRepository)),
         runner,
         clock,
     )
@@ -165,6 +169,20 @@ class ChatServiceTest {
 
         assertEquals(ChatError.CHAT_NO_SAVED_ITEM, e.errorCode)
         assertNull(chatRepository.findActive(memberId))
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 질문 수를 이어 센다`() {
+        memberId = memberRepository.signUpAgreed("kakao-1")
+        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = false)
+        repeat(ChatDailyLimit.LIMIT) { askAndComplete("질문 $it") }
+        val after = memberRepository.withdrawAndSignUpAgain(memberId)
+        chatRepository.savedItemStates[after] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = false)
+
+        val asked = service.ask(after, "다시 가입한 뒤 질문")
+
+        assertEquals(ChatMessageFailCode.LIMIT_EXCEEDED, asked.answer.message.failCode)
+        assertEquals(ChatDailyLimit.LIMIT, asked.dailyLimit.used)
     }
 
     @Test

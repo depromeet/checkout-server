@@ -1,6 +1,8 @@
 package com.depromeet.checkout.core.llm
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
@@ -19,7 +21,13 @@ class LlmUsageGuardTest {
     private val settings = LlmUsageSettings(memberDailyTokenLimit = 1_000, globalDailyTokenLimit = 3_000)
 
     // 한국 시간 2026-11-21 12:00. 오늘의 시작은 한국 시간 자정 = 2026-11-20T15:00Z.
-    private val guard = LlmUsageGuard(repository, settings, Clock.fixed(NOW, ZoneOffset.UTC))
+    private val guard =
+        LlmUsageGuard(
+            repository,
+            MemberAccountService(FakeMemberRepository()),
+            settings,
+            Clock.fixed(NOW, ZoneOffset.UTC),
+        )
 
     @Test
     fun `사용자별 상한 미만이면 통과한다`() {

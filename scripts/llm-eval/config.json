@@ -1,5 +1,5 @@
 {
-  "categories_status": "디자인팀 초안(확정 전)",
+  "categories_status": "PRD PROCESS-02 결정 필요",
   "categories": [
     {
       "name": "맛집·장소",
@@ -210,5 +210,216 @@
       },
       "price_source": "Gemini API 단가표 Standard 정가(2027-01-01부터), 2026-11-21 확인. 2026-12-31까지는 0.75 / 3.75. 비교는 정가로 한다"
     }
-  ]
+  ],
+  "category_eval": {
+    "status": "#288 실험용. 템플릿은 초안이고 운영에 들어가지 않았다",
+    "model": "claude-haiku-5-5",
+    "fallback_model": "gemini-3.5-flash-lite",
+    "judge_model": "claude-sonnet-5-5",
+    "judge_fallback_model": "gemini-3.5-flash-lite",
+    "embedding_dim": 768,
+    "operational_categories_source": "core/src/main/kotlin/com/depromeet/checkout/core/item/Category.kt (2026-12-20 main)",
+    "operational_categories": [
+      {
+        "name": "맛집·장소",
+        "hint": "식당, 카페, 여행지, 가 볼 곳"
+      },
+      {
+        "name": "제품·쇼핑",
+        "hint": "사고 싶은 제품, 상품 페이지"
+      },
+      {
+        "name": "레시피·생활",
+        "hint": "요리, 청소, 정리·수납, 세탁, 수리·관리, 건강·생활 방법"
+      },
+      {
+        "name": "업무·학습",
+        "hint": "방법 습득, 업무 수행, 실습·참고용 실용 자료"
+      },
+      {
+        "name": "콘텐츠·아티클",
+        "hint": "정보 습득, 시사·트렌드, 견해·이야기 중심 콘텐츠"
+      },
+      {
+        "name": "디자인·아이디어",
+        "hint": "디자인 레퍼런스, 아이디어"
+      },
+      {
+        "name": "쿠폰·티켓·기프티콘",
+        "hint": "쿠폰, 할인·이벤트, 티켓, 기프티콘"
+      },
+      {
+        "name": "기타",
+        "hint": "위 어디에도 맞지 않는 것"
+      }
+    ],
+    "summary_templates": [
+      {
+        "category": "맛집·장소",
+        "id": "place",
+        "fields": [
+          {
+            "key": "intro",
+            "label": "한 줄 소개",
+            "instruction": "어떤 곳인지 한 문장",
+            "kind": "text"
+          },
+          {
+            "key": "highlights",
+            "label": "대표 메뉴나 볼거리",
+            "instruction": "대표 메뉴나 볼거리",
+            "kind": "text"
+          },
+          {
+            "key": "location",
+            "label": "위치",
+            "instruction": "지역이나 주소",
+            "kind": "text"
+          },
+          {
+            "key": "price",
+            "label": "가격대",
+            "instruction": "가격대",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "category": "제품·쇼핑",
+        "id": "product",
+        "fields": [
+          {
+            "key": "what",
+            "label": "무슨 제품인지",
+            "instruction": "무슨 제품인지 한 문장",
+            "kind": "text"
+          },
+          {
+            "key": "features",
+            "label": "눈에 띄는 특징",
+            "instruction": "눈에 띄는 특징",
+            "kind": "text"
+          },
+          {
+            "key": "price",
+            "label": "가격대",
+            "instruction": "가격대",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "category": "레시피·생활",
+        "id": "howto",
+        "fields": [
+          {
+            "key": "what",
+            "label": "무엇을 하는 방법인지",
+            "instruction": "무엇을 하는 방법인지 한 문장",
+            "kind": "text"
+          },
+          {
+            "key": "steps",
+            "label": "핵심 단계",
+            "instruction": "핵심 단계 최대 3개",
+            "kind": "list",
+            "max_items": 3
+          }
+        ]
+      },
+      {
+        "category": "업무·학습",
+        "id": "work",
+        "fields": [
+          {
+            "key": "points",
+            "label": "핵심 내용",
+            "instruction": "핵심 내용 최대 3줄",
+            "kind": "list",
+            "max_items": 3
+          },
+          {
+            "key": "use",
+            "label": "어디에 쓸 수 있는지",
+            "instruction": "어디에 쓸 수 있는지 한 문장",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "category": "콘텐츠·아티클",
+        "id": "content",
+        "fields": [
+          {
+            "key": "gist",
+            "label": "한 줄 요지",
+            "instruction": "한 줄 요지",
+            "kind": "text"
+          },
+          {
+            "key": "claims",
+            "label": "핵심 주장이나 정보",
+            "instruction": "핵심 주장이나 정보",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "category": "디자인·아이디어",
+        "id": "design",
+        "fields": [
+          {
+            "key": "reference",
+            "label": "무엇의 레퍼런스인지",
+            "instruction": "무엇의 레퍼런스인지 한 문장",
+            "kind": "text"
+          },
+          {
+            "key": "notable",
+            "label": "눈여겨볼 점",
+            "instruction": "눈여겨볼 점",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "category": "쿠폰·티켓·기프티콘",
+        "id": "benefit",
+        "fields": [
+          {
+            "key": "benefit",
+            "label": "혜택 내용",
+            "instruction": "혜택 내용",
+            "kind": "text"
+          },
+          {
+            "key": "period",
+            "label": "기간",
+            "instruction": "사용·참여 기간",
+            "kind": "text"
+          },
+          {
+            "key": "terms",
+            "label": "조건",
+            "instruction": "받거나 쓰는 조건",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "category": "기타",
+        "id": "other",
+        "fields": [
+          {
+            "key": "summary",
+            "label": "요약",
+            "instruction": "무엇에 관한 링크인지 두 문장 이내. 정보가 부족하면 아는 만큼만 쓰고 지어내지 않는다.",
+            "kind": "text"
+          }
+        ]
+      }
+    ],
+    "embedding_price_per_mtok": 0.2,
+    "embedding_price_source": "docs/llm-evaluation.md 9절 (gemini-embedding-2 유료 단가, 2026-11-21 확인)"
+  }
 }

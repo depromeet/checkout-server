@@ -122,6 +122,12 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .take(limit)
 
     @Synchronized
+    override fun markRepublished(id: Long, queuedBefore: Instant, now: Instant): Int =
+        update(id, { it.status in WAITING && it.statusChangedAt.isBefore(queuedBefore) }) {
+            it.copy(status = JobStatus.QUEUED, statusChangedAt = now)
+        }
+
+    @Synchronized
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
             it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY
@@ -183,16 +189,16 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
 
     @Synchronized
-    override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {
-        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) == memberId
+    override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
+        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) in memberIds
     }.toLong()
 
     @Synchronized
-    override fun countRetrySince(memberId: Long, since: Instant): Long = jobs.values.count {
+    override fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
         it.jobType == JobType.ANALYZE &&
             it.reason == JobReason.RETRY &&
             !it.createdAt.isBefore(since) &&
-            memberOf(it.savedItemId) == memberId
+            memberOf(it.savedItemId) in memberIds
     }.toLong()
 
     @Synchronized

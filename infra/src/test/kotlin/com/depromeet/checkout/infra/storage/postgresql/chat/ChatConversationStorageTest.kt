@@ -172,7 +172,19 @@ class ChatConversationStorageTest : StorageTest() {
         val other = chatRepository.save(Chat.create(2, NOW)).id!!
         messageRepository.save(done(other, ChatMessageRole.ASSISTANT, "다른 회원 답변"))
 
-        assertEquals(2, messageRepository.countAnswersSince(1, NOW.minusSeconds(60)))
+        assertEquals(2, messageRepository.countAnswersSince(setOf(1), NOW.minusSeconds(60)))
+    }
+
+    @Test
+    fun `하루 질문 수는 여러 회원의 답변을 함께 세고 목록에 없는 회원은 세지 않는다`() {
+        val first = chatRepository.save(Chat.create(1, NOW)).id!!
+        messageRepository.save(done(first, ChatMessageRole.ASSISTANT, "답변"))
+        val third = chatRepository.save(Chat.create(3, NOW)).id!!
+        messageRepository.save(done(third, ChatMessageRole.ASSISTANT, "다시 가입한 뒤 답변"))
+        val other = chatRepository.save(Chat.create(2, NOW)).id!!
+        messageRepository.save(done(other, ChatMessageRole.ASSISTANT, "다른 회원 답변"))
+
+        assertEquals(2, messageRepository.countAnswersSince(setOf(1, 3), NOW.minusSeconds(60)))
     }
 
     @Test

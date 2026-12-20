@@ -1,6 +1,10 @@
 package com.depromeet.checkout.core.llm
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
@@ -15,10 +19,12 @@ class LlmServiceTest {
         FakeLlmClient(LlmResponse(text = "요약", model = "model-a", inputTokens = 300, outputTokens = 40))
     private val clock = Clock.fixed(NOW, ZoneOffset.UTC)
     private val embeddingClient = FakeEmbeddingClient()
+    private val members = FakeMemberRepository()
     private val service = LlmService(
         client,
         embeddingClient,
         repository,
+        MemberAccountService(members),
         LlmUsageSettings(memberDailyTokenLimit = 1_000, globalDailyTokenLimit = 5_000),
         clock,
     )
@@ -117,6 +123,20 @@ class LlmServiceTest {
             listOf(LlmUsage(1, 1, LlmPurpose.EMBED, FakeEmbeddingClient.MODEL, 8, 0, null, 9, NOW)),
             repository.all(),
         )
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 예전 회원의 사용량을 사용자별 상한에 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        repository.save(LlmUsage(null, before, LlmPurpose.ANALYZE, "model-a", 1_000, 0, null, null, NOW))
+        val after = members.withdrawAndSignUpAgain(before)
+
+        val e = assertFailsWith<AppException> {
+            service.generate(memberId = after, purpose = LlmPurpose.ANALYZE, request = request)
+        }
+
+        assertEquals(LlmError.LLM_LIMIT_EXCEEDED, e.errorCode)
+        assertTrue(client.requests.isEmpty())
     }
 
     @Test

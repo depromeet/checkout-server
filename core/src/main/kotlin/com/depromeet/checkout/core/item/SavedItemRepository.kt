@@ -21,8 +21,8 @@ interface SavedItemRepository {
     /** 회원이 저장한, 지우지 않은 같은 링크(URL 해시). 없으면 null. */
     fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem?
 
-    /** 회원이 [since] 이후에 만든 저장물 수. 지운 저장물도 센다(하루 저장 한도). */
-    fun countCreatedSince(memberId: Long, since: Instant): Long
+    /** [memberIds] 회원들이 [since] 이후에 만든 저장물 수. 지운 저장물도 센다(하루 저장 한도). */
+    fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long
 
     /**
      * 작업 시작 때 읽은 [expectedVersion] 이 그대로이고 삭제되지 않았을 때만 결과를 반영하고 version 을 올린다.
@@ -79,7 +79,7 @@ interface SavedItemRepository {
 
     /**
      * 채팅 검색 대상. [memberId] 의 지우지 않은 저장물의 임베딩만 돌려준다. 다른 회원의 저장물과 지운 저장물은 절대 넣지 않는다.
-     * 유사도는 앱에서 계산한다(프리런칭 규모라 회원의 벡터를 모두 읽는다).
+     * 유사도는 앱에서 계산한다(지금 규모에서는 회원의 벡터를 모두 읽는다).
      */
     fun findEmbeddings(memberId: Long): List<SavedItemEmbedding>
 

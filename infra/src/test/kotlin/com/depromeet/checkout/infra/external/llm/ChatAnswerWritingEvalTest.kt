@@ -13,6 +13,8 @@ import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.infra.external.llm.claude.ClaudeLlmClient
 import com.depromeet.checkout.infra.external.llm.claude.ClaudeProperties
 import org.junit.jupiter.api.Test
@@ -50,6 +52,7 @@ class ChatAnswerWritingEvalTest {
             llmClient,
             FakeEmbeddingClient(),
             FakeLlmUsageRepository(),
+            MemberAccountService(FakeMemberRepository()),
             LlmUsageSettings(memberDailyTokenLimit = 10_000_000, globalDailyTokenLimit = 10_000_000),
             FixedClock(NOW),
         )

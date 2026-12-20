@@ -234,7 +234,7 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `클로드 아티팩트·대화 공유 링크는 요청하지 않는다`() {
-        // PRD 가져오기 '지원하지 않는 링크의 범위'(12/2 논의)에 클로드 아티팩트가 있다.
+        // PRD 가져오기 '지원하지 않는 링크의 범위'에 클로드 아티팩트가 있다.
         val paths = listOf(
             "claude.ai/public/artifacts/0123abcd",
             "claude.ai/share/0123abcd",
