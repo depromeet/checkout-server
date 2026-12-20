@@ -103,10 +103,12 @@ class ProcessingJobService(
             runningBefore = now.minus(settings.runningTimeout),
             limit = settings.republishBatchSize,
         )
-        val republished = stale.filter { job ->
+        val republished = mutableListOf<ProcessingJob>()
+        for (job in stale) {
+            // 대기 작업은 시각을 올린 스케줄러만 발행한다. 0 건이면 다른 스케줄러나 워커가 먼저 바꿨다.
             val claimed =
                 job.status == JobStatus.RUNNING || jobRepository.markRepublished(job.id!!, queuedBefore, now) == 1
-            claimed && republish(job)
+            if (claimed && republish(job)) republished += job
         }
         if (republished.isNotEmpty()) {
             log.info(
