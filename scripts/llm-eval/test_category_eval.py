@@ -130,6 +130,16 @@ class TextTest(unittest.TestCase):
         self.assertEqual("요약", ce.document_text("요약", [], ""))
         self.assertEqual("메모: 메모", ce.document_text("", ["가"], "메모").split("\n")[-1])
 
+    def test_keywords_are_deduped_and_capped_like_operational(self):
+        self.assertEqual("요약\n주제어: 가, 나, 다, 라, 마",
+                         ce.document_text("요약", [" 가", "가", "나", "", "다", "라", "마", "바"], ""))
+
+    def test_a1_keywords_come_from_stage1_at_scoring(self):
+        stage1 = {"output": {"keywords": ["새 주제어"]}}
+        self.assertEqual(["새 주제어"], ce.doc_keywords(ce.A1_PRED, {"keywords": None}, stage1))
+        self.assertEqual([], ce.doc_keywords(ce.A1_ORACLE, {"keywords": ["옛"]}, None))
+        self.assertEqual(["가"], ce.doc_keywords(ce.B, {"keywords": ["가"]}, stage1))
+
     def test_document_without_summary_or_memo_is_not_embedded(self):
         self.assertIsNone(ce.document_text("  ", ["가"], ""))
 
@@ -250,6 +260,16 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual("oracle만 이김", ce.overall("차이 없음", "이점 있음"))
         self.assertEqual("차이 없음", ce.overall("차이 없음", "차이 없음"))
         self.assertEqual("범용이 나음", ce.overall("범용이 나음", "차이 없음"))
+
+
+class HallucTest(unittest.TestCase):
+    def test_counts_use_the_same_pool_as_search_verdict(self):
+        links = {"L01": link("L01"), "L45": link("L45", platform="instagram")}
+        judged = {"L01": {"supported": {"a": False}}, "L45": {"supported": {"summary": True}},
+                  "L02x": {"skipped": "요약 없음"}}
+        links["L02x"] = link("L02x")
+        self.assertEqual((1, 1), ce.halluc_counts(judged, links, "without"))
+        self.assertEqual((1, 2), ce.halluc_counts(judged, links, "with"))
 
 
 class CostTest(unittest.TestCase):

@@ -277,12 +277,20 @@ def summary_text(fields: dict, t: dict | None) -> str:
     return "\n".join(parts)
 
 
+MAX_KEYWORDS = 5  # 운영 LlmItemAnalyzer.MAX_KEYWORDS
+
+
+def operational_keywords(keywords: list[str]) -> list[str]:
+    """운영이 저장하는 주제어: 앞뒤 공백을 지우고, 빈 값을 빼고, 중복을 빼고, 앞에서 5개."""
+    return list(dict.fromkeys(k.strip() for k in keywords if k.strip()))[:MAX_KEYWORDS]
+
+
 def document_text(summary: str, keywords: list[str], memo: str) -> str | None:
     """운영 EmbedJobHandler.documentText와 같은 형식. 요약도 메모도 없으면 임베딩하지 않는다."""
     summary, memo = summary.strip(), memo.strip()
     if not summary and not memo:
         return None
-    kws = [k.strip() for k in keywords if k.strip()]
+    kws = operational_keywords(keywords)
     lines = [summary] if summary else []
     if kws:
         lines.append("주제어: " + ", ".join(kws))
@@ -685,11 +693,24 @@ def build_docs(config: dict, model_id: str) -> tuple[dict[str, dict[str, str]], 
             out = row.get("output")
             if not out:
                 continue
-            text = document_text(summary_text(out["fields"], template_or_none(config, out)), out.get("keywords") or [],
-                                 links[lid].memo)
+            keywords = doc_keywords(cond, out, rows_by_cond[A1_STAGE1].get(lid))
+            text = document_text(summary_text(out["fields"], template_or_none(config, out)), keywords, links[lid].memo)
             if text is not None:
                 docs[cond][lid] = embed_input(items[lid].get("title", ""), text)
     return docs, rows_by_cond
+
+
+def doc_keywords(cond: str, out: dict, stage1: dict | None) -> list[str]:
+    """임베딩에 쓸 주제어. A1은 채점할 때 1차 결과에서 읽는다(1차만 다시 돌린 경우에도 맞게)."""
+    if cond in (A1_ORACLE, A1_PRED):
+        return (stage1 or {}).get("output", {}).get("keywords") or []
+    return out.get("keywords") or []
+
+
+def halluc_counts(judged: dict[str, dict], links: dict[str, ev.Link], pool: str) -> tuple[int, int]:
+    """(헛채움 저장물 수, 판정한 저장물 수). 검색 판정과 같은 검색 대상(pool)으로 센다."""
+    js = [j for lid, j in judged.items() if "supported" in j and (pool == "with" or links[lid].level != "memo")]
+    return sum(not all(j["supported"].values()) for j in js), len(js)
 
 
 def query_inputs(queries: list[Query]) -> dict[tuple[str, str], str]:
@@ -783,14 +804,14 @@ def cmd_score(args, config) -> int:
     halluc = {}
     out += ["", "## 헛채움 (LLM 판정, 보조 지표)", "",
             "저장물 단위: 채운 칸 중 하나라도 원문에 근거가 없으면 헛채움. 사람이 확인하지 않은 LLM 판정이다.", "",
-            "| 조건 | 판정 모델 | 헛채움 저장물 | 판정 못 함 |", "| --- | --- | --- | --- |"]
+            "| 조건 | 판정 모델 | 헛채움 (판정한 저장물 전체) | 헛채움 (내용 없는 저장물 뺌, 판정에 씀) | 판정 못 함 |",
+            "| --- | --- | --- | --- | --- |"]
     for c in SUMMARIES:
-        js = [j for j in judged[c].values() if "supported" in j]
-        bad = sum(not all(j["supported"].values()) for j in js)
-        halluc[c] = (bad, len(js))
+        halluc[c] = halluc_counts(judged[c], links, DECISION_POOL)
         failed = sum(1 for j in judged[c].values() if j.get("api_error") or j.get("format_error"))
         judge_ids = sorted({j["judge"] for j in judged[c].values()}) or ["—"]
-        out.append(f"| {NAMES[c]} | {', '.join(judge_ids)} | {pct(bad, len(js))} | {failed} |")
+        out.append(f"| {NAMES[c]} | {', '.join(judge_ids)} | {pct(*halluc_counts(judged[c], links, 'with'))} "
+                   f"| {pct(*halluc[c])} | {failed} |")
 
     out += ["", "## 템플릿 칸별 채움률 · 헛채움률 (LLM 판정)", "",
             "채움률 = 칸을 채운 저장물 / 그 템플릿을 받은 저장물. 헛채움률 = 근거 없음 / 채운 칸.", "",
