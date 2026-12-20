@@ -79,7 +79,7 @@ interface SavedItemRepository {
 
     /**
      * 채팅 검색 대상. [memberId] 의 지우지 않은 저장물의 임베딩만 돌려준다. 다른 회원의 저장물과 지운 저장물은 절대 넣지 않는다.
-     * 유사도는 앱에서 계산한다(프리런칭 규모라 회원의 벡터를 모두 읽는다).
+     * 유사도는 앱에서 계산한다(지금 규모에서는 회원의 벡터를 모두 읽는다).
      */
     fun findEmbeddings(memberId: Long): List<SavedItemEmbedding>
 

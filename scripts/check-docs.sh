@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 문서 정합성 중 기계적으로 확인할 수 있는 것을 검사한다. 읽고 판단해야 하는 정합성은 doc-check 스킬이 다룬다.
 #
-#   scripts/check-docs.sh       레포 검사: 문서 안 상대 링크, roadmap 이슈 번호, 지운 표기, 환경변수
+#   scripts/check-docs.sh       레포 검사: 문서 안 상대 링크, roadmap 이슈 번호, 지운 표기, 미정 표기, 환경변수
 #   scripts/check-docs.sh pr    PR 검사: 본문(PR_BODY 환경변수)의 Closes #N·Refs #N, 닫는 이슈의 스토리 파일이 남았는지
 #
 # 실패하면 1로 끝난다. gh 가 없거나 조회에 실패하면 roadmap 이슈 번호 검사만 건너뛰고 건너뛰었다고 출력한다.
@@ -18,6 +18,32 @@ REMOVED_TERMS=(
 # 의도적으로 남긴 곳: "파일 경로|줄 정규식". 줄 정규식이 비어 있으면 파일 전체를 뺀다.
 REMOVED_TERM_EXCEPTIONS=(
   "docs/plan/roadmap.md|^\| E1-1 \|"
+  "scripts/check-docs.sh|"
+  "scripts/test-check-docs.sh|"
+)
+
+# 미정 표기: "정규식 ;; 안내". 정규식에 | 를 쓰므로 구분자가 다르다. 정해진 값 · 끝난 일에 남은 "임시 · 잠정 · 결정 대기" 같은 표시를 막는다.
+# 아직 정하지 않은 것은 서버 문서에 상태를 적지 않고 PRD ID(`결정 필요`, OQ)를 가리킨다.
+STALE_TERMS=(
+  "결정 대기 ;; 정할 것은 PRD \`결정 필요\` · OQ 를 가리킨다"
+  "임시 ?가정 ;; 정해졌으면 표시를 지우고, 아니면 PRD ID 를 가리킨다"
+  "임시값 ;; 정해졌으면 표시를 지우고, 아니면 PRD ID 를 가리킨다"
+  "잠정 ;; 정해졌으면 표시를 지우고, 아니면 PRD ID 를 가리킨다"
+  "\\[제안\\] ;; 정해졌으면 표시를 지우고, 아니면 PRD ID 를 가리킨다"
+  "디자인팀 초안 ;; 정해진 것은 그대로 적고, 열린 것은 PRD ID 를 가리킨다"
+  "확정 전 ;; 정해진 것은 그대로 적고, 열린 것은 PRD ID 를 가리킨다"
+  "spec 초안 ;; be/ 스펙은 초안 표시가 없다"
+  "논의 중이라 ;; 정해졌으면 표시를 지우고, 아니면 PRD ID 를 가리킨다"
+  "머지 전에 정한다 ;; 끝난 일에 걸린 할 일은 지운다"
+  "프리런칭 (기간|규모|전에|까지) ;; 프리런칭은 끝났다. 지금 상태로 적는다"
+)
+# 미정 표기를 남겨도 되는 곳: "파일 경로 glob|줄 정규식". 적용된 마이그레이션은 고칠 수 없고, 실험 기록은 당시 상태를 적는다.
+STALE_TERM_EXCEPTIONS=(
+  "infra/src/main/resources/db/migration/*|"
+  "docs/llm-evaluation.md|"
+  "docs/llm-evaluation/*|"
+  "scripts/llm-eval/*|"
+  "docs/plan/roadmap.md|^\\| E[0-9]+-[0-9]+ \\|"
   "scripts/check-docs.sh|"
   "scripts/test-check-docs.sh|"
 )
@@ -64,11 +90,13 @@ check_roadmap_issues() {
   done < <(awk -F'|' '/^\| E[0-9]+-[0-9]+ \|/ { gsub(/[ #]/, "", $4); if ($4 ~ /^[0-9]+$/) print NR "\t" $4 }' "$roadmap")
 }
 
-is_exception() { # is_exception <파일> <줄 내용>
-  local entry path pattern
-  for entry in "${REMOVED_TERM_EXCEPTIONS[@]}"; do
+is_exception() { # is_exception <파일> <줄 내용> [예외 목록 이름]. 경로는 glob 으로 맞춘다.
+  local entry path pattern list="${3:-REMOVED_TERM_EXCEPTIONS}"
+  eval 'local entries=("${'"$list"'[@]}")'
+  for entry in "${entries[@]}"; do
     path="${entry%%|*}"; pattern="${entry#*|}"
-    [ "$1" = "$path" ] || continue
+    # shellcheck disable=SC2053
+    [[ "$1" == $path ]] || continue
     [ -z "$pattern" ] && return 0
     grep -qE -- "$pattern" <<<"$2" && return 0
   done
@@ -85,6 +113,18 @@ check_removed_terms() {
       is_exception "$file" "$text" && continue
       report "지운 표기" "$file:$line → '$pattern' ($note)"
     done < <(git grep -n -I -i -E -- "$pattern" || true)
+  done
+}
+
+check_stale_terms() {
+  local entry pattern note file line text
+  for entry in "${STALE_TERMS[@]}"; do
+    pattern="${entry%% ;; *}"; note="${entry#* ;; }"
+    while IFS= read -r hit; do
+      file="${hit%%:*}"; hit="${hit#*:}"; line="${hit%%:*}"; text="${hit#*:}"
+      is_exception "$file" "$text" STALE_TERM_EXCEPTIONS && continue
+      report "미정 표기" "$file:$line → '$pattern' ($note)"
+    done < <(git grep -n -I -E -- "$pattern" || true)
   done
 }
 
@@ -121,7 +161,7 @@ check_pr() {
 }
 
 case "${1:-}" in
-  "") check_links; check_roadmap_issues; check_removed_terms; check_env_vars ;;
+  "") check_links; check_roadmap_issues; check_removed_terms; check_stale_terms; check_env_vars ;;
   pr) check_pr ;;
   *) echo "사용법: $0 [pr]" >&2; exit 2 ;;
 esac

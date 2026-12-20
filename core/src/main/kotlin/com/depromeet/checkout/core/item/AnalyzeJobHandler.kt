@@ -119,7 +119,7 @@ class AnalyzeJobHandler(
                 if (itemRepository.findById(item.id)?.deletedAt != null) {
                     throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
                 }
-                // 사용자 값(직접 고른 카테고리, 메모)을 지키며 다시 반영하는 것은 #32 에서 한다. 지금은 다시 실행해 새로 읽는다.
+                // 버전이 어긋나면 다시 실행해 새로 읽는다. 사용자 값(직접 고른 카테고리, 메모)은 덮지 않는다.
                 throw JobFailure(ERROR_VERSION_CONFLICT, retryable = true)
             }
             itemRepository.replaceKeywords(item.id, keywords, now)

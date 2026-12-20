@@ -31,8 +31,8 @@
 | [docs/conventions.md](docs/conventions.md) | 브랜치·커밋·PR 규칙. 커밋하거나 PR을 만들 때 읽는다 |
 | [docs/deployment.md](docs/deployment.md) | 빌드·실행 전제, 이미지, 프로필, 환경변수 목록. 설정을 바꿀 때 읽는다 |
 | [docs/ci.md](docs/ci.md) | CI 실행 범위, 영향받는 테스트를 고르는 규칙, 이미지를 새로 만드는 조건과 그 이유. CI·`scripts/ci/`를 바꿀 때 읽는다 |
-| [docs/plan/](docs/plan/roadmap.md) | 프리런칭 범위(`scope.md`), 에픽·스토리 순서와 진행 방법(`roadmap.md`), 진행 중인 스토리의 세부 작업(`stories/`). 일감을 고르거나 시작할 때 읽는다 |
-| [docs/metrics.md](docs/metrics.md) | 프리런칭 지표, 지표에 쓰는 이벤트와 속성, 기록 위치. 이벤트를 기록하거나 지표를 바꿀 때 읽는다 |
+| [docs/plan/](docs/plan/roadmap.md) | 서버 범위(`scope.md`), 에픽·스토리 순서와 진행 방법(`roadmap.md`), 진행 중인 스토리의 세부 작업(`stories/`). 일감을 고르거나 시작할 때 읽는다 |
+| [docs/metrics.md](docs/metrics.md) | 서비스 지표, 지표에 쓰는 이벤트와 속성, 기록 위치. 이벤트를 기록하거나 지표를 바꿀 때 읽는다 |
 | `.spec/PRD.md`, `.spec/AGENTS.md` | 기능의 원본인 spec 레포(`depromeet/checkout-spec`) main의 PRD와 그 상태·표기 규칙. 세션 시작 때 자동으로 받는다. 다시 받으려면 `scripts/claude/fetch-prd.sh`를 실행한다. 커밋하지 않는다 |
 
 ## 빌드·실행
@@ -66,7 +66,7 @@ docker compose up -d            # 로컬 PostgreSQL (처음엔 cp .env.example .
 - **DB**: 테이블·컬럼·인덱스·제약 조건을 추가하거나 바꾸는 일은 사람의 확인을 받은 뒤에 한다.
 - **비밀값**: 키·비밀번호·토큰·접속 문자열의 실제값을 코드·설정·문서·커밋 메시지·대화에 넣지 않는다. `.env`를 읽거나 출력하지 않는다. `.env.example`에는 이름만 적는다. 환경변수를 추가하면 `.env.example`과 `docs/deployment.md`의 표에 이름을 함께 추가한다.
 - **문서**: 구조, 규칙, API가 바뀌면 같은 PR에서 `.claude/rules/`와 `docs/`를 고친다. 문서에는 현재 상태만 적고 변경 이력을 남기지 않는다.
-- **PRD 상태**: PRD(`.spec/PRD.md`)에서 상태가 확정인 줄만 구현한다. 논의 · 보류인 줄은 구현하기 전에 사람에게 확인한다.
+- **PRD 상태**: PRD(`.spec/PRD.md`)에서 확정인 줄만 구현한다. 끝에 `결정 필요`가 붙은 줄과 6절 열린 질문(OQ)에 걸린 동작은 구현하기 전에 사람에게 확인한다. 5절(범위 밖)은 구현하지 않는다.
 - **추측 금지**: 확인하지 않은 동작을 사실처럼 쓰지 않는다. 코드나 실행 결과로 확인하고, 확인할 수 없으면 그렇다고 밝힌다.
 
 ## 커밋·PR

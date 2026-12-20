@@ -133,7 +133,7 @@ data class ChatDailyLimitResponse(
     @Schema(description = "오늘 쓴 질문 수")
     val used: Int,
     val limit: Int,
-    @Schema(description = "다시 채워지는 시각. 한국 시간 자정(임시 가정)")
+    @Schema(description = "다시 채워지는 시각. 한국 시간 자정")
     val resetAt: Instant,
 ) {
     companion object {

@@ -23,7 +23,7 @@ data class ChatAnswerReference(
         private val START_PARAM = Regex("[?&]t=")
 
         /**
-         * 저장물의 지금 값으로 만든다. 메모만 있는 저장물의 제목은 메모다(임시 가정, be/api-chat.md 5절 1번).
+         * 저장물의 지금 값으로 만든다. 메모만 있는 저장물의 제목은 메모다(PRD CHAT-02, be/api-chat.md 5절 1번).
          * 유튜브 시작 시점은 주소에 없을 때만 `t` 로 붙인다.
          */
         fun of(

@@ -55,20 +55,20 @@ llm:
   # 채팅 답변 LLM 응답 타임아웃. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로,
   # gemini.query-embedding-timeout + 이 값 × 2 를 만드는 중인 답변을 실패로 끝내는 기준(30초)보다 짧게 둔다. 기본값으로 3 + 12 × 2 = 27초다.
   chat-timeout: ${LLM_CHAT_TIMEOUT:PT12S}
-  # 하루(한국 시간 자정 기준) 토큰 상한. 입력 + 출력 토큰 합. 임시값이며 2주차 사용량을 보고 조정한다.
+  # 하루(한국 시간 자정 기준) 토큰 상한. 입력 + 출력 토큰 합.
   member-daily-token-limit: ${LLM_MEMBER_DAILY_TOKEN_LIMIT:1000000}
   global-daily-token-limit: ${LLM_GLOBAL_DAILY_TOKEN_LIMIT:5000000}
 
 # 링크 수집(docs/deployment.md 5절). 필요한 키는 없다.
 link-fetch:
-  # 요청에 싣는 봇 이름. `이름/버전` 이고 이름은 영문자·`_`·`-` 만 쓴다. 임시값이며 E4-6 머지 전에 정한다.
+  # 요청에 싣는 봇 이름. `이름/버전` 이고 이름은 영문자·`_`·`-` 만 쓴다.
   user-agent: ${LINK_FETCH_USER_AGENT:TeamOneLinkBot/0.1}
   # 한 링크에 쓰는 전체 시간. LLM 타임아웃과 합쳐도 job.visibility-timeout 보다 짧게 둔다.
   total-timeout: ${LINK_FETCH_TIMEOUT:PT20S}
   # 웹 페이지 연결 풀 크기. 동시에 수집하는 링크 수가 워커 동시성을 넘지 않아 같은 값을 쓴다.
   max-connections: ${WORKER_CONCURRENCY:4}
 
-# 처리 작업과 작업 큐(docs/deployment.md 6절). 기본값은 운영 값을 정하기 전의 임시 값이다.
+# 처리 작업과 작업 큐(docs/deployment.md 6절).
 job:
   queue:
     url: ${SQS_QUEUE_URL}
@@ -96,16 +96,16 @@ worker:
 item:
   # 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다(spec be/api-import.md 2절).
   processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
-  # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 5초마다 확인하는 것에 맞춘다.
+  # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 확인하는 기본 간격(5초)에 맞춘다.
   processing-deadline-check-interval: PT5S
   limit:
-    # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. PRD 4-1 하루 한도(논의)를 임시 가정으로 둔다.
+    # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. 값은 PRD 4-1 하루 한도를 따른다.
     save-daily: 20
     retry-daily: 5
     reclassify-daily: 5
   search:
     # 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다.
-    # 기본값은 임베딩 실험(docs/llm-evaluation.md 9절)의 잠정값이다. 운영 전에 관련 없음 질문을 늘려 다시 잰다.
+    # 기본값은 임베딩 실험(docs/llm-evaluation.md 9절)에서 정했다.
     min-similarity: ${ITEM_SEARCH_MIN_SIMILARITY:0.62}
 
 chat:
@@ -139,7 +139,7 @@ management:
       # 켜면 구간을 OTLP(http)로 보낸다. 받는 주소는 application-prod.yml 에 있다.
       enabled: ${TRACING_ENABLED:false}
     sampling:
-      # 프리런칭 요청 수가 적어 모든 요청을 남긴다.
+      # 요청 수가 적어 모든 요청을 남긴다.
       probability: 1.0
   # OpenTelemetry 스타터는 지표 · 로그도 OTLP 로 내보내려 한다. 지표는 Prometheus, 로그는 Loki 가 맡으므로 끈다.
   otlp:

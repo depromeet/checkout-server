@@ -23,8 +23,8 @@
 
 ## Project Status
 
-- **Current**: 프리런칭([scope.md](docs/plan/scope.md)). api · worker · 스케줄러가 컨테이너 하나에서 돈다
-- **Planned**: worker 컨테이너 분리, 이미지 처리 · 저장소 추가(구성 미정)
+- **Current**: 프리런칭(12/12) 출시 뒤 운영 중. 범위는 [scope.md](docs/plan/scope.md). api · worker · 스케줄러가 컨테이너 하나에서 돈다
+- **Planned**: worker 컨테이너 분리, 이미지 처리 · 저장소 추가
 
 ## Tech Stack
 
@@ -89,7 +89,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/module-architecture-dark.svg">
-  <img src=".github/assets/module-architecture-light.svg" width="100%" alt="모듈 의존 관계. api와 worker는 코드에서 core에만 의존한다. infra는 core의 경계 인터페이스를 구현한다. 지금 실행 모듈은 api 하나이고, 실행할 때 infra와 worker를 함께 조립한다. 예정: worker를 독립 실행하면 worker도 infra를 조립한다.">
+  <img src=".github/assets/module-architecture-light.svg" width="100%" alt="모듈 의존 관계. api와 worker는 코드에서 core에만 의존한다. infra는 core의 경계 인터페이스를 구현한다. 지금 실행 모듈은 api 하나이고, 실행할 때 infra와 worker를 함께 조립한다. worker를 독립 실행으로 나누면 worker도 infra를 조립한다.">
 </picture>
 
 | Module | 역할 |

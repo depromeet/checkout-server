@@ -3,7 +3,7 @@ package com.depromeet.checkout.core.item
 /**
  * 도메인으로 정하는 사이트 규칙. 저장(플랫폼 · 수집 수준 · 같은 링크 · 화면 이름)과 수집기(`HttpLinkContentFetcher`)가 같은 표를 쓴다.
  * 원문에 접속하지 않는다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다(`a.coupang.com` 은 맞고 `fake-coupang.com` 은 아니다).
- * 범위는 `docs/plan/scope.md` "플랫폼별 수집 수준", PRD 4-1 '지원하지 않는 링크의 범위'(논의)를 따른다.
+ * 범위는 `docs/plan/scope.md` "플랫폼별 수집 수준", PRD 4-1 '지원하지 않는 링크의 범위'를 따른다.
  */
 object LinkSites {
     const val YOUTUBE_SHORT_HOST = "youtu.be"

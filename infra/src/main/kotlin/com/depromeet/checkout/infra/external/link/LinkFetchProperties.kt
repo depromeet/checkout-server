@@ -10,7 +10,7 @@ import java.time.Duration
 @ConfigurationProperties("link-fetch")
 data class LinkFetchProperties(
     val youtubeOembedUrl: String = "https://www.youtube.com/oembed",
-    /** 요청에 싣는 봇 이름. `이름/버전` 형식이고 `/` 앞이 robots.txt 의 User-agent 이름이다. 이름은 E4-6 머지 전에 정한다(임시값). */
+    /** 요청에 싣는 봇 이름. `이름/버전` 형식이고 `/` 앞이 robots.txt 의 User-agent 이름이다. */
     val userAgent: String = "TeamOneLinkBot/0.1",
     val connectTimeout: Duration = Duration.ofSeconds(3),
     val readTimeout: Duration = Duration.ofSeconds(10),
