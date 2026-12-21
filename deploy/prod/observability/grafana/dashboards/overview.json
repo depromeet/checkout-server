@@ -335,7 +335,7 @@
     {
       "id": 104,
       "title": "포화 (지금)",
-      "description": "지금 자원을 얼마나 쓰는지. 70% 넘으면 노랑, 85% 넘으면 빨강. 앱 메모리는 앱 컨테이너 상한(compose.yaml mem_limit) 대비다. 넘으면 앱이 OOM 으로 죽고 다시 뜬다. DB 풀은 쓰고 있는 DB 커넥션 / 풀 크기다. 다 차면 요청이 커넥션을 기다리며 느려진다. JVM 힙은 앱 힙 사용 / 최대다.",
+      "description": "지금 자원을 얼마나 쓰는지. 70% 넘으면 노랑, 85% 넘으면 빨강. 앱 메모리 · DB 풀 · JVM 힙은 app · worker 컨테이너 중 높은 쪽이다(어느 쪽인지는 아래 컨테이너 메모리 그래프). 앱 메모리는 컨테이너 상한(compose.yaml mem_limit) 대비다. 넘으면 그 컨테이너가 OOM 으로 죽고 다시 뜬다. DB 풀은 쓰고 있는 DB 커넥션 / 풀 크기다. 다 차면 요청 · 작업이 커넥션을 기다리며 느려진다. JVM 힙은 힙 사용 / 최대다.",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -349,7 +349,7 @@
       },
       "targets": [
         {
-          "expr": "max(hikaricp_connections_active) / max(hikaricp_connections_max)",
+          "expr": "max(hikaricp_connections_active / hikaricp_connections_max)",
           "legendFormat": "DB 풀",
           "refId": "A",
           "datasource": {
@@ -359,7 +359,7 @@
           "instant": true
         },
         {
-          "expr": "sum(jvm_memory_used_bytes{area=\"heap\"}) / sum(jvm_memory_max_bytes{area=\"heap\"} > 0)",
+          "expr": "max(sum by (job) (jvm_memory_used_bytes{area=\"heap\"}) / sum by (job) (jvm_memory_max_bytes{area=\"heap\"} > 0))",
           "legendFormat": "JVM 힙",
           "refId": "B",
           "datasource": {
@@ -369,7 +369,7 @@
           "instant": true
         },
         {
-          "expr": "max(container_memory_working_set_bytes{name=\"checkout-app-1\"}) / max(container_spec_memory_limit_bytes{name=\"checkout-app-1\"})",
+          "expr": "max(sum by (name) (container_memory_working_set_bytes{name=~\"checkout-(app|worker)-1\"}) / sum by (name) (container_spec_memory_limit_bytes{name=~\"checkout-(app|worker)-1\"}))",
           "legendFormat": "앱 메모리",
           "refId": "C",
           "datasource": {
@@ -850,7 +850,7 @@
     {
       "id": 108,
       "title": "포화: 자원 사용률",
-      "description": "DB 풀(쓰고 있는 커넥션 / 풀 크기), JVM 힙, 앱 메모리(컨테이너 상한 대비), 서버 CPU · 메모리 · 디스크. 85% 선을 넘으면 사람이 볼 일이다. DB 풀 대기(오른쪽 축)는 커넥션을 기다리는 요청 수다. 0 이 아니면 풀이 모자란다.",
+      "description": "DB 풀(쓰고 있는 커넥션 / 풀 크기), JVM 힙, 앱 메모리(컨테이너 상한 대비. 셋 다 app · worker 중 높은 쪽), 서버 CPU · 메모리 · 디스크. 85% 선을 넘으면 사람이 볼 일이다. DB 풀 대기(오른쪽 축)는 커넥션을 기다리는 요청 수다. 0 이 아니면 풀이 모자란다.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -865,7 +865,7 @@
       "interval": "1m",
       "targets": [
         {
-          "expr": "max(hikaricp_connections_active) / max(hikaricp_connections_max)",
+          "expr": "max(hikaricp_connections_active / hikaricp_connections_max)",
           "legendFormat": "DB 풀",
           "refId": "A",
           "datasource": {
@@ -874,7 +874,7 @@
           }
         },
         {
-          "expr": "sum(jvm_memory_used_bytes{area=\"heap\"}) / sum(jvm_memory_max_bytes{area=\"heap\"} > 0)",
+          "expr": "max(sum by (job) (jvm_memory_used_bytes{area=\"heap\"}) / sum by (job) (jvm_memory_max_bytes{area=\"heap\"} > 0))",
           "legendFormat": "JVM 힙",
           "refId": "B",
           "datasource": {
@@ -883,7 +883,7 @@
           }
         },
         {
-          "expr": "max(container_memory_working_set_bytes{name=\"checkout-app-1\"}) / max(container_spec_memory_limit_bytes{name=\"checkout-app-1\"})",
+          "expr": "max(sum by (name) (container_memory_working_set_bytes{name=~\"checkout-(app|worker)-1\"}) / sum by (name) (container_spec_memory_limit_bytes{name=~\"checkout-(app|worker)-1\"}))",
           "legendFormat": "앱 메모리",
           "refId": "C",
           "datasource": {
@@ -1035,7 +1035,7 @@
       "panels": [
         {
           "id": 1,
-          "title": "앱 상태 (서버 안)",
+          "title": "앱 상태 (서버 안, app · worker)",
           "type": "stat",
           "datasource": {
             "type": "prometheus",
@@ -1049,7 +1049,7 @@
           },
           "targets": [
             {
-              "expr": "min(probe_success{job=\"integrations/blackbox/app\"})",
+              "expr": "min(probe_success{job=~\"integrations/blackbox/(app|worker)\"})",
               "refId": "A",
               "datasource": {
                 "type": "prometheus",
@@ -1377,7 +1377,7 @@
           },
           "targets": [
             {
-              "expr": "sum by (level) (count_over_time({container=\"checkout-app-1\"}[5m]))",
+              "expr": "sum by (level) (count_over_time({container=~\"checkout-(app|worker)-1\"}[5m]))",
               "legendFormat": "{{level}}",
               "refId": "A",
               "datasource": {
@@ -1441,7 +1441,7 @@
           },
           "targets": [
             {
-              "expr": "{container=\"checkout-app-1\", level=~\"WARN|ERROR\"}",
+              "expr": "{container=~\"checkout-(app|worker)-1\", level=~\"WARN|ERROR\"}",
               "refId": "A",
               "datasource": {
                 "type": "loki",

@@ -34,10 +34,10 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 - 개발 서버용과 운영 서버용 이미지는 같은 패키지에 태그로 나뉜다. 컨테이너 안에서 `java org.springframework.boot.loader.launch.JarLauncher`로 실행하고, `app` 사용자(root 아님)로 돈다. 포트는 8080이다.
 - 직접 만들 때: `./gradlew :api:bootJar && docker build -t checkout-server .`
 - GHCR 패키지는 공개다. 서버에서 로그인 없이 받는다.
-- 개발 서버 Compose 파일은 레포의 [deploy/compose.yaml](../deploy/compose.yaml)이다(7절). 이 이미지를 쓰는 서비스 이름은 `app`이고, 태그는 서버 `.env`의 `APP_IMAGE_TAG`로 준다(개발 서버는 `develop`). 아래 명령으로 새 이미지를 받아 그 서비스만 다시 띄운다.
+- 개발 서버 Compose 파일은 레포의 [deploy/compose.yaml](../deploy/compose.yaml)이다(7절). 이 이미지를 쓰는 서비스는 `app`과 `worker` 둘이고(같은 이미지, 역할 플래그만 다르다. 7절 "컨테이너와 메모리"), 태그는 서버 `.env`의 `APP_IMAGE_TAG`로 준다(개발 서버는 `develop`). 아래 명령으로 새 이미지를 받아 두 서비스만 다시 띄운다. 둘은 늘 같은 태그로 함께 바꾼다.
 
   ```bash
-  docker compose pull app && docker compose up -d --no-deps app
+  docker compose pull app && docker compose up -d --no-deps app worker
   ```
 
   서비스 이미지는 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG}`이고, `.env`에 `APP_IMAGE_TAG`가 없으면 뜨지 않는다. `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `develop-20261120-153000-abc1234`)를 넣고 같은 명령을 실행하면 이전 버전으로 되돌린다. 운영 서버는 배포 스크립트가 `.env`의 `APP_IMAGE_TAG`를 `production` 이력 태그@digest로 바꾼다(7절 "운영 배포"). 지금은 이미지 정리가 지울 목록만 출력하고 지우지 않아 GHCR에 있는 이력 태그는 모두 쓸 수 있다. 정리를 켜도 브랜치별 최근 5개 이미지는 남는다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
@@ -83,9 +83,9 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `JOB_RETRY_DELAY` | 앱(선택) | 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. ISO-8601. 기본 15초. `JOB_VISIBILITY_TIMEOUT`보다 짧아야 하고, 정리 5분 안에 시도 3번이 모두 끝나게 둔다(시도 하나 최대 약 83초 × 3 + 대기 × 2 < 5분) |
 | `JOB_REPUBLISH_AFTER` | 앱(선택) | 이보다 오래 PENDING·QUEUED인 작업을 다시 발행한다. ISO-8601. 기본 10분 |
 | `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. ISO-8601. 기본 5분 |
-| `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true` |
+| `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true`. 서버에서는 `compose.yaml`이 정한다(`app`은 `false`, `worker`는 `true`). `.env`에 있어도 `compose.yaml` 값이 쓰인다 |
 | `WORKER_CONCURRENCY` | 앱(선택) | 동시에 처리하는 작업 수. 링크 수집의 웹 페이지 연결 풀 크기도 이 값을 쓴다. 기본 4 |
-| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다. 기본 `true` |
+| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
 | `ANTHROPIC_API_KEY` | 앱, 서버 | 기본 LLM(Claude) API 키. `GEMINI_API_KEY`와 둘 다 있으면 Claude를 쓰고 Claude 크레딧이 소진되면 Gemini로 넘어간다. 하나만 있으면 그 벤더만 쓰고 기동 때 비어 있는 키 이름을 경고로 남긴다. 둘 다 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 LLM 호출만 실패한다 |
 | `ANTHROPIC_MODEL` | 앱(선택) | Claude 모델 이름. 기본 `claude-haiku-5-5` |
 | `GEMINI_API_KEY` | 앱, 서버 | 대체 LLM(Gemini) API 키. 어느 키가 있을 때 어떤 벤더를 쓰는지는 `ANTHROPIC_API_KEY` 행과 같다 |
@@ -220,9 +220,9 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 앱 SQS 액세스 키는 화면에 출력하지 않고 바로 SSM에 넣는다. 사용자당 키는 두 개까지라 교체할 때는 새 키를 만든 뒤 아래 순서로 옛 키를 지운다.
 
 1. 아래 명령으로 새 키를 SSM에 넣는다.
-2. 서버 `.env`를 SSM에서 다시 만들고 앱 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`).
-3. 앱의 SQS 발행·받기가 되는지 확인한다.
-4. 옛 키를 지운다(`aws iam delete-access-key`). 앱이 옛 키로 떠 있는 동안 지우면 작업 처리가 멈춘다.
+2. 서버 `.env`를 SSM에서 다시 만들고 앱 컨테이너 둘을 다시 만든다(`docker compose up -d --force-recreate --no-deps app worker`). 발행은 `app`, 받기는 `worker`가 한다.
+3. 앱의 SQS 발행(`app`)·받기(`worker`)가 되는지 확인한다.
+4. 옛 키를 지운다(`aws iam delete-access-key`). `app`이나 `worker`가 옛 키로 떠 있는 동안 지우면 작업 발행이나 처리가 멈춘다.
 
 ```bash
 umask 077; tmp=$(mktemp -d)
@@ -280,13 +280,14 @@ terraform apply account.tfplan
 
 | 서비스 | 이미지 | 메모리 상한 | 바깥 포트 | 비고 |
 | --- | --- | --- | --- | --- |
-| `app` | `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG}` | 768MB | 없음 | 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
-| `postgres` | `postgres:16` | 640MB | 없음 | `max_connections=30` (앱 풀 10 + 백업·수동 접속 여유) |
+| `app` | `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG}` | 768MB | 없음 | API와 채팅 답변 실행기. `WORKER_ENABLED=false`, `SCHEDULER_ENABLED=false`. 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
+| `worker` | `app`과 같은 이미지·태그 | 512MB | 없음 | 작업 큐 받기와 예약 작업. `WORKER_ENABLED=true`, `SCHEDULER_ENABLED=true`. 힙 상한 약 280MB, DB 풀 6개(`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE`), 트레이스 이름 `checkout-worker`(`SPRING_APPLICATION_NAME`). Caddy는 넘기지 않는다 |
+| `postgres` | `postgres:16` | 512MB | 없음 | `max_connections=30` (app 풀 10 + worker 풀 6 + 백업·수동 접속 여유) |
 | `caddy` | `caddy:2` | 없음 | 80, 443 | `SITE_ADDRESS`의 HTTPS 인증서를 자동으로 받고 `app:8080`으로 넘긴다. `/loki/api/v1/*`만 `loki:3100`으로 넘긴다(아래 "개발 서버 로그") |
 | `loki` | `grafana/loki:3.7.11` | 192MB | 없음 | 개발 앱 로그를 7일 보관한다. 로컬 실측 약 130MB(질의 뒤) |
-| `alloy` | `grafana/alloy:v1.22.0` | 128MB | 없음 | 앱 컨테이너 로그만 Docker API로 읽어 `loki`에 넣는다. 로컬 실측 약 50MB |
+| `alloy` | `grafana/alloy:v1.22.0` | 128MB | 없음 | 앱 컨테이너(app · worker) 로그만 Docker API로 읽어 `loki`에 넣는다. 로컬 실측 약 50MB |
 
-- 상한을 모두 더하면 약 1.7GB다. 나머지 약 320MB는 OS·Docker·Caddy 몫이고, 모자라면 swap 2GB를 쓴다.
+- 상한을 모두 더하면 약 2.1GB로 서버 메모리(1,905MB)보다 크다. 상한은 컨테이너 하나가 넘치는 것을 막는 값이고, 모두가 상한까지 쓰지는 않는다. 개발 서버는 `memswap_limit`을 두지 않아 모자라면 swap 2GB를 쓴다. `worker`를 더한 뒤에는 `free -m`과 `docker stats --no-stream`으로 swap이 늘어나는지 본다.
 - 개발 서버를 막 띄운 직후(요청·작업 없음) 사용량은 app 355MB, postgres 48MB, caddy 21MB였다.
 - 모든 서비스는 `restart: unless-stopped`이고, 로그는 json-file로 20MB × 5개까지 남긴다.
 - 개발 서버는 DB를 백업하지 않는다. 운영 서버 백업은 아래 "운영 서버".
@@ -302,9 +303,9 @@ curl -fsS https://<호스트>/actuator/health        # SITE_ADDRESS의 호스트
 docker stats --no-stream                            # 메모리 확인
 ```
 
-- 새 이미지 배포는 3절 명령(`docker compose pull app && docker compose up -d --no-deps app`)을 `/srv/checkout`에서 실행한다. `develop` 푸시에서는 CI가 실행한다(아래 "자동 배포").
+- 새 이미지 배포는 3절 명령(`docker compose pull app && docker compose up -d --no-deps app worker`)을 `/srv/checkout`에서 실행한다. `develop` 푸시에서는 CI가 실행한다(아래 "자동 배포").
 - 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그(3절)로 바꾸고 같은 명령을 실행한다. 되돌린 뒤에는 원래 태그(`develop`)로 돌려놓아야 다음 배포가 최신 이미지를 받는다.
-- `.env`를 고친 뒤에는 그 값을 쓰는 컨테이너를 다시 만든다. 앱 설정은 `docker compose up -d --force-recreate app`, `SITE_ADDRESS`와 `LOKI_READER_*`는 `docker compose up -d --force-recreate caddy`다. 인증서는 볼륨에 남아 Caddy를 다시 만들어도 이미 받은 호스트는 다시 받지 않는다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
+- `.env`를 고친 뒤에는 그 값을 쓰는 컨테이너를 다시 만든다. 앱 설정은 `docker compose up -d --force-recreate --no-deps app worker`, `SITE_ADDRESS`와 `LOKI_READER_*`는 `docker compose up -d --force-recreate caddy`다. 인증서는 볼륨에 남아 Caddy를 다시 만들어도 이미 받은 호스트는 다시 받지 않는다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
 - `docker compose down`은 쓰지 않는다. 모든 컨테이너를 멈추고 지워 DB와 HTTPS까지 끊기고, `-v`를 붙이면 인증서 볼륨이 지워져 인증서를 다시 받아야 한다.
 
 ### 자동 배포
@@ -316,6 +317,8 @@ docker stats --no-stream                            # 메모리 확인
 
 - 서버가 받는 태그는 서버 `.env`의 `APP_IMAGE_TAG`다. CI는 `.env`와 `compose.yaml`을 고치지 않는다. 레포의 `deploy/` 파일을 바꾸면 서버에 사람이 복사한다.
 - 새 필수 값(`${이름:?}`)을 읽는 `compose.yaml`은 서버 `.env`에 그 값을 먼저 넣은 뒤 복사한다. 거꾸로 하면 CI의 `docker compose pull`부터 보간 오류로 멈춘다.
+- CI 명령이 새 서비스를 부르면(`up -d --no-deps app worker`처럼) 그 서비스가 있는 `compose.yaml`을 서버에 먼저 복사한다. 거꾸로 하면 `no such service`로 배포가 실패한다.
+- CI의 상태 확인은 바깥 주소라 `app`만 본다. `worker`는 서버에서 `docker compose ps`와 `docker compose logs worker`로 본다.
 - 접속 정보는 GitHub Environment `dev`에 둔다.
 
 | 종류 | 이름 | 값 |
@@ -344,11 +347,11 @@ docker stats --no-stream                            # 메모리 확인
 - 성공한 호출은 로그로 남기지 않아 비율(재호출 / 전체 호출)은 보지 못하고 건수만 본다. 사용자가 누르는 다시 정리 · 다시 묻기도 세지 않는다.
 - 맨 아래에 센 줄 목록이 있고, 작업 번호(`jobId`)로 같은 서버의 로그 화면(`운영 로그` · `개발 로그`)에서 앞뒤 줄을 찾는다. 이 대시보드는 로그 문구를 센다. 세는 문구는 `.claude/rules/logging.md` "경보 · 대시보드가 읽는 로그"에 있다.
 
-- 직접 질의하려면 Explore에서 데이터 소스 `Loki (개발)`을 고른다(`Loki`는 운영 로그). 두 서버의 컨테이너 이름이 같아서 같은 질의(예: `{container="checkout-app-1", level="ERROR"}`)가 양쪽에서 돈다. 개발 로그에는 모두 `env="dev"` 라벨이 붙는다.
+- 직접 질의하려면 Explore에서 데이터 소스 `Loki (개발)`을 고른다(`Loki`는 운영 로그). 두 서버의 컨테이너 이름이 같아서 같은 질의(예: `{container=~"checkout-(app|worker)-1", level="ERROR"}`)가 양쪽에서 돈다. 개발 로그에는 모두 `env="dev"` 라벨이 붙는다.
 - 운영 경보는 운영 `Loki`만 보므로 개발 서버 오류로는 울리지 않는다.
 
-- `alloy`가 앱 컨테이너(`checkout-app-1`) 로그만 Docker API로 읽어 `loki`에 넣는다. DB·Caddy 등 다른 컨테이너 로그는 모으지 않는다. 필요하면 서버에서 `docker compose logs <서비스>`로 본다.
-- 라벨은 `env`(늘 `dev`), `container`, `level`, `job`(늘 `docker`)이다. 앱은 `dev` 프로필에서도 운영과 같은 JSON 한 줄(ECS)로 남긴다(`application-dev.yml`). 그래서 서버에서 `docker compose logs app`으로 보면 JSON이다.
+- `alloy`가 앱 컨테이너(`checkout-app-1`, `checkout-worker-1`) 로그만 Docker API로 읽어 `loki`에 넣는다. DB·Caddy 등 다른 컨테이너 로그는 모으지 않는다. 필요하면 서버에서 `docker compose logs <서비스>`로 본다.
+- 라벨은 `env`(늘 `dev`), `container`, `level`, `job`(늘 `docker`)이다. 앱은 `dev` 프로필에서도 운영과 같은 JSON 한 줄(ECS)로 남긴다(`application-dev.yml`). 그래서 서버에서 `docker compose logs app worker`로 보면 JSON이다.
 - 7일 보관한다. 개발 서버는 백업하지 않으므로 `loki-data` 볼륨을 지우면 그때까지의 로그가 사라진다.
 - 개발 로그는 개발 서버에만 있다. 운영 Grafana가 개발 서버 Caddy의 `/loki/api/v1/*`로 읽으러 오고, 운영 서버로 들어가는 길은 없다.
 - Caddy는 이 경로로 온 요청을 아래 순서로 검사한다. 그 밖의 경로는 앱으로 가므로 Loki의 다른 경로(`/ready`, `/config`, `/flush` 등)는 바깥에서 닿지 않는다.
@@ -400,19 +403,20 @@ pbcopy </dev/null
 | 서비스 | 메모리 상한 | 비고 |
 | --- | --- | --- |
 | 호스트(OS·Docker·SSM 에이전트·스크립트) | 572MB | 4GB 서버를 막 띄운 뒤 실측 542MB |
-| `app` | 1,024MB | 힙 상한 55%(약 560MB) |
-| `postgres` | 640MB | `max_connections=30` |
+| `app` | 896MB | API와 채팅 답변 실행기. 힙 상한 55%(약 490MB). 운영 실측 최대 667MB(worker와 한 프로세스일 때) |
+| `worker` | 512MB | 작업 큐 받기와 예약 작업. 힙 상한 55%(약 280MB), DB 풀 6개 |
+| `postgres` | 512MB | `max_connections=30`. 운영 실측 최대 77MB(백업 중 포함, DB 9.5MB) |
 | `caddy` | 128MB | |
 | `alloy` | 224MB | 로컬 실측 약 90MB, 운영 실측 104MB(트레이스 받기 전). 트레이스 · 앱 지표 수집까지 한다 |
 | `loki` | 192MB | 로컬 실측 약 65MB |
 | `prometheus` | 192MB | 로컬 실측 약 45MB |
-| `tempo` | 256MB | `GOMEMLIMIT=200MiB`. Drilldown용 최근 구간 모으기(`local-blocks`)와 메서드 구간을 켠 상태로 로컬 실측 약 100~160MB(Go가 메모리를 늦게 돌려줘 힙보다 크다) |
+| `tempo` | 192MB | `GOMEMLIMIT=150MiB`. 운영 실측 최대 55MB. Drilldown용 최근 구간 모으기(`local-blocks`)와 메서드 구간을 켠 상태로 로컬 실측 약 100~160MB(Go가 메모리를 늦게 돌려줘 힙보다 크다) |
 | `grafana` | 224MB | 12.4. 로컬 실측 약 120MB. 13.x는 처음 뜰 때 330MB 넘게 써서 쓰지 않는다 |
 | `oauth2-proxy` | 64MB | Grafana 앞 로그인. 로컬 실측 약 10MB |
-| 여유 | 316MB | |
+| 여유 | 124MB | |
 
 - 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트 몫이다.
-- 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. 부하 확인에서 컨테이너마다 최고값이 상한의 80% 이하였다(app 506MB/1,024MB, 서버 전체 1,746MB/3,832MB, OOM 없음).
+- 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. `worker`를 떼어 낼 때 운영 실측 최대값(위 표)이 작은 `postgres`·`tempo`와 여유에서 `worker` 몫을 덜어 냈다.
 
 ```text
 /srv/checkout/            root 750
@@ -450,7 +454,7 @@ docker compose up -d --no-deps postgres caddy    # 앱은 아직 띄우지 않�
 ./deploy.sh '<마지막 운영 배포 값>'                # 앱은 digest로만 띄운다
 docker compose up -d                             # 관측 등 나머지
 curl -fsS https://api.check-out.dev/actuator/health
-journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
+journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그(worker 는 checkout-worker-1)
 ```
 
 - `.env`가 없는 새 서버에서는 `write-env.sh`가 `APP_IMAGE_TAG`를 `production`(태그)으로 둔다. 이 값으로 앱을 띄우지 않는다. 앱은 운영 비밀값을 받으므로, 누구나 옮길 수 있는 태그로 받지 않고 처음부터 `deploy.sh`로 digest로 띄운다(아래 "운영 배포"의 "digest로 받는 이유").
@@ -459,9 +463,9 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그
   - 운영을 처음 여는 서버라 성공한 배포가 없으면 `production` 실행을 한 번 돌리고, 그 실행의 `release-image` 잡 요약 "배포 값"을 쓴다. 이때 `deploy-prod`는 실패할 수 있지만(노드 ID·`.env`가 아직 없음), 값은 그 실행이 직접 빌드한 이미지다. 잡 요약 값을 쓰는 건 이 경우뿐이다.
   - 앱이 한 번도 뜨지 않은 새 DB는 스키마가 없어 `deploy.sh`가 덤프를 건너뛴다(덤프할 것이 없다). 스키마는 앱이 뜨면서 Flyway로 만든다.
 - 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
-- SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(`docker compose up -d --force-recreate app`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
+- SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(앱 값이면 `docker compose up -d --force-recreate --no-deps app worker`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
 - `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). `${이름:-}`로 없어도 되게 읽는 값(`DEV_LOKI_PASSWORD`)은 선택 목록에 두어, 없으면 이름만 알린다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
-- 관측 설정(`observability/`)이나 `compose.yaml`·`Caddyfile`을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). 새 환경변수를 읽는 설정이면 위 `install.sh` 명령 뒤에 `&& cd /srv/checkout && docker compose up -d --no-deps <서비스>`를 붙여 한 명령으로 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다. `Caddyfile`이면 API 사이트까지 함께 뜨지 못한다. `caddy`는 `app`에 묶여 있어 `--no-deps`를 빼면 `.env`가 바뀐 `app`까지 다시 만들어진다.
+- 관측 설정(`observability/`)이나 `compose.yaml`·`Caddyfile`을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). `deploy.sh`는 `app` · `worker`만 다시 만들므로, 다른 서비스의 `compose.yaml` 설정(메모리 상한 등)은 그 서비스를 `--no-deps`로 다시 만들어야 걸린다. `postgres`를 다시 만들면 DB가 몇 초 끊기므로 새벽에 한다. 새로 생긴 컨테이너를 보는 관측 설정(상태 검사 · 지표 수집)은 그 컨테이너가 뜬 뒤에 `alloy` · `grafana`를 다시 만든다. 먼저 만들면 대상이 없어 경보가 울린다. 새 환경변수를 읽는 설정이면 위 `install.sh` 명령 뒤에 `&& cd /srv/checkout && docker compose up -d --no-deps <서비스>`를 붙여 한 명령으로 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다. `Caddyfile`이면 API 사이트까지 함께 뜨지 못한다. `caddy`는 `app`에 묶여 있어 `--no-deps`를 빼면 `.env`가 바뀐 `app`까지 다시 만들어진다.
 
 **DB 백업 확인**
 
@@ -481,10 +485,10 @@ systemctl start checkout-backup                  # 손으로 한 번 실행
 
 1. `release-image` 잡: 머지 커밋의 두 번째 부모(`main` 커밋)가 `main`에 있고 트리가 `production`과 같은지 확인한다. 그 커밋의 `main` CI(`main` 푸시 실행, 전체 테스트)가 성공했는지 GitHub Actions API로 보고, 진행 중이면 20분까지 기다린다. 성공했으면 그 트리로 jar와 이미지를 직접 빌드해 `production`·`production-<UTC 시각>-<커밋 7자리>` 태그로 올리고, 올린 digest를 다음 잡에 넘긴다.
 2. `deploy-prod` 잡(GitHub Environment `production`): OIDC로 운영 계정의 배포 역할을 받아, 배포 명령 문서 `checkout-prod-deploy`에 1번의 `<이력 태그>@<digest>`를 넣어 운영 노드에 보낸다. 명령이 끝날 때까지 기다리고 출력을 잡 로그에 남긴다.
-3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포나 `write-env.sh`가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`. 스키마가 없는 새 DB는 건너뜀) → 그 digest로 `docker compose pull app` → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app` → 서버 안(`caddy` 컨테이너 → `app:8080`)에서 `/actuator/health`가 3분 안에 UP인지 본다.
+3. 서버의 `deploy.sh <이력 태그>@<digest>`(root): 배포 잠금(다른 배포나 `write-env.sh`가 진행 중이면 바로 실패) → 배포 직전 DB 덤프(`backup.sh`, S3 `postgres/`. 스키마가 없는 새 DB는 건너뜀) → 그 digest로 `docker compose pull app`(`worker`도 같은 이미지) → `.env`의 `APP_IMAGE_TAG`를 그 값으로 → `docker compose up -d --no-deps app worker` → 서버 안(`caddy` 컨테이너 → `app:8080`, `worker:8080`)에서 둘 다 `/actuator/health`가 3분 안에 UP인지 본다. 하나라도 UP이 아니면 실패하고 어느 쪽인지 알린다.
 4. `deploy-prod` 잡이 바깥 주소(`PROD_HEALTH_URL`)도 2분 안에 UP인지 본다.
 
-- 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. 채팅 답변 실행기는 만들던 답변을 최대 10초 기다린 뒤, 실행 칸을 기다리던 답변을 실패(`ERROR`)로 기록한다. 앱 컨테이너의 종료 대기는 `stop_grace_period`를 두지 않아 Docker 기본 10초라, 이 기록 전에 프로세스가 내려갈 수 있다(#256). 그렇게 남은 답변과 만들던 답변은 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
+- 배포는 새벽에만 한다. 서버가 한 대이고 앱 컨테이너를 바꿔 띄우므로, 새 앱이 뜨고 상태가 UP이 될 때까지(상태 확인은 최대 3분 기다림) 요청을 받지 못한다. `worker`가 내려가는 동안 처리하던 작업은 가시성 제한 시간 뒤 SQS가 다시 보낸다. 두 컨테이너가 함께 떠도 Flyway가 DB 잠금으로 마이그레이션을 한 번만 적용한다. 채팅 답변 실행기는 만들던 답변을 최대 10초 기다린 뒤, 실행 칸을 기다리던 답변을 실패(`ERROR`)로 기록한다. 앱 컨테이너의 종료 대기는 `stop_grace_period`를 두지 않아 Docker 기본 10초라, 이 기록 전에 프로세스가 내려갈 수 있다(#256). 그렇게 남은 답변과 만들던 답변은 30초 실패 처리로 끝난다(`.claude/rules/worker.md`).
 - **digest로 받는 이유**: GHCR 태그는 이 레포의 어느 브랜치 워크플로든(`packages: write`) 붙이거나 다른 이미지로 옮길 수 있다. 그래서 운영 이미지는 태그로 찾지 않는다. `production` 실행이 직접 빌드하고, 서버는 그 실행이 올린 digest로 받는다. 배포를 정한 뒤 누가 태그를 옮겨도 서버가 받는 이미지는 바뀌지 않는다. `태그@digest`로 받으면 태그는 무시되고 digest만 쓰인다. 태그는 사람이 이력을 읽고 정리(보관)에 쓰는 이름이다.
 - 테스트는 다시 돌리지 않는다. 같은 트리를 `main` CI가 전체 테스트했다. jar는 같은 코드면 바이트 단위로 같다([ci.md](ci.md) 4장).
 - 다시 돌린 옛 실행이 새 릴리스 위에 옛 코드를 배포하지 않게, `release-image`와 `deploy-prod`는 그 실행의 커밋이 지금 `production` 끝 커밋일 때만 진행한다. 연속으로 머지하면 앞 실행은 이 확인에서 실패하고 뒤 실행이 배포한다.
@@ -517,7 +521,7 @@ GitHub Environment `production` (레포 관리자가 만든다)
 이전 배포 값(`<이력 태그>@<digest>`)으로 같은 명령을 보낸다. 값은 실제로 배포에 성공한 것에서 고른다. 잡 요약의 값은 그 실행이 빌드하거나 보낸 이미지라, 빌드는 성공하고 배포는 실패한 실행의 값일 수 있다. 아래에서 찾는다.
 
 - 성공한 배포 명령 목록: `aws ssm list-commands --profile checkout-prod --region ap-northeast-2 --filters key=DocumentName,value=checkout-prod-deploy key=Status,value=Success --query 'Commands[].[RequestedDateTime,Parameters.ImageTag[0]]' --output text`. 요청 시각으로 고른다. 성공한 배포를 되돌릴 때는 가장 최근 것(지금 떠 있는 값)의 바로 앞 것을 쓴다. 배포가 실패해 확인되지 않은 값이 떠 있을 때는 이 목록에 그 값이 없으므로, 가장 최근 것(마지막 성공 값)을 쓴다. 마이그레이션은 마지막 운영 앱과만 호환되게 만들므로 그보다 앞 값은 뜨지 않을 수 있다. 서버에서 `deploy.sh`를 직접 실행한 배포는 여기에 없고, SSM은 명령 기록을 30일만 남긴다.
-- 지금 배포의 `deploy.sh` 출력 "배포 완료: <값> (상태 UP). 되돌리기: deploy.sh <이전 값>"의 `<이전 값>`. 이전 값은 서버 `.env`에서 읽은 것이라, 그 앞 배포가 상태 확인에 실패한 채 남아 있었다면 실패한 값일 수 있다. 위 목록에서 성공한 값인지 확인한다.
+- 지금 배포의 `deploy.sh` 출력 "배포 완료: <값> (app · worker 상태 UP). 되돌리기: deploy.sh <이전 값>"의 `<이전 값>`. 이전 값은 서버 `.env`에서 읽은 것이라, 그 앞 배포가 상태 확인에 실패한 채 남아 있었다면 실패한 값일 수 있다. 위 목록에서 성공한 값인지 확인한다.
 
 GHCR 화면의 태그로 digest를 찾지 않는다. 태그는 누구나 옮길 수 있다(위 "digest로 받는 이유"). 지금은 이미지 정리가 아무것도 지우지 않는다. 정리를 켜도 `production` 태그나 `production` 이력 태그가 붙은 이미지는 지우지 않는다([ci.md](ci.md) 4장 "보관"). 정리를 켠 뒤 누가 그 태그를 다른 이미지로 옮기면 원래 이미지가 정리 대상이 될 수 있다. 그때는 받기가 실패해 아무것도 바뀌지 않고 멈춘다.
 
@@ -529,6 +533,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 ```
 
 - 이 명령도 되돌리기 직전에 DB를 덤프한다.
+- 이 명령은 이미지만 되돌린다. 서버 파일(`compose.yaml` 등)을 `install.sh`로 옛 커밋에 되돌리는 것은 따로다. `worker` 서비스가 없는 `compose.yaml`로 되돌릴 때는 파일을 되돌리기 전에 `worker` 컨테이너를 지운다(`docker compose rm -sf worker`). 파일을 되돌린 뒤에는 이 명령이 서비스를 찾지 못하므로 `docker compose up -d --remove-orphans`로 지운다. 남겨 두면 `app`(플래그 기본값 켬)과 `worker` 양쪽에서 작업 큐 받기와 예약 작업이 돌고, 이후 배포에서 `worker`만 옛 이미지로 남는다.
 - 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
 - 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
 - 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.
@@ -543,7 +548,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 
 | 구성 | 하는 일 | 보관 |
 | --- | --- | --- |
-| Alloy | journald 로그(컨테이너는 `container`, 서버 서비스는 `unit` 라벨), 서버 지표(node exporter), 컨테이너 지표(cAdvisor), 상태 검사(서버 안 `app:8080`, 바깥 주소 `https://api.check-out.dev`), `metrics/*.prom`, 앱 지표(서버 안 `app:8080/actuator/prometheus`에서 DB 커넥션 풀 · JVM 힙만)를 모은다. 앱 로그는 `log.level`을 `level` 라벨로 꺼낸다. 앱이 보낸 트레이스를 서버 안에서만 받아(OTLP HTTP 4318, 바깥 포트 없음) Tempo로 넘긴다 | 없음 |
+| Alloy | journald 로그(컨테이너는 `container`, 서버 서비스는 `unit` 라벨), 서버 지표(node exporter), 컨테이너 지표(cAdvisor), 상태 검사(서버 안 `app:8080` · `worker:8080`, 바깥 주소 `https://api.check-out.dev`), `metrics/*.prom`, 앱 지표(서버 안 `app:8080` · `worker:8080`의 `/actuator/prometheus`에서 DB 커넥션 풀 · JVM 힙만)를 모은다. 앱 로그(`checkout-app-1`, `checkout-worker-1`)는 `log.level`을 `level` 라벨로 꺼낸다. 앱이 보낸 트레이스를 서버 안에서만 받아(OTLP HTTP 4318, 바깥 포트 없음) Tempo로 넘긴다 | 없음 |
 | Loki | 로그 검색 | 15일 |
 | Prometheus | 지표 | 15일(2GB 넘으면 오래된 것부터 지움) |
 | Tempo | 트레이스(요청 하나가 거친 DB 쿼리 · 외부 호출 · 작업 처리, 아래 "트레이스") | 15일 |
@@ -558,7 +563,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 | 지연 | 응답 시간 p50 · p95 · p99. 숫자 칸은 p95(1초 노랑, 3초 빨강) | Caddy 접속 로그의 `duration` |
 | 트래픽 | 요청 수, 그래프는 상태 2xx · 3xx · 4xx · 5xx 별 | Caddy 접속 로그 |
 | 에러 | 5xx 비율과 건수(1건 노랑, 1% 빨강). 4xx 는 요청 쪽 사정이라 넣지 않는다 | Caddy 접속 로그의 `status` |
-| 포화 | DB 커넥션 풀(쓰는 커넥션 / 풀 크기), JVM 힙, 앱 메모리(컨테이너 상한 `mem_limit` 대비), 서버 CPU · 메모리, 그래프에는 디스크와 커넥션을 기다리는 요청 수도(70% 노랑, 85% 빨강) | Prometheus(앱 지표 · cAdvisor · node exporter) |
+| 포화 | DB 커넥션 풀(쓰는 커넥션 / 풀 크기), JVM 힙, 앱 메모리(컨테이너 상한 `mem_limit` 대비). 셋 다 app · worker 중 높은 쪽. 서버 CPU · 메모리, 그래프에는 디스크와 커넥션을 기다리는 요청 수도(70% 노랑, 85% 빨강) | Prometheus(앱 지표 · cAdvisor · node exporter) |
 
 - 지연 · 트래픽 · 에러는 사용자가 받은 응답 그대로를 Caddy 접속 로그(`{container="checkout-caddy-1"}`, 문구 `handled request`)로 센다. Grafana 주소로 온 요청과 Caddy 가 막은 요청(`blocked` 필드가 `true`, 위 "바깥에 여는 경로")은 뺀다. 상태 확인(`/actuator/health`)은 Caddy 가 접속 로그에 남기지 않는다.
 - Caddyfile 의 접속 로그 형식(`status` · `duration` · `request.host` · `blocked` 필드, `wrap json`)을 바꾸면 이 네 패널의 질의도 고친다.
@@ -600,10 +605,11 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | swap 사용 | 서버 swap 256MB 초과, 10분 이어질 때. 컨테이너는 swap을 못 쓰므로 호스트 쪽을 본다 |
 | 메모리 부족으로 프로세스가 죽음 | 커널 OOM 횟수(`node_vmstat_oom_kill`)가 10분 안에 늘어남. 컨테이너 상한 초과도 여기 잡힌다. 어느 컨테이너인지는 대시보드와 `docker compose ps`로 본다 |
 | 지표 수집 멈춤 | Alloy가 서버 지표를 보내지 않음(다른 경보도 울리지 않을 수 있다) |
-| 앱 컨테이너 지표 없음 | cAdvisor가 앱 컨테이너(`checkout-app-1`) 메모리 지표를 10분 넘게 내지 않음. 앱이 죽어도 울리므로 앱 상태 검사 실패와 함께 올 수 있다 |
+| 앱 컨테이너 지표 없음 | cAdvisor가 앱 컨테이너(`checkout-app-1`, `checkout-worker-1`) 중 하나라도 메모리 지표를 10분 넘게 내지 않음. 컨테이너가 죽어도 울리므로 상태 검사 실패와 함께 올 수 있다 |
 | 앱 상태 검사 실패 | 서버 안 `app:8080/actuator/health`가 2분 넘게 200이 아님 |
+| 워커 상태 검사 실패 | 서버 안 `worker:8080/actuator/health`가 2분 넘게 200이 아님. 새 저장물 정리와 예약 작업(재발행 · 정리 5분 마감)이 멈춘다 |
 | 바깥 주소 상태 검사 실패 | `https://api.check-out.dev/actuator/health`가 2분 넘게 200이 아님. 앱은 정상인데 이것만 울리면 Caddy·인증서·DNS |
-| 앱 에러 로그 급증 | 5분 동안 앱 ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
+| 앱 에러 로그 급증 | 5분 동안 앱(app · worker) ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
 | 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
@@ -632,46 +638,47 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 `jobId`·`attempt`의 ERROR 줄 `예상하지 못한 예외로 작업이 실패했다`를 펼쳐 스택을 본다. 예외 메시지는 빼고 남기지만 줄 끝 예외 종류에는 잡힌 예외의 원래 이름이 보이고(위 "개발 서버 로그"의 `MessageRemovedException` 설명), 스택은 가장 안쪽 원인부터 적힌다(`stacktrace.root: first`). `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
 | Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
-| 앱 컨테이너 지표 없음 | 앱 상태 검사 실패도 울렸으면 앱부터 본다. 앱이 떠 있는데 이것만 울리면 cAdvisor가 앱 컨테이너를 등록하지 못한 것이다. `docker compose logs alloy`에서 `containerd.sock` 오류를 찾고, 서버의 `stat -c %i /run/containerd/containerd.sock`과 `docker compose exec -T alloy stat -c %i /run/containerd/containerd.sock`이 같은지 본다. 다르면 `docker compose up -d --force-recreate alloy`로 다시 만든다. Alloy는 containerd 소켓을 폴더(`/run/containerd`)로 연결해 containerd가 다시 시작해도 새 소켓을 보므로, 이 숫자가 다르면 compose 연결부터 확인한다 |
-| `checkout-prod-jobs-oldest-age` | 앱이 떠 있는지(`docker compose ps`), 워커가 켜져 있는지, 앱 로그에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
+| 앱 컨테이너 지표 없음 | 앱 · 워커 상태 검사 실패도 울렸으면 그 컨테이너부터 본다. 둘 다 떠 있는데 이것만 울리면 cAdvisor가 컨테이너를 등록하지 못한 것이다. 대시보드 "컨테이너 메모리"에서 빠진 쪽을 본다. `docker compose logs alloy`에서 `containerd.sock` 오류를 찾고, 서버의 `stat -c %i /run/containerd/containerd.sock`과 `docker compose exec -T alloy stat -c %i /run/containerd/containerd.sock`이 같은지 본다. 다르면 `docker compose up -d --force-recreate alloy`로 다시 만든다. Alloy는 containerd 소켓을 폴더(`/run/containerd`)로 연결해 containerd가 다시 시작해도 새 소켓을 보므로, 이 숫자가 다르면 compose 연결부터 확인한다 |
+| 워커 상태 검사 실패 | `docker compose ps`로 `worker`가 재시작을 반복하는지 보고, `journalctl CONTAINER_NAME=checkout-worker-1 -n 100`이나 `운영 로그`(컨테이너 worker)에서 기동 오류를 본다. 메모리 부족이면 "메모리 부족으로 프로세스가 죽음"도 함께 온다. 컨테이너만 멈췄으면 `docker compose up -d --no-deps worker`로 띄운다(이미지 태그는 `.env` 그대로라 app과 같다) |
+| `checkout-prod-jobs-oldest-age` | `worker`가 떠 있는지(`docker compose ps`), 워커 로그(컨테이너 `checkout-worker-1`)에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
 | `checkout-prod-jobs-dlq-messages` | 앱이 작업 메시지를 받은 뒤 지우지 못하고 5번 넘게 다시 받았다. 콘솔에서 DLQ 메시지를 열어 작업 번호를 보고 DB의 `processing_job` 상태를 확인한다. 원인을 고친 뒤 메시지는 지운다(작업은 DB 기준으로 다시 발행된다) |
 
 **로그 찾기**
 
 ```bash
 # 서버에서. 최근 로그
-journalctl CONTAINER_NAME=checkout-app-1 --since "-1h"
+journalctl CONTAINER_NAME=checkout-app-1 --since "-1h"      # worker 는 checkout-worker-1
 journalctl -u checkout-log-archive -n 20         # 로그 보관 결과. 성공하면 "로그 보관 완료: logs/..."
 # 15일보다 오래된 로그는 S3 원본에서. 내 터미널에서
 aws s3 ls s3://checkout-prod-backup-<계정 ID>/logs/2026/12/08/ --profile checkout-prod
-aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profile checkout-prod | gunzip | grep checkout-app-1
+aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profile checkout-prod | gunzip | grep -E 'checkout-(app|worker)-1'
 ```
 
-- Grafana 대시보드 `운영 로그`에서 컨테이너·도메인·수준·검색어로 찾는다. 직접 질의하려면 Explore에서 Loki로 `{container="checkout-app-1", level="ERROR"}`처럼 찾고, 앱 로그 본문은 JSON이라 `| json`으로 필드를 꺼낸다.
+- Grafana 대시보드 `운영 로그`에서 컨테이너(기본 app · worker)·도메인·수준·검색어로 찾는다. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app에서 나온다. 직접 질의하려면 Explore에서 Loki로 `{container=~"checkout-(app|worker)-1", level="ERROR"}`처럼 찾고, 앱 로그 본문은 JSON이라 `| json`으로 필드를 꺼낸다.
 - 팀원 그룹은 `logs/`를 받아 볼 수 있다.
 
 **앱 지표**
 
-운영 앱만 `/actuator/prometheus`를 연다(`application-prod.yml`). 서버 안 Alloy가 30초마다 `app:8080`에서 읽고, DB 커넥션 풀(`hikaricp_connections*`)과 JVM 힙(`jvm_memory_*_bytes`의 `area="heap"`)만 Prometheus에 남긴다(시계열 약 12개). 나머지(요청 · 쿼리 시간 등)는 Caddy 로그와 트레이스로 보고, 모두 남기면 Prometheus 메모리를 많이 써서 버린다. Caddy는 `/actuator` 중 상태 확인(`/actuator/health`)만 바깥으로 넘기고 나머지는 404로 막는다(위 "바깥에 여는 경로", `test-scripts.sh`가 확인). 앱 보안 설정은 이 경로를 토큰 없이 받는다.
+운영 앱만 `/actuator/prometheus`를 연다(`application-prod.yml`). 서버 안 Alloy가 30초마다 `app:8080`(`job="app"`)과 `worker:8080`(`job="worker"`)에서 읽고, DB 커넥션 풀(`hikaricp_connections*`)과 JVM 힙(`jvm_memory_*_bytes`의 `area="heap"`)만 Prometheus에 남긴다(시계열 약 24개). 풀 크기와 힙 상한이 달라 `job`으로 갈라 본다. 나머지(요청 · 쿼리 시간 등)는 Caddy 로그와 트레이스로 보고, 모두 남기면 Prometheus 메모리를 많이 써서 버린다. Caddy는 `/actuator` 중 상태 확인(`/actuator/health`)만 바깥으로 넘기고 나머지는 404로 막는다(위 "바깥에 여는 경로", `test-scripts.sh`가 확인). 앱 보안 설정은 이 경로를 토큰 없이 받는다.
 
 **트레이스**
 
 운영 앱만 켠다(`application-prod.yml`). 개발 서버와 로컬은 끈다. 요청을 모두 남긴다(표본 비율 1.0). 앱은 Alloy 주소(`alloy:4318`)만 알고, Alloy가 Tempo로 넘긴다.
 
 - API별로 보기: 왼쪽 메뉴 Drilldown → Traces. 구간 이름(API)별 요청 수 · 에러 · 걸린 시간 그래프가 나오고, Traces 탭에서 트레이스 목록을, 오른쪽 위 Trace ID 칸에서 `traceId`로 바로 연다. Tempo가 최근 구간을 따로 모아(`local-blocks`) 그리고, 지난 시간대는 저장된 트레이스 블록에서 그린다. 모은 구간을 저장소에 한 번 더 쓰지 않는다(`flush_to_storage: false`). 에러 그래프는 구간 상태가 에러인 것만 세므로 예외 처리기가 응답으로 바꾼 500은 빠진다. 필터 `status`(응답 코드)로 찾는다.
-- 보기: Explore에서 앱 로그 원본 줄(`{container="checkout-app-1"}`)을 펼치면 `traceId` 옆 "트레이스 보기"로 그 요청의 트레이스가 열린다. `운영 로그` 대시보드는 줄을 `도메인 · 위치 · 메시지`로 다시 써서 이 버튼이 없다. 줄을 펼쳐 `traceId` 값을 복사하고, Explore에서 데이터 소스 `Tempo`를 골라 그 값을 넣으면 열린다. 트레이스에서 구간을 고르면 "Logs for this span"으로 같은 `traceId`의 앱 로그를 본다. 직접 찾으려면 Explore에서 데이터 소스 `Tempo`를 고르고 Search에서 이름(`http post /api/v1/items` 등)이나 걸린 시간으로 찾는다.
-- 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`), 메서드(`ItemService.summary`처럼 `클래스.메서드`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다.
+- 보기: Explore에서 앱 로그 원본 줄(`{container=~"checkout-(app|worker)-1"}`)을 펼치면 `traceId` 옆 "트레이스 보기"로 그 요청의 트레이스가 열린다. `운영 로그` 대시보드는 줄을 `도메인 · 위치 · 메시지`로 다시 써서 이 버튼이 없다. 줄을 펼쳐 `traceId` 값을 복사하고, Explore에서 데이터 소스 `Tempo`를 골라 그 값을 넣으면 열린다. 트레이스에서 구간을 고르면 "Logs for this span"으로 같은 `traceId`의 앱 로그를 본다. 직접 찾으려면 Explore에서 데이터 소스 `Tempo`를 고르고 Search에서 이름(`http post /api/v1/items` 등)이나 걸린 시간으로 찾는다.
+- 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`), 메서드(`ItemService.summary`처럼 `클래스.메서드`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다. 작업 트레이스의 서비스 이름은 `checkout-worker`, API · 채팅 답변은 `checkout-server`다.
 - 메서드 구간: core 서비스와 infra 경계 구현(저장소 · LLM 등)의 public 메서드를 다른 빈에서 부를 때마다 생기고, 그 메서드의 쿼리 · 외부 호출이 아래에 붙는다(`api`의 `MethodTracingConfig`). 같은 클래스 안에서 부른 메서드, `@Bean`으로 만든 닫힌 클래스(링크 수집기 등)는 구간이 없다. 목록 항목마다 불리는 계산 빈(`GuavaRegistrableDomains`)은 요청 하나에 구간이 백 개 넘게 생겨 뺀다. 메서드가 예외를 던지면 응답이 4xx여도 그 메서드 구간은 에러로 표시된다.
 - 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 로그인.
 - 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업(멈춘 답변 정리 · 작업 다시 발행), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
 - 예외는 종류(`exception.type`)만 남는다. 예외 메시지 · 스택에는 외부 응답 본문이나 쿼리 값이 섞일 수 있어 Alloy가 Tempo로 넘기기 전에 지운다(`config.alloy`의 `scrub`). 스택은 같은 `traceId`의 앱 로그에서 본다.
-- 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너를 다시 만들므로 수 초 동안 API가 멈춘다.
+- 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너(app · worker)를 다시 만들므로 수 초 동안 API와 작업 처리가 멈춘다.
 
 ```bash
 # 내 터미널에서. 레포 루트
 printf false | terraform/scripts/put-param.sh TRACING_ENABLED
 # 서버에서 (root, cd /srv/checkout)
-./write-env.sh && docker compose up -d --force-recreate --no-deps app
+./write-env.sh && docker compose up -d --force-recreate --no-deps app worker
 ```
 
 **죽은 서버 조사**
