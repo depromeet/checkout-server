@@ -533,7 +533,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 ```
 
 - 이 명령도 되돌리기 직전에 DB를 덤프한다.
-- 이 명령은 이미지만 되돌린다. 서버 파일(`compose.yaml` 등)을 `install.sh`로 옛 커밋에 되돌리는 것은 따로다. `worker` 서비스가 없는 `compose.yaml`로 되돌리면 남은 `worker` 컨테이너를 지운다(`docker compose rm -sf worker`). 남겨 두면 `app`(플래그 기본값 켬)과 `worker` 양쪽에서 예약 작업이 돌고, 이후 배포에서 `worker`만 옛 이미지로 남는다.
+- 이 명령은 이미지만 되돌린다. 서버 파일(`compose.yaml` 등)을 `install.sh`로 옛 커밋에 되돌리는 것은 따로다. `worker` 서비스가 없는 `compose.yaml`로 되돌릴 때는 파일을 되돌리기 전에 `worker` 컨테이너를 지운다(`docker compose rm -sf worker`). 파일을 되돌린 뒤에는 이 명령이 서비스를 찾지 못하므로 `docker compose up -d --remove-orphans`로 지운다. 남겨 두면 `app`(플래그 기본값 켬)과 `worker` 양쪽에서 작업 큐 받기와 예약 작업이 돌고, 이후 배포에서 `worker`만 옛 이미지로 남는다.
 - 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
 - 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
 - 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.

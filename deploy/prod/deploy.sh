@@ -83,13 +83,13 @@ mv -f "$tmp" "$env_file"
 docker compose up -d --no-deps app worker </dev/null
 
 # app · worker 는 바깥 포트가 없어 같은 네트워크의 caddy 컨테이너(busybox wget)에서 app:8080, worker:8080 을 본다.
-# 요청이 오래 걸려도 정한 시간이 지나면 멈추도록 횟수가 아니라 경과 시간으로 끝낸다. 먼저 UP 이 된 쪽은 다시 보지 않는다.
+# 요청이 오래 걸려도 정한 시간이 지나면 멈추도록 횟수가 아니라 경과 시간으로 끝낸다. 먼저 UP 이 된 쪽이 다시 죽는 경우를 놓치지 않게
+# 매번 둘 다 보고, 한 번에 둘 다 UP 일 때만 성공이다.
 up() { docker compose exec -T caddy wget -qO- -T 5 "http://$1:8080/actuator/health" </dev/null 2>/dev/null | grep -q '"status":"UP"'; }
-pending="app worker"
 deadline=$((SECONDS + health_timeout))
 while true; do
   left=""
-  for service in $pending; do
+  for service in app worker; do
     up "$service" || left="$left $service"
   done
   pending=${left# }

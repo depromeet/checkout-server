@@ -43,7 +43,8 @@ FAKE
 # 가짜 docker. compose exec 로 오는 pg_dump 는 $FAKE/dump 를 출력, pg_restore 는 $FAKE/restore-fail 이 있으면 실패.
 #   compose pull app: 받은 태그(셸의 APP_IMAGE_TAG)를 $FAKE/pulled-tag 에 남김. $FAKE/pull-fail 이 있으면 실패
 #   compose up: 그때 .env 의 APP_IMAGE_TAG 줄을 $FAKE/up-env 에 남김
-#   caddy 안의 wget(app · worker 상태 확인): $FAKE/health-down 이 있으면 둘 다, $FAKE/worker-down 이 있으면 worker 만 DOWN
+#   caddy 안의 wget(app · worker 상태 확인): $FAKE/health-down 이 있으면 둘 다, $FAKE/worker-down 이 있으면 worker 만 DOWN,
+#     $FAKE/worker-flap 이 있으면 app 은 첫 확인만 DOWN, worker 는 첫 확인만 UP
 #   postgres 안의 psql(스키마 확인, SQL 은 표준 입력): $FAKE/db-empty 면 t, $FAKE/db-check-fail 이면 실패, 아니면 f
 cat >"$work/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -59,7 +60,12 @@ case "$*" in
   "compose pull app") [[ ! -f $FAKE/pull-fail ]] && echo "$APP_IMAGE_TAG" >"$FAKE/pulled-tag" ;;
   "compose up -d --no-deps app worker") grep '^APP_IMAGE_TAG=' .env >"$FAKE/up-env" ;;
   *"exec -T caddy wget"*)
-    if [[ -f $FAKE/health-down || ( -f $FAKE/worker-down && $* == *worker:8080* ) ]]; then echo '{"status":"DOWN"}'; else echo '{"status":"UP"}'; fi ;;
+    svc=app; [[ $* == *worker:8080* ]] && svc=worker
+    seen=0; [[ -f $FAKE/seen-$svc ]] && seen=1; touch "$FAKE/seen-$svc"
+    down=0
+    [[ -f $FAKE/health-down || ( -f $FAKE/worker-down && $svc == worker ) ]] && down=1
+    [[ -f $FAKE/worker-flap && ( ( $svc == app && $seen == 0 ) || ( $svc == worker && $seen == 1 ) ) ]] && down=1
+    if ((down)); then echo '{"status":"DOWN"}'; else echo '{"status":"UP"}'; fi ;;
   *) echo "fake docker: 모르는 명령 $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -378,6 +384,15 @@ run deploy.sh "$new_ref"
 [[ $status -ne 0 ]] || fail "deploy: worker 상태가 UP 이 아니면 실패"
 contains "$work/out" "UP 이 되지 않음 (worker," "deploy: UP 이 되지 않은 쪽(worker)을 알림"
 rm -f "$work/worker-down"
+
+# 먼저 UP 이던 worker 가 다음 확인에서 DOWN 이면, 뒤늦게 app 이 UP 이 돼도 성공으로 치지 않는다.
+cp "$work/env-deploy-before" "$work/srv/.env"
+rm -f "$work"/seen-app "$work"/seen-worker
+touch "$work/worker-flap"
+CHECKOUT_HEALTH_TIMEOUT=1 run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 먼저 UP 이던 worker 가 다시 DOWN 이면 실패"
+contains "$work/out" "UP 이 되지 않음 (worker," "deploy: 다시 DOWN 이 된 쪽(worker)을 알림"
+rm -f "$work/worker-flap" "$work"/seen-app "$work"/seen-worker
 
 # 이전 값이 배포 형식이 아니면(자동 배포 전 형식인 main·production) 되돌리기 명령을 알리지 않는다. deploy.sh 가 받지 않는 값이다.
 printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='main'\n" >"$work/srv/.env"
