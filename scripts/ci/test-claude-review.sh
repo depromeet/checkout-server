@@ -214,6 +214,10 @@ has 'diff 가 큼' "$work/error.md" || fail "실패 이유가 없음"
 # shellcheck disable=SC2016
 has '커밋 `abc1234`을 받았습니다 (`main` 대상).' "$work/error.md" || fail "리뷰하지 못해도 받은 커밋을 적지 않음"
 has '까지 리뷰했습니다' "$work/error.md" && fail "리뷰하지 못했는데 리뷰했다고 적음"
+# 성공(ok)이라고 왔어도 형식이 깨졌으면 리뷰하지 못한 것이다. 리뷰했다고 적지 않는다.
+# shellcheck disable=SC2016
+has '커밋 `abc1234`을 받았습니다 (`main` 대상).' "$work/old.md" || fail "형식이 깨진 결과에 받은 커밋을 적지 않음"
+has '까지 리뷰했습니다' "$work/old.md" && fail "형식이 깨진 결과에 리뷰했다고 적음"
 
 if ((failures > 0)); then
   echo "$failures 개 실패" >&2

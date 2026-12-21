@@ -209,8 +209,9 @@ jobs:
         run: scripts/ci/claude-review-head.sh "$NUMBER" pr/head >> "$GITHUB_OUTPUT"
 
       # 지난 커밋의 결과는 올리지 않는다. 다시 리뷰가 어떻게 실패하든(토큰, 거절, 시간 초과, 취소) "리뷰하지 못했습니다"로 끝나게 먼저 지운다.
+      # always(): 이 단계 직전에 실행이 취소돼도 지운다. 결과 단계는 취소돼도 돌기 때문이다.
       - name: 첫 결과 버리기
-        if: steps.recheck.outputs.changed == 'true'
+        if: always() && steps.recheck.outputs.changed == 'true'
         run: rm -f "$RUNNER_TEMP/result.json"
 
       # 첫 토큰은 리뷰가 끝나면 지웠고, 교환한 Anthropic 토큰은 10분짜리라 새로 받는다.

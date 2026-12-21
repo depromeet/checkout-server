@@ -35,8 +35,9 @@ if ! jq -e '.status | type == "string"' "$result" > /dev/null 2>&1; then
 fi
 
 # 리뷰한 커밋은 제목 바로 아래에 둔다. 이 댓글이 어느 커밋까지 봤는지 먼저 보이게 하기 위해서다.
-# 리뷰하지 못했으면 받은 커밋만 적는다.
-jq -r '"커밋 `\(.head_sha[0:7] // "?")`" + (if .status == "ok" then "까지 리뷰했습니다" else "을 받았습니다" end) + " (`\(.base_ref // "?")` 대상)."' "$result"
+# 리뷰하지 못했으면(성공이라고 왔어도 형식이 깨졌으면) 받은 커밋만 적는다. 아래 본문과 같은 판정(valid)을 쓴다.
+valid='.status == "ok" and (.review.summary | type == "object") and (.review.findings | type == "array")'
+jq -r "def valid: $valid; "'"커밋 `\(.head_sha[0:7] // "?")`" + (if valid then "까지 리뷰했습니다" else "을 받았습니다" end) + " (`\(.base_ref // "?")` 대상)."' "$result"
 echo
 if [[ -n "$NEWER_HEAD" ]]; then
   echo "리뷰하는 동안 커밋 \`${NEWER_HEAD:0:7}\`이 더 들어와 이 리뷰에서 빠졌습니다. 포함하려면 이 PR에 \`/claude-review\` 댓글을 쓰세요."
@@ -62,7 +63,7 @@ footer() {
   echo "<sub>머지를 막지 않습니다. 다시 리뷰받으려면 이 PR에 \`/claude-review\` 댓글을 쓰세요. 이전에 지적한 것을 빼고 새로 생긴 문제만 찾아 새 댓글로 남깁니다.</sub>"
 }
 
-if ! jq -e '.status == "ok" and (.review.summary | type == "object") and (.review.findings | type == "array")' "$result" > /dev/null; then
+if ! jq -e "$valid" "$result" > /dev/null; then
   # Claude 가 쓴 글은 리뷰 대상 PR 의 영향을 받을 수 있다. @ 뒤에 폭 없는 공백을 넣어 사람을 호출(멘션)하지 못하게 한다.
   jq -r 'def safe: gsub("@"; "@​"); "리뷰하지 못했습니다: \(.message // "결과 형식이 맞지 않습니다" | safe)"' "$result"
   footer
