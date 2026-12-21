@@ -212,8 +212,9 @@ groups:
     annotations:
       summary: Alloy 가 서버 지표를 보내지 않는다. 다른 경보도 울리지 않을 수 있다. alloy 컨테이너를 확인한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
-  # 원인과 상관없이 "앱 컨테이너 지표가 없다"는 결과를 본다. 앱이 죽어도 cAdvisor 는 지표를 내지 않으므로
-  # 앱 상태 검사 실패와 함께 울릴 수 있다. 배포로 컨테이너가 바뀌는 동안(1분 안쪽)은 10분 기다림으로 넘긴다.
+  # 원인과 상관없이 "앱 컨테이너(app · worker) 지표가 없다"는 결과를 본다. 컨테이너가 죽어도 cAdvisor 는 지표를 내지 않으므로
+  # 상태 검사 실패와 함께 울릴 수 있다. 배포로 컨테이너가 바뀌는 동안(1분 안쪽)은 10분 기다림으로 넘긴다.
+  # 둘 중 하나만 빠져도 울리도록 지표가 있는 컨테이너 수를 센다(2 보다 작으면 울림).
   - uid: app-container-metrics-missing
     title: 앱 컨테이너 지표 없음
     condition: C
@@ -225,7 +226,7 @@ groups:
       datasourceUid: prometheus
       model:
         refId: A
-        expr: count(container_memory_working_set_bytes{name="checkout-app-1"})
+        expr: count(count by (name) (container_memory_working_set_bytes{name=~"checkout-(app|worker)-1"}))
         instant: true
         intervalMs: 60000
         maxDataPoints: 43200
@@ -239,14 +240,14 @@ groups:
         - evaluator:
             type: lt
             params:
-            - 1
+            - 2
     noDataState: Alerting
     execErrState: Error
     for: 10m
     labels:
       severity: warning
     annotations:
-      summary: cAdvisor 가 앱 컨테이너(checkout-app-1) 지표를 내지 않는다. 앱이 떠 있으면 alloy 로그에서 containerd.sock 오류를 찾고, 서버와 alloy 안의 /run/containerd/containerd.sock inode 를 비교한다.
+      summary: cAdvisor 가 앱 컨테이너(checkout-app-1, checkout-worker-1) 중 하나 이상의 지표를 내지 않는다. 컨테이너가 떠 있으면 alloy 로그에서 containerd.sock 오류를 찾고, 서버와 alloy 안의 /run/containerd/containerd.sock inode 를 비교한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
 - orgId: 1
   name: 앱
@@ -286,6 +287,41 @@ groups:
       severity: critical
     annotations:
       summary: 서버 안에서 app:8080/actuator/health 가 200 이 아니다. 앱 로그와 컨테이너 재시작을 확인한다.
+      runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
+  # worker 는 바깥 주소가 없어 서버 안 검사만 있다. 멈추면 새 저장물이 정리되지 않고, 예약 작업(재발행 · 정리 5분 마감)도 돌지 않는다.
+  - uid: worker-health
+    title: 워커 상태 검사 실패
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: min(probe_success{job="integrations/blackbox/worker"})
+        instant: true
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: lt
+            params:
+            - 1
+    noDataState: Alerting
+    execErrState: Error
+    for: 2m
+    labels:
+      severity: critical
+    annotations:
+      summary: 서버 안에서 worker:8080/actuator/health 가 200 이 아니다. 새 저장물 정리와 예약 작업이 멈춘다. worker 로그와 컨테이너 재시작을 확인한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
   - uid: public-health
     title: 바깥 주소 상태 검사 실패
@@ -333,7 +369,7 @@ groups:
       model:
         refId: A
         # 트레이스 전송 실패(Alloy 가 다시 뜨는 동안 등)는 로그에 남기고 이 경보에서만 뺀다. Alloy 멈춤은 "지표 수집 멈춤" 이 알린다.
-        expr: sum(count_over_time({container="checkout-app-1", level="ERROR"} != `"logger":"io.opentelemetry.exporter.` [5m]))
+        expr: sum(count_over_time({container=~"checkout-(app|worker)-1", level="ERROR"} != `"logger":"io.opentelemetry.exporter.` [5m]))
         queryType: instant
         intervalMs: 60000
         maxDataPoints: 43200
@@ -354,7 +390,7 @@ groups:
     labels:
       severity: warning
     annotations:
-      summary: 최근 5분 동안 앱 ERROR 로그가 10건을 넘었다. Grafana Explore 에서 {container="checkout-app-1", level="ERROR"} 로 본다.
+      summary: 최근 5분 동안 앱(app · worker) ERROR 로그가 10건을 넘었다. Grafana Explore 에서 {container=~"checkout-(app|worker)-1", level="ERROR"} 로 본다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
 - orgId: 1
   name: 백업·로그 보관

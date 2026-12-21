@@ -4,7 +4,7 @@
 #   sudo /srv/checkout/write-env.sh
 # 값은 화면·로그에 남기지 않고 이름만 출력한다. .env 는 root 600 이고, 다 쓴 뒤 한 번에 바꿔 넣는다.
 # APP_IMAGE_TAG 는 SSM 에 없고 배포(deploy.sh)가 정한다(이력 태그@digest). 이전 .env 의 값을 그대로 두고, 없으면 production 이다.
-# 바뀐 값은 그 값을 쓰는 컨테이너를 다시 만들어야 반영된다(앱 값은 docker compose up -d --force-recreate app,
+# 바뀐 값은 그 값을 쓰는 컨테이너를 다시 만들어야 반영된다(앱 값은 docker compose up -d --force-recreate --no-deps app worker,
 # DISCORD_WEBHOOK_URL 은 grafana, Grafana 로그인 값은 caddy·oauth2-proxy·grafana).
 set -euo pipefail
 umask 077

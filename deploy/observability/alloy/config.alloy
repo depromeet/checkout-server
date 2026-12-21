@@ -1,18 +1,18 @@
-// 개발 서버의 앱 로그를 모아 같은 서버의 Loki 로 보낸다(docs/deployment.md 7절 "개발 서버 로그").
+// 개발 서버의 앱 로그(app · worker 컨테이너)를 모아 같은 서버의 Loki 로 보낸다(docs/deployment.md 7절 "개발 서버 로그").
 // 운영(deploy/prod/observability/alloy/config.alloy)과 달리 앱 로그만 모은다. 개발 서버 컨테이너는 json-file 로그 드라이버라 Docker API 로 읽는다.
 
 discovery.docker "containers" {
   host = "unix:///var/run/docker.sock"
 }
 
-// 앱 컨테이너만 읽는다. DB·Caddy·Loki·Alloy 로그는 모으지 않는다(필요하면 서버에서 docker compose logs 로 본다).
+// 앱 컨테이너(app · worker)만 읽는다. DB·Caddy·Loki·Alloy 로그는 모으지 않는다(필요하면 서버에서 docker compose logs 로 본다).
 // Docker 가 주는 이름은 "/checkout-app-1" 처럼 / 로 시작한다.
 discovery.relabel "app" {
   targets = discovery.docker.containers.targets
 
   rule {
     source_labels = ["__meta_docker_container_name"]
-    regex         = "/checkout-app-1"
+    regex         = "/checkout-(app|worker)-1"
     action        = "keep"
   }
 }
@@ -41,7 +41,7 @@ loki.process "app" {
   forward_to = [loki.write.local.receiver]
 
   stage.match {
-    selector = "{container=\"checkout-app-1\"}"
+    selector = "{container=~\"checkout-(app|worker)-1\"}"
 
     stage.json {
       expressions = { level = "log.level" }

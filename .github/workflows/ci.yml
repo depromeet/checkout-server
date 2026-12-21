@@ -233,7 +233,7 @@ jobs:
           # 서버 호스트 키를 미리 넣어 두고, 키가 다르면 접속하지 않는다.
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /srv/checkout && docker compose pull app && docker compose up -d --no-deps app'
+            'cd /srv/checkout && docker compose pull app && docker compose up -d --no-deps app worker'
 
       # 5초 간격으로 2분까지 기다린다. 앱이 뜨는 시간을 포함한다. 요청이 오래 걸려도 2분이 지나면 멈추도록 횟수가 아니라 경과 시간으로 끝낸다.
       - name: 상태 확인

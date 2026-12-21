@@ -23,8 +23,8 @@
 
 ## Project Status
 
-- **Current**: 프리런칭(12/12) 출시 뒤 운영 중. 범위는 [scope.md](docs/plan/scope.md). api · worker · 스케줄러가 컨테이너 하나에서 돈다
-- **Planned**: worker 컨테이너 분리, 이미지 처리 · 저장소 추가
+- **Current**: 프리런칭(12/12) 출시 뒤 운영 중. 범위는 [scope.md](docs/plan/scope.md). 같은 이미지를 app(api) · worker(작업 큐 · 스케줄러) 컨테이너 둘로 띄운다
+- **Planned**: 이미지 처리 · 저장소 추가
 
 ## Tech Stack
 
@@ -81,7 +81,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 8. **배포**: Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다
 
 > [!NOTE]
-> api와 worker는 모듈만 나뉘어 있고, 지금은 한 컨테이너로 배포한다. `WORKER_ENABLED` · `SCHEDULER_ENABLED`로 역할을 켜고 끈다. worker 분리 방법은 [architecture.md](docs/architecture.md) 5절에 있다.
+> 이미지는 하나이고, 서버에서는 같은 이미지를 `WORKER_ENABLED` · `SCHEDULER_ENABLED`만 달리해 app · worker 컨테이너 둘로 띄운다. 이유는 [architecture.md](docs/architecture.md) 4절에 있다.
 
 세부 설정은 [deployment.md](docs/deployment.md) 6 · 7절, 배포 구성의 이유는 [architecture.md](docs/architecture.md) 4절.
 

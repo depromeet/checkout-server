@@ -25,7 +25,7 @@ datasources:
           url: "$${__value.raw}"
           urlDisplayLabel: 트레이스 보기
 
-  # 운영 트레이스(15일 보관). 트레이스에서 같은 trace ID 의 앱 로그로 넘어간다.
+  # 운영 트레이스(15일 보관). 트레이스에서 같은 trace ID 의 앱 로그(app · worker)로 넘어간다.
   - name: Tempo
     uid: tempo
     type: tempo
@@ -38,7 +38,7 @@ datasources:
         spanStartTimeShift: -5m
         spanEndTimeShift: 5m
         customQuery: true
-        query: '{container="checkout-app-1"} |= "$${__trace.traceId}"'
+        query: '{container=~"checkout-(app|worker)-1"} |= "$${__trace.traceId}"'
       nodeGraph:
         enabled: true
 

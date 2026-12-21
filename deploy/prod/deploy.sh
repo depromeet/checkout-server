@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# 운영 서버의 앱을 이미지 하나로 바꾼다. 배포와 되돌리기가 같은 명령이다. root 로 실행한다.
+# 운영 서버의 앱(app · worker 컨테이너)을 이미지 하나로 바꾼다. 배포와 되돌리기가 같은 명령이다. root 로 실행한다.
 #   sudo /srv/checkout/deploy.sh <production 이력 태그>@<digest>
 #   예: production-20261212-010203-abc1234@sha256:<64자리>
 # 이미지는 digest 로 받는다. 태그는 어느 브랜치의 워크플로든 다시 붙일 수 있어서, 배포를 정한 뒤 태그가 다른 이미지로 바뀌어도
 # 서버가 그 이미지를 받지 않게 한다. 태그는 사람이 읽고 이력을 찾는 데만 쓴다.
 # CI 의 deploy-prod 잡이 SSM 명령 문서 checkout-prod-deploy 로 실행한다. 되돌릴 때도 같은 문서에 옛 값을 넣는다
 # (docs/deployment.md 7절 "운영 배포").
-# 순서: 배포 직전 DB 덤프(backup.sh) → 그 이미지 받기 → .env 의 APP_IMAGE_TAG 를 그 값으로 → 앱만 다시 띄우기 → 서버 안 상태 확인.
+# 순서: 배포 직전 DB 덤프(backup.sh) → 그 이미지 받기 → .env 의 APP_IMAGE_TAG 를 그 값으로 → app · worker 만 다시 띄우기 → 서버 안 상태 확인(둘 다).
+# app 과 worker 는 같은 이미지라 늘 함께 바꾼다. 둘이 다른 버전으로 돌면 한쪽이 모르는 작업·스키마를 만날 수 있다.
 # 스키마가 없는 새 DB 는 덤프하지 않는다. 덤프나 이미지 받기가 실패하면 .env 와 컨테이너를 바꾸지 않고 멈춘다. 상태 확인이 실패해도 자동으로 되돌리지 않는다.
 # .env 를 바꾼 뒤 앱 띄우기가 실패하면 .env 만, 앱을 바꾼 뒤 상태 확인 중에 실패하거나 SSM 실행 제한(10분)에 걸리면
 # .env 와 앱이 모두 확인되지 않은 새 값으로 남는다. 그때는 되돌리기 명령을 실행한다.
@@ -67,6 +68,7 @@ case $schema_missing in
 esac
 
 # 셸의 APP_IMAGE_TAG 가 .env 보다 먼저 쓰인다. .env 를 바꾸기 전에 받아 두어, 받지 못하면 아무것도 바뀌지 않는다.
+# worker 는 app 과 같은 이미지라 한 번만 받는다.
 APP_IMAGE_TAG="$tag" docker compose pull app </dev/null
 
 # APP_IMAGE_TAG 줄만 바꾸고 다른 값은 그대로 둔다. 다 쓴 뒤 한 번에 바꿔 넣는다(root 600).
@@ -78,19 +80,26 @@ chmod 600 "$tmp"
 [[ $EUID -eq 0 ]] && chown root:root "$tmp"
 mv -f "$tmp" "$env_file"
 
-docker compose up -d --no-deps app </dev/null
+docker compose up -d --no-deps app worker </dev/null
 
-# 앱은 바깥 포트가 없어 같은 네트워크의 caddy 컨테이너(busybox wget)에서 app:8080 을 본다.
-# 요청이 오래 걸려도 정한 시간이 지나면 멈추도록 횟수가 아니라 경과 시간으로 끝낸다.
+# app · worker 는 바깥 포트가 없어 같은 네트워크의 caddy 컨테이너(busybox wget)에서 app:8080, worker:8080 을 본다.
+# 요청이 오래 걸려도 정한 시간이 지나면 멈추도록 횟수가 아니라 경과 시간으로 끝낸다. 먼저 UP 이 된 쪽은 다시 보지 않는다.
+up() { docker compose exec -T caddy wget -qO- -T 5 "http://$1:8080/actuator/health" </dev/null 2>/dev/null | grep -q '"status":"UP"'; }
+pending="app worker"
 deadline=$((SECONDS + health_timeout))
 while true; do
-  if docker compose exec -T caddy wget -qO- -T 5 http://app:8080/actuator/health </dev/null 2>/dev/null | grep -q '"status":"UP"'; then
-    echo "배포 완료: $tag (상태 UP). $rollback"
+  left=""
+  for service in $pending; do
+    up "$service" || left="$left $service"
+  done
+  pending=${left# }
+  if [[ -z $pending ]]; then
+    echo "배포 완료: $tag (app · worker 상태 UP). $rollback"
     exit 0
   fi
   ((SECONDS < deadline)) || break
   sleep 5
 done
-echo "배포 실패: ${health_timeout}초 안에 상태가 UP 이 되지 않음 ($tag). 자동으로 되돌리지 않는다" >&2
+echo "배포 실패: ${health_timeout}초 안에 상태가 UP 이 되지 않음 ($pending, $tag). 자동으로 되돌리지 않는다" >&2
 echo "$rollback (DB 는 복원하지 않는다)" >&2
 exit 1
