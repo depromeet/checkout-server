@@ -418,8 +418,9 @@ unset CHECKOUT_HEALTH_TIMEOUT
 
 ### compose.yaml·Caddyfile: Grafana 로그인 경로(Caddy → oauth2-proxy → Grafana)
 # compose.yaml 에서 서비스 하나의 블록을 꺼낸다(다음 서비스나 최상위 키 앞까지).
+# 두 번째 인자로 다른 compose 파일(개발)을 줄 수 있다. 없으면 운영 compose.
 service_block() {
-  awk -v s="  $1:" '$0 == s {f = 1; print; next} f && (/^  [a-z0-9-]+:$/ || /^[^ #]/) {f = 0} f' "$here/compose.yaml"
+  awk -v s="  $1:" '$0 == s {f = 1; print; next} f && (/^  [a-z0-9-]+:$/ || /^[^ #]/) {f = 0} f' "${2:-$here/compose.yaml}"
 }
 # 앞 공백을 뗀 줄 하나가 그대로 있는지 본다.
 has_line() { sed -E 's/^[[:space:]]+//' "$1" | grep -qxF -- "$2" || fail "$3"; }
@@ -532,16 +533,22 @@ contains "$here/observability/alloy/config.alloy" '{"__address__" = "worker:8080
 
 ### app · worker: 같은 이미지를 역할 플래그로 나눠 띄운다
 # app 에서 받기 루프 · 예약 작업이 돌면 예약 작업이 두 곳에서 겹쳐 돈다. worker 에서 꺼지면 작업이 처리되지 않는다.
-service_block app >"$work/svc-app"
-service_block worker >"$work/svc-worker"
-[[ -s $work/svc-worker ]] || fail "compose: worker 서비스가 있음"
-has_line "$work/svc-app" 'WORKER_ENABLED: "false"' "compose: app 에서는 작업 큐 받기를 끔"
-has_line "$work/svc-app" 'SCHEDULER_ENABLED: "false"' "compose: app 에서는 예약 작업을 끔"
-has_line "$work/svc-worker" 'WORKER_ENABLED: "true"' "compose: worker 에서 작업 큐 받기를 켬"
-has_line "$work/svc-worker" 'SCHEDULER_ENABLED: "true"' "compose: worker 에서 예약 작업을 켬"
-has_line "$work/svc-worker" "SPRING_APPLICATION_NAME: checkout-worker" "compose: worker 트레이스 이름은 checkout-worker"
-[[ $(grep '^    image:' "$work/svc-app") == "$(grep '^    image:' "$work/svc-worker")" ]] || fail "compose: app 과 worker 는 같은 이미지·태그"
-lacks "$work/svc-worker" "ports:" "compose: worker 는 서버 포트를 열지 않음"
+# 플래그 기본값이 켜짐이라 빠뜨려도 오류 없이 뜬다. 운영 · 개발 compose 를 함께 본다.
+for env in prod dev; do
+  if [[ $env == prod ]]; then file="$here/compose.yaml"; else file="$here/../compose.yaml"; fi
+  service_block app "$file" >"$work/svc-$env-app"
+  service_block worker "$file" >"$work/svc-$env-worker"
+  [[ -s $work/svc-$env-worker ]] || fail "compose($env): worker 서비스가 있음"
+  has_line "$work/svc-$env-app" 'WORKER_ENABLED: "false"' "compose($env): app 에서는 작업 큐 받기를 끔"
+  has_line "$work/svc-$env-app" 'SCHEDULER_ENABLED: "false"' "compose($env): app 에서는 예약 작업을 끔"
+  has_line "$work/svc-$env-worker" 'WORKER_ENABLED: "true"' "compose($env): worker 에서 작업 큐 받기를 켬"
+  has_line "$work/svc-$env-worker" 'SCHEDULER_ENABLED: "true"' "compose($env): worker 에서 예약 작업을 켬"
+  has_line "$work/svc-$env-worker" "SPRING_APPLICATION_NAME: checkout-worker" "compose($env): worker 트레이스 이름은 checkout-worker"
+  [[ $(grep '^    image:' "$work/svc-$env-app") == "$(grep '^    image:' "$work/svc-$env-worker")" ]] || fail "compose($env): app 과 worker 는 같은 이미지·태그"
+  lacks "$work/svc-$env-worker" "ports:" "compose($env): worker 는 서버 포트를 열지 않음"
+done
+cp "$work/svc-prod-app" "$work/svc-app"
+cp "$work/svc-prod-worker" "$work/svc-worker"
 lacks "$here/Caddyfile" "worker:" "Caddyfile: worker 로는 넘기지 않음"
 for svc in app worker; do
   mem=$(sed -nE 's/^    mem_limit: ([0-9]+m)$/\1/p' "$work/svc-$svc")
