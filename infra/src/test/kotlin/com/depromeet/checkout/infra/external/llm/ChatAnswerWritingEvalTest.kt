@@ -214,7 +214,7 @@ class ChatAnswerWritingEvalTest {
         /** 운영의 채팅 답변 타임아웃(`llm.chat-timeout`) 기본값과 같다. */
         private val CHAT_TIMEOUT: Duration = Duration.ofSeconds(12)
         private const val DEFAULT_RUNS = 3
-        private const val FORMAT_ERROR_PREFIX = "chat answer format"
+        private const val FORMAT_ERROR_PREFIX = "채팅 답변 형식이 맞지 않는다"
         private val EMOJI = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}]")
         private val ITEM_NUMBER = Regex("\\[\\d+]")
 

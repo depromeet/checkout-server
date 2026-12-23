@@ -41,11 +41,11 @@ class LlmChatAnswerer(
             request = LlmRequest(SYSTEM_PROMPT, prompt(request), timeout = chatTimeout),
             chatMessageId = request.chatMessageId,
         )
-        val parsed = readChatAnswerJson(response.text) ?: throw invalid("JSON 아님")
+        val parsed = readChatAnswerJson(response.text) ?: throw invalid("JSON 이 아니다")
         // 건수를 셀 수 있게 남긴다. 질문 · 답변 원문은 넣지 않는다.
         if (parsed.recovered) log.warn("채팅 답변 형식이 어긋나 글 속의 JSON 을 찾아 읽었다: chatMessageId={}", request.chatMessageId)
         val root = parsed.root
-        val content = root.path("answer").asString("").trim().ifBlank { throw invalid("답변 없음") }
+        val content = root.path("answer").asString("").trim().ifBlank { throw invalid("답변이 없다") }
         val cited = root.path("cited").takeIf { it.isArray }?.values()
             ?.mapNotNull { node -> node.asInt(0).takeIf { it in 1..request.candidates.size } }
             ?.map { request.candidates[it - 1].savedItemId }
@@ -77,7 +77,7 @@ class LlmChatAnswerer(
         Platform.OTHER -> "웹"
     }
 
-    private fun invalid(reason: String) = AppException(LlmError.LLM_UNAVAILABLE, "chat answer format $reason")
+    private fun invalid(reason: String) = AppException(LlmError.LLM_UNAVAILABLE, "채팅 답변 형식이 맞지 않는다. $reason")
 
     companion object {
         private val ZONE: ZoneId = ZoneId.of("Asia/Seoul")
