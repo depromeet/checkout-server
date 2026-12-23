@@ -1,5 +1,8 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.item.processing
 
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.RetryProgress
+import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType

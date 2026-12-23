@@ -87,7 +87,7 @@ class ItemWriteService(
             )
         }
         // 진행 중인 작업이 상세 · 카드에서 재분류 중이 아니면([ReclassifyProgress]) 끝내고 새 요청을 받는다. 요청한 뒤 철회한 적이 있으면
-        // 결과 없이, 5분이 지났으면 시간 초과로 끝낸다. 늦게 나온 결과는 그 작업이 버린다([AnalyzeJobHandler]).
+        // 결과 없이, 5분이 지났으면 시간 초과로 끝낸다. 늦게 나온 결과는 그 작업이 버린다(`AnalyzeJobHandler`).
         jobRepository.findActiveReclassify(listOf(itemId)).forEach {
             val errorCode = when {
                 ReclassifyTimeLimit.endsByWithdrawal(
@@ -169,7 +169,7 @@ class ItemWriteService(
         // 메모 자동 분류 중이면 그 분류를 끝내고 받는다(spec `be/api-import.md` I-3 은 분류 중을 409 로 두지 않는다). 정리 작업은
         // 저장물마다 하나만 진행하므로 끝낸 메모 자동 분류는 이어 가지 않는다. 고친 메모로 다시 분류하려면 메모를 다시 고친다.
         // 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 받지 않는다. 5분 마감은 저장물을 정리 실패로
-        // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], [AnalyzeJobHandler]) 마감으로 정리 실패가 된 저장물은 바로 받는다.
+        // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], `AnalyzeJobHandler`) 마감으로 정리 실패가 된 저장물은 바로 받는다.
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status.isActive }
         if (active?.reason == JobReason.MEMO_CLASSIFY) {
             jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
@@ -274,7 +274,7 @@ class ItemWriteService(
      */
     private fun startMemoClassify(itemId: Long, now: Instant): Long? {
         // 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이면(벡터 단계 포함, [RetryProgress]) 만들지 않는다. 메모 자동 분류가 가장
-        // 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해([embedFinishesProcessing]) 성공한 다시 정리가 정리 실패에 남는다.
+        // 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해(`embedFinishesProcessing`) 성공한 다시 정리가 정리 실패에 남는다.
         val latest = jobRepository.findLatestAnalyze(itemId)
         val item = savedItemRepository.findById(itemId)
         // 위의 latest 는 다시 정리 판정에 쓰지 않는다. 판정은 재료를 정해진 순서로 다시 읽고 회원을 마지막에 읽는다([isRetryInProgress]).
@@ -301,11 +301,11 @@ class ItemWriteService(
      * - 카테고리가 있는 정리 실패: 다시 정리하는 중([RetryProgress])일 때만 대상이다. 실패 원인만 일시적 오류로 바꾸고 컬렉션에 남는다
      *
      * 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)이면 대상이 아니다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 메모로 만든 결과라
-     * 저장하고, 벡터 작업이 정리 완료로 바꾸지 않는다([EmbedJobHandler]). 작업 행 → 저장물 행 순서로 잠가 작업 완료 트랜잭션과 순서가 같다.
+     * 저장하고, 벡터 작업이 정리 완료로 바꾸지 않는다(`EmbedJobHandler`). 작업 행 → 저장물 행 순서로 잠가 작업 완료 트랜잭션과 순서가 같다.
      * 바꾼 것이 있을 때만 끝낸 저장물을 돌려준다.
      *
      * 다른 정리 실패처럼 메모가 있고 카테고리가 없으면([SavedItem.classifiesMemoOnFailure]) 메모 자동 분류 작업과 메모 벡터 작업을 함께
-     * 만든다(PRD PROCESS-02, [AnalyzeJobHandler.onFailed]). 마감은 작업 실패 처리를 거치지 않아 여기서 만든다.
+     * 만든다(PRD PROCESS-02, `AnalyzeJobHandler.onFailed`). 마감은 작업 실패 처리를 거치지 않아 여기서 만든다.
      */
     @Transactional
     fun failOverdueProcessing(itemId: Long, now: Instant): DeadlineEnded? {

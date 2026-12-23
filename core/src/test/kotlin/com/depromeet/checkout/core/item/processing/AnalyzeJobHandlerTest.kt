@@ -1,7 +1,17 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.item.processing
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.AnalysisResult
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.FakeSavedItemRepository
+import com.depromeet.checkout.core.item.ItemError
+import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemJobError
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SavedItem
+import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobReason

@@ -2,6 +2,9 @@ package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
+import com.depromeet.checkout.core.item.processing.EmbedJobHandler
+import com.depromeet.checkout.core.item.processing.FakeItemAnalyzer
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobCompletionService
@@ -32,7 +35,7 @@ import kotlin.test.assertTrue
 /**
  * 메모가 있는 저장물이 정리에 실패하면 실패 직후 그 메모로 자동 분류하고 채팅 검색 데이터(벡터)도 만든다(PRD PROCESS-02 12/11).
  * 워커가 실패한 정리 작업을 처리한 뒤 이어서 발행된 작업까지 받아 처리하는 흐름을 끝까지 돌린다. 어떤 저장물에서 시작하는지는
- * [AnalyzeJobHandlerTest], 발행은 [com.depromeet.checkout.core.job.ProcessingJobServiceTest] 가 본다.
+ * `AnalyzeJobHandlerTest`, 발행은 [com.depromeet.checkout.core.job.ProcessingJobServiceTest] 가 본다.
  */
 class ItemMemoClassifyOnFailureTest {
     private val clock = FixedClock(NOW)

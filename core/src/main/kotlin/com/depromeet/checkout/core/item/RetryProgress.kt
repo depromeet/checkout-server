@@ -14,12 +14,12 @@ import java.time.Instant
  *
  * 다시 정리(RETRY)의 정리 · 벡터 작업이 진행 중이거나, 가장 최근 정리 작업이 끝난(DONE) 다시 정리이고 벡터 작업이 진행 중이면 다시
  * 정리가 이어지는 중이다. 벡터 작업은 사유를 가리지 않는다. 다시 정리의 벡터 작업이 대기 중인 메모 벡터 작업에 막혀 만들어지지 않으면 그 메모 벡터
- * 작업이 다시 정리를 마무리하기 때문이다([embedFinishesProcessing]).
+ * 작업이 다시 정리를 마무리하기 때문이다(`embedFinishesProcessing`).
  *
  * 요청하고 5분 마감([ProcessingDeadline])이 지났으면 정리 실패(일시적 오류)로 끝난 것이라 다시 정리하는 중이 아니다.
  *
  * 다시 정리를 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 다시 동의했어도 결과 없이 끝날 다시 정리라 다시 정리하는 중이 아니다
- * (PRD COMMON-03). 워커도 같은 기준으로 결과 없이 끝내거나 마무리하지 않는다([AnalyzeJobHandler], [EmbedJobHandler]).
+ * (PRD COMMON-03). 워커도 같은 기준으로 결과 없이 끝내거나 마무리하지 않는다(`AnalyzeJobHandler`, `EmbedJobHandler`).
  */
 object RetryProgress {
     /**

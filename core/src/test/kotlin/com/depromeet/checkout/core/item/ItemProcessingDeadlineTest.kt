@@ -1,6 +1,9 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
+import com.depromeet.checkout.core.item.processing.EmbedJobHandler
+import com.depromeet.checkout.core.item.processing.FakeItemAnalyzer
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobReason
