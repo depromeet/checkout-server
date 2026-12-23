@@ -6,6 +6,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Import
 import java.net.URI
+import java.net.URLDecoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -22,6 +23,7 @@ import kotlin.test.assertContains
         "SQS_REGION=ap-southeast-2",
         "WORKER_ENABLED=false",
         "SCHEDULER_ENABLED=false",
+        "APPLE_WEB_CLIENT_ID=com.example.web",
     ],
 )
 @Import(PostgreSqlContainerConfiguration::class)
@@ -39,5 +41,18 @@ class ForwardedHeadersTest {
         val body = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).body()
 
         assertContains(body, "\"servers\":[{\"url\":\"https://dev.example.com\"")
+    }
+
+    @Test
+    fun `프록시가 https 로 받았다고 알리면 개발용 애플 로그인의 콜백 주소가 포트 없는 https 다`() {
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port/api/v1/dev/apple/login"))
+            .header("X-Forwarded-Proto", "https")
+            .header("X-Forwarded-Host", "dev.example.com")
+            .build()
+
+        val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding())
+
+        val location = URLDecoder.decode(response.headers().firstValue("Location").orElseThrow(), Charsets.UTF_8)
+        assertContains(location, "&redirect_uri=https://dev.example.com/api/v1/dev/apple/callback&")
     }
 }

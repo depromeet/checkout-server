@@ -2,6 +2,7 @@ package com.depromeet.checkout.api.config
 
 import com.depromeet.checkout.infra.storage.postgresql.PostgreSqlContainerConfiguration
 import org.hamcrest.Matchers.contains
+import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.hasItem
 import org.hamcrest.Matchers.hasItems
 import org.junit.jupiter.api.Test
@@ -36,6 +37,16 @@ class OpenApiDocsTest {
         CONTRACT.forEach { (path, method) ->
             result.andExpect(jsonPath("$.paths['$path'].$method").exists())
         }
+    }
+
+    @Test
+    fun `개발용 묶음을 맨 위에 두고 애플 로그인 시험 링크를 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(jsonPath("$.tags[0].name").value("개발용"))
+            .andExpect(jsonPath("$.tags[0].description").value(containsString("(/api/v1/dev/apple/login)")))
+            .andExpect(jsonPath("$.paths['/api/v1/dev/tokens'].post.tags[0]").value("개발용"))
+            .andExpect(jsonPath("$.paths['/api/v1/dev/tokens'].post.parameters[0].schema.enum.length()").value(5))
+            .andExpect(jsonPath("$.paths['/api/v1/dev/apple/callback']").doesNotExist())
     }
 
     @Test

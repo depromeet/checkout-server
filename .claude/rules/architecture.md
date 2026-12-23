@@ -15,7 +15,7 @@
 
 ## 위치와 이름
 
-- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `chat/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`, `apple/`). 연동 대상이 없는 경계 구현은 `core`의 기능 이름을 쓴다(`link/`의 `GuavaRegistrableDomains`).
+- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `chat/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`, `apple/`, 개발용 테스트 회원은 `tester/`). 연동 대상이 없는 경계 구현은 `core`의 기능 이름을 쓴다(`link/`의 `GuavaRegistrableDomains`).
 - 기능 패키지에서 묶음을 떼어 낼 때는 떼어 낸 쪽과 남은 쪽의 참조가 한 방향이어야 한다(저장물 → 링크). 서로 참조하면 참조를 먼저 끊고 옮긴다. 파일 수만으로는 나누지 않는다. 옮기는 PR 에 로직 변경을 섞지 않는다.
   - 위 조건대로 한 방향으로 떼어지지만 그 기능 없이는 설 수 없고 `core`의 다른 기능이 쓰지 않는 묶음은, 기능 패키지가 아니라 그 기능의 하위 패키지로 둔다. 지금은 정리 작업을 수행하는 `core/item/processing` 하나다. `core`의 다른 곳은 이 패키지를 참조하지 않는다(아키텍처 테스트가 막는다). 서비스 · 화면 상태 계산도 쓰는 것(`ProcessingDeadline`, `RetryProgress`, `ReclassifyProgress`, `ItemJobFailures`)은 `core/item`에 둔다.
 - 경계 인터페이스는 `core`에, 구현은 `infra`에 둔다. 구현 이름은 기술 이름 + 인터페이스 이름이다. (`SavedItemRepository` → `JpaSavedItemRepository`) 기능 사이 반대 방향 호출에 쓰는 인터페이스는 예외로 `core`의 서비스가 구현한다(아래 "호출").
