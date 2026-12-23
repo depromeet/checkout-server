@@ -60,7 +60,7 @@ class AnalyzeJobHandler(
 
     override fun handle(job: ProcessingJob): JobResult {
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
-            ?: throw JobFailure(ItemJobError.ITEM_DELETED, retryable = false)
+            ?: throw JobFailure(ItemJobError.ITEM_DELETED)
 
         // 메모를 지워 재료가 없으면 시간 초과 · 철회보다 먼저 미분류로 끝낸다(spec `be/api-collection.md` S-9 '분류하는 동안 메모를 지워').
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) {
@@ -132,8 +132,8 @@ class AnalyzeJobHandler(
      * 두 작업은 따로 만들어 하나를 만들다 실패해도 다른 하나는 돌려준다. 작업을 만들다 실패해도 정리 실패로는 바꾼다.
      */
     override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
-        if (failure.errorCode == ItemJobError.ITEM_DELETED ||
-            failure.errorCode == ItemJobError.RETRY_WITHDRAWN
+        if (failure.errorCode == ItemJobError.ITEM_DELETED.name ||
+            failure.errorCode == ItemJobError.RETRY_WITHDRAWN.name
         ) {
             return emptyList()
         }
@@ -224,9 +224,9 @@ class AnalyzeJobHandler(
     private fun saveResult(item: SavedItem, result: AnalysisResult, now: Instant) {
         if (itemRepository.saveAnalysisResult(item.id!!, item.version, result, now) > 0) return
         if (itemRepository.findById(item.id)?.deletedAt != null) {
-            throw JobFailure(ItemJobError.ITEM_DELETED, retryable = false)
+            throw JobFailure(ItemJobError.ITEM_DELETED)
         }
-        throw JobFailure(ItemJobError.ITEM_VERSION_CONFLICT, retryable = true)
+        throw JobFailure(ItemJobError.ITEM_VERSION_CONFLICT)
     }
 
     /**
@@ -235,7 +235,7 @@ class AnalyzeJobHandler(
     private fun fetch(job: ProcessingJob, item: SavedItem): FetchedLink {
         val fetched = linkErrorAsJobFailure { fetcher.fetch(item.originalUrl) }
         val miss = fetched.miss ?: return fetched
-        if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.name, retryable = false)
+        if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.asJobError())
         log.info("링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}", job.id, item.id, miss)
         return fetched
     }
@@ -272,9 +272,9 @@ class AnalyzeJobHandler(
         val until = ReclassifyTimeLimit.consentUntil(job.createdAt, now)
         if (!consentService.keptAiTransferConsent(memberId, job.createdAt, until)) {
             log.info("재분류를 요청한 뒤 철회해 결과 없이 끝낸다: jobId={}, savedItemId={}", job.id, job.savedItemId)
-            throw JobFailure(ItemJobError.RECLASSIFY_WITHDRAWN, retryable = false)
+            throw JobFailure(ItemJobError.RECLASSIFY_WITHDRAWN)
         }
-        if (until != null) throw JobFailure(ItemJobError.RECLASSIFY_TIME_LIMIT, retryable = false)
+        if (until != null) throw JobFailure(ItemJobError.RECLASSIFY_TIME_LIMIT)
     }
 
     /** 처음 정리 · 다시 정리만 정리 전으로 두거나 다시 넣는다([pauseForExternalAiWithdrawal]). 메모 수정 정리 작업은 작업만 끝낸다. */
@@ -296,8 +296,8 @@ class AnalyzeJobHandler(
      * 동의 철회로 결과 없이 끝났거나 새 메모로 다시 분류하려고 끝낸 작업이면 그대로 둔다. 그사이 카테고리를 직접 골랐으면 저장소 조건에서 걸러진다.
      */
     private fun fallBackToEtc(job: ProcessingJob, failure: JobFailure) {
-        if (failure.errorCode == ItemJobError.RECLASSIFY_WITHDRAWN ||
-            failure.errorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED
+        if (failure.errorCode == ItemJobError.RECLASSIFY_WITHDRAWN.name ||
+            failure.errorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name
         ) {
             return
         }

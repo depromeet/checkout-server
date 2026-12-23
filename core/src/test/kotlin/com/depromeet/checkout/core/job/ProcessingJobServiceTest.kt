@@ -141,7 +141,7 @@ class ProcessingJobServiceTest {
 
         val saved = jobRepository.findById(job.id!!)!!
         assertEquals(JobStatus.QUEUED, saved.status)
-        assertEquals(ProcessingJobService.ERROR_UNEXPECTED, saved.lastErrorCode)
+        assertEquals(JobError.JOB_UNEXPECTED_ERROR.name, saved.lastErrorCode)
     }
 
     @Test
@@ -185,7 +185,7 @@ class ProcessingJobServiceTest {
 
         val saved = jobRepository.findById(job.id)!!
         assertEquals(JobStatus.FAILED, saved.status)
-        assertEquals(ProcessingJobService.ERROR_HANDLER_MISSING, saved.lastErrorCode)
+        assertEquals(JobError.JOB_HANDLER_MISSING.name, saved.lastErrorCode)
     }
 
     @Test
@@ -475,7 +475,7 @@ class ProcessingJobServiceTest {
         assertTrue(
             line.endsWith(
                 "예상하지 못한 예외로 작업이 실패했다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1, " +
-                    "code=${ProcessingJobService.ERROR_UNEXPECTED}",
+                    "code=${JobError.JOB_UNEXPECTED_ERROR.name}",
             ),
             line,
         )
@@ -630,7 +630,7 @@ class ProcessingJobServiceTest {
         assertTrue(
             line.endsWith(
                 "작업 실패로 끝낸다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=${settings.maxAttempts}, " +
-                    "code=${ProcessingJobService.ERROR_UNEXPECTED}, cause=IllegalStateException, detail=IllegalStateException",
+                    "code=${JobError.JOB_UNEXPECTED_ERROR.name}, cause=IllegalStateException, detail=IllegalStateException",
             ),
             line,
         )

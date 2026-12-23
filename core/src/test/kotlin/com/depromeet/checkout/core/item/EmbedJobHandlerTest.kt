@@ -295,7 +295,7 @@ class EmbedJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
 
-        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_DELETED.name, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(embeddingClient.requests.isEmpty())
     }
@@ -308,7 +308,7 @@ class EmbedJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_DELETED.name, failure.errorCode)
         assertNull(items.findEmbedding(item.id))
     }
 
@@ -485,7 +485,7 @@ class EmbedJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
-        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN.name, failure.errorCode)
         assertFalse(failure.retryable)
         val saved = items.findById(item.id!!)!!
         assertEquals(ProcessStatus.FAILED, saved.processStatus)
@@ -503,7 +503,7 @@ class EmbedJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN.name, failure.errorCode)
         assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
         assertNull(items.findEmbedding(item.id))
     }

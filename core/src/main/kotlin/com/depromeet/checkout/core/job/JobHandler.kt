@@ -36,12 +36,14 @@ fun interface JobResult {
 }
 
 /**
- * 작업 실패. [retryable] 이 false 면 다시 해도 소용없는 실패(열리지 않는 링크, 사용량 상한 등)로 바로 FAILED 가 된다.
- * [errorCode] 는 [ProcessingJob.ERROR_CODE_MAX] 자 이하로, 로그와 작업 기록에 남는다. [errorCode] 와 detail 에는
+ * 작업 실패. 다시 시도할지는 [JobErrorCode.retryable] 이 정한다. 코드와 detail 에는
  * 사용자 데이터(URL, 저장 내용, LLM 응답)를 넣지 않는다. detail 은 작업 기록(last_error_detail)에 남는다.
  */
-class JobFailure(val errorCode: String, val retryable: Boolean, detail: String? = null, cause: Throwable? = null) :
-    RuntimeException(detail ?: errorCode, cause) {
+class JobFailure(code: JobErrorCode, detail: String? = null, cause: Throwable? = null) :
+    RuntimeException(detail ?: code.name, cause) {
+    val errorCode: String = code.name
+    val retryable: Boolean = code.retryable
+
     init {
         require(errorCode.isNotBlank() && errorCode.length <= ProcessingJob.ERROR_CODE_MAX) {
             "오류 코드는 1~${ProcessingJob.ERROR_CODE_MAX}자다"
