@@ -222,10 +222,8 @@ class ItemService(
      * 이미 지운 내 저장물이면 아무것도 하지 않는다. 진행 중인 처리 작업을 끝내는 일은 워커(E4-6)가 한다.
      */
     fun delete(memberId: Long, itemId: Long) {
-        val item = savedItemRepository.findById(itemId)
-            ?.takeIf { it.memberId == memberId }
-            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
-        if (item.deletedAt != null) return
+        val item = savedItemRepository.getMineIncludingDeleted(memberId, itemId)
+        if (!item.isAlive()) return
         // 0 이면 그 사이 다른 요청이 먼저 지웠다. 결과는 같다.
         savedItemRepository.delete(itemId, clock.instant())
     }
@@ -345,9 +343,7 @@ class ItemService(
         // 쿼리 `ids=1,,2`의 빈 원소는 Spring 변환이 null 로 넣는다. 타입은 null 이 아니라고 하지만 실제로 들어와, 아래에서 NPE 가 난다.
         val nullable: List<Long?> = ids
         if (nullable.contains(null)) throw AppException(CommonError.INVALID_INPUT, "ids 에 빈 원소가 있다")
-        val requested = ids.distinct()
-        val found = savedItemRepository.findMineByIds(memberId, requested).associateBy { it.id!! }
-        val mine = requested.mapNotNull { found[it] }
+        val mine = savedItemRepository.findAllMine(memberId, ids.distinct())
         val (listed, completed) = mine.partition { it.isInImportList(ImportFilter.ALL) }
         return ImportStatus(
             counts = savedItemRepository.countImportItems(memberId),
