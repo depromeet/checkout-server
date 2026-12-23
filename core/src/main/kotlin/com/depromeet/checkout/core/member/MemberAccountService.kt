@@ -26,6 +26,8 @@ class MemberAccountService(private val memberRepository: MemberRepository) {
     /**
      * [Member.withdraw] 의 결과 [withdrawn] 을 저장하고 그 회원의 로그인 수단을 끊는다. 회원이 아직 활성일 때만 저장하고 참을 돌려준다.
      * 호출한 쪽에 트랜잭션이 있으면 함께 커밋되고 함께 되돌아간다.
+     *
+     * 제공자 연결 끊기와 리프레시 토큰 삭제는 하지 않는다. 회원을 탈퇴시키려면 로그인 기능의 `AuthService.withdraw` 를 부른다.
      */
     fun withdraw(withdrawn: Member): Boolean = memberRepository.withdraw(withdrawn)
 
