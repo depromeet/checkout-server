@@ -12,7 +12,7 @@ object SaveInput {
     /** 글이 섞여 있으면 링크 부분만 뽑고, 여러 개면 첫 번째를 쓴다. */
     fun extractUrl(text: String?): String {
         val url = text?.let { LINK.find(it)?.value }
-            ?: throw AppException(ItemError.ITEM_INVALID_URL, "링크 없음")
+            ?: throw AppException(ItemError.ITEM_INVALID_URL, "링크가 없다")
         if (url.length > URL_MAX) throw AppException(ItemError.ITEM_URL_TOO_LONG, "length=${url.length}")
         return url
     }

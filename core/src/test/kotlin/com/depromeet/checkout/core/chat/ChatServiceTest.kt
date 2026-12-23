@@ -565,7 +565,7 @@ class ChatServiceTest {
         answerService.generate(answer.id!!, answer.attempt)
 
         val line = output.out.lines().single { "답변을 만들지 못했다" in it }
-        assertTrue("detail=외부 AI 로 보낼 수 없는 회원 memberId=$memberId reason=AI_TRANSFER_WITHDRAWN" in line, line)
+        assertTrue("detail=외부 AI 로 보낼 수 없는 회원이다: memberId=$memberId, reason=AI_TRANSFER_WITHDRAWN" in line, line)
     }
 
     @Test
@@ -575,7 +575,7 @@ class ChatServiceTest {
         answerServiceWith(FakeMemberRepository()).generate(answer.id!!, answer.attempt)
 
         val line = output.out.lines().single { "답변을 만들지 못했다" in it }
-        assertTrue("cause=AUTH_UNAUTHORIZED, detail=회원이 없다 memberId=$memberId" in line, line)
+        assertTrue("cause=AUTH_UNAUTHORIZED, detail=회원이 없다: memberId=$memberId" in line, line)
     }
 
     @Test

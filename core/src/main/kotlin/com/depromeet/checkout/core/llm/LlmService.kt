@@ -52,7 +52,7 @@ class LlmService(
             ),
         )
         if (response.text.isBlank()) {
-            throw AppException(LlmError.LLM_UNAVAILABLE, "empty text model=${response.model}")
+            throw AppException(LlmError.LLM_UNAVAILABLE, "LLM 응답이 비어 있다: model=${response.model}")
         }
         return response
     }

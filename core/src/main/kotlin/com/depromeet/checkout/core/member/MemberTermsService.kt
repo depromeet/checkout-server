@@ -24,7 +24,10 @@ class MemberTermsService(
         val member = memberRepository.findMemberOrReject(memberId)
         val missing = member.missingRequiredTerms() - termsTypes
         if (missing.isNotEmpty()) {
-            throw AppException(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, "memberId=$memberId missing=$missing")
+            throw AppException(
+                AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED,
+                "memberId=$memberId, missing=${missing.joinToString(",")}",
+            )
         }
 
         val now = clock.instant()
@@ -67,7 +70,7 @@ class MemberTermsService(
      */
     fun withdrawTerms(memberId: Long, type: TermsType) {
         if (!type.withdrawable) {
-            throw AppException(CommonError.INVALID_INPUT, "철회할 수 없는 약관 memberId=$memberId type=$type")
+            throw AppException(CommonError.INVALID_INPUT, "철회할 수 없는 약관이다: memberId=$memberId, type=$type")
         }
         val now = clock.instant()
         val withdrawal = memberRepository.findMemberOrReject(memberId).newTermsWithdrawal(type, now) ?: return

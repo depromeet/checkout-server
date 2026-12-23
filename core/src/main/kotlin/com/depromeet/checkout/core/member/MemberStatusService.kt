@@ -18,7 +18,7 @@ class MemberStatusService(private val memberRepository: MemberRepository) {
     fun requireActive(memberId: Long): ActiveMember {
         val member = memberRepository.findMemberOrReject(memberId)
         if (member.status != MemberStatus.ACTIVE) {
-            throw AppException(AuthError.AUTH_UNAUTHORIZED, "탈퇴한 회원의 액세스 토큰 memberId=$memberId")
+            throw AppException(AuthError.AUTH_UNAUTHORIZED, "탈퇴한 회원의 액세스 토큰이다: memberId=$memberId")
         }
         return ActiveMember(memberId, signupCompleted = member.missingRequiredTerms().isEmpty())
     }

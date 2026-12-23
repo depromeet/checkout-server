@@ -67,9 +67,10 @@ class TokenService(
             val sinceRevoked = Duration.between(revokedAt, now)
             throw AppException(
                 AuthError.AUTH_INVALID_REFRESH_TOKEN,
-                "로테이션된 리프레시 토큰 재사용(탈취 감지) id=${stored.id} memberId=${stored.memberId}, " +
-                    "폐기 뒤 ${sinceRevoked.seconds}초 지나 다시 옴(유예 ${settings.refreshTokenReuseGrace.seconds}초), " +
-                    "같은 묶음 토큰 ${deleted}개 삭제",
+                "재발급으로 폐기한 리프레시 토큰이 다시 와 탈취로 보고 같은 묶음을 지웠다: " +
+                    "refreshTokenId=${stored.id}, memberId=${stored.memberId}, " +
+                    "sinceRevokedSeconds=${sinceRevoked.seconds}, " +
+                    "graceSeconds=${settings.refreshTokenReuseGrace.seconds}, count=$deleted",
             )
         }
         rejectIfExpired(stored, now)
@@ -82,17 +83,18 @@ class TokenService(
         val deleted = refreshTokenRepository.deleteAllByMemberId(memberId)
         throw AppException(
             AuthError.AUTH_INVALID_REFRESH_TOKEN,
-            "탈퇴했거나 없는 회원의 리프레시 토큰 memberId=$memberId, 토큰 ${deleted}개 삭제",
+            "탈퇴했거나 없는 회원의 리프레시 토큰이라 모두 지웠다: memberId=$memberId, count=$deleted",
         )
     }
 
     private fun rejectIfExpired(stored: RefreshToken, now: Instant) {
         if (!now.isBefore(stored.expiresAt)) {
-            throw AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "만료된 리프레시 토큰 id=${stored.id}")
+            throw AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "만료된 리프레시 토큰이다: refreshTokenId=${stored.id}")
         }
     }
 
-    private fun unknownRefreshToken() = AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "모르는 리프레시 토큰(발급하지 않았거나 지워짐)")
+    private fun unknownRefreshToken() =
+        AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "모르는 리프레시 토큰이다(발급하지 않았거나 지웠다)")
 
     private fun issueTokens(memberId: Long, familyId: UUID, now: Instant): IssuedTokens {
         val accessToken = accessTokenIssuer.issue(memberId, now)

@@ -150,7 +150,7 @@ class MemberTest {
         val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=AI_TRANSFER_WITHDRAWN missing=[]", error.detail)
+        assertEquals("외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=AI_TRANSFER_WITHDRAWN, missing=", error.detail)
     }
 
     @Test
@@ -159,7 +159,22 @@ class MemberTest {
 
         val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=REQUIRED_TERMS_MISSING missing=[AI_TRANSFER]", error.detail)
+        assertEquals(
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=REQUIRED_TERMS_MISSING, missing=AI_TRANSFER",
+            error.detail,
+        )
+    }
+
+    @Test
+    fun `거절 상세는 남은 약관이 여럿이면 공백 없는 쉼표로 이어 키 사이 구분과 겹치지 않는다`() {
+        val member = Member.create("나현", null, NOW).copy(id = 7)
+
+        val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
+
+        assertEquals(
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=REQUIRED_TERMS_MISSING, missing=SERVICE,PRIVACY,AI_TRANSFER",
+            error.detail,
+        )
     }
 
     @Test

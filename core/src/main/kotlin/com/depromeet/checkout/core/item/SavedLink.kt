@@ -30,7 +30,7 @@ data class SavedLink(
     companion object {
         /** 호스트를 읽을 수 없는 주소는 `ITEM_INVALID_URL` 이다. */
         fun of(url: String): SavedLink {
-            val link = LinkUrl.parse(url) ?: throw AppException(ItemError.ITEM_INVALID_URL, "호스트를 읽을 수 없음")
+            val link = LinkUrl.parse(url) ?: throw AppException(ItemError.ITEM_INVALID_URL, "호스트를 읽을 수 없다")
             val notRequested = link.host.isUnder(LinkSites.NOT_REQUESTED_DOMAINS)
             val platform = if (notRequested) Platform.OTHER else LinkSites.platformOf(link.host)
             val videoId = if (platform == Platform.YOUTUBE) LinkSites.youtubeVideoId(url) else null

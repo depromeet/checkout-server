@@ -40,7 +40,7 @@ class ItemWriteService(
         savedItemRepository.findActiveByUrlHash(memberId, link.normalizedUrlHash)
             ?.let { return ItemSaveOutcome.AlreadySaved(it, used) }
         if (used >= settings.saveDaily) {
-            throw AppException(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, "memberId=$memberId used=$used")
+            throw AppException(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, "memberId=$memberId, used=$used")
         }
 
         val item = SavedItem.create(
@@ -83,8 +83,8 @@ class ItemWriteService(
         if (!item.canRequestReclassify(lastClassifiedAt)) {
             throw AppException(
                 ItemError.ITEM_RECLASSIFY_NOT_ALLOWED,
-                "itemId=$itemId processStatus=${item.processStatus} category=${item.category} " +
-                    "memoWrittenAt=${item.memoWrittenAt} lastClassifiedAt=$lastClassifiedAt",
+                "savedItemId=$itemId, processStatus=${item.processStatus}, category=${item.category}, " +
+                    "memoWrittenAt=${item.memoWrittenAt}, lastClassifiedAt=$lastClassifiedAt",
             )
         }
         // 진행 중인 작업이 상세 · 카드에서 재분류 중이 아니면([ReclassifyProgress]) 끝내고 새 요청을 받는다. 요청한 뒤 철회한 적이 있으면
@@ -97,13 +97,13 @@ class ItemWriteService(
                     now,
                 ) -> ItemJobError.RECLASSIFY_WITHDRAWN.name
                 ReclassifyTimeLimit.isOver(it.createdAt, now) -> ItemJobError.RECLASSIFY_TIME_LIMIT.name
-                else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
+                else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "이미 재분류하고 있다: savedItemId=$itemId")
             }
             // 0 이면 그사이 워커가 끝냈다(갱신은 워커의 커밋을 기다린다). 앞에서 읽은 저장물이 낡았을 수 있어 다시 읽는다.
             // 카테고리를 찾았으면 409, 못 찾았거나 실패로 끝났으면 그대로 받는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
             val ended = jobRepository.failUnfinished(it.id!!, errorCode, null, now)
             if (ended == 0 && savedItemRepository.findById(itemId)?.canReclassify() != true) {
-                throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId classified meanwhile")
+                throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "그사이 분류가 끝났다: savedItemId=$itemId")
             }
             // 시간 초과로 끝낸 재분류는 분류 중 오류라 기타로 둔다(PRD PROCESS-02). 워커의 실패 처리를 거치지 않아 여기서 둔다.
             // 직접 고른 카테고리는 덮지 않는다(조건부 UPDATE). 새 재분류가 결과를 다시 정한다.
@@ -113,11 +113,11 @@ class ItemWriteService(
         }
         val used = jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
         if (used >= settings.reclassifyDaily) {
-            throw AppException(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED, "memberId=$memberId used=$used")
+            throw AppException(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED, "memberId=$memberId, used=$used")
         }
         // 정리 완료 저장물에 다른 진행 중인 ANALYZE 작업이 있으면(유일 인덱스) 만들지 않는다.
         val jobId = createAnalyzeJob(itemId, JobReason.CATEGORY_CHANGED, now)
-            ?: throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId analyzing")
+            ?: throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "진행 중인 정리 작업이 있다: savedItemId=$itemId")
         return ItemReclassifyOutcome(jobId, used + 1)
     }
 
@@ -153,7 +153,10 @@ class ItemWriteService(
             retrying,
         )
         if (state in NOT_ALLOWED_STATES) {
-            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId state=$state failReason=$failReason")
+            throw AppException(
+                ItemError.ITEM_RETRY_NOT_ALLOWED,
+                "savedItemId=$itemId, state=$state, failReason=$failReason",
+            )
         }
         // 0 이면 그사이 워커가 끝냈다. 워커도 철회 · 5분 마감이 지난 다시 정리는 결과 없이 끝내므로 정리 실패 그대로인지만 다시 본다.
         val endCode = if (keptConsent) {
@@ -164,7 +167,7 @@ class ItemWriteService(
         activeRetry.forEach {
             val ended = jobRepository.failUnfinished(it.id!!, endCode, null, now)
             if (ended == 0 && savedItemRepository.findById(itemId)?.keepsCollectionOnRetry() != true) {
-                throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId retried meanwhile")
+                throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "그사이 다시 정리가 끝났다: savedItemId=$itemId")
             }
         }
         // 메모 자동 분류 중이면 그 분류를 끝내고 받는다(spec `be/api-import.md` I-3 은 분류 중을 409 로 두지 않는다). 정리 작업은
@@ -175,17 +178,17 @@ class ItemWriteService(
         if (active?.reason == JobReason.MEMO_CLASSIFY) {
             jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         } else if (active != null) {
-            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId analyzing")
+            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "진행 중인 정리 작업이 있다: savedItemId=$itemId")
         }
         if (state == ItemRetryState.LIMIT_REACHED) {
-            throw AppException(ItemError.ITEM_RETRY_LIMIT_EXCEEDED, "memberId=$memberId used=$used")
+            throw AppException(ItemError.ITEM_RETRY_LIMIT_EXCEEDED, "memberId=$memberId, used=$used")
         }
         if (!keep && savedItemRepository.resetForRetry(itemId, now) == 0) {
-            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId not failed")
+            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "정리 실패 상태가 아니다: savedItemId=$itemId")
         }
         // 위에서 진행 중인 작업이 없음을 봤어도 유일 인덱스에 걸리면 409 이고, 되돌리기는 같은 트랜잭션이라 롤백된다.
         val jobId = createAnalyzeJob(itemId, JobReason.RETRY, now)
-            ?: throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId analyzing")
+            ?: throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "진행 중인 정리 작업이 있다: savedItemId=$itemId")
         return ItemRetryOutcome(jobId, used + 1)
     }
 
@@ -221,11 +224,11 @@ class ItemWriteService(
         if (savedItemRepository.updateMemo(itemId, memo, now) == 0) {
             // 내 저장물인지는 [ItemService.writeMemo] 가 봤다. 그사이 바뀔 수 있는 것은 삭제와 정리 상태다.
             val current = savedItemRepository.findById(itemId)?.takeIf { it.deletedAt == null }
-                ?: throw AppException(ItemError.ITEM_NOT_FOUND, "itemId=$itemId")
+                ?: throw AppException(ItemError.ITEM_NOT_FOUND, "savedItemId=$itemId")
             if (!current.canEditMemo()) {
                 throw AppException(
                     ItemError.ITEM_MEMO_NOT_EDITABLE,
-                    "itemId=$itemId processStatus=${current.processStatus}",
+                    "savedItemId=$itemId, processStatus=${current.processStatus}",
                 )
             }
             // 같은 메모를 먼저 저장한 요청의 분류를 끝냈다면 다시 넣는다.
