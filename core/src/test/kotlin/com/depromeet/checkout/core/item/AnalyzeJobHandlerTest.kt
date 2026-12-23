@@ -197,7 +197,7 @@ class AnalyzeJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
@@ -215,7 +215,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
         assertTrue(fetcher.requests.isEmpty())
     }
 
@@ -228,7 +228,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
         assertNull(items.findById(item.id!!)!!.category)
     }
 
@@ -242,7 +242,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
     }
 
     @Test
@@ -254,7 +254,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
     }
 
     @Test
@@ -265,7 +265,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
     }
@@ -279,7 +279,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
         assertFalse(failure.retryable)
         assertNull(items.findById(item.id!!)!!.category)
     }
@@ -454,7 +454,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
     }
@@ -467,7 +467,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
         assertFalse(failure.retryable)
     }
 
@@ -479,7 +479,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_VERSION_CONFLICT, failure.errorCode)
         assertTrue(failure.retryable)
     }
 
@@ -677,7 +677,7 @@ class AnalyzeJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.CATEGORY_CHANGED),
-            JobFailure(AnalyzeJobHandler.ERROR_ITEM_DELETED, retryable = false),
+            JobFailure(ItemJobError.ITEM_DELETED, retryable = false),
         )
 
         assertNull(items.findById(item.id!!)!!.category)
@@ -713,6 +713,94 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `메모 자동 분류가 사용량 상한에 걸리면 다시 시도하지 않고 연결 실패면 다시 시도한다`() {
+        val cases = mapOf(
+            LlmError.LLM_LIMIT_EXCEEDED to false,
+            LlmError.LLM_RATE_LIMITED to true,
+            LlmError.LLM_UNAVAILABLE to true,
+        )
+
+        cases.forEach { (code, retryable) ->
+            analyzer.failWith = AppException(code)
+
+            val failure = assertThrows<JobFailure> {
+                handler.handle(jobFor(failedWithMemo(), JobReason.MEMO_CLASSIFY))
+            }
+
+            assertEquals(code.name, failure.errorCode)
+            assertEquals(retryable, failure.retryable, code.name)
+        }
+    }
+
+    @Test
+    fun `메모 자동 분류 중에 저장물이 바뀌면 결과를 버리고 다시 시도할 실패다`() {
+        val item = failedWithMemo()
+        val result = handler.handle(jobFor(item, JobReason.MEMO_CLASSIFY))
+        items.updateMemo(item.id!!, "고친 메모", clock.instant())
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(ItemJobError.ITEM_VERSION_CONFLICT, failure.errorCode)
+        assertTrue(failure.retryable)
+        assertNull(items.findById(item.id)!!.category)
+    }
+
+    @Test
+    fun `메모 자동 분류 중에 지워진 저장물은 다시 시도하지 않는 실패다`() {
+        val item = failedWithMemo()
+        val result = handler.handle(jobFor(item, JobReason.MEMO_CLASSIFY))
+        items.delete(item.id!!, clock.instant())
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
+        assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `링크 수집 오류는 요청 제한과 연결 실패만 다시 시도한다`() {
+        LinkError.entries.forEach { code ->
+            fetcher.failWith = AppException(code)
+
+            val failure = assertThrows<JobFailure> { handler.handle(jobFor(pendingItem())) }
+
+            assertEquals(code.name, failure.errorCode)
+            assertEquals(
+                code == LinkError.LINK_RATE_LIMITED || code == LinkError.LINK_UNAVAILABLE,
+                failure.retryable,
+                code.name,
+            )
+        }
+    }
+
+    @Test
+    fun `분석 중 LLM 오류가 아닌 예외는 그대로 던진다`() {
+        analyzer.failWith = AppException(ItemError.ITEM_NOT_FOUND)
+
+        val error = assertThrows<AppException> { handler.handle(jobFor(pendingItem(memo = "메모"))) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
+    fun `메모 자동 분류 중 LLM 오류가 아닌 예외는 그대로 던진다`() {
+        analyzer.failWith = AppException(ItemError.ITEM_NOT_FOUND)
+
+        val error = assertThrows<AppException> { handler.handle(jobFor(failedWithMemo(), JobReason.MEMO_CLASSIFY)) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
+    fun `링크 수집 중 링크 오류가 아닌 예외는 그대로 던진다`() {
+        fetcher.failWith = AppException(ItemError.ITEM_NOT_FOUND)
+
+        val error = assertThrows<AppException> { handler.handle(jobFor(pendingItem())) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
     fun `메모 자동 분류 중에 카테고리를 직접 고르면 결과를 버린다`() {
         val item = failedWithMemo()
         val job = jobFor(item, JobReason.MEMO_CLASSIFY)
@@ -745,7 +833,7 @@ class AnalyzeJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
         assertEquals(Category.ETC, items.findById(item.id!!)!!.category)
         assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
     }
@@ -768,7 +856,7 @@ class AnalyzeJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.MEMO_CLASSIFY),
-            JobFailure(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, retryable = false),
+            JobFailure(ItemJobError.MEMO_CLASSIFY_SUPERSEDED, retryable = false),
         )
 
         assertNull(items.findById(item.id!!)!!.category)
@@ -810,7 +898,7 @@ class AnalyzeJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.MEMO_CLASSIFY),
-            JobFailure(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, retryable = true),
+            JobFailure(ItemJobError.ITEM_VERSION_CONFLICT, retryable = true),
         )
 
         assertNull(items.findById(item.id)!!.category)
@@ -1000,7 +1088,7 @@ class AnalyzeJobHandlerTest {
         val item = pendingItem(memo = "나트랑 숙소")
 
         val nextJobIds =
-            handler.onFailed(failedJobFor(item), JobFailure(AnalyzeJobHandler.ERROR_ITEM_DELETED, retryable = false))
+            handler.onFailed(failedJobFor(item), JobFailure(ItemJobError.ITEM_DELETED, retryable = false))
 
         assertTrue(nextJobIds.isEmpty())
     }
@@ -1016,7 +1104,7 @@ class AnalyzeJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
-        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
         val saved = items.findById(item.id!!)!!
@@ -1035,7 +1123,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
         assertEquals(listOf(job.id), jobs.all().map { it.id })
     }
 
@@ -1048,7 +1136,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
         assertNull(items.findById(item.id!!)!!.summary)
     }
 

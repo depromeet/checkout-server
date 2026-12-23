@@ -81,7 +81,7 @@ class ItemProcessingDeadlineTest {
         assertFailedTemporary(itemId)
         val job = jobs.findById(analyze.id!!)!!
         assertEquals(JobStatus.FAILED, job.status)
-        assertEquals(AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, job.lastErrorCode)
+        assertEquals(ItemJobError.PROCESSING_TIME_LIMIT, job.lastErrorCode)
         // 메모가 없어 메모 자동 분류를 만들지 않는다.
         assertTrue(jobs.findActive(itemId).isEmpty())
         assertTrue(queue.published.isEmpty())
@@ -328,7 +328,7 @@ class ItemProcessingDeadlineTest {
 
         assertEquals(1, ended)
         assertFailedTemporary(itemId)
-        assertEquals(AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, jobs.findById(retryEmbed.id!!)!!.lastErrorCode)
+        assertEquals(ItemJobError.PROCESSING_TIME_LIMIT, jobs.findById(retryEmbed.id!!)!!.lastErrorCode)
     }
 
     @Test
