@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.auth
 
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.itemService
@@ -19,13 +21,19 @@ import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.core.member.signedUpMember
+import com.depromeet.checkout.core.metric.BehaviorEvent
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
+import com.depromeet.checkout.core.metric.FakeWithdrawalReasonRepository
+import com.depromeet.checkout.core.metric.WithdrawalReasonRecord
+import com.depromeet.checkout.core.metric.WithdrawalReasonService
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -39,6 +47,7 @@ class AuthServiceTest {
     private val kakao = FakeOAuthClient()
     private val refreshTokenRepository = FakeRefreshTokenRepository()
     private val events = FakeBehaviorEventRepository()
+    private val withdrawalReasons = FakeWithdrawalReasonRepository()
     private val authService = AuthService(
         listOf(kakao),
         memberRepository,
@@ -46,6 +55,7 @@ class AuthServiceTest {
         tokenServiceWith(memberRepository),
         Clock.fixed(NOW, ZoneOffset.UTC),
         BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
+        WithdrawalReasonService(withdrawalReasons),
         MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository),
     )
     private val termsService = MemberTermsService(memberRepository, itemService(), Clock.fixed(NOW, ZoneOffset.UTC))
@@ -502,7 +512,7 @@ class AuthServiceTest {
     }
 
     @Test
-    fun `탈퇴 사유를 코드로 행동 이벤트에 남긴다`() {
+    fun `탈퇴 이벤트는 회원 번호와 남기고 탈퇴 사유는 넣지 않는다`() {
         val memberId = signedUpMemberId()
 
         authService.withdraw(
@@ -510,23 +520,66 @@ class AuthServiceTest {
             setOf(WithdrawalReason.CHAT_HARD_TO_FIND, WithdrawalReason.USE_LESS_THAN_EXPECTED),
         )
 
-        val event = events.all().single()
-        assertEquals(BehaviorEventName.MEMBER_WITHDRAWN, event.eventName)
-        assertEquals(memberId, event.memberId)
         assertEquals(
-            mapOf("reasons" to listOf("CHAT_HARD_TO_FIND", "USE_LESS_THAN_EXPECTED")),
-            event.properties,
+            listOf(BehaviorEvent(BehaviorEventName.MEMBER_WITHDRAWN, memberId, emptyMap(), NOW)),
+            events.all(),
         )
     }
 
     @Test
-    fun `카카오 연결을 끊는 동안 같은 회원의 다른 탈퇴가 먼저 끝나면 탈퇴 이벤트를 다시 남기지 않는다`() {
+    fun `탈퇴 사유는 회원 번호 없이 한국 시간 탈퇴 날짜와 따로 남긴다`() {
+        authService.withdraw(
+            signedUpMemberId(),
+            setOf(WithdrawalReason.USE_LESS_THAN_EXPECTED, WithdrawalReason.CHAT_HARD_TO_FIND),
+        )
+
+        assertEquals(
+            listOf(
+                WithdrawalReasonRecord(listOf("CHAT_HARD_TO_FIND", "USE_LESS_THAN_EXPECTED"), KoreanDay.date(NOW)),
+            ),
+            withdrawalReasons.all(),
+        )
+    }
+
+    @Test
+    fun `탈퇴를 저장하고 사유를 남기기 전에 자정이 지나도 사유의 날짜는 회원의 탈퇴 날짜다`() {
+        val memberId = signedUpMemberId()
+        // 한국 시간 11월 21일 23:59:59 에서 시작해 읽을 때마다 1초씩 흐른다.
+        val clock = object : Clock() {
+            private val time = FixedClock(Instant.parse("2026-11-21T14:59:59Z"))
+
+            override fun instant(): Instant = time.instant().also { time.advance(Duration.ofSeconds(1)) }
+
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+
+            override fun withZone(zone: ZoneId): Clock = this
+        }
+
+        authServiceWith(memberRepository, clock).withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(LocalDate.of(2026, 11, 21), withdrawalReasons.all().single().withdrawnOn)
+        assertEquals(LocalDate.of(2026, 11, 21), KoreanDay.date(memberRepository.findById(memberId)!!.withdrawnAt!!))
+    }
+
+    @Test
+    fun `탈퇴 사유를 남기지 못해도 탈퇴는 끝난다`() {
+        val memberId = signedUpMemberId()
+        withdrawalReasons.failing = true
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(memberId)?.status)
+    }
+
+    @Test
+    fun `카카오 연결을 끊는 동안 같은 회원의 다른 탈퇴가 먼저 끝나면 탈퇴 이벤트와 사유를 다시 남기지 않는다`() {
         val memberId = signedUpMemberId()
         kakao.duringNextUnlink = { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
 
         authService.withdraw(memberId, setOf(WithdrawalReason.CHAT_HARD_TO_FIND))
 
-        assertEquals(listOf(listOf("OTHER")), events.all().map { it.properties["reasons"] })
+        assertEquals(1, events.all().size)
+        assertEquals(listOf(listOf("OTHER")), withdrawalReasons.all().map { it.reasons })
     }
 
     @Test
@@ -568,16 +621,18 @@ class AuthServiceTest {
         return authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("signup", REDIRECT_URI)).memberId
     }
 
-    /** 회원 저장소만 [members] 로 바꾼 [AuthService]. 나머지는 이 테스트의 가짜 구현을 같이 쓴다. */
-    private fun authServiceWith(members: MemberRepository) = AuthService(
-        listOf(kakao),
-        members,
-        MemberAccountService(members),
-        tokenServiceWith(members),
-        Clock.fixed(NOW, ZoneOffset.UTC),
-        BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
-        MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
-    )
+    /** 회원 저장소(와 시계)만 바꾼 [AuthService]. 나머지는 이 테스트의 가짜 구현을 같이 쓴다. */
+    private fun authServiceWith(members: MemberRepository, clock: Clock = Clock.fixed(NOW, ZoneOffset.UTC)) =
+        AuthService(
+            listOf(kakao),
+            members,
+            MemberAccountService(members),
+            tokenServiceWith(members),
+            clock,
+            BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
+            WithdrawalReasonService(withdrawalReasons),
+            MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
+        )
 
     private fun tokenServiceWith(members: MemberRepository) = TokenService(
         members,

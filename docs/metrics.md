@@ -1,11 +1,11 @@
 # 지표와 이벤트
 
-서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 로그인 전 단계와 첫 저장 시도는 웹이 GA(Google Analytics)로 보고, 서버가 어디부터 보는지는 5절에 있다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트 모델과 저장소(`core`의 `metric` 패키지), 저장 테이블(`analytics.behavior_event`)이 있다. 3절의 서버 이벤트 다섯 개를 모두 기록하고, `BehaviorEventService`로 남긴다. 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
+서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 로그인 전 단계와 첫 저장 시도는 웹이 GA(Google Analytics)로 보고, 서버가 어디부터 보는지는 5절에 있다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트 모델과 저장소(`core`의 `metric` 패키지), 저장 테이블(`analytics.behavior_event`)이 있다. 3절의 서버 이벤트 다섯 개를 모두 기록하고, `BehaviorEventService`로 남긴다. 탈퇴 사유는 이벤트가 아니라 `analytics.withdrawal_reason`에 `WithdrawalReasonService`로 남긴다(3절 "탈퇴 사유"). 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
 
 ## 1. 원칙
 
 - **내용을 넣지 않는다.** 서버 이벤트에 URL, 제목, 요약, 주제어, 메모, 채팅 질문·답변 원문, 카카오 계정 정보를 넣지 않는다. 정해진 값 중 하나인 코드와 숫자만 넣는다.
-- **사용자는 내부 `userId`로만 가리킨다.**
+- **사용자는 내부 `userId`로만 가리킨다.** 탈퇴 사유는 `userId`로도 가리키지 않는다(3절 "탈퇴 사유").
 - **탈퇴하거나 저장물을 삭제해도 이벤트는 남긴다.** 이벤트는 다른 사용자 데이터처럼 보관한다. 보관 기간과 탈퇴 뒤 처리는 PRD COMMON-07 `결정 필요`다.
 - **시각은 UTC로 저장하고, 날짜·주 단위 집계는 KST로 한다.** 주는 월요일에 시작한다.
 - **기록 실패가 기능을 막지 않는다.** 이벤트를 기록하지 못해도 사용자 요청은 성공해야 한다.
@@ -33,7 +33,7 @@ PRD 1절 성공 지표 네 가지와는 이렇게 이어진다. 서비스 재방
 | `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath` | 서버 |
 | `item_original_opened` | 원본 링크로 이동했을 때. 웹이 원문 열기 API(S-4)를 부른다 | `entryPath` | 서버 |
 | `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다. 실패한 답변을 다시 물어 완료되면 그때 한 번 남겨, 질문 하나에 한 번이다 | `resultCount` | 서버 |
-| `member_withdrawn` | 탈퇴가 끝났을 때(A-8). 카카오 연결 끊기에 실패한 요청은 남기지 않는다 | `reasons` | 서버 |
+| `member_withdrawn` | 탈퇴가 끝났을 때(A-8). 카카오 연결 끊기에 실패한 요청은 남기지 않는다 | 없음 | 서버 |
 
 - `user_active`는 화면이 스스로 보내는 요청(가져오기 탭 · 컬렉션의 정리 상태 확인, 상세의 5초 재조회)과 사용자가 누른 요청을 나누지 않는다. 화면을 켜 둔 채 자정을 넘기면 다음 날 방문으로 한 번 잡힌다.
 
@@ -51,7 +51,25 @@ PRD 1절 성공 지표 네 가지와는 이렇게 이어진다. 서비스 재방
 | --- | --- |
 | `entryPath` | `item_viewed`: `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `IMPORT_DETAIL`(가져오기 상세). `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
 | `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
-| `reasons` | 고른 탈퇴 사유 코드 배열(하나 이상): `ITEMS_POORLY_ORGANIZED`, `CHAT_HARD_TO_FIND`, `ANSWER_INACCURATE`, `USE_LESS_THAN_EXPECTED`, `USING_OTHER_SERVICE`, `OTHER`. 탈퇴 사유는 DB 테이블에 따로 남지 않아 이벤트로만 남고, 이벤트에 `userId`가 들어간다. PRD COMMON-04는 탈퇴 사유를 계정과 연결하지 않고 따로 저장하라고 해서 지금 동작과 다르다(E2-9, #289) |
+
+### 탈퇴 사유
+
+탈퇴 사유는 PRD COMMON-04에 따라 계정과 연결하지 않고 `analytics.withdrawal_reason`에 남긴다. 탈퇴 한 번에 한 행이고, `member_withdrawn`과 같은 때 남긴다.
+
+| 컬럼 | 값 |
+| --- | --- |
+| `reasons` | 고른 탈퇴 사유 코드 배열(하나 이상): `ITEMS_POORLY_ORGANIZED`, `CHAT_HARD_TO_FIND`, `ANSWER_INACCURATE`, `USE_LESS_THAN_EXPECTED`, `USING_OTHER_SERVICE`, `OTHER` |
+| `withdrawn_on` | 탈퇴한 KST 날짜 |
+
+- 회원을 찾을 수 있는 값을 넣지 않는다. 회원 번호, 정확한 시각(회원의 탈퇴 시각과 맞춰 볼 수 있다), 순번(탈퇴한 순서가 드러난다)이 여기에 해당한다. 남는 한계: 하루에 한 명만 탈퇴한 날은 날짜로, DB에 직접 접속하면 PostgreSQL이 행마다 갖는 내부 값(저장한 순서)으로 짐작할 수 있다.
+- 사유별 · 날짜별 수는 셀 수 있고, 사유와 그 회원의 행동을 엮어 볼 수는 없다. 팀원 · 테스트 계정의 사유도 뺄 수 없다(4절의 제외 조건은 `member_id`가 있어야 한다).
+- `properties`에 `reasons`가 있는 `member_withdrawn` 행은 이 테이블이 없을 때 남긴 것이다. 전체 기간의 사유를 볼 때만 함께 센다.
+
+```sql
+select reason, count(*)
+from analytics.withdrawal_reason, jsonb_array_elements_text(reasons) as reason
+group by reason;
+```
 
 ## 4. 이벤트로 남기지 않는 분석
 

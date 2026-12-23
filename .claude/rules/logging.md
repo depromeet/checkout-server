@@ -78,6 +78,7 @@ paths:
 | `savedItemId` | 저장물 번호 |
 | `jobId`, `nextJobId` | 처리 작업 번호, 이어 발행한 작업 번호 |
 | `jobIds` | 작업 번호 목록(최대 100개) |
+| `jobType` | 처리 작업 종류(`JobType` 이름) |
 | `chatId` | 대화 번호 |
 | `chatMessageId` | 채팅 메시지(`chat_message`) 번호. `messageId=`로 쓰지 않는다 |
 | `refreshTokenId` | 리프레시 토큰 행 번호. `id=`로 쓰지 않는다 |
@@ -92,9 +93,10 @@ paths:
 | `event` | 행동 이벤트 이름(`BehaviorEventName.code`) |
 | `count` | 바꾼 · 지운 건수 |
 | `used`, `limit` | 사용량과 상한 |
-| `size`, `length` | 요청 값의 개수 · 길이 |
+| `size`, `length` | 요청 값의 개수(한 번에 요청한 목록 개수 포함) · 길이 |
 | `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`, 문자열에 NUL 문자가 있으면 `NulCharacter`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
 | `status` | 외부 HTTP 응답 상태 코드 |
+| `answerStatus` | 채팅 답변의 상태(`ChatMessageStatus` 이름) |
 | `vendorType`, `vendorCode` | 외부 서비스가 준 오류 종류 · 오류 코드(카카오 `error` · `error_code`, Claude `type` · `error_code`) |
 | `callFailReason` | 외부 호출이 상태 코드 · 예외 없이 실패한 사유 이름(LLM 클라이언트의 `NO_API_KEY`, `EMPTY_BODY`, `NO_TEXT_OR_USAGE`, 임베딩의 `NO_VECTOR`, `DIMENSION_MISMATCH`) |
 | `dimension` | 받은 임베딩 벡터의 차원(`DIMENSION_MISMATCH`일 때) |
@@ -155,6 +157,7 @@ paths:
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
+| 탈퇴 사유 | 기록 실패 | WARN(스택 없음) | `cause`만. 사유와 `memberId`를 남기지 않는다 |
 | 기동 | 설정이 비어 기능이 꺼지거나 실패함 | WARN | 환경변수 이름(괄호) |
 | 예약 작업 | 바꾼 · 지운 건수(0건이면 남기지 않음) | INFO | `count` |
 
@@ -187,7 +190,7 @@ paths:
 | 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 네 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
 
 - `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 INFO 라 이 경보에 잡히지 않는다.
-- 채팅 답변 실패와 행동 이벤트 기록 실패에는 경보를 두지 않는다. 사용자가 다시 묻거나 요청이 그대로 성공해, 받아도 할 일이 없기 때문이다.
+- 채팅 답변 실패와 행동 이벤트 · 탈퇴 사유 기록 실패에는 경보를 두지 않는다. 사용자가 다시 묻거나 요청이 그대로 성공해, 받아도 할 일이 없기 때문이다.
 - 문구 경보는 `noDataState: OK`라 문구가 사라지면 오류 없이 울리지 않는다. 그래서 경보가 조회하는 로그 줄은
   - 출력 캡처 테스트(`OutputCaptureExtension`)로 문구와 형식을 고정하고,
   - 로그 호출 위에 조회하는 경보 uid 를 주석으로 적는다.

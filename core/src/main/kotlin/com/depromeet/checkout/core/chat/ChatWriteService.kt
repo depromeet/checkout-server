@@ -43,7 +43,10 @@ class ChatWriteService(
         val message = messageRepository.findById(messageId)?.takeIf { it.chatId == chat.id }
             ?: throw notFound(memberId, messageId)
         if (!message.isRetryable(messageRepository.findLast(chat.id)?.id)) {
-            throw AppException(ChatError.CHAT_RETRY_NOT_ALLOWED, "chatMessageId=$messageId, status=${message.status}")
+            throw AppException(
+                ChatError.CHAT_RETRY_NOT_ALLOWED,
+                "chatMessageId=$messageId, answerStatus=${message.status}",
+            )
         }
         val canAsk = dailyLimit(memberId, now).canAsk()
         val retried = message.retry(now)

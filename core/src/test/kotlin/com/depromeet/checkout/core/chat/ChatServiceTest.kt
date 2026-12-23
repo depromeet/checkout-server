@@ -97,6 +97,7 @@ class ChatServiceTest {
         listOf(0, 101).forEach { limit ->
             val e = assertFailsWith<AppException> { service.current(memberId, null, limit) }
             assertEquals(CommonError.INVALID_INPUT, e.errorCode)
+            assertEquals("size=$limit", e.detail)
         }
     }
 
@@ -266,6 +267,7 @@ class ChatServiceTest {
         val e = assertFailsWith<AppException> { service.retry(memberId, done) }
 
         assertEquals(ChatError.CHAT_RETRY_NOT_ALLOWED, e.errorCode)
+        assertEquals("chatMessageId=$done, answerStatus=DONE", e.detail)
     }
 
     @Test

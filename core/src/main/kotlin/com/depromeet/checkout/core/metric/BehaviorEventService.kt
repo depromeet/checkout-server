@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.metric
 
 import com.depromeet.checkout.core.common.KoreanDay
+import com.depromeet.checkout.core.common.error.causeName
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -15,7 +16,7 @@ class BehaviorEventService(private val repository: BehaviorEventRepository, priv
         try {
             repository.save(BehaviorEvent(eventName, memberId, properties, clock.instant()))
         } catch (e: Exception) {
-            log.warn("행동 이벤트를 남기지 못했다 event={} memberId={}", eventName.code, memberId, e)
+            logFailure(eventName, memberId, e)
         }
     }
 
@@ -29,9 +30,13 @@ class BehaviorEventService(private val repository: BehaviorEventRepository, priv
             repository.saveIfAbsentSince(BehaviorEvent(eventName, memberId, emptyMap(), now), KoreanDay.start(now))
             true
         } catch (e: Exception) {
-            log.warn("행동 이벤트를 남기지 못했다 event={} memberId={}", eventName.code, memberId, e)
+            logFailure(eventName, memberId, e)
             false
         }
+    }
+
+    private fun logFailure(eventName: BehaviorEventName, memberId: Long, e: Exception) {
+        log.warn("행동 이벤트를 남기지 못했다: event={}, memberId={}, cause={}", eventName.code, memberId, causeName(e))
     }
 
     companion object {
