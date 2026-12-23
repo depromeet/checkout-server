@@ -289,7 +289,7 @@ class ItemRetryKeepCollectionTest {
 
     /**
      * 다시 정리의 정리 작업이 진행 중이고 메모 벡터 작업이 대기 중인 상태를 만든다. 가장 최근 정리 작업을 처음 읽은 직후에 정리 작업이
-     * 끝나(DONE) 다시 정리가 대기 중인 메모 벡터 작업으로 넘어간다([embedFinishesProcessing]). 처음부터 끝까지 다시 정리하는 중이다.
+     * 끝나(DONE) 다시 정리가 대기 중인 메모 벡터 작업으로 넘어간다(`embedFinishesProcessing`). 처음부터 끝까지 다시 정리하는 중이다.
      */
     private fun handOverToMemoEmbedRightAfterReadingLatestAnalyze(itemId: Long) {
         val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!

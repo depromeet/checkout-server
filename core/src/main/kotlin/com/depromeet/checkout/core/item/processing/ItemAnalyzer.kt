@@ -1,4 +1,6 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.item.processing
+
+import com.depromeet.checkout.core.item.Category
 
 /**
  * 수집한 내용과 메모로 카테고리 · 요약 · 주제어 · 상세 정보를 뽑는다(외부 LLM 호출). 구현은 infra 의 `external/llm` 에 둔다.

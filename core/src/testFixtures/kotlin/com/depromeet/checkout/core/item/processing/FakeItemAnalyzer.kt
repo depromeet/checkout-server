@@ -1,4 +1,6 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.item.processing
+
+import com.depromeet.checkout.core.item.Category
 
 /** 정해 둔 분석 결과를 돌려주는 [ItemAnalyzer]. [failWith] 를 주면 그 예외를 던진다. */
 class FakeItemAnalyzer(

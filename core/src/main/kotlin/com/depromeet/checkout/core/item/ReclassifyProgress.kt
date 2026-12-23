@@ -66,7 +66,7 @@ object ReclassifyTimeLimit {
  * - 진행 중인 작업: 요청부터 끝날 때까지 철회했으면([ReclassifyTimeLimit.endsByWithdrawal]) 결과 없이 끝날 작업이라 재분류 중도
  *   결과도 아니다. 철회를 먼저 본다. 그다음 요청하고 5분이 지났으면 분류 중 오류다. 5분이 지난 뒤의 철회는 오류를 바꾸지 않는다
  * - 실패한 작업: 동의 철회로 끝났거나 끝나기 전에 철회했으면([ReclassifyTimeLimit.withdrewBefore]) 결과가 없고, 그 밖은 분류 중 오류다
- *   (카테고리는 기타가 된다, [AnalyzeJobHandler])
+ *   (카테고리는 기타가 된다, `AnalyzeJobHandler`)
  * - 끝난 작업: 아직 미분류면 못 찾음이고, AI 가 기타를 찾았으면 결과가 없다
  * - 메모를 지운 메모 자동 분류: 상태보다 먼저 본다. 미분류면 못 찾음이고, 카테고리가 있으면 그대로 두어 결과가 없다(spec S-9)
  *
@@ -83,7 +83,7 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
             ) {
                 return NONE
             }
-            // 메모를 지워 메모 자동 분류할 재료가 없다. 워커가 결과 없이 끝내고([AnalyzeJobHandler]) 기타로 두지 않는다.
+            // 메모를 지워 메모 자동 분류할 재료가 없다. 워커가 결과 없이 끝내고(`AnalyzeJobHandler`) 기타로 두지 않는다.
             val memoGone = latestJob.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)
             return when {
                 latestJob.status.isActive -> when {

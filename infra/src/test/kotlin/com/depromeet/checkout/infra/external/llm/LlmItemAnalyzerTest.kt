@@ -2,8 +2,8 @@ package com.depromeet.checkout.infra.external.llm
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.AnalysisRequest
 import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.processing.AnalysisRequest
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository

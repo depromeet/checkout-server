@@ -1,10 +1,10 @@
 package com.depromeet.checkout.infra.external.llm
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.AnalysisRequest
 import com.depromeet.checkout.core.item.Category
-import com.depromeet.checkout.core.item.ItemAnalysis
-import com.depromeet.checkout.core.item.ItemAnalyzer
+import com.depromeet.checkout.core.item.processing.AnalysisRequest
+import com.depromeet.checkout.core.item.processing.ItemAnalysis
+import com.depromeet.checkout.core.item.processing.ItemAnalyzer
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmRequest
