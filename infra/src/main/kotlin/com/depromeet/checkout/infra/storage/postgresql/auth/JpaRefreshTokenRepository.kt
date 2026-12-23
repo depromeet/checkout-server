@@ -1,7 +1,7 @@
-package com.depromeet.checkout.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.auth
 
-import com.depromeet.checkout.core.member.RefreshToken
-import com.depromeet.checkout.core.member.RefreshTokenRepository
+import com.depromeet.checkout.core.auth.RefreshToken
+import com.depromeet.checkout.core.auth.RefreshTokenRepository
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant

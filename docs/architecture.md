@@ -142,7 +142,8 @@ core        com.depromeet.checkout.core
 │   └── LinkError.kt                       기능별 에러 코드
 ├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
 ├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
-├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 로그인 · 토큰 · 약관 서비스, 외부 AI 전송 동의 확인 서비스, 보낼 수 있게 됐을 때 이어서 할 일 인터페이스
+├── auth/               로그인 · 가입 · 탈퇴, 토큰 발급 · 재발급, 리프레시 토큰, 소셜 로그인 인터페이스(OAuthClient), 탈퇴 사유
+├── member/             회원, 로그인 수단, 약관 동의, 약관 · 내 정보 서비스, 회원 확인 서비스(활성 · 외부 AI 전송 동의 · 같은 계정), 보낼 수 있게 됐을 때 이어서 할 일 인터페이스. 로그인(auth)을 모른다
 ├── llm/                LLM · 임베딩 호출 인터페이스, 사용량 상한
 ├── metric/             지표용 행동 이벤트, 방문 기록(UserActiveService), 열람 경로(EntryPath)
 └── common/             공통 에러 타입과 로그용 예외 값(error/: cause 이름, 메시지를 뺀 스택 사본), 한국 시간 하루 경계(KoreanDay)
@@ -150,7 +151,7 @@ core        com.depromeet.checkout.core
 infra       com.depromeet.checkout.infra
 ├── storage/postgresql/
 │   ├── item/           SavedItemJpaEntity, Spring Data 저장소, JpaSavedItemRepository(구현), 변환 함수
-│   └── chat/ job/ llm/ member/ metric/   (core 의 기능 이름과 맞춘다)
+│   └── auth/ chat/ job/ llm/ member/ metric/   (core 의 기능 이름과 맞춘다)
 ├── external/
 │   ├── llm/            LlmClient · EmbeddingClient 빈 구성, Claude 크레딧 소진 시 Gemini 로 넘기는 FallbackLlmClient,
 │   │                   저장물 분석기(LlmItemAnalyzer), 채팅 답변기(LlmChatAnswerer)
@@ -165,7 +166,8 @@ infra       com.depromeet.checkout.infra
 └── resources/db/migration/   Flyway 스크립트
 
 api         com.depromeet.checkout.api    (실행 클래스 ApiApplication 만 com.depromeet.checkout 에 둔다)
-├── web/member/         인증 · 내 정보 컨트롤러, 요청·응답 DTO
+├── web/auth/           로그인 · 토큰 컨트롤러, 요청·응답 DTO
+├── web/member/         내 정보 · 약관 · 탈퇴 컨트롤러, 요청·응답 DTO
 ├── web/chat/           채팅 컨트롤러, 요청·응답 DTO
 ├── web/item/           가져오기 · 컬렉션 컨트롤러, 요청·응답 DTO
 ├── web/common/         응답 포맷, 예외 변환, API 실패 로그, 인증 실패 응답, 활성 회원 확인 필터, 현재 사용자 해석, 요청 본문 문자열의 NUL 거절
@@ -190,7 +192,7 @@ worker      com.depromeet.checkout.worker
 | JPA 엔티티는 `infra`의 `storage` 패키지에 두고 이름을 `JpaEntity`로 끝낸다 | 아키텍처 테스트 |
 | 컨트롤러는 `api`의 `web` 패키지에 두고 이름을 `Controller`로 끝낸다 | 아키텍처 테스트 |
 | 예약 작업(`@Scheduled`)은 `worker`에 둔다 | 아키텍처 테스트 |
-| `core`의 기능은 허용한 방향으로만 서로를 참조하고, 허용한 방향은 서로 돌지 않는다. 남은 예외(`AuthService`)와 테스트가 못 보는 참조는 규칙 파일에 있다 | 아키텍처 테스트 |
+| `core`의 기능은 허용한 방향으로만 서로를 참조하고, 허용한 방향은 서로 돌지 않는다. 테스트가 못 보는 참조는 규칙 파일에 있다 | 아키텍처 테스트 |
 | 정리 작업을 수행하는 `core/item/processing`은 `core`의 다른 곳에서 참조하지 않는다 | 아키텍처 테스트 |
 | `infra`의 저장소 구현과 외부 연동 구현은 서로를 부르지 않는다 | 아키텍처 테스트 |
 | 기능 간에는 상대 서비스를 호출하고 ID로 연결한다 | 코드 리뷰 |
@@ -703,7 +705,7 @@ stateDiagram-v2
 
 ### 회원 구현 규칙
 
-- 서비스는 일곱이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다. 진입점이 부르는 `AuthService` · `TokenService` · `MemberTermsService`를 나눈 이유는 10장에 있다.
+- 서비스는 로그인(`core/auth`)에 셋(`AuthService`, `TokenService`, `MemberWithdrawalService`), 회원(`core/member`)에 넷이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다. 진입점이 부르는 `AuthService` · `TokenService` · `MemberTermsService`를 나눈 이유는 10장에 있다.
   - `AuthService`: 로그인 · 가입 · 탈퇴 · 애플 서버 알림. 로그인 제공자(`OAuthClient`)를 아는 곳은 여기뿐이다. 토큰 발급은 `TokenService`에 맡긴다.
   - `TokenService`: 토큰 발급 · 재발급 · 로그아웃 · 만료 정리. 만료 정리 예약 작업은 이 서비스만 의존한다.
   - `MemberTermsService`: 약관 동의 · 철회 · 동의 상태, 내 정보. `AiTransferConsentListener`를 부르는 곳은 여기뿐이다.
@@ -906,7 +908,9 @@ sequenceDiagram
 | 화살표가 `core`를 향하는 의존 방향 | `core`가 DB 모듈을 알면 DB 기술을 더하거나 바꿀 때 `core`를 고쳐야 한다 |
 | DB와 외부 연동 구현을 `infra` 한 모듈에 패키지로 구분 | 둘 다 "`core`의 경계 인터페이스를 구현한다"는 같은 역할이다. 모듈을 나눠 얻는 것은 둘이 서로를 부르지 못하게 하는 것뿐인데, 그것은 아키텍처 테스트로 막는다 |
 | 워커·스케줄러를 `worker` 모듈로 분리, 실행 모듈은 `api` 하나 | 컨트롤러와 워커가 서로의 코드를 부르지 못하게 하고, 따로 띄울 때 옮길 코드가 없게 한다. `worker` 전용 실행 모듈을 두지 않는 이유는 이미지 · 빌드가 두 벌이 되기 때문이다. 컨테이너는 역할 플래그로 나눈다 |
-| `core`의 기능 사이 참조 방향을 표로 정하고 아키텍처 테스트로 강제 | 한 모듈 안이라 컴파일러가 막지 못한다. 기능이 서로 돌아서 참조하면 하나를 고칠 때 나머지도 확인해야 하고 따로 떼어 낼 수 없다. 코드 대부분을 에이전트가 쓰므로 리뷰보다 빌드 실패가 확실하다. 이미 있는 반대 방향 참조는 예외 목록에 적어 늘지 않게 한다 |
+| 로그인 · 토큰 · 탈퇴를 `core/member`에서 `core/auth`로 뗌. 참조는 `auth` → `member` 한 방향 | 로그인은 제공자(카카오 · 애플)와 토큰 규칙으로 바뀌고, 회원 · 약관 · 동의는 저장물 · 채팅 · LLM 이 함께 쓴다. 탈퇴는 제공자 연결 끊기와 리프레시 토큰 삭제를 함께 하고 탈퇴 사유를 지표로 남기므로 `auth`에 둔다. 그래서 회원이 지표를 참조하지 않는다. 로그인 수단(`MemberCredential`)은 내 정보와 같은 계정 찾기도 쓰고 회원 저장소가 함께 저장하므로 `member`에 둔다. `AuthError`는 둘이 함께 써서 `member`에 둔다 |
+| 데이터를 바꾸는 것은 그 데이터를 가진 기능만 함. 인증(`auth`)은 `refresh_token`에, 회원(`member`)은 `member` · `member_credential`에 씀. 가입 · 탈퇴 저장은 `auth`가 회원 서비스에 맡김(적용 전. 지금은 `AuthService` · `MemberWithdrawalService`가 회원 저장소에 직접 씀) | 인증은 "누구인지 확인됐는지", 회원은 "우리 회원인지와 어떤 상태인지"에 답한다. 두 기능이 같은 행을 바꾸면 회원 상태 규칙을 고칠 때 양쪽을 확인해야 한다. 읽기는 상태를 바꾸지 않아 저장소를 직접 읽게 둔다. 처리 작업은 여러 기능이 함께 쓰는 기반이라 예외다 |
+| `core`의 기능 사이 참조 방향을 표로 정하고 아키텍처 테스트로 강제 | 한 모듈 안이라 컴파일러가 막지 못한다. 기능이 서로 돌아서 참조하면 하나를 고칠 때 나머지도 확인해야 하고 따로 떼어 낼 수 없다. 코드 대부분을 에이전트가 쓰므로 리뷰보다 빌드 실패가 확실하다. |
 | 회원이 다시 동의했을 때 저장물이 정리를 이어 가는 일은 회원 쪽 인터페이스(`AiTransferConsentListener`)를 `ItemService`가 구현 | 회원이 저장물 서비스를 직접 부르면 저장물 → 회원 참조와 맞물려 서로 돈다. Spring 이벤트로 알리면 누가 이어받는지 코드에서 잘 보이지 않고 `core`가 쓰는 Spring 범위도 넓어진다. 컨트롤러가 두 서비스를 차례로 부르면 진입점에 로직이 생기고, 다른 진입점이 생기면 빠뜨릴 수 있다. 인터페이스는 부르는 순서와 실패했을 때의 동작이 직접 부를 때와 같다 |
 | 링크(주소 읽기, 사이트 표, 수집 경계)를 `core/item`에서 `core/link`로 뗌 | 링크가 저장물에서 쓰던 것은 플랫폼 · 수집 수준 값뿐이라, 그 값을 링크로 옮기면 저장물 → 링크 한 방향이 된다. 저장할 링크를 정규화하는 `SavedLink`와 원문 보기 주소 `OriginalUrl`은 저장물 규칙이라 `item`에 둔다. 앞으로 묶음을 뗄 때도 파일 수가 아니라 참조가 한 방향인지로 정한다. 서로 참조하는 채로 나누면 파일만 흩어지고 여전히 함께 고쳐야 한다. 옮기기와 로직 변경은 PR 을 나눈다. 섞이면 옮긴 줄 사이에서 바뀐 동작을 찾기 어렵다 |
 | 정리 작업을 수행하는 파일을 `core/item/processing`으로 묶고, 정리 5분 마감 · 진행 상태 계산 · 실패 코드는 `core/item`에 둠 | 작업 수행은 저장물의 모델 · 저장소를 쓰지만 저장물 쪽은 작업 수행을 부르지 않아 한 방향으로 떼어진다. 마감 · 진행 상태 · 실패 코드는 서비스와 화면 상태 계산도 써서, 함께 옮기면 두 패키지가 서로 참조한다. 링크와 달리 저장물 없이 설 수 없어 기능 패키지가 아니라 하위 패키지로 둔다 |

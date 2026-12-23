@@ -1,6 +1,9 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberStatus
 import org.springframework.stereotype.Service
 import java.security.MessageDigest
 import java.security.SecureRandom

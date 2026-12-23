@@ -1,4 +1,4 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
 /**
  * 사용자가 제공자 로그인 화면에서 허락한 결과로, 클라이언트가 서버에 보낸 값. 어디서 로그인했는지마다 담는 값과 제공자와 교환하는 방식이

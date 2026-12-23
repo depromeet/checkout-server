@@ -1,5 +1,10 @@
 package com.depromeet.checkout.worker
 
+import com.depromeet.checkout.core.auth.AuthSettings
+import com.depromeet.checkout.core.auth.FakeAccessTokenIssuer
+import com.depromeet.checkout.core.auth.FakeRefreshTokenRepository
+import com.depromeet.checkout.core.auth.RefreshToken
+import com.depromeet.checkout.core.auth.TokenService
 import com.depromeet.checkout.core.chat.Chat
 import com.depromeet.checkout.core.chat.ChatAnswerRunner
 import com.depromeet.checkout.core.chat.ChatAnswerService
@@ -23,13 +28,8 @@ import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.job.TEST_PROCESSING_JOB_SETTINGS
 import com.depromeet.checkout.core.job.processingJobService
-import com.depromeet.checkout.core.member.AuthSettings
-import com.depromeet.checkout.core.member.FakeAccessTokenIssuer
 import com.depromeet.checkout.core.member.FakeMemberRepository
-import com.depromeet.checkout.core.member.FakeRefreshTokenRepository
 import com.depromeet.checkout.core.member.MemberConsentService
-import com.depromeet.checkout.core.member.RefreshToken
-import com.depromeet.checkout.core.member.TokenService
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository

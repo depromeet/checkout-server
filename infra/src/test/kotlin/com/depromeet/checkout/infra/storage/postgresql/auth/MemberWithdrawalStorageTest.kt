@@ -1,12 +1,12 @@
-package com.depromeet.checkout.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.auth
 
+import com.depromeet.checkout.core.auth.MemberWithdrawalService
+import com.depromeet.checkout.core.auth.RefreshToken
+import com.depromeet.checkout.core.auth.RefreshTokenRepository
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberStatus
-import com.depromeet.checkout.core.member.MemberWithdrawalService
-import com.depromeet.checkout.core.member.RefreshToken
-import com.depromeet.checkout.core.member.RefreshTokenRepository
 import com.depromeet.checkout.core.member.signedUpMember
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import com.depromeet.checkout.infra.storage.postgresql.transactionalProxy

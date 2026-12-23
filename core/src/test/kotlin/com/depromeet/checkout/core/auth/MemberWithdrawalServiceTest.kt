@@ -1,5 +1,10 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberStatus
+import com.depromeet.checkout.core.member.signedUpMember
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.UUID

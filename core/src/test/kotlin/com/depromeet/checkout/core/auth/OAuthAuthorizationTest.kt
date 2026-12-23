@@ -1,4 +1,4 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

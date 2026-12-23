@@ -1,10 +1,13 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
+
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.MemberCredential
 
 /**
  * 소셜 로그인 제공자 연동. 제공자마다 구현을 하나씩 둔다.
- * 실패는 [AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED](허용하지 않은 리다이렉트 URI), [AuthError.AUTH_INVALID_OAUTH_CODE](인가 코드 거절),
- * [AuthError.AUTH_OAUTH_RATE_LIMITED](제공자 호출 한도 초과), [AuthError.AUTH_OAUTH_UNAVAILABLE](그 밖의 연동 실패 · 앱 정보 오류)로 던진다.
- * 아직 구현하지 않은 제공자는 두 함수 모두 [AuthError.AUTH_PROVIDER_NOT_SUPPORTED] 로 거절한다.
+ * 실패는 `AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED`(허용하지 않은 리다이렉트 URI), `AuthError.AUTH_INVALID_OAUTH_CODE`(인가 코드 거절),
+ * `AuthError.AUTH_OAUTH_RATE_LIMITED`(제공자 호출 한도 초과), `AuthError.AUTH_OAUTH_UNAVAILABLE`(그 밖의 연동 실패 · 앱 정보 오류)로 던진다.
+ * 아직 구현하지 않은 제공자는 두 함수 모두 `AuthError.AUTH_PROVIDER_NOT_SUPPORTED` 로 거절한다.
  */
 interface OAuthClient {
     val provider: AuthProvider
@@ -18,8 +21,8 @@ interface OAuthClient {
 
     /**
      * 탈퇴할 때 제공자 계정과 앱의 연결을 끊는다. 무엇으로 끊는지(사용자 ID, 로그인할 때 받은 토큰)는 제공자마다 달라 로그인 수단을 통째로 받는다.
-     * 이미 끊긴 계정이면 성공으로 본다. 호출 한도 초과는 [AuthError.AUTH_OAUTH_RATE_LIMITED], 그 밖의 실패는
-     * [AuthError.AUTH_OAUTH_UNAVAILABLE] 로 던진다.
+     * 이미 끊긴 계정이면 성공으로 본다. 호출 한도 초과는 `AuthError.AUTH_OAUTH_RATE_LIMITED`, 그 밖의 실패는
+     * `AuthError.AUTH_OAUTH_UNAVAILABLE` 로 던진다.
      */
     fun unlink(credential: MemberCredential)
 }

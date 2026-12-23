@@ -1,8 +1,23 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.member.MemberCredential
+import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberStatus
+import com.depromeet.checkout.core.member.MemberTermsService
+import com.depromeet.checkout.core.member.MyInfo
+import com.depromeet.checkout.core.member.SignUpResult
+import com.depromeet.checkout.core.member.TermsAction
+import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.signedUpMember
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository

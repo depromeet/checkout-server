@@ -1,10 +1,10 @@
 package com.depromeet.checkout.infra.external.apple
 
+import com.depromeet.checkout.core.auth.OAuthAuthorization
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.MemberCredential
-import com.depromeet.checkout.core.member.OAuthAuthorization
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals

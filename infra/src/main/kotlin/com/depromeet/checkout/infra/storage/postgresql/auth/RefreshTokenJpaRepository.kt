@@ -1,4 +1,4 @@
-package com.depromeet.checkout.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.auth
 
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying

@@ -1,11 +1,11 @@
 package com.depromeet.checkout.infra.external.kakao
 
+import com.depromeet.checkout.core.auth.OAuthAuthorization
+import com.depromeet.checkout.core.auth.OAuthUser
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.MemberCredential
-import com.depromeet.checkout.core.member.OAuthAuthorization
-import com.depromeet.checkout.core.member.OAuthUser
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach

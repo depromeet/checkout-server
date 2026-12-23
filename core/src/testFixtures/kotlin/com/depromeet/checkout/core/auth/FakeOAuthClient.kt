@@ -1,6 +1,9 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.MemberCredential
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**

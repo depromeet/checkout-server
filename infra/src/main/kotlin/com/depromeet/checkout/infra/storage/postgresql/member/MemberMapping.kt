@@ -2,7 +2,6 @@ package com.depromeet.checkout.infra.storage.postgresql.member
 
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
-import com.depromeet.checkout.core.member.RefreshToken
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
@@ -63,23 +62,5 @@ internal fun MemberCredentialJpaEntity.toDomain() = MemberCredential(
     provider = provider,
     providerUserId = providerUserId,
     createdAt = createdAt,
-    revokedAt = revokedAt,
-)
-
-internal fun RefreshToken.toEntity() = RefreshTokenJpaEntity(
-    id = id,
-    memberId = memberId,
-    tokenHash = tokenHash,
-    familyId = familyId,
-    expiresAt = expiresAt,
-    revokedAt = revokedAt,
-)
-
-internal fun RefreshTokenJpaEntity.toDomain() = RefreshToken(
-    id = id,
-    memberId = memberId,
-    tokenHash = tokenHash,
-    familyId = familyId,
-    expiresAt = expiresAt,
     revokedAt = revokedAt,
 )

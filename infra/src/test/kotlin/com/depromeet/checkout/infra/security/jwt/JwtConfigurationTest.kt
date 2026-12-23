@@ -1,6 +1,6 @@
 package com.depromeet.checkout.infra.security.jwt
 
-import com.depromeet.checkout.core.member.AccessTokenIssuer
+import com.depromeet.checkout.core.auth.AccessTokenIssuer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
