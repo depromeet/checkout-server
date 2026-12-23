@@ -197,7 +197,7 @@ class AnalyzeJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
@@ -215,7 +215,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
         assertTrue(fetcher.requests.isEmpty())
     }
 
@@ -228,7 +228,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
         assertNull(items.findById(item.id!!)!!.category)
     }
 
@@ -242,7 +242,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, failure.errorCode)
     }
 
     @Test
@@ -254,7 +254,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
     }
 
     @Test
@@ -265,7 +265,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
     }
@@ -279,7 +279,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
         assertFalse(failure.retryable)
         assertNull(items.findById(item.id!!)!!.category)
     }
@@ -454,7 +454,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
     }
@@ -467,7 +467,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
         assertFalse(failure.retryable)
     }
 
@@ -479,7 +479,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, failure.errorCode)
+        assertEquals(ItemJobError.ITEM_VERSION_CONFLICT, failure.errorCode)
         assertTrue(failure.retryable)
     }
 
@@ -677,7 +677,7 @@ class AnalyzeJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.CATEGORY_CHANGED),
-            JobFailure(AnalyzeJobHandler.ERROR_ITEM_DELETED, retryable = false),
+            JobFailure(ItemJobError.ITEM_DELETED, retryable = false),
         )
 
         assertNull(items.findById(item.id!!)!!.category)
@@ -744,10 +744,10 @@ class AnalyzeJobHandlerTest {
         val conflict = assertThrows<JobFailure> { changedResult.save() }
         val gone = assertThrows<JobFailure> { deletedResult.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, conflict.errorCode)
+        assertEquals(ItemJobError.ITEM_VERSION_CONFLICT, conflict.errorCode)
         assertTrue(conflict.retryable)
         assertNull(items.findById(changed.id)!!.category)
-        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, gone.errorCode)
+        assertEquals(ItemJobError.ITEM_DELETED, gone.errorCode)
         assertFalse(gone.retryable)
     }
 
@@ -815,7 +815,7 @@ class AnalyzeJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, failure.errorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, failure.errorCode)
         assertEquals(Category.ETC, items.findById(item.id!!)!!.category)
         assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
     }
@@ -838,7 +838,7 @@ class AnalyzeJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.MEMO_CLASSIFY),
-            JobFailure(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, retryable = false),
+            JobFailure(ItemJobError.MEMO_CLASSIFY_SUPERSEDED, retryable = false),
         )
 
         assertNull(items.findById(item.id!!)!!.category)
@@ -880,7 +880,7 @@ class AnalyzeJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.MEMO_CLASSIFY),
-            JobFailure(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, retryable = true),
+            JobFailure(ItemJobError.ITEM_VERSION_CONFLICT, retryable = true),
         )
 
         assertNull(items.findById(item.id)!!.category)
@@ -1070,7 +1070,7 @@ class AnalyzeJobHandlerTest {
         val item = pendingItem(memo = "나트랑 숙소")
 
         val nextJobIds =
-            handler.onFailed(failedJobFor(item), JobFailure(AnalyzeJobHandler.ERROR_ITEM_DELETED, retryable = false))
+            handler.onFailed(failedJobFor(item), JobFailure(ItemJobError.ITEM_DELETED, retryable = false))
 
         assertTrue(nextJobIds.isEmpty())
     }
@@ -1086,7 +1086,7 @@ class AnalyzeJobHandlerTest {
         val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
-        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
         assertFalse(failure.retryable)
         assertTrue(fetcher.requests.isEmpty())
         val saved = items.findById(item.id!!)!!
@@ -1105,7 +1105,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
         assertEquals(listOf(job.id), jobs.all().map { it.id })
     }
 
@@ -1118,7 +1118,7 @@ class AnalyzeJobHandlerTest {
 
         val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, failure.errorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN, failure.errorCode)
         assertNull(items.findById(item.id!!)!!.summary)
     }
 

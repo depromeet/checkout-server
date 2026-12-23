@@ -66,6 +66,7 @@
 | 외부 연동 오류 변환의 공통 매핑 | `infra/external`의 공통 도구 하나 |
 | 내 저장물 찾기 | 판정은 `SavedItem` 메서드, 찾기는 `core/item`의 한 파일 |
 | 처리 작업 실패 코드 | 기능 패키지의 한 파일(위 "위치와 이름") |
+| 처리 작업의 진행 중 상태 · 사유 분류 | `core/job`의 enum(`JobStatus`, `JobReason`) |
 
 ## 도메인 모델
 

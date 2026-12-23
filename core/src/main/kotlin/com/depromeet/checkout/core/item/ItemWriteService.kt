@@ -94,8 +94,8 @@ class ItemWriteService(
                     member,
                     it.createdAt,
                     now,
-                ) -> AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN
-                ReclassifyTimeLimit.isOver(it.createdAt, now) -> AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT
+                ) -> ItemJobError.RECLASSIFY_WITHDRAWN
+                ReclassifyTimeLimit.isOver(it.createdAt, now) -> ItemJobError.RECLASSIFY_TIME_LIMIT
                 else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
             }
             // 0 이면 그사이 워커가 끝냈다(갱신은 워커의 커밋을 기다린다). 앞에서 읽은 저장물이 낡았을 수 있어 다시 읽는다.
@@ -106,7 +106,7 @@ class ItemWriteService(
             }
             // 시간 초과로 끝낸 재분류는 분류 중 오류라 기타로 둔다(PRD PROCESS-02). 워커의 실패 처리를 거치지 않아 여기서 둔다.
             // 직접 고른 카테고리는 덮지 않는다(조건부 UPDATE). 새 재분류가 결과를 다시 정한다.
-            if (ended > 0 && errorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT) {
+            if (ended > 0 && errorCode == ItemJobError.RECLASSIFY_TIME_LIMIT) {
                 savedItemRepository.fallBackToEtc(itemId, now)
             }
         }
@@ -156,9 +156,9 @@ class ItemWriteService(
         }
         // 0 이면 그사이 워커가 끝냈다. 워커도 철회 · 5분 마감이 지난 다시 정리는 결과 없이 끝내므로 정리 실패 그대로인지만 다시 본다.
         val endCode = if (keptConsent) {
-            AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT
+            ItemJobError.PROCESSING_TIME_LIMIT
         } else {
-            AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN
+            ItemJobError.RETRY_WITHDRAWN
         }
         activeRetry.forEach {
             val ended = jobRepository.failUnfinished(it.id!!, endCode, null, now)
@@ -172,7 +172,7 @@ class ItemWriteService(
         // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], [AnalyzeJobHandler]) 마감으로 정리 실패가 된 저장물은 바로 받는다.
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status.isActive }
         if (active?.reason == JobReason.MEMO_CLASSIFY) {
-            jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now)
+            jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED, null, now)
         } else if (active != null) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId analyzing")
         }
@@ -208,7 +208,7 @@ class ItemWriteService(
      * 그 작업이 실행될 때 최신 메모를 읽는다.
      *
      * 정리 실패 저장물에 메모를 쓰거나 고치면([SavedItem.startsMemoClassify]) 메모 자동 분류 작업도 만든다(PRD PROCESS-02).
-     * 진행 중인 메모 자동 분류가 있으면 끝내고([AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED]) 새 메모로 다시 분류한다.
+     * 진행 중인 메모 자동 분류가 있으면 끝내고([ItemJobError.MEMO_CLASSIFY_SUPERSEDED]) 새 메모로 다시 분류한다.
      * 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 만들지 않는다.
      * 카테고리가 있는 정리 실패 저장물의 다시 정리가 이어지는 벡터 작업을 진행 중일 때도 만들지 않는다.
      *
@@ -264,7 +264,7 @@ class ItemWriteService(
         val active = jobRepository.findLatestAnalyze(itemId)
             ?.takeIf { it.status.isActive && it.reason == JobReason.MEMO_CLASSIFY }
             ?: return false
-        return jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now) ==
+        return jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED, null, now) ==
             1
     }
 
@@ -286,14 +286,14 @@ class ItemWriteService(
         val active = latest?.takeIf { it.status.isActive }
         if (active != null) {
             if (active.reason != JobReason.MEMO_CLASSIFY) return null
-            jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now)
+            jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED, null, now)
         }
         return createAnalyzeJob(itemId, JobReason.MEMO_CLASSIFY, now)
     }
 
     /**
      * 정리 5분 마감([ProcessingDeadline]) 예약 작업의 저장물 하나. 처음 정리 · 다시 정리를 요청하고 마감이 지났는데 정리 완료가 아니면, 남은
-     * 처음 정리 · 다시 정리 작업(정리 · 벡터)을 [AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT] 로 끝내고 저장물을 정리 실패(일시적 오류)로
+     * 처음 정리 · 다시 정리 작업(정리 · 벡터)을 [ItemJobError.PROCESSING_TIME_LIMIT] 로 끝내고 저장물을 정리 실패(일시적 오류)로
      * 바꾼다. 한 트랜잭션이라 정리 실패가 된 저장물의 다시 정리(I-3)는 바로 받는다. 끝낸 작업의 늦은 결과는 차례 확인에 걸려 저장되지 않는다.
      *
      * - 정리 중: 진행 중인 작업이 없어도(작업은 끝났는데 정리 중에 남음) 대상이다
@@ -316,7 +316,7 @@ class ItemWriteService(
         if (!deadline.isOver(requestedAt, member, now)) return null
         val processing = active.filter { it.reason.isProcessing }
         val ended = processing.count {
-            jobRepository.failUnfinished(it.id!!, AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, null, now) == 1
+            jobRepository.failUnfinished(it.id!!, ItemJobError.PROCESSING_TIME_LIMIT, null, now) == 1
         }
         if (ended == 0 && item.processStatus == ProcessStatus.FAILED && item.failCode == ItemFailReason.TEMPORARY) {
             return null

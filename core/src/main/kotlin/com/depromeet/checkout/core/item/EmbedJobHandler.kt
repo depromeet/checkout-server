@@ -1,6 +1,5 @@
 package com.depromeet.checkout.core.item
 
-import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobHandler
 import com.depromeet.checkout.core.job.JobReason
@@ -28,7 +27,7 @@ import java.time.Clock
  * 정리가 끝난 저장물(메모 변경 등)은 그대로 둔다. 이때도 요약도 메모도 없는 저장물의 벡터는 지운다(외부 호출이 없는 일이다).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리 벡터 작업은 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
- * ([AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 실행할 때와 결과를 저장하기 전에 본다([RetryProgress]).
+ * ([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 실행할 때와 결과를 저장하기 전에 본다([RetryProgress]).
  *
  * 정리 실패 저장물은 다시 정리를 요청하고 5분 마감([ProcessingDeadline])이 지났으면 정리 완료로 바꾸지 않고(벡터는 저장한다), 성공하든
  * 실패하든 정리 실패(일시적 오류)로 끝낸다. 마감 예약 작업보다 이 작업이 먼저 끝나면 예약 작업은 진행 중인 작업이 없어 이 저장물을 다시 보지
@@ -46,9 +45,9 @@ class EmbedJobHandler(
 
     override fun handle(job: ProcessingJob): JobResult {
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
-            ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
+            ?: throw JobFailure(ItemJobError.ITEM_DELETED, retryable = false)
         val keepsCollection = job.reason == JobReason.RETRY && item.keepsCollectionOnRetry()
-        if (keepsCollection) checkRetryConsent(job, item.memberId)
+        if (keepsCollection) consentService.checkRetryConsent(job, item.memberId, log)
         if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 벡터 만들기를 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult {
@@ -61,11 +60,11 @@ class EmbedJobHandler(
         val embedding = text?.let { embed(job, item, it) }
         return JobResult {
             val now = clock.instant()
-            if (keepsCollection) checkRetryConsent(job, item.memberId)
+            if (keepsCollection) consentService.checkRetryConsent(job, item.memberId, log)
             // 벡터를 만드는 동안 메모가 지워졌을 수 있어, 저장할지 지울지는 지금의 저장물로 정한다. 행을 잠가, 읽고 저장하는 사이에
             // 메모가 지워지고 그 벡터 작업이 먼저 끝나 지운 메모의 벡터가 뒤늦게 저장되는 일을 막는다.
             val current = itemRepository.findByIdLocked(item.id)?.takeIf { it.deletedAt == null }
-                ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
+                ?: throw JobFailure(ItemJobError.ITEM_DELETED, retryable = false)
             // 벡터를 만든 요약 · 메모가 그사이 바뀌었으면 저장도 정리 마무리도 하지 않는다. 그 변경이 만든 벡터 작업이 맡는다.
             // 버전으로 비교하지 않는다. 카테고리 직접 고르기는 version 을 올리지만 벡터 작업을 만들지 않는다.
             val stale = hasContent(current) && (current.summary != item.summary || current.memo != item.memo)
@@ -88,8 +87,8 @@ class EmbedJobHandler(
 
     /** 정리를 마무리할 벡터 작업이 끝내 실패하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
     override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
-        if (failure.errorCode == ERROR_ITEM_DELETED ||
-            failure.errorCode == AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN
+        if (failure.errorCode == ItemJobError.ITEM_DELETED ||
+            failure.errorCode == ItemJobError.RETRY_WITHDRAWN
         ) {
             return emptyList()
         }
@@ -127,14 +126,6 @@ class EmbedJobHandler(
         return consentService.keptAiTransferConsent(item.memberId, latest.createdAt, null)
     }
 
-    /** 컬렉션에 남긴 다시 정리를 요청한 뒤 동의를 줄곧 유지했는지 본다. 철회한 적이 있으면 결과 없이 끝낸다. */
-    private fun checkRetryConsent(job: ProcessingJob, memberId: Long) {
-        if (!consentService.keptAiTransferConsent(memberId, job.createdAt, null)) {
-            log.info("다시 정리를 요청한 뒤 철회해 결과 없이 끝낸다: jobId={}, savedItemId={}", job.id, job.savedItemId)
-            throw JobFailure(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, retryable = false)
-        }
-    }
-
     /**
      * 요약도 메모도 없는 저장물에 남은 벡터(지운 메모로 만든 것)를 지운다. 외부 호출 없이 저장소만 읽고 지운다.
      * 읽은 버전 이하로 만든 벡터만 지워, 그 뒤 다시 쓴 메모로 만든 벡터는 남긴다.
@@ -145,15 +136,12 @@ class EmbedJobHandler(
     }
 
     private fun embed(job: ProcessingJob, item: SavedItem, text: String): SavedItemEmbedding {
-        val response = try {
+        val response = llmErrorAsJobFailure {
             llmService.embed(
                 memberId = item.memberId,
                 request = EmbeddingRequest(EmbeddingTask.DOCUMENT, text, title = item.title),
                 processingJobId = job.id,
             )
-        } catch (e: AppException) {
-            val code = e.errorCode as? LlmError ?: throw e
-            throw JobFailure(code.name, retryable = code != LlmError.LLM_LIMIT_EXCEEDED, cause = e)
         }
         return SavedItemEmbedding(
             savedItemId = item.id!!,
@@ -167,8 +155,6 @@ class EmbedJobHandler(
 
     companion object {
         private val log = LoggerFactory.getLogger(EmbedJobHandler::class.java)
-
-        const val ERROR_ITEM_DELETED = "ITEM_DELETED"
 
         /** 벡터를 만들 재료(요약이나 메모)가 있는지. */
         fun hasContent(item: SavedItem): Boolean = !item.summary.isNullOrBlank() || !item.memo.isNullOrBlank()

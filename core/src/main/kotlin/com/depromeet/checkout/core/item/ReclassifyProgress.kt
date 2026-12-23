@@ -53,7 +53,7 @@ object ReclassifyTimeLimit {
     fun endedByWithdrawal(job: ProcessingJob, member: Member?, now: Instant): Boolean = when {
         job.status.isActive -> endsByWithdrawal(member, job.createdAt, now)
         job.status == JobStatus.FAILED ->
-            job.lastErrorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN ||
+            job.lastErrorCode == ItemJobError.RECLASSIFY_WITHDRAWN ||
                 withdrewBefore(member, job.createdAt, job.completedAt ?: job.statusChangedAt)
         else -> false
     }
@@ -98,9 +98,9 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                 }
                 latestJob.status == JobStatus.FAILED ->
                     // 새 메모 · 다시 정리로 대신해 끝낸 작업은 결과 없이 끝난 것이다.
-                    if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED) {
+                    if (latestJob.lastErrorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED) {
                         NONE
-                    } else if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN ||
+                    } else if (latestJob.lastErrorCode == ItemJobError.RECLASSIFY_WITHDRAWN ||
                         ReclassifyTimeLimit.withdrewBefore(
                             member,
                             latestJob.createdAt,
