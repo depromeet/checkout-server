@@ -3,7 +3,7 @@ package com.depromeet.checkout.core.chat
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.common.error.withoutForeignMessages
-import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ItemSearchService
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.metric.BehaviorEventName
@@ -20,7 +20,7 @@ import java.time.Duration
  *
  * 답변기 호출은 트랜잭션 밖에서 하고, 결과는 시도 번호가 맞을 때만 저장한다(저장소의 조건부 UPDATE).
  *
- * 답변 만들기: 질문 벡터로 내 저장물을 찾고([ItemService.searchRelated]), 기준값을 넘는 것이 없으면 LLM 을 부르지 않고
+ * 답변 만들기: 질문 벡터로 내 저장물을 찾고([ItemSearchService.searchRelated]), 기준값을 넘는 것이 없으면 LLM 을 부르지 않고
  * 관련 저장물 없음으로 답한다. 있으면 찾은 저장물만 답변기에 주고, 관련 저장물은 최대 [ChatAnswer.MAX_SOURCES] 개다.
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.requireAiTransferAllowed])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
  *
@@ -31,7 +31,7 @@ import java.time.Duration
 class ChatAnswerService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
-    private val itemService: ItemService,
+    private val itemSearchService: ItemSearchService,
     private val answerer: ChatAnswerer,
     private val consentService: MemberConsentService,
     private val behaviorEventService: BehaviorEventService,
@@ -121,7 +121,7 @@ class ChatAnswerService(
     private fun answer(memberId: Long, message: ChatMessage, question: String): ChatAnswer? {
         val messageId = message.id!!
         consentService.requireAiTransferAllowed(memberId)
-        val hits = itemService.searchRelated(memberId, question, messageId, ChatAnswer.MAX_SOURCES)
+        val hits = itemSearchService.searchRelated(memberId, question, messageId, ChatAnswer.MAX_SOURCES)
         if (hits.isEmpty()) return ChatAnswer.notFound()
         if (!stillGenerating(message)) {
             log.info("차례가 지난 답변이라 답변기를 부르지 않는다: chatMessageId={}, attempt={}", messageId, message.attempt)

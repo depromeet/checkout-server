@@ -18,6 +18,7 @@ import com.depromeet.checkout.core.common.awaitUntil
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.itemSearchService
 import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.job.FakeJobQueue
@@ -76,7 +77,7 @@ class WorkerSwitchTest {
     private val chatAnswerService = ChatAnswerService(
         chatRepository,
         chatMessageRepository,
-        itemService(clock = clock),
+        itemSearchService(clock = clock),
         FakeChatAnswerer(),
         MemberConsentService(FakeMemberRepository()),
         BehaviorEventService(FakeBehaviorEventRepository(), clock),

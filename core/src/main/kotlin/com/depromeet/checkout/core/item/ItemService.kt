@@ -8,9 +8,6 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.link.RegistrableDomains
-import com.depromeet.checkout.core.llm.EmbeddingRequest
-import com.depromeet.checkout.core.llm.EmbeddingTask
-import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.member.AiTransferConsentListener
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
@@ -39,8 +36,6 @@ class ItemService(
     private val memberRepository: MemberRepository,
     private val consentService: MemberConsentService,
     private val behaviorEventService: BehaviorEventService,
-    private val llmService: LlmService,
-    private val searchSettings: ItemSearchSettings,
     private val deadline: ProcessingDeadline,
     private val memberAccountService: MemberAccountService,
     private val clock: Clock,
@@ -254,34 +249,6 @@ class ItemService(
         if (item.memo == newMemo) return newMemo
         writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it) }
         return newMemo
-    }
-
-    /**
-     * 채팅 검색. 질문 벡터를 만들어(외부 호출, 트랜잭션 없음) [memberId] 의 지우지 않은 저장물 중 기준값을 넘는 것을
-     * 관련도순으로 [limit] 개까지 돌려준다. 질문 벡터의 사용량은 [chatMessageId] 로 기록한다.
-     * 외부 AI 전송 동의 확인은 부르는 쪽(채팅 답변)이 한다.
-     */
-    fun searchRelated(memberId: Long, question: String, chatMessageId: Long, limit: Int): List<ItemSearchHit> {
-        val query = llmService.embed(
-            memberId = memberId,
-            request = EmbeddingRequest(EmbeddingTask.QUERY, question),
-            chatMessageId = chatMessageId,
-        ).vector
-        return savedItemRepository.findEmbeddings(memberId)
-            .mapNotNull { embedding ->
-                cosineSimilarity(query, embedding.vector)
-                    ?.takeIf { it > searchSettings.minSimilarity }
-                    ?.let { embedding.savedItemId to it }
-            }
-            .sortedByDescending { it.second }
-            .take(limit)
-            .mapNotNull { (itemId, similarity) ->
-                // 벡터를 읽은 뒤 지워졌을 수 있어 다시 거른다.
-                savedItemRepository.findMine(memberId, itemId)
-                    ?.let {
-                        ItemSearchHit(it, savedItemRepository.findKeywords(itemId).map { k -> k.keyword }, similarity)
-                    }
-            }
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).

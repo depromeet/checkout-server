@@ -32,8 +32,9 @@ class ItemMemoEmbeddingTest {
     private val jobs = FakeProcessingJobRepository()
     private val embeddingClient = FakeEmbeddingClient(vectorOf = { floatArrayOf(1f, 0f) })
     private val usages = FakeLlmUsageRepository()
-    private val service =
-        itemService(items, members, jobs, embeddingClient = embeddingClient, usages = usages, clock = clock)
+    private val service = itemService(items, members, jobs, clock = clock)
+    private val searchService =
+        itemSearchService(items, members, embeddingClient = embeddingClient, usages = usages, clock = clock)
     private val handler = EmbedJobHandler(
         items,
         jobs,
@@ -179,7 +180,7 @@ class ItemMemoEmbeddingTest {
         return jobs.findById(job.id)!!
     }
 
-    private fun search(): List<Long> = service.searchRelated(memberId, "성수동 카페", 1, 5).map { it.item.id!! }
+    private fun search(): List<Long> = searchService.searchRelated(memberId, "성수동 카페", 1, 5).map { it.item.id!! }
 
     companion object {
         private val NOW = Instant.parse("2026-12-09T03:00:00Z")

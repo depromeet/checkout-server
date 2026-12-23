@@ -14,7 +14,7 @@ import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.awaitUntil
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.SavedItemEmbedding
-import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.item.itemSearchService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
@@ -64,7 +64,7 @@ class ExecutorChatAnswerRunnerTest {
         ChatAnswerService(
             chatRepository,
             messageRepository,
-            itemService(items = items, clock = clock),
+            itemSearchService(items = items, clock = clock),
             blockingAnswerer,
             MemberConsentService(
                 FakeMemberRepository().apply {
