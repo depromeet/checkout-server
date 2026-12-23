@@ -48,10 +48,9 @@ class PublicAddressOnlyTest {
         assertInternal(
             expected = false,
             "2606:4700:4700::1111",
-            "fbff::1",
-            "2001:1::1",
-            "2003::1",
-            "64:ff9c::1",
+            // ULA, 링크로컬, Teredo, 6to4, NAT64, IPv4-compatible 의 바로 앞뒤
+            "fbff::1", "fe00::1", "fe7f::1", "2000:ffff::1", "2001:1::1", "2001:ffff::1", "2003::1",
+            "64:ff9a::1", "64:ff9c::1", "::1:0:0",
         )
     }
 
