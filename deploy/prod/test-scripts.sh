@@ -132,6 +132,10 @@ contains "$work/out" "KAKAO_CLIENT_ID" "write-env: 없는 선택 값은 이름�
 contains "$work/out" "앱이 뜨지 않음" "write-env: 기동에 필요한 값이 없으면 앱이 뜨지 않는다고 알림"
 grep "앱이 뜨지 않음" "$work/out" | grep -qF "KAKAO_ALLOWED_REDIRECT_URIS" || fail "write-env: 카카오 앱 정보가 없으면 기동을 막는 값으로 알림"
 grep "앱이 뜨지 않음" "$work/out" | grep -qF "KAKAO_ADMIN_KEY" && fail "write-env: 어드민 키는 기동을 막지 않음"
+for name in APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY; do
+  grep "아직 SSM 에 없는 값" "$work/out" | grep -qF "$name" || fail "write-env: 없는 애플 값($name)의 이름을 알림"
+  grep "앱이 뜨지 않음" "$work/out" | grep -qF "$name" && fail "write-env: 애플 값($name)은 기동을 막지 않음"
+done
 contains "$work/aws-args" "--with-decryption" "write-env: SecureString 을 복호화해 받음"
 [[ -z $(find "$work/srv" -name '.env*.*') ]] || fail "write-env: 임시 파일을 남기지 않음"
 

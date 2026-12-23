@@ -13,6 +13,7 @@ import com.depromeet.checkout.core.member.findMemberOrReject
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.WithdrawalReasonService
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
 
@@ -34,6 +35,7 @@ class AuthService(
      * 제공자 로그인 화면에서 받아 온 값([authorization])으로 로그인한다. 처음 보는 제공자 계정이면 가입시킨다.
      * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 가입은 [MemberAccountService.signUp] 이 한 번에 커밋한다.
      * 같은 제공자 계정의 첫 로그인이 동시에 와서 가입이 겹치면, 늦은 쪽은 먼저 가입한 회원으로 로그인하고 새 회원이 아니다.
+     * 제공자가 연결 끊기용 토큰을 주면(애플) 로그인할 때마다 새것으로 덮어쓴다. 저장이 실패하면 우리 토큰을 주지 않고 실패하고, 다시 로그인하면 채워진다.
      */
     fun login(provider: AuthProvider, authorization: OAuthAuthorization): LoginResult {
         val client = checkNotNull(oauthClients[provider]) { "로그인 제공자 구현이 없다: $provider" }
@@ -47,6 +49,12 @@ class AuthService(
             null -> findCredentialMember(credential!!.memberId)
         }
         val memberId = member.id!!
+        val oauthToken = user.oauthToken
+        if (oauthToken != null &&
+            !memberAccountService.saveOAuthToken(user.provider, user.providerUserId, oauthToken)
+        ) {
+            throw AppException(AuthError.AUTH_UNAUTHORIZED, "로그인하는 사이 탈퇴해 제공자 토큰을 저장하지 못했다: memberId=$memberId")
+        }
         return LoginResult(
             memberId = memberId,
             newMember = signUp is SignUpResult.SignedUp,
@@ -56,14 +64,23 @@ class AuthService(
     }
 
     /**
-     * 애플이 보낸 서버 알림을 처리한다. [payload] 는 애플이 서명한 JWT 다. 아직 구현하지 않아 모두 거절한다(#285).
-     *
-     * 구현할 때 지킬 것: 서명 검증과 알림 해석은 `infra/external/apple` 이 구현하는 경계 인터페이스에 두고, 여기서는 그 결과로 회원을 찾는다.
-     * 연결 끊김 · 애플 계정 삭제면 그 회원의 리프레시 토큰을 지우고([TokenService] 에 맡긴다) 탈퇴 처리는 하지 않는다.
-     * 이메일 전달 변경은 기록만 한다. 탈퇴했거나 모르는 사용자면 아무것도 하지 않는다.
+     * 애플 서버 알림을 처리한다. [payload] 는 애플이 서명한 JWT 다.
+     * 사용자가 애플에서 우리 앱 연결을 끊었거나 애플 계정을 지웠으면 그 회원을 모든 기기에서 로그아웃시킨다.
+     * 우리 서비스에서 탈퇴한 것은 아니라 탈퇴 처리는 하지 않는다. 탈퇴했거나 모르는 사용자의 알림은 무시한다.
+     * 우리가 탈퇴 때 연결을 끊어도 애플이 알림을 보내고, 같은 알림이 여러 번 올 수 있어 몇 번 와도 결과가 같다.
      */
-    fun receiveAppleNotification(payload: String): Unit =
-        throw AppException(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, "애플 서버 알림을 아직 구현하지 않았다")
+    fun receiveAppleNotification(payload: String) {
+        val notification = appleClient().readNotification(payload)
+        val memberId = memberRepository.findActiveCredential(AuthProvider.APPLE, notification.providerUserId)?.memberId
+        val logout = notification.type == AppleNotificationType.CONSENT_REVOKED ||
+            notification.type == AppleNotificationType.ACCOUNT_DELETED
+        if (memberId == null || !logout) {
+            log.info("애플 알림을 받았지만 바꿀 것이 없어 넘어간다: vendorType={}, memberId={}", notification.type, memberId)
+            return
+        }
+        val deleted = tokenService.logoutAll(memberId)
+        log.info("애플 알림으로 회원을 로그아웃시켰다: vendorType={}, memberId={}, count={}", notification.type, memberId, deleted)
+    }
 
     /**
      * 탈퇴한다(A-8). 제공자 연결을 끊고, 회원을 탈퇴 상태로 바꾸며 로그인 수단을 끊고, 회원의 리프레시 토큰을 모두 지운다.
@@ -92,9 +109,16 @@ class AuthService(
         withdrawalReasonService.record(WithdrawalReason.entries.filter { it in reasons }.map { it.name }, withdrawnAt)
     }
 
+    private fun appleClient(): AppleLoginClient =
+        checkNotNull(oauthClients[AuthProvider.APPLE] as? AppleLoginClient) { "로그인 제공자 구현이 없다: APPLE" }
+
     private fun signUp(user: OAuthUser): SignUpResult =
         memberAccountService.signUp(user.provider, user.providerUserId, user.nickname, user.email, clock.instant())
 
     private fun findCredentialMember(memberId: Long): Member =
         checkNotNull(memberRepository.findById(memberId)) { "로그인 수단의 회원이 없다: $memberId" }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(AuthService::class.java)
+    }
 }

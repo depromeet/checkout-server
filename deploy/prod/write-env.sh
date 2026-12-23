@@ -21,9 +21,10 @@ required=(SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JW
 # 사람이 put-param.sh 로 넣는 값. 없어도 .env 는 만들고 이름만 알린다.
 # 이 중 카카오 앱 정보 셋이 없거나 LLM 키가 하나도 없으면 운영 프로필 앱은 뜨지 않는다(KakaoConfiguration, LlmClientConfiguration).
 # compose.yaml 이 ${이름:-} 로 없어도 되게 읽는 값(DEV_LOKI_PASSWORD: 개발 로그를 읽는 비밀번호)도 여기 둔다.
+# 애플 값(APPLE_* · CREDENTIAL_ENCRYPTION_KEY)이 없으면 앱은 뜨고 애플 로그인만 실패한다(AppleConfiguration).
 # TRACING_ENABLED · TRACING_DB_ENABLED 는 운영 트레이싱을 끄는 스위치다. 없으면 켜진 채다(application-prod.yml).
 startup=(KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS)
-optional=(KAKAO_ADMIN_KEY ANTHROPIC_API_KEY GEMINI_API_KEY DEV_LOKI_PASSWORD TRACING_ENABLED TRACING_DB_ENABLED)
+optional=(KAKAO_ADMIN_KEY APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY ANTHROPIC_API_KEY GEMINI_API_KEY DEV_LOKI_PASSWORD TRACING_ENABLED TRACING_DB_ENABLED)
 
 if [[ $EUID -ne 0 && -z ${CHECKOUT_ALLOW_NONROOT:-} ]]; then
   echo "root 로 실행하세요: sudo $0" >&2

@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.OAuthToken
 import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAgreement
 import org.springframework.stereotype.Repository
@@ -28,6 +29,15 @@ class JpaMemberRepository(
 
     override fun findCredentials(memberId: Long): List<MemberCredential> =
         credentialJpaRepository.findByMemberId(memberId).map { it.toDomain() }
+
+    @Transactional
+    override fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken): Boolean =
+        credentialJpaRepository.updateActiveToken(
+            provider,
+            providerUserId,
+            token.encryptedRefreshToken,
+            token.clientId,
+        ) > 0
 
     override fun findSameAccountMemberIds(memberId: Long): Set<Long> =
         credentialJpaRepository.findSameAccountMemberIds(memberId).toSet()

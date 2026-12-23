@@ -36,9 +36,12 @@ class AuthController(private val authService: AuthService, private val tokenServ
     )
 
     @Operation(
-        summary = "애플 로그인 (준비 중)",
-        description = "아직 구현하지 않아 요청 형식이 맞아도 400 AUTH_PROVIDER_NOT_SUPPORTED 다. 요청 · 응답 모양만 정해 두었다. " +
-            "애플 인가 코드로 로그인하고, 처음 보는 애플 계정이면 가입시킨다. 응답과 그 밖의 오류 코드는 카카오 로그인과 같다.",
+        summary = "애플 로그인",
+        description = "애플 인가 코드로 로그인한다. 처음 보는 애플 계정이면 가입시킨다. 응답은 카카오 로그인과 같다. " +
+            "redirectUri 가 서버의 허용 목록에 글자 그대로 없으면 애플을 부르지 않고 400 AUTH_REDIRECT_URI_NOT_ALLOWED. " +
+            "인가 코드를 쓸 수 없으면(만료 · 재사용 · 주소 불일치) 400 AUTH_INVALID_OAUTH_CODE. " +
+            "애플 호출 한도를 넘으면 503 AUTH_OAUTH_RATE_LIMITED, 애플에 닿지 못했거나 서버의 애플 설정이 잘못됐으면 " +
+            "503 AUTH_OAUTH_UNAVAILABLE 이다. 인가 코드는 한 번만 쓸 수 있어, 실패하면 애플 로그인을 처음부터 다시 한다.",
     )
     @PostMapping("/apple/login")
     fun appleLogin(@Valid @RequestBody request: AppleLoginRequest): ApiResponse<LoginResponse> = ApiResponse(
@@ -51,9 +54,9 @@ class AuthController(private val authService: AuthService, private val tokenServ
     )
 
     @Operation(
-        summary = "애플 서버 알림 (준비 중)",
-        description = "애플이 부르는 API 다. 웹 · 앱은 부르지 않는다. 사용자가 애플 쪽에서 우리 앱 연결을 끊거나 애플 계정을 지우면 온다. " +
-            "아직 구현하지 않아 요청 형식이 맞아도 400 AUTH_PROVIDER_NOT_SUPPORTED 다.",
+        summary = "애플 서버 알림",
+        description = "애플 서버가 부른다. 웹 · 앱은 부르지 않는다. 사용자가 애플에서 연결을 끊거나 애플 계정을 지우면 그 회원을 로그아웃시킨다. " +
+            "애플이 서명한 알림이 아니면 400 AUTH_INVALID_OAUTH_CODE.",
     )
     @PostMapping("/apple/notifications")
     @ResponseStatus(HttpStatus.NO_CONTENT)

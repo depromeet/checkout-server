@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional
 /**
  * 탈퇴를 저장한다. 회원 상태 · 로그인 수단 끊기([MemberAccountService.withdraw])와 리프레시 토큰 삭제를 한 트랜잭션으로 커밋한다.
  *
- * [AuthService.withdraw] 는 카카오 연결 끊기(외부 호출)를 트랜잭션 밖에서 먼저 부르고 이 서비스를 부른다.
+ * [AuthService.withdraw] 는 카카오 · 애플 연결 끊기(외부 호출)를 트랜잭션 밖에서 먼저 부르고 이 서비스를 부른다.
  * 같은 빈 안에서 부르면 `@Transactional` 이 걸리지 않아 나눴다. 이유는 docs/architecture.md 7장 "회원 구현 규칙".
  */
 @Service

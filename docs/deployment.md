@@ -71,6 +71,11 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 앱, 서버 | 카카오 로그인 앱의 REST API 키와 클라이언트 시크릿. 이 둘과 `KAKAO_ALLOWED_REDIRECT_URIS` 중 하나라도 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 로그인만 실패한다 |
 | `KAKAO_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 카카오 콘솔에 등록한 값과 같아야 한다. 요청 값이 목록의 값과 글자 그대로 같을 때만 카카오와 교환한다 |
 | `KAKAO_ADMIN_KEY` | 앱, 서버 | 카카오 앱 어드민 키. 탈퇴할 때 카카오 연결 끊기에 쓴다. 비어 있으면 연결 끊기를 건너뛰고 경고를 남기며, `dev`·`prod`는 시작할 때도 경고를 남긴다(기동은 한다) |
+| `APPLE_TEAM_ID` | 앱, 서버 | 애플 개발자 팀 ID. 개발 · 운영이 같다. 애플 값 다섯과 `CREDENTIAL_ENCRYPTION_KEY` 중 하나라도 비어 있거나 읽을 수 없으면 어느 환경이든 경고를 남기고 뜨며, 애플 로그인 · 탈퇴 · 알림만 503으로 실패한다 |
+| `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | 앱, 서버 | 애플 로그인용 `.p8` 키의 Key ID와, `.p8` 파일을 base64 한 줄로 바꾼 값(`base64 < 키.p8 \| tr -d '\n'`). 환경마다 다른 키를 쓴다 |
+| `APPLE_WEB_CLIENT_ID` | 앱, 서버 | 그 환경의 웹 로그인용 Services ID. 앱의 Bundle ID가 아니다. 이 값에 발급된 토큰만 받는다 |
+| `APPLE_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 애플 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 애플 콘솔의 Services ID에 등록한 Return URL과 같아야 하고, 글자 그대로 같을 때만 애플과 교환한다. 애플은 `localhost`와 `http` 주소를 받지 않는다. |
+| `CREDENTIAL_ENCRYPTION_KEY` | 앱, 서버 | DB에 저장하는 애플 토큰을 암호화하는 키. Base64 로 32바이트(`openssl rand -base64 32`). 환경마다 다르게 만든다. 바꾸면 저장한 토큰을 풀 수 없어, 애플 회원은 다시 로그인해야 탈퇴할 수 있다 |
 | `JWT_SECRET` | 앱, 서버 | 액세스 토큰 서명 키(HS256). Base64 로 32바이트 이상. 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 임시 키로 뜬다(재시작하면 토큰 무효). 바꾸면 발급한 액세스 토큰이 모두 무효가 된다 |
 | `JWT_ACCESSTOKENVALIDITY` | 앱(선택) | 액세스 토큰 유효 시간(`jwt.access-token-validity`). 기본 `30m`. `24h`처럼 적는다. 개발 서버에서만 늘리려면 개발 서버 `.env`에만 넣는다. 운영 `.env`는 SSM에서 만들어 영향이 없다 |
 | `AUTH_REFRESH_TOKEN_REUSE_GRACE` | 앱(선택) | 재발급으로 폐기된 리프레시 토큰이 이 시간 안에 다시 오면 동시 재발급으로 보고 새 토큰 쌍을 준다. 지나서 오면 탈취로 보고 그 토큰과 같은 로그인 묶음의 리프레시 토큰을 지운다. 기본 `30s` |
@@ -188,7 +193,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 - 운영 계정 관리자 권한이 있는 AWS CLI 프로필(기본 이름 `checkout-prod`)과 Terraform 1.11 이상이 필요하다.
 - 계정 ID·메일 주소는 디렉터리마다 `terraform.tfvars`, state 버킷 이름은 `terraform/prod/backend.hcl`에 둔다. 둘 다 커밋하지 않고, 같은 이름의 `.example` 파일을 복사해 채운다. provider는 `account_id`가 아닌 계정에 적용하지 않는다.
 - state에 비밀값이 남지 않게, 액세스 키·활성화 코드처럼 만들 때 비밀값이 나오는 것은 Terraform 말고 CLI로 발급한다.
-- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·LLM 키, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
+- 앱 환경변수: 비밀이 아닌 설정은 String, `JWT_SECRET`·`DB_PASSWORD`·`GRAFANA_ADMIN_PASSWORD`는 Terraform이 임시 무작위 값을 쓰기 전용 인자(`value_wo`)로 넣어 plan·state에 값이 남지 않는다. 사람이 정하는 값(카카오·애플·LLM 키, `CREDENTIAL_ENCRYPTION_KEY`, SQS 액세스 키, `KAKAO_ALLOWED_REDIRECT_URIS`, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)은 `terraform/scripts/put-param.sh <이름>`으로 넣는다. 값을 인자·화면에 남기지 않고, 테스트는 `terraform/scripts/test-put-param.sh`이고 CI `docs` 잡이 돌린다.
 
 **운영 서버 접속** (`prod/server`)
 
@@ -332,16 +337,16 @@ docker stats --no-stream                            # 메모리 확인
 
 개발 서버 로그는 운영 Grafana(아래 "운영 서버 관측"의 Grafana 접속)의 대시보드 목록에서 `개발` 폴더 → `개발 로그`로 본다. 운영 로그는 `운영` 폴더 → `운영 로그`다. 두 화면 모두 위쪽에서 도메인을 고른 뒤 수준과 검색어(대소문자 구분 없음)로 거르고, `운영 로그`는 컨테이너도 고른다. 줄은 "도메인 · 위치 · 메시지 (예외 종류)"로 보이고, 줄을 누르면 스택 트레이스 같은 나머지 내용이 펼쳐진다. 앱은 직접 만들지 않은 예외의 메시지를 뺀 사본(`MessageRemovedException`, 메시지는 원래 클래스 이름)을 스택으로 붙이므로, 예외 종류가 이 이름이면 화면은 메시지(원래 클래스 이름)를 예외 종류로 보인다. 이 조건은 두 대시보드에 같게 있고 `test-scripts.sh`가 확인한다.
 
-- 도메인은 core 기능 이름(chat·item·member·job·llm·metric)이다. `link`는 저장물과, `auth`는 회원과 함께 보려고 item · member에 넣는다. 그 밖의 우리 코드는 `common`, Spring 같은 라이브러리는 `기타`다. 에러 응답 줄은 에러 코드(`ITEM_…` → item, `AUTH_…` → member)로, 예외가 붙은 줄은 스택 트레이스에서 처음 나오는 우리 코드로, 나머지는 로그를 남긴 클래스의 패키지로 정한다. 연동 코드는 쓰는 기능에 넣는다(카카오·JWT → member, 링크 → item, SQS·워커·예약 작업 → job, LLM 연동 → llm).
+- 도메인은 core 기능 이름(chat·item·member·job·llm·metric)이다. `link`는 저장물과, `auth`는 회원과 함께 보려고 item · member에 넣는다. 그 밖의 우리 코드는 `common`, Spring 같은 라이브러리는 `기타`다. 에러 응답 줄은 에러 코드(`ITEM_…` → item, `AUTH_…` → member)로, 예외가 붙은 줄은 스택 트레이스에서 처음 나오는 우리 코드로, 나머지는 로그를 남긴 클래스의 패키지로 정한다. 연동 코드는 쓰는 기능에 넣는다(카카오·애플·JWT → member, 링크 → item, SQS·워커·예약 작업 → job, LLM 연동 → llm).
 - 위치는 예외가 붙은 줄이면 그 우리 코드 줄(`클래스.메서드(파일:줄)`), 아니면 로그를 남긴 클래스다.
 - 도메인은 로그에 저장된 값이 아니라 화면이 줄마다 계산한다. core에 기능 패키지를 새로 만들면 두 대시보드의 도메인 목록(`domain` 변수)에 더한다. 다른 도메인에 넣으려면 `link` · `auth`처럼 규칙에서 그 도메인으로 바꾼다. 둘 다 하지 않으면 그 기능의 로그는 도메인 `All`에서만 보인다.
 - 도메인을 정하는 규칙은 두 대시보드의 질의 네 곳(대시보드마다 건수 그래프·로그 목록)에 똑같이 들어 있다. 규칙을 고치면 네 곳을 같이 고친다. 한 곳만 고치면 건수와 목록이 다르게 나뉜다.
 
-**외부 API 실패 · 재호출**: 외부 API(Claude · Gemini · 링크 사이트 · 카카오) 호출이 얼마나 실패하고, 그 때문에 서버가 정리 작업을 얼마나 다시 돌렸는지 센다. 서버마다 따로 있다. `운영` 폴더 → `운영 외부 API 실패 · 재호출`은 운영 `Loki`만, `개발` 폴더 → `개발 외부 API 실패 · 재호출`은 `Loki (개발)`만 읽어 두 서버 숫자가 섞이지 않는다. 고를 것 없이 기간만 바꿔 본다.
+**외부 API 실패 · 재호출**: 외부 API(Claude · Gemini · 링크 사이트 · 카카오 · 애플) 호출이 얼마나 실패하고, 그 때문에 서버가 정리 작업을 얼마나 다시 돌렸는지 센다. 서버마다 따로 있다. `운영` 폴더 → `운영 외부 API 실패 · 재호출`은 운영 `Loki`만, `개발` 폴더 → `개발 외부 API 실패 · 재호출`은 `Loki (개발)`만 읽어 두 서버 숫자가 섞이지 않는다. 고를 것 없이 기간만 바꿔 본다.
 
 - 외부 API 재호출: 링크 정리(분석 · 임베딩) 중 외부 API가 실패하면 서버가 그 작업을 처음부터 다시 돌린다. 처음 시도까지 합쳐 `JOB_MAX_ATTEMPTS`(기본 3)번까지다. 다시 돌린 횟수를 원인(LLM 응답 없음 · 오류, LLM 호출 한도, 링크 사이트 응답 없음 · 오류, 링크 사이트 호출 한도)별로 센다. 작업 단위로 세므로 개별 HTTP 호출 수와는 다르다.
 - 재호출 끝에 정리 실패: 위 원인으로 시도 횟수를 다 써서 정리 실패로 끝난 작업이다. 사용자 화면에 정리 실패로 보인다.
-- 외부 API 호출 실패: Claude · Gemini · Gemini 임베딩 · 카카오 로그인(토큰 발급 · 사용자 조회) · 카카오 탈퇴(연결 끊기) 호출 실패를 서비스와 종류(호출 실패 · 호출 한도 초과 · 크레딧 소진)별로 센다. 카카오는 서버가 다시 호출하지 않아(로그인은 사용자가 다시 한다) 재호출에는 없다. 링크 받기 실패는 따로 로그를 남기지 않아 재호출 원인으로만 보인다. 카카오 인가 코드 거절은 사용자 쪽 사정이라 넣지 않는다.
+- 외부 API 호출 실패: Claude · Gemini · Gemini 임베딩 · 카카오 로그인(토큰 발급 · 사용자 조회) · 카카오 탈퇴(연결 끊기) · 애플 로그인(공개 키 조회 · 토큰 발급) · 애플 탈퇴(연결 끊기) 호출 실패를 서비스와 종류(호출 실패 · 호출 한도 초과 · 크레딧 소진)별로 센다. 카카오 · 애플은 서버가 다시 호출하지 않아(로그인은 사용자가 다시 한다) 재호출에는 없다. 링크 받기 실패는 따로 로그를 남기지 않아 재호출 원인으로만 보인다. 카카오 · 애플의 인가 코드 · 신원 토큰 거절은 사용자 쪽 사정이라 넣지 않는다.
 - Claude → Gemini 대체 호출: Claude 크레딧 · 지출 한도가 소진돼 Gemini 로 넘긴 횟수다.
 - 외부 API와 상관없이 다시 돌리는 경우(분석 중 메모 수정 충돌 `ITEM_VERSION_CONFLICT`, 우리 코드 오류 `JOB_UNEXPECTED_ERROR`)는 세지 않는다. 같은 서버의 로그 화면(`운영 로그` · `개발 로그`)에서 찾는다.
 - 성공한 호출은 로그로 남기지 않아 비율(재호출 / 전체 호출)은 보지 못하고 건수만 본다. 사용자가 누르는 다시 정리 · 다시 묻기도 세지 않는다.
@@ -464,7 +469,7 @@ journalctl CONTAINER_NAME=checkout-app-1 -n 50    # 컨테이너별 로그(worke
   - 앱이 한 번도 뜨지 않은 새 DB는 스키마가 없어 `deploy.sh`가 덤프를 건너뛴다(덤프할 것이 없다). 스키마는 앱이 뜨면서 Flyway로 만든다.
 - 새 이미지 배포와 되돌리기는 `deploy.sh`로 한다(아래 "운영 배포"). `.env`의 `APP_IMAGE_TAG`를 손으로 바꾸지 않는다.
 - SSM 값을 바꾼 뒤에는 `./write-env.sh`를 다시 실행하고 그 값을 쓰는 컨테이너를 다시 만든다(앱 값이면 `docker compose up -d --force-recreate --no-deps app worker`). 예외로 `DB_PASSWORD`는 postgres가 처음 초기화할 때만 쓰이므로, 바꾸려면 DB 안에서 `ALTER ROLE`로 먼저 바꾼 뒤 SSM 값을 맞춘다.
-- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). `${이름:-}`로 없어도 되게 읽는 값(`DEV_LOKI_PASSWORD`)은 선택 목록에 두어, 없으면 이름만 알린다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
+- `write-env.sh`는 필수 값(Terraform이 만드는 값, SQS 액세스 키, `DISCORD_WEBHOOK_URL`, Grafana 로그인 값 여섯 개)이 하나라도 SSM에 없으면 `.env`를 만들지 않고 실패한다(기존 `.env`는 그대로). Compose가 `${이름:?}`로 읽는 값은 모두 여기에 든다(`test-scripts.sh`가 확인). `${이름:-}`로 없어도 되게 읽는 값(`DEV_LOKI_PASSWORD`)은 선택 목록에 두어, 없으면 이름만 알린다(`test-scripts.sh`가 확인). 새 서버에서는 사람이 정하는 필수 값을 `put-param.sh`로 먼저 넣는다. 앱이 뜨지 못할 값(카카오 앱 정보 셋, LLM 키가 하나도 없음)이 비어 있으면 `.env`는 만들고 그 이름을 알린다. 이 값이 없으면 앱은 재시작을 반복한다. 애플 값과 `CREDENTIAL_ENCRYPTION_KEY`는 선택 목록이라 없으면 이름만 알린다. SSM은 빈 값을 저장할 수 없어 이름이 있으면 값도 있다.
 - 관측 설정(`observability/`)이나 `compose.yaml`·`Caddyfile`을 바꾼 배포는 파일을 올린 뒤 해당 컨테이너를 다시 만든다(`docker compose up -d --force-recreate alloy grafana` 등). `deploy.sh`는 `app` · `worker`만 다시 만들므로, 다른 서비스의 `compose.yaml` 설정(메모리 상한 등)은 그 서비스를 `--no-deps`로 다시 만들어야 걸린다. `postgres`를 다시 만들면 DB가 몇 초 끊기므로 새벽에 한다. 새로 생긴 컨테이너를 보는 관측 설정(상태 검사 · 지표 수집)은 그 컨테이너가 뜬 뒤에 `alloy` · `grafana`를 다시 만든다. 먼저 만들면 대상이 없어 경보가 울린다. 새 환경변수를 읽는 설정이면 위 `install.sh` 명령 뒤에 `&& cd /srv/checkout && docker compose up -d --no-deps <서비스>`를 붙여 한 명령으로 실행한다. 파일만 바뀐 채 컨테이너가 다시 켜지면(재부팅·메모리 부족) 옛 환경변수로 새 설정을 읽어 뜨지 못한다. `Caddyfile`이면 API 사이트까지 함께 뜨지 못한다. `caddy`는 `app`에 묶여 있어 `--no-deps`를 빼면 `.env`가 바뀐 `app`까지 다시 만들어진다.
 
 **DB 백업 확인**
@@ -669,7 +674,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 - 보기: Explore에서 앱 로그 원본 줄(`{container=~"checkout-(app|worker)-1"}`)을 펼치면 `traceId` 옆 "트레이스 보기"로 그 요청의 트레이스가 열린다. `운영 로그` 대시보드는 줄을 `도메인 · 위치 · 메시지`로 다시 써서 이 버튼이 없다. 줄을 펼쳐 `traceId` 값을 복사하고, Explore에서 데이터 소스 `Tempo`를 골라 그 값을 넣으면 열린다. 트레이스에서 구간을 고르면 "Logs for this span"으로 같은 `traceId`의 앱 로그를 본다. 직접 찾으려면 Explore에서 데이터 소스 `Tempo`를 고르고 Search에서 이름(`http post /api/v1/items` 등)이나 걸린 시간으로 찾는다.
 - 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`), 메서드(`ItemService.summary`처럼 `클래스.메서드`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다. 작업 트레이스의 서비스 이름은 `checkout-worker`, API · 채팅 답변은 `checkout-server`다.
 - 메서드 구간: core 서비스와 infra 경계 구현(저장소 · LLM 등)의 public 메서드를 다른 빈에서 부를 때마다 생기고, 그 메서드의 쿼리 · 외부 호출이 아래에 붙는다(`api`의 `MethodTracingConfig`). 같은 클래스 안에서 부른 메서드, `@Bean`으로 만든 닫힌 클래스(링크 수집기 등)는 구간이 없다. 목록 항목마다 불리는 계산 빈(`GuavaRegistrableDomains`)은 요청 하나에 구간이 백 개 넘게 생겨 뺀다. 메서드가 예외를 던지면 응답이 4xx여도 그 메서드 구간은 에러로 표시된다.
-- 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 로그인.
+- 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 · 애플 로그인.
 - 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업(멈춘 답변 정리 · 작업 다시 발행), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
 - 예외는 종류(`exception.type`)만 남는다. 예외 메시지 · 스택에는 외부 응답 본문이나 쿼리 값이 섞일 수 있어 Alloy가 Tempo로 넘기기 전에 지운다(`config.alloy`의 `scrub`). 스택은 같은 `traceId`의 앱 로그에서 본다.
 - 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너(app · worker)를 다시 만들므로 수 초 동안 API와 작업 처리가 멈춘다.

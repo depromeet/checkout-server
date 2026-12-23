@@ -1,0 +1,205 @@
+package com.depromeet.checkout.core.auth
+
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberStatus
+import com.depromeet.checkout.core.member.OAuthToken
+import com.depromeet.checkout.core.member.SignUpResult
+import com.depromeet.checkout.core.member.memberTermsService
+import com.depromeet.checkout.core.member.signedUpMember
+import org.junit.jupiter.api.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** [AuthService] 의 애플 로그인 · 탈퇴 · 애플 서버 알림. */
+class AppleLoginTest {
+    private val memberRepository = FakeMemberRepository()
+    private val refreshTokenRepository = FakeRefreshTokenRepository()
+    private val apple = FakeAppleLoginClient()
+    private val authService = authServiceWith(memberRepository)
+
+    @Test
+    fun `처음 보는 애플 계정이면 웹이 넘긴 이름으로 가입하고 애플 토큰을 저장한다`() {
+        apple.register("code", "apple-1", TOKEN, "relay@privaterelay.appleid.com")
+
+        val result = authService.login(AuthProvider.APPLE, web("code", name = "김나현"))
+
+        assertTrue(result.newMember)
+        assertTrue(result.termsAgreementRequired)
+        val member = memberRepository.findById(result.memberId)!!
+        assertEquals("김나현", member.nickname)
+        assertEquals("relay@privaterelay.appleid.com", member.email)
+        assertEquals(TOKEN, memberRepository.findActiveCredential(AuthProvider.APPLE, "apple-1")?.oauthToken)
+        assertEquals(1, refreshTokenRepository.findAll(result.memberId).size)
+    }
+
+    @Test
+    fun `애플이 이름과 이메일을 주지 않으면 기본 닉네임으로 가입한다`() {
+        apple.register("code", "apple-1", TOKEN)
+
+        val result = authService.login(AuthProvider.APPLE, web("code", name = null))
+
+        val member = memberRepository.findById(result.memberId)!!
+        assertEquals(MemberAccountService.DEFAULT_NICKNAME, member.nickname)
+        assertNull(member.email)
+    }
+
+    @Test
+    fun `다시 로그인하면 같은 회원이고 애플 토큰을 새것으로 덮어쓴다`() {
+        apple.register("first", "apple-1", TOKEN)
+        apple.register("second", "apple-1", NEW_TOKEN)
+        val first = authService.login(AuthProvider.APPLE, web("first"))
+
+        val second = authService.login(AuthProvider.APPLE, web("second"))
+
+        assertFalse(second.newMember)
+        assertEquals(first.memberId, second.memberId)
+        assertEquals(NEW_TOKEN, memberRepository.findCredentials(first.memberId).single().oauthToken)
+    }
+
+    @Test
+    fun `애플 토큰을 저장하지 못하면 로그인도 실패하고 우리 토큰을 주지 않는다`() {
+        apple.register("code", "apple-1", TOKEN)
+        val members = object : MemberRepository by memberRepository {
+            override fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken) = false
+        }
+
+        val error = assertFailsWith<AppException> { authServiceWith(members).login(AuthProvider.APPLE, web("code")) }
+
+        assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
+        val memberId = memberRepository.findActiveCredential(AuthProvider.APPLE, "apple-1")!!.memberId
+        assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
+    }
+
+    @Test
+    fun `가입하는 사이 같은 애플 계정이 먼저 가입하면 그 회원으로 로그인한다`() {
+        apple.register("code", "apple-1", TOKEN)
+        var other: Member? = null
+        val members = object : MemberRepository by memberRepository {
+            override fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult {
+                other = memberRepository.signUp(member, provider, providerUserId).signedUpMember()
+                return memberRepository.signUp(member, provider, providerUserId)
+            }
+        }
+
+        val result = authServiceWith(members).login(AuthProvider.APPLE, web("code"))
+
+        assertEquals(other?.id, result.memberId)
+        assertFalse(result.newMember)
+        assertEquals(TOKEN, memberRepository.findCredentials(result.memberId).single().oauthToken)
+    }
+
+    @Test
+    fun `내 정보의 로그인 방식은 APPLE 이다`() {
+        val memberId = signedUp()
+
+        assertEquals(
+            AuthProvider.APPLE,
+            memberTermsService(memberRepository).myInfo(memberId).loginProvider,
+        )
+    }
+
+    @Test
+    fun `탈퇴하면 저장한 토큰으로 애플 연결을 끊고 토큰을 지운다`() {
+        val memberId = signedUp()
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(listOf<OAuthToken?>(TOKEN), apple.unlinked.map { it.oauthToken })
+        val credential = memberRepository.findCredentials(memberId).single()
+        assertEquals(NOW, credential.revokedAt)
+        assertNull(credential.oauthToken)
+    }
+
+    @Test
+    fun `애플 연결 끊기가 실패하면 탈퇴도 실패하고 토큰을 남긴다`() {
+        val memberId = signedUp()
+        apple.unlinkFails = true
+
+        val error = assertFailsWith<AppException> { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+        assertEquals(MemberStatus.ACTIVE, memberRepository.findById(memberId)!!.status)
+        assertEquals(TOKEN, memberRepository.findCredentials(memberId).single().oauthToken)
+    }
+
+    @Test
+    fun `탈퇴한 뒤 같은 애플 계정으로 로그인하면 새 회원으로 가입한다`() {
+        val oldMemberId = signedUp()
+        authService.withdraw(oldMemberId, setOf(WithdrawalReason.OTHER))
+
+        val result = authService.login(AuthProvider.APPLE, web("signup"))
+
+        assertTrue(result.newMember)
+        assertNotEquals(oldMemberId, result.memberId)
+    }
+
+    @Test
+    fun `연결 끊김이나 계정 삭제 알림이면 모든 기기에서 로그아웃하고 탈퇴시키지 않는다`() {
+        for (type in listOf(AppleNotificationType.CONSENT_REVOKED, AppleNotificationType.ACCOUNT_DELETED)) {
+            val memberId = signedUp()
+            authService.login(AuthProvider.APPLE, web("signup"))
+            apple.registerNotification("payload", AppleNotification(type, "apple-signup"))
+
+            authService.receiveAppleNotification("payload")
+
+            assertEquals(emptyList(), refreshTokenRepository.findAll(memberId), "$type")
+            assertEquals(MemberStatus.ACTIVE, memberRepository.findById(memberId)!!.status, "$type")
+        }
+    }
+
+    @Test
+    fun `이메일 전달 변경과 모르는 종류의 알림은 로그인에 영향을 주지 않는다`() {
+        val memberId = signedUp()
+        for (type in listOf(AppleNotificationType.EMAIL_CHANGED, AppleNotificationType.UNKNOWN)) {
+            apple.registerNotification("payload", AppleNotification(type, "apple-signup"))
+
+            authService.receiveAppleNotification("payload")
+
+            assertEquals(1, refreshTokenRepository.findAll(memberId).size, "$type")
+        }
+    }
+
+    @Test
+    fun `모르는 사용자나 탈퇴한 회원의 알림은 무시한다`() {
+        val withdrawnId = signedUp()
+        authService.withdraw(withdrawnId, setOf(WithdrawalReason.OTHER))
+        for (user in listOf("apple-signup", "apple-unknown")) {
+            apple.registerNotification("payload", AppleNotification(AppleNotificationType.CONSENT_REVOKED, user))
+
+            authService.receiveAppleNotification("payload")
+        }
+
+        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(withdrawnId)!!.status)
+    }
+
+    private fun signedUp(): Long {
+        apple.register("signup", "apple-signup", TOKEN)
+        return authService.login(AuthProvider.APPLE, web("signup")).memberId
+    }
+
+    private fun web(code: String, name: String? = null) =
+        OAuthAuthorization.Web(code, "https://web.example.com/auth/apple/callback", name)
+
+    private fun authServiceWith(members: MemberRepository) =
+        authService(listOf(FakeOAuthClient(), apple), members, refreshTokenRepository, CLOCK)
+
+    companion object {
+        private val NOW = Instant.parse("2026-12-22T03:00:00Z")
+        private val CLOCK = Clock.fixed(NOW, ZoneOffset.UTC)
+        private val TOKEN = OAuthToken("encrypted-1", "com.example.web")
+        private val NEW_TOKEN = OAuthToken("encrypted-2", "com.example.web")
+    }
+}

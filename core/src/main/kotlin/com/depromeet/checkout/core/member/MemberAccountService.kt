@@ -4,7 +4,7 @@ import org.springframework.stereotype.Service
 import java.time.Instant
 
 /**
- * 제공자 계정으로 회원을 가입 · 탈퇴시키고, 같은 제공자 계정으로 가입했던 회원을 찾는다.
+ * 제공자 계정으로 회원을 가입 · 탈퇴시키고, 연결을 끊을 때 쓸 제공자 토큰을 저장하고, 같은 제공자 계정으로 가입했던 회원을 찾는다.
  * 로그인 제공자를 확인하고 연결을 끊는 일은 로그인 기능(`core/auth`)이 하고, 회원 행을 바꾸는 일만 여기에 맡긴다.
  *
  * 로그인 · 저장물 · 채팅 · LLM 이 부르므로 회원 저장소 말고는 의존하지 않는다. 이유는 docs/architecture.md 7장 "회원 구현 규칙".
@@ -22,6 +22,13 @@ class MemberAccountService(private val memberRepository: MemberRepository) {
         email: String?,
         now: Instant,
     ): SignUpResult = memberRepository.signUp(Member.create(nicknameOf(nickname), email, now), provider, providerUserId)
+
+    /**
+     * 제공자 계정의 활성 로그인 수단에 연결을 끊을 때 쓸 제공자 토큰을 저장한다. 이미 있으면 덮어쓴다.
+     * 활성 로그인 수단이 없으면(그사이 탈퇴) 아무것도 바꾸지 않고 거짓이다.
+     */
+    fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken): Boolean =
+        memberRepository.saveOAuthToken(provider, providerUserId, token)
 
     /**
      * [Member.withdraw] 의 결과 [withdrawn] 을 저장하고 그 회원의 로그인 수단을 끊는다. 회원이 아직 활성일 때만 저장하고 참을 돌려준다.

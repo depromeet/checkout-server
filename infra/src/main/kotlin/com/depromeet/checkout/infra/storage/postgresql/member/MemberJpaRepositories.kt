@@ -48,13 +48,28 @@ interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
 interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntity, Long> {
     fun findByMemberId(memberId: Long): List<MemberCredentialJpaEntity>
 
-    /** 회원의 연결을 끊지 않은 로그인 수단을 [revokedAt] 으로 끊고 끊은 수를 돌려준다. */
+    /** 회원의 연결을 끊지 않은 로그인 수단을 [revokedAt] 으로 끊고 제공자 토큰을 지운 뒤 끊은 수를 돌려준다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
-        "update MemberCredentialJpaEntity c set c.revokedAt = :revokedAt " +
+        "update MemberCredentialJpaEntity c " +
+            "set c.revokedAt = :revokedAt, c.encryptedRefreshToken = null, c.clientId = null " +
             "where c.memberId = :memberId and c.revokedAt is null",
     )
     fun revokeActiveByMemberId(@Param("memberId") memberId: Long, @Param("revokedAt") revokedAt: Instant): Int
+
+    /** 제공자 계정의 활성 로그인 수단에 제공자 토큰을 덮어쓰고 바꾼 수를 돌려준다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update MemberCredentialJpaEntity c " +
+            "set c.encryptedRefreshToken = :encryptedRefreshToken, c.clientId = :clientId " +
+            "where c.provider = :provider and c.providerUserId = :providerUserId and c.revokedAt is null",
+    )
+    fun updateActiveToken(
+        @Param("provider") provider: AuthProvider,
+        @Param("providerUserId") providerUserId: String,
+        @Param("encryptedRefreshToken") encryptedRefreshToken: String,
+        @Param("clientId") clientId: String,
+    ): Int
 
     /**
      * [memberId] 의 로그인 수단과 같은 제공자 계정인 로그인 수단의 회원 ID. 끊은 로그인 수단도 본다.

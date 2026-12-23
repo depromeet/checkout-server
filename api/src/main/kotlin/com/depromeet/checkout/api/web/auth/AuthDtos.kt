@@ -19,7 +19,7 @@ data class KakaoLoginRequest(
 )
 
 data class AppleLoginRequest(
-    @Schema(description = "애플이 웹 콜백으로 넘겨준 인가 코드")
+    @Schema(description = "애플이 콜백 주소로 넘겨준 인가 코드. 한 번만 쓸 수 있고 5분 안에 써야 한다")
     @NotBlank
     val code: String,
     @Schema(
@@ -28,7 +28,7 @@ data class AppleLoginRequest(
     )
     @NotBlank
     val redirectUri: String,
-    @Schema(description = "사용자 이름. 애플이 첫 로그인 때만 콜백으로 준다. 성과 이름을 한 줄로 합쳐 보내고, 없으면 뺀다")
+    @Schema(description = "사용자 이름. 애플이 첫 로그인 때만 콜백으로 준다. 성과 이름을 한 줄로 합쳐 보내고, 없으면 뺀다", example = "김나현")
     val name: String? = null,
 )
 
