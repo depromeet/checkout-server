@@ -18,15 +18,15 @@ class AiTransferReagreementTest {
     private val items = FakeSavedItemRepository()
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
-    private val authService =
-        authService(members, itemService(items = items, members = members, jobs = jobs, queue = queue))
+    private val termsService =
+        memberTermsService(members, itemService(items = items, members = members, jobs = jobs, queue = queue))
 
     @Test
     fun `철회한 뒤 외부 AI 전송에 다시 동의하면 정리 전 저장물을 이어서 정리한다`() {
         val memberId = members.save(aiTransferWithdrawnMember()).id!!
         val itemId = items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING)).id!!
 
-        authService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
+        termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
 
         val job = jobs.all().single()
         assertEquals(itemId, job.savedItemId)
@@ -40,10 +40,10 @@ class AiTransferReagreementTest {
         val memberId = members.save(aiTransferWithdrawnMember()).id!!
         val itemId = items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING)).id!!
         jobs.createFailure = IllegalStateException("DB 장애")
-        assertFailsWith<IllegalStateException> { authService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER)) }
+        assertFailsWith<IllegalStateException> { termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER)) }
         jobs.createFailure = null
 
-        authService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
+        termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
 
         assertEquals(listOf(itemId), jobs.all().map { it.savedItemId })
     }
@@ -53,7 +53,7 @@ class AiTransferReagreementTest {
         val memberId = members.save(agreedMember()).id!!
         val itemId = items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING)).id!!
 
-        authService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
+        termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
 
         assertEquals(listOf(itemId), jobs.all().map { it.savedItemId })
     }
@@ -63,7 +63,7 @@ class AiTransferReagreementTest {
         val memberId = members.save(aiTransferWithdrawnMember()).id!!
         items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING))
 
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE))
+        termsService.agreeToTerms(memberId, setOf(TermsType.SERVICE))
 
         assertEquals(emptyList(), jobs.all())
     }

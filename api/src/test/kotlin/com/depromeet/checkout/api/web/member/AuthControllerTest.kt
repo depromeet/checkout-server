@@ -10,6 +10,7 @@ import com.depromeet.checkout.core.member.AuthService
 import com.depromeet.checkout.core.member.IssuedTokens
 import com.depromeet.checkout.core.member.LoginResult
 import com.depromeet.checkout.core.member.OAuthAuthorization
+import com.depromeet.checkout.core.member.TokenService
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
@@ -34,6 +35,9 @@ class AuthControllerTest {
 
     @MockitoBean
     private lateinit var authService: AuthService
+
+    @MockitoBean
+    private lateinit var tokenService: TokenService
 
     @Test
     fun `카카오 인가 코드로 로그인하면 토큰과 약관 동의 필요 여부를 준다`() {
@@ -181,7 +185,7 @@ class AuthControllerTest {
 
     @Test
     fun `리프레시 토큰으로 재발급하면 새 토큰 쌍을 준다`() {
-        given(authService.reissue("old-refresh")).willReturn(TOKENS)
+        given(tokenService.reissue("old-refresh")).willReturn(TOKENS)
 
         mockMvc
             .perform(json(post("/api/v1/auth/reissue"), """{"refreshToken":"old-refresh"}"""))
@@ -194,7 +198,7 @@ class AuthControllerTest {
 
     @Test
     fun `쓸 수 없는 리프레시 토큰이면 401 AUTH_INVALID_REFRESH_TOKEN 으로 응답한다`() {
-        given(authService.reissue("revoked")).willThrow(AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "test"))
+        given(tokenService.reissue("revoked")).willThrow(AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "test"))
 
         mockMvc
             .perform(json(post("/api/v1/auth/reissue"), """{"refreshToken":"revoked"}"""))
@@ -208,7 +212,7 @@ class AuthControllerTest {
             .perform(json(post("/api/v1/auth/logout"), """{"refreshToken":"refresh"}"""))
             .andExpect(status().isNoContent)
 
-        verify(authService).logout("refresh")
+        verify(tokenService).logout("refresh")
     }
 
     private fun json(

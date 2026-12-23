@@ -1,7 +1,6 @@
 package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.Test
@@ -18,25 +17,31 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** [AuthService] 의 토큰 발급·재발급·로그아웃. */
+/** [TokenService] 의 토큰 발급(로그인을 거쳐)·재발급·로그아웃·만료 정리. */
 class AuthTokenTest {
     private val memberRepository = FakeMemberRepository()
     private val refreshTokenRepository = FakeRefreshTokenRepository()
     private val kakao = FakeOAuthClient()
 
-    private fun authServiceAt(now: Instant, reuseGrace: Duration = REUSE_GRACE) = AuthService(
+    private fun authServiceAt(now: Instant) = AuthService(
         listOf(kakao),
         memberRepository,
-        refreshTokenRepository,
-        FakeAccessTokenIssuer(),
-        AuthSettings(refreshTokenReuseGrace = reuseGrace),
-        itemService(),
+        tokenServiceAt(now),
         Clock.fixed(now, ZoneOffset.UTC),
         BehaviorEventService(FakeBehaviorEventRepository(), Clock.fixed(now, ZoneOffset.UTC)),
         MemberWithdrawalService(memberRepository, refreshTokenRepository),
     )
 
+    private fun tokenServiceAt(now: Instant, reuseGrace: Duration = REUSE_GRACE) = TokenService(
+        memberRepository,
+        refreshTokenRepository,
+        FakeAccessTokenIssuer(),
+        AuthSettings(refreshTokenReuseGrace = reuseGrace),
+        Clock.fixed(now, ZoneOffset.UTC),
+    )
+
     private val authService = authServiceAt(NOW)
+    private val tokenService = tokenServiceAt(NOW)
 
     @Test
     fun `로그인하면 액세스 토큰과 14일 뒤 만료되는 리프레시 토큰을 준다`() {
@@ -77,8 +82,8 @@ class AuthTokenTest {
     fun `재발급한 토큰은 쓰던 토큰의 묶음을 물려받는다`() {
         val login = login()
 
-        val reissued = authService.reissue(login.tokens.refreshToken)
-        val reissuedAgain = authService.reissue(reissued.refreshToken)
+        val reissued = tokenService.reissue(login.tokens.refreshToken)
+        val reissuedAgain = tokenService.reissue(reissued.refreshToken)
 
         val familyId = familyIdOf(login.tokens.refreshToken)
         assertEquals(familyId, familyIdOf(reissued.refreshToken))
@@ -88,9 +93,9 @@ class AuthTokenTest {
     @Test
     fun `유예 시간 안에 다시 온 토큰으로 받은 토큰도 같은 묶음이다`() {
         val login = login()
-        authService.reissue(login.tokens.refreshToken)
+        tokenService.reissue(login.tokens.refreshToken)
 
-        val again = authServiceAt(NOW.plus(REUSE_GRACE)).reissue(login.tokens.refreshToken)
+        val again = tokenServiceAt(NOW.plus(REUSE_GRACE)).reissue(login.tokens.refreshToken)
 
         assertEquals(familyIdOf(login.tokens.refreshToken), familyIdOf(again.refreshToken))
     }
@@ -100,7 +105,7 @@ class AuthTokenTest {
         val login = login()
         val later = NOW.plus(Duration.ofHours(1))
 
-        val reissued = authServiceAt(later).reissue(login.tokens.refreshToken)
+        val reissued = tokenServiceAt(later).reissue(login.tokens.refreshToken)
 
         assertEquals("access:${login.memberId}:${later.epochSecond}", reissued.accessToken)
         assertEquals(later.plus(Duration.ofDays(14)), reissued.refreshTokenExpiresAt)
@@ -113,8 +118,8 @@ class AuthTokenTest {
     fun `재발급으로 폐기되고 유예 시간이 지난 토큰이 다시 오면 거절하고 그 로그인 묶음의 토큰만 지운다`() {
         val familyA = login("device-a")
         val familyB = login("device-b")
-        val reissuedA = authService.reissue(familyA.tokens.refreshToken)
-        val afterGrace = authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
+        val reissuedA = tokenService.reissue(familyA.tokens.refreshToken)
+        val afterGrace = tokenServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
 
         val error = assertFailsWith<AppException> { afterGrace.reissue(familyA.tokens.refreshToken) }
 
@@ -128,8 +133,8 @@ class AuthTokenTest {
     @Test
     fun `탈취 감지 로그에 폐기된 뒤 지난 시간과 유예 시간을 남긴다`() {
         val login = login()
-        authService.reissue(login.tokens.refreshToken)
-        val later = authServiceAt(NOW.plusSeconds(95))
+        tokenService.reissue(login.tokens.refreshToken)
+        val later = tokenServiceAt(NOW.plusSeconds(95))
 
         val error = assertFailsWith<AppException> { later.reissue(login.tokens.refreshToken) }
 
@@ -141,12 +146,12 @@ class AuthTokenTest {
     @Test
     fun `탈취 감지로 지울 때 다른 회원의 토큰은 건드리지 않는다`() {
         val login = login()
-        authService.reissue(login.tokens.refreshToken)
+        tokenService.reissue(login.tokens.refreshToken)
         kakao.register("someone", OAuthUser(AuthProvider.KAKAO, "kakao-2", "다른 회원", null))
         val someone = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("someone", REDIRECT_URI))
 
         assertFailsWith<AppException> {
-            authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(login.tokens.refreshToken)
+            tokenServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(login.tokens.refreshToken)
         }
 
         assertActive(someone.tokens.refreshToken)
@@ -155,11 +160,13 @@ class AuthTokenTest {
     @Test
     fun `탈취 감지로 지워진 토큰이 다시 오면 거절만 하고 그 뒤 로그인한 토큰은 그대로 둔다`() {
         val login = login()
-        val reissued = authService.reissue(login.tokens.refreshToken)
-        val afterGrace = authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
+        val reissued = tokenService.reissue(login.tokens.refreshToken)
+        val afterGrace = tokenServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
         assertFailsWith<AppException> { afterGrace.reissue(login.tokens.refreshToken) }
         kakao.register("relogin", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        val relogin = afterGrace.login(AuthProvider.KAKAO, OAuthAuthorization.Web("relogin", REDIRECT_URI))
+        val relogin = authServiceAt(
+            NOW.plus(REUSE_GRACE).plusSeconds(1),
+        ).login(AuthProvider.KAKAO, OAuthAuthorization.Web("relogin", REDIRECT_URI))
 
         val error = assertFailsWith<AppException> { afterGrace.reissue(reissued.refreshToken) }
 
@@ -170,9 +177,9 @@ class AuthTokenTest {
     @Test
     fun `재발급으로 폐기된 지 유예 시간 안에 다시 온 토큰이면 새 토큰 쌍을 주고 다른 토큰은 그대로 둔다`() {
         val login = login()
-        val reissued = authService.reissue(login.tokens.refreshToken)
+        val reissued = tokenService.reissue(login.tokens.refreshToken)
 
-        val again = authServiceAt(NOW.plus(REUSE_GRACE)).reissue(login.tokens.refreshToken)
+        val again = tokenServiceAt(NOW.plus(REUSE_GRACE)).reissue(login.tokens.refreshToken)
 
         assertNotEquals(reissued.refreshToken, again.refreshToken)
         assertActive(again.refreshToken)
@@ -183,10 +190,10 @@ class AuthTokenTest {
     fun `유예 시간 안이어도 만료된 토큰은 거절한다`() {
         val login = login()
         val beforeExpiry = NOW.plus(RefreshToken.VALIDITY).minusSeconds(10)
-        val reissued = authServiceAt(beforeExpiry).reissue(login.tokens.refreshToken)
+        val reissued = tokenServiceAt(beforeExpiry).reissue(login.tokens.refreshToken)
 
         val error = assertFailsWith<AppException> {
-            authServiceAt(beforeExpiry.plusSeconds(20)).reissue(login.tokens.refreshToken)
+            tokenServiceAt(beforeExpiry.plusSeconds(20)).reissue(login.tokens.refreshToken)
         }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
@@ -196,11 +203,11 @@ class AuthTokenTest {
     @Test
     fun `유예 시간은 설정값을 따른다`() {
         val login = login()
-        authService.reissue(login.tokens.refreshToken)
+        tokenService.reissue(login.tokens.refreshToken)
         val tenSecondsLater = NOW.plusSeconds(10)
 
         assertFailsWith<AppException> {
-            authServiceAt(tenSecondsLater, reuseGrace = Duration.ofSeconds(5)).reissue(login.tokens.refreshToken)
+            tokenServiceAt(tenSecondsLater, reuseGrace = Duration.ofSeconds(5)).reissue(login.tokens.refreshToken)
         }
 
         assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty())
@@ -210,13 +217,36 @@ class AuthTokenTest {
     fun `같은 토큰으로 동시에 재발급해 진 쪽도 새 토큰 쌍을 받는다`() {
         val login = login()
         lateinit var winner: IssuedTokens
-        refreshTokenRepository.beforeNextRevoke = { winner = authService.reissue(login.tokens.refreshToken) }
+        refreshTokenRepository.beforeNextRevoke = { winner = tokenService.reissue(login.tokens.refreshToken) }
 
-        val loser = authService.reissue(login.tokens.refreshToken)
+        val loser = tokenService.reissue(login.tokens.refreshToken)
 
         assertNotEquals(winner.refreshToken, loser.refreshToken)
         assertActive(winner.refreshToken)
         assertActive(loser.refreshToken)
+    }
+
+    @Test
+    fun `재발급으로 폐기하기 직전에 토큰이 지워지면 모르는 토큰으로 거절하고 새 토큰을 만들지 않는다`() {
+        val login = login()
+        refreshTokenRepository.beforeNextRevoke = { tokenService.logout(login.tokens.refreshToken) }
+
+        val error = assertFailsWith<AppException> { tokenService.reissue(login.tokens.refreshToken) }
+
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty())
+    }
+
+    @Test
+    fun `유예 시간이 0초면 재발급으로 폐기된 토큰이 바로 다시 와도 탈취로 보고 그 묶음을 지운다`() {
+        val login = login()
+        tokenService.reissue(login.tokens.refreshToken)
+        val rightAfter = tokenServiceAt(NOW.plusMillis(1), reuseGrace = Duration.ZERO)
+
+        val error = assertFailsWith<AppException> { rightAfter.reissue(login.tokens.refreshToken) }
+
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty())
     }
 
     @Test
@@ -225,7 +255,7 @@ class AuthTokenTest {
         login("other-device")
         withdraw(login.memberId)
 
-        val error = assertFailsWith<AppException> { authService.reissue(login.tokens.refreshToken) }
+        val error = assertFailsWith<AppException> { tokenService.reissue(login.tokens.refreshToken) }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
         assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty())
@@ -234,11 +264,11 @@ class AuthTokenTest {
     @Test
     fun `탈퇴한 회원이면 재발급에 쓰인 지 유예 시간 안의 토큰도 거절한다`() {
         val login = login()
-        authService.reissue(login.tokens.refreshToken)
+        tokenService.reissue(login.tokens.refreshToken)
         withdraw(login.memberId)
 
         val error = assertFailsWith<AppException> {
-            authServiceAt(NOW.plusSeconds(5)).reissue(login.tokens.refreshToken)
+            tokenServiceAt(NOW.plusSeconds(5)).reissue(login.tokens.refreshToken)
         }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
@@ -250,7 +280,7 @@ class AuthTokenTest {
         val login = login()
         val expired = NOW.plus(Duration.ofDays(14))
 
-        val error = assertFailsWith<AppException> { authServiceAt(expired).reissue(login.tokens.refreshToken) }
+        val error = assertFailsWith<AppException> { tokenServiceAt(expired).reissue(login.tokens.refreshToken) }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
     }
@@ -259,7 +289,7 @@ class AuthTokenTest {
     fun `발급하지 않은 리프레시 토큰은 거절한다`() {
         login()
 
-        val error = assertFailsWith<AppException> { authService.reissue("not-issued-token") }
+        val error = assertFailsWith<AppException> { tokenService.reissue("not-issued-token") }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
     }
@@ -268,7 +298,7 @@ class AuthTokenTest {
     fun `로그아웃하면 그 리프레시 토큰을 지운다`() {
         val login = login()
 
-        authService.logout(login.tokens.refreshToken)
+        tokenService.logout(login.tokens.refreshToken)
 
         assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(login.tokens.refreshToken)))
     }
@@ -277,11 +307,11 @@ class AuthTokenTest {
     fun `로그아웃한 토큰이 다시 오면 시간과 무관하게 거절만 하고 다른 기기의 토큰은 그대로 둔다`() {
         val login = login()
         val otherDevice = login("other-device")
-        authService.logout(login.tokens.refreshToken)
+        tokenService.logout(login.tokens.refreshToken)
 
-        val right = assertFailsWith<AppException> { authService.reissue(login.tokens.refreshToken) }
+        val right = assertFailsWith<AppException> { tokenService.reissue(login.tokens.refreshToken) }
         val afterGrace = assertFailsWith<AppException> {
-            authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(login.tokens.refreshToken)
+            tokenServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(login.tokens.refreshToken)
         }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, right.errorCode)
@@ -294,7 +324,7 @@ class AuthTokenTest {
         val login = login()
         val otherDevice = login("other-device")
 
-        authService.logout(login.tokens.refreshToken)
+        tokenService.logout(login.tokens.refreshToken)
 
         assertActive(otherDevice.tokens.refreshToken)
     }
@@ -302,27 +332,29 @@ class AuthTokenTest {
     @Test
     fun `모르는 토큰이나 이미 로그아웃한 토큰으로 로그아웃해도 실패하지 않는다`() {
         val login = login()
-        authService.logout(login.tokens.refreshToken)
+        tokenService.logout(login.tokens.refreshToken)
 
-        authService.logout(login.tokens.refreshToken)
-        authService.logout("not-issued-token")
+        tokenService.logout(login.tokens.refreshToken)
+        tokenService.logout("not-issued-token")
     }
 
     @Test
     fun `만료된 리프레시 토큰만 지우고 만료 전인 토큰은 폐기 여부와 상관없이 남긴다`() {
         val expired = login("expired")
         val expiredRevoked = login("expired-revoked")
-        authService.reissue(expiredRevoked.tokens.refreshToken)
+        tokenService.reissue(expiredRevoked.tokens.refreshToken)
         val validityEnd = NOW.plus(RefreshToken.VALIDITY)
-        val later = authServiceAt(validityEnd.minusSeconds(60))
-        val live = later.login(AuthProvider.KAKAO, OAuthAuthorization.Web(register("live"), REDIRECT_URI))
-        val liveRevoked = later.login(
+        val beforeEnd = validityEnd.minusSeconds(60)
+        val live = authServiceAt(
+            beforeEnd,
+        ).login(AuthProvider.KAKAO, OAuthAuthorization.Web(register("live"), REDIRECT_URI))
+        val liveRevoked = authServiceAt(beforeEnd).login(
             AuthProvider.KAKAO,
             OAuthAuthorization.Web(register("live-revoked"), REDIRECT_URI),
         )
-        later.reissue(liveRevoked.tokens.refreshToken)
+        tokenServiceAt(beforeEnd).reissue(liveRevoked.tokens.refreshToken)
 
-        val deleted = authServiceAt(validityEnd).deleteExpiredRefreshTokens()
+        val deleted = tokenServiceAt(validityEnd).deleteExpiredRefreshTokens()
 
         assertEquals(3, deleted)
         assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(expired.tokens.refreshToken)))
