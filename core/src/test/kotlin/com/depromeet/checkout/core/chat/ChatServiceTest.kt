@@ -54,15 +54,7 @@ class ChatServiceTest {
     private val items = FakeSavedItemRepository()
     private val embeddingClient = FakeEmbeddingClient(vectorOf = { floatArrayOf(1f, 0f) })
     private val itemService = itemService(items = items, embeddingClient = embeddingClient, clock = clock)
-    private val answerService = ChatAnswerService(
-        chatRepository,
-        messageRepository,
-        itemService,
-        answerer,
-        MemberConsentService(memberRepository),
-        BehaviorEventService(FakeBehaviorEventRepository(), clock),
-        clock,
-    )
+    private val answerService = answerServiceWith(memberRepository)
     private var memberId = 0L
 
     @BeforeEach
@@ -448,6 +440,20 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `답변을 만들 때 회원 행이 없으면 질문 벡터 · 답변기 없이 ERROR 로 끝낸다`() {
+        searchable(10)
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerServiceWith(FakeMemberRepository()).generate(answer.id!!, answer.attempt)
+
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
+    @Test
     fun `시도 번호가 지난 실행은 답변을 만들지 않는다`() {
         val answerId = askAndFail("질문")
         service.retry(memberId, answerId)
@@ -539,6 +545,17 @@ class ChatServiceTest {
     }
 
     // 로그(.claude/rules/logging.md 채팅 답변 흐름)
+
+    @Test
+    fun `동의를 철회해 답변을 만들지 못하면 WARN 한 줄에 동의 거절이 원인으로 남는다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+        withdrawAiTransfer()
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("code=ERROR, cause=AUTH_TERMS_AGREEMENT_REQUIRED" in line, line)
+    }
 
     @Test
     fun `답변기가 AppException 으로 실패하면 원인 코드와 상세를 담은 WARN 한 줄만 남긴다`(output: CapturedOutput) {
@@ -801,6 +818,16 @@ class ChatServiceTest {
 
         assertFalse(detail.hasProcessingItems)
     }
+
+    private fun answerServiceWith(members: FakeMemberRepository) = ChatAnswerService(
+        chatRepository,
+        messageRepository,
+        itemService,
+        answerer,
+        MemberConsentService(members),
+        BehaviorEventService(FakeBehaviorEventRepository(), clock),
+        clock,
+    )
 
     private fun withdrawAiTransfer() {
         memberRepository.appendTermsAgreements(
