@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.auth
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.member.signedUpMember
 import org.junit.jupiter.api.Test
@@ -15,7 +16,7 @@ import kotlin.test.assertTrue
 class MemberWithdrawalServiceTest {
     private val memberRepository = FakeMemberRepository()
     private val refreshTokenRepository = FakeRefreshTokenRepository()
-    private val service = MemberWithdrawalService(memberRepository, refreshTokenRepository)
+    private val service = MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository)
 
     @Test
     fun `탈퇴를 저장하면 회원의 리프레시 토큰을 모두 지우고 참을 돌려준다`() {

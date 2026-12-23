@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.auth.RefreshToken
 import com.depromeet.checkout.core.auth.RefreshTokenRepository
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.member.signedUpMember
@@ -43,7 +44,9 @@ class MemberWithdrawalStorageTest : StorageTest() {
         val failingTokens = object : RefreshTokenRepository by refreshTokenRepository {
             override fun deleteAllByMemberId(memberId: Long): Int = error("토큰 삭제 실패(테스트)")
         }
-        val service = beanFactory.transactionalProxy(MemberWithdrawalService(memberRepository, failingTokens))
+        val service = beanFactory.transactionalProxy(
+            MemberWithdrawalService(MemberAccountService(memberRepository), failingTokens),
+        )
 
         assertFailsWith<IllegalStateException> { service.withdraw(member.withdraw(NOW.plusSeconds(60))) }
 
@@ -60,7 +63,9 @@ class MemberWithdrawalStorageTest : StorageTest() {
             "kakao-commit",
         ).signedUpMember()
         refreshTokenRepository.save(RefreshToken.create(member.id!!, "d".repeat(64), UUID.randomUUID(), NOW))
-        val service = beanFactory.transactionalProxy(MemberWithdrawalService(memberRepository, refreshTokenRepository))
+        val service = beanFactory.transactionalProxy(
+            MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository),
+        )
 
         service.withdraw(member.withdraw(NOW.plusSeconds(60)))
 
