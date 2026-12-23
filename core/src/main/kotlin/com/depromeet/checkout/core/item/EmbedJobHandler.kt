@@ -45,7 +45,7 @@ class EmbedJobHandler(
 
     override fun handle(job: ProcessingJob): JobResult {
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
-            ?: throw JobFailure(ItemJobError.ITEM_DELETED, retryable = false)
+            ?: throw JobFailure(ItemJobError.ITEM_DELETED)
         val keepsCollection = job.reason == JobReason.RETRY && item.keepsCollectionOnRetry()
         if (keepsCollection) consentService.checkRetryConsent(job, item.memberId, log)
         if (!consentService.canSendToExternalAi(item.memberId)) {
@@ -64,7 +64,7 @@ class EmbedJobHandler(
             // 벡터를 만드는 동안 메모가 지워졌을 수 있어, 저장할지 지울지는 지금의 저장물로 정한다. 행을 잠가, 읽고 저장하는 사이에
             // 메모가 지워지고 그 벡터 작업이 먼저 끝나 지운 메모의 벡터가 뒤늦게 저장되는 일을 막는다.
             val current = itemRepository.findByIdLocked(item.id)?.takeIf { it.deletedAt == null }
-                ?: throw JobFailure(ItemJobError.ITEM_DELETED, retryable = false)
+                ?: throw JobFailure(ItemJobError.ITEM_DELETED)
             // 벡터를 만든 요약 · 메모가 그사이 바뀌었으면 저장도 정리 마무리도 하지 않는다. 그 변경이 만든 벡터 작업이 맡는다.
             // 버전으로 비교하지 않는다. 카테고리 직접 고르기는 version 을 올리지만 벡터 작업을 만들지 않는다.
             val stale = hasContent(current) && (current.summary != item.summary || current.memo != item.memo)
@@ -87,8 +87,8 @@ class EmbedJobHandler(
 
     /** 정리를 마무리할 벡터 작업이 끝내 실패하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
     override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
-        if (failure.errorCode == ItemJobError.ITEM_DELETED ||
-            failure.errorCode == ItemJobError.RETRY_WITHDRAWN
+        if (failure.errorCode == ItemJobError.ITEM_DELETED.name ||
+            failure.errorCode == ItemJobError.RETRY_WITHDRAWN.name
         ) {
             return emptyList()
         }

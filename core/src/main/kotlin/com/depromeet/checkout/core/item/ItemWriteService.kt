@@ -94,8 +94,8 @@ class ItemWriteService(
                     member,
                     it.createdAt,
                     now,
-                ) -> ItemJobError.RECLASSIFY_WITHDRAWN
-                ReclassifyTimeLimit.isOver(it.createdAt, now) -> ItemJobError.RECLASSIFY_TIME_LIMIT
+                ) -> ItemJobError.RECLASSIFY_WITHDRAWN.name
+                ReclassifyTimeLimit.isOver(it.createdAt, now) -> ItemJobError.RECLASSIFY_TIME_LIMIT.name
                 else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
             }
             // 0 이면 그사이 워커가 끝냈다(갱신은 워커의 커밋을 기다린다). 앞에서 읽은 저장물이 낡았을 수 있어 다시 읽는다.
@@ -106,7 +106,7 @@ class ItemWriteService(
             }
             // 시간 초과로 끝낸 재분류는 분류 중 오류라 기타로 둔다(PRD PROCESS-02). 워커의 실패 처리를 거치지 않아 여기서 둔다.
             // 직접 고른 카테고리는 덮지 않는다(조건부 UPDATE). 새 재분류가 결과를 다시 정한다.
-            if (ended > 0 && errorCode == ItemJobError.RECLASSIFY_TIME_LIMIT) {
+            if (ended > 0 && errorCode == ItemJobError.RECLASSIFY_TIME_LIMIT.name) {
                 savedItemRepository.fallBackToEtc(itemId, now)
             }
         }
@@ -156,9 +156,9 @@ class ItemWriteService(
         }
         // 0 이면 그사이 워커가 끝냈다. 워커도 철회 · 5분 마감이 지난 다시 정리는 결과 없이 끝내므로 정리 실패 그대로인지만 다시 본다.
         val endCode = if (keptConsent) {
-            ItemJobError.PROCESSING_TIME_LIMIT
+            ItemJobError.PROCESSING_TIME_LIMIT.name
         } else {
-            ItemJobError.RETRY_WITHDRAWN
+            ItemJobError.RETRY_WITHDRAWN.name
         }
         activeRetry.forEach {
             val ended = jobRepository.failUnfinished(it.id!!, endCode, null, now)
@@ -172,7 +172,7 @@ class ItemWriteService(
         // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], [AnalyzeJobHandler]) 마감으로 정리 실패가 된 저장물은 바로 받는다.
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status.isActive }
         if (active?.reason == JobReason.MEMO_CLASSIFY) {
-            jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED, null, now)
+            jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         } else if (active != null) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId analyzing")
         }
@@ -264,7 +264,7 @@ class ItemWriteService(
         val active = jobRepository.findLatestAnalyze(itemId)
             ?.takeIf { it.status.isActive && it.reason == JobReason.MEMO_CLASSIFY }
             ?: return false
-        return jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED, null, now) ==
+        return jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now) ==
             1
     }
 
@@ -286,7 +286,7 @@ class ItemWriteService(
         val active = latest?.takeIf { it.status.isActive }
         if (active != null) {
             if (active.reason != JobReason.MEMO_CLASSIFY) return null
-            jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED, null, now)
+            jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         }
         return createAnalyzeJob(itemId, JobReason.MEMO_CLASSIFY, now)
     }
@@ -316,7 +316,7 @@ class ItemWriteService(
         if (!deadline.isOver(requestedAt, member, now)) return null
         val processing = active.filter { it.reason.isProcessing }
         val ended = processing.count {
-            jobRepository.failUnfinished(it.id!!, ItemJobError.PROCESSING_TIME_LIMIT, null, now) == 1
+            jobRepository.failUnfinished(it.id!!, ItemJobError.PROCESSING_TIME_LIMIT.name, null, now) == 1
         }
         if (ended == 0 && item.processStatus == ProcessStatus.FAILED && item.failCode == ItemFailReason.TEMPORARY) {
             return null

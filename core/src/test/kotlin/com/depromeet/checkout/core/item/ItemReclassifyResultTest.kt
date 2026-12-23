@@ -164,7 +164,7 @@ class ItemReclassifyResultTest {
     @Test
     fun `동의 철회로 결과 없이 끝난 재분류는 결과가 없다`() {
         val itemId = reclassified()
-        jobs.failUnfinished(reclassifyJobId(itemId), ItemJobError.RECLASSIFY_WITHDRAWN, null, NOW)
+        jobs.failUnfinished(reclassifyJobId(itemId), ItemJobError.RECLASSIFY_WITHDRAWN.name, null, NOW)
 
         assertNull(service.detail(memberId, itemId).reclassifyResult)
     }
@@ -273,7 +273,7 @@ class ItemReclassifyResultTest {
 
         val old = jobs.findById(oldJobId)!!
         assertEquals(JobStatus.FAILED, old.status)
-        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT, old.lastErrorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT.name, old.lastErrorCode)
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
         assertNull(service.detail(memberId, itemId).reclassifyResult)
     }
@@ -313,7 +313,7 @@ class ItemReclassifyResultTest {
 
         val old = jobs.findById(oldJobId)!!
         assertEquals(JobStatus.FAILED, old.status)
-        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN, old.lastErrorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN.name, old.lastErrorCode)
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
     }
 
@@ -374,7 +374,7 @@ class ItemReclassifyResultTest {
         clock.advance(Duration.ofSeconds(30))
         jobs.failUnfinished(
             reclassifyJobId(itemId),
-            ItemJobError.RECLASSIFY_TIME_LIMIT,
+            ItemJobError.RECLASSIFY_TIME_LIMIT.name,
             null,
             clock.instant(),
         )

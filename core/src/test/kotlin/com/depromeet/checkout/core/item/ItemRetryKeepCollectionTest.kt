@@ -125,7 +125,7 @@ class ItemRetryKeepCollectionTest {
         service.retry(memberId, itemId)
 
         assertEquals(JobStatus.FAILED, jobs.findById(first.id!!)!!.status)
-        assertEquals(ItemJobError.RETRY_WITHDRAWN, jobs.findById(first.id!!)!!.lastErrorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN.name, jobs.findById(first.id!!)!!.lastErrorCode)
         assertEquals(2, service.limits(memberId).retry.used)
         assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
     }
@@ -314,7 +314,7 @@ class ItemRetryKeepCollectionTest {
     /** 워커가 작업을 먼저 끝낸다. 철회한 다시 정리를 결과 없이 끝내는 것을 흉내 낸다. */
     private fun endByWorker(jobId: Long, now: Instant) {
         val attempt = jobs.start(jobId, now, now) ?: return
-        jobs.fail(jobId, attempt, ItemJobError.RETRY_WITHDRAWN, null, now)
+        jobs.fail(jobId, attempt, ItemJobError.RETRY_WITHDRAWN.name, null, now)
     }
 
     private fun withdraw() = appendAiTransfer(TermsAction.WITHDRAWN)
