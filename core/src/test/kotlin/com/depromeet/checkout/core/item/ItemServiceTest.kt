@@ -250,6 +250,28 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `앞단 검사를 지난 뒤 지워져 카테고리를 바꾸지 못하면 ITEM_NOT_FOUND 다`() {
+        val id = put(category = Category.CONTENT)
+        repository.beforeChangeCategory = { repository.delete(it, NOW) }
+
+        val error = assertFailsWith<AppException> { service.chooseCategory(MEMBER, id, Category.PLACE) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+        assertEquals(Category.CONTENT, repository.findById(id)?.category)
+    }
+
+    @Test
+    fun `앞단 검사를 지난 뒤 정리 상태가 바뀌어 카테고리를 바꾸지 못하면 ITEM_CATEGORY_NOT_EDITABLE 이다`() {
+        val id = put(status = ProcessStatus.FAILED, category = null)
+        repository.beforeChangeCategory = { repository.resetForRetry(it, NOW) }
+
+        val error = assertFailsWith<AppException> { service.chooseCategory(MEMBER, id, Category.PLACE) }
+
+        assertEquals(ItemError.ITEM_CATEGORY_NOT_EDITABLE, error.errorCode)
+        assertNull(repository.findById(id)?.category)
+    }
+
+    @Test
     fun `지금 카테고리와 같은 값을 고르면 아무것도 바꾸지 않는다`() {
         val id = put(category = Category.CONTENT)
         val before = assertNotNull(repository.findById(id))

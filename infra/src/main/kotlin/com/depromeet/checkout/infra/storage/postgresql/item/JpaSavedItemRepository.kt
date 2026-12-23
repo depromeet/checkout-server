@@ -93,7 +93,7 @@ class JpaSavedItemRepository(
             id = id,
             category = category,
             source = CategorySource.USER,
-            changeable = CATEGORY_CHANGEABLE,
+            changeable = SavedItem.CATEGORY_CHANGEABLE,
             now = now,
         )
 
@@ -145,10 +145,10 @@ class JpaSavedItemRepository(
         bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
         recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
         unconfirmedLastSavedAt = collectionJpaRepository
-            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, ProcessStatus.FAILED, Limit.of(1))
+            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
             .firstOrNull(),
         unconfirmedThumbnailUrl = collectionJpaRepository
-            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, ProcessStatus.FAILED, Limit.of(1))
+            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
             .firstOrNull(),
     )
 
@@ -157,7 +157,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findFirstPage(
                 memberId,
                 ProcessStatus.DONE,
-                ProcessStatus.FAILED,
+                SavedItem.COLLECTED_WITH_CATEGORY,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 Limit.of(limit),
@@ -166,7 +166,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findPageAfter(
                 memberId,
                 ProcessStatus.DONE,
-                ProcessStatus.FAILED,
+                SavedItem.COLLECTED_WITH_CATEGORY,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 after.savedAt,
@@ -180,7 +180,7 @@ class JpaSavedItemRepository(
     override fun countCards(memberId: Long, filter: ItemFilter): Long = collectionJpaRepository.count(
         memberId,
         ProcessStatus.DONE,
-        ProcessStatus.FAILED,
+        SavedItem.COLLECTED_WITH_CATEGORY,
         filter.unconfirmedOnly(),
         filter.bookmarkedOnly(),
     )
@@ -219,9 +219,9 @@ class JpaSavedItemRepository(
 
     @Transactional
     override fun updateMemo(id: Long, memo: String?, now: Instant): Int = if (memo == null) {
-        savedItemJpaRepository.clearMemo(id, MEMO_EDITABLE, now)
+        savedItemJpaRepository.clearMemo(id, SavedItem.MEMO_EDITABLE, now)
     } else {
-        savedItemJpaRepository.updateMemo(id, memo, MEMO_EDITABLE, now)
+        savedItemJpaRepository.updateMemo(id, memo, SavedItem.MEMO_EDITABLE, now)
     }
 
     override fun findImportItems(
@@ -234,7 +234,7 @@ class JpaSavedItemRepository(
         val entities = if (after == null) {
             importJpaRepository.findFirstPage(
                 memberId,
-                COLLECTED,
+                SavedItem.COLLECTED_WITH_CATEGORY,
                 ProcessStatus.DONE,
                 unclassifiedOnly,
                 Limit.of(limit),
@@ -242,7 +242,7 @@ class JpaSavedItemRepository(
         } else {
             importJpaRepository.findPageAfter(
                 memberId,
-                COLLECTED,
+                SavedItem.COLLECTED_WITH_CATEGORY,
                 ProcessStatus.DONE,
                 unclassifiedOnly,
                 after.savedAt,
@@ -256,8 +256,18 @@ class JpaSavedItemRepository(
     /** 두 개수를 REPEATABLE READ 한 트랜잭션에서 세어 같은 스냅샷을 본다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun countImportItems(memberId: Long): ImportCounts = ImportCounts(
-        all = importJpaRepository.count(memberId, COLLECTED, ProcessStatus.DONE, unclassifiedOnly = false),
-        unclassified = importJpaRepository.count(memberId, COLLECTED, ProcessStatus.DONE, unclassifiedOnly = true),
+        all = importJpaRepository.count(
+            memberId,
+            SavedItem.COLLECTED_WITH_CATEGORY,
+            ProcessStatus.DONE,
+            unclassifiedOnly = false,
+        ),
+        unclassified = importJpaRepository.count(
+            memberId,
+            SavedItem.COLLECTED_WITH_CATEGORY,
+            ProcessStatus.DONE,
+            unclassifiedOnly = true,
+        ),
     )
 
     override fun findPendingIds(memberId: Long): List<Long> =
@@ -278,15 +288,4 @@ class JpaSavedItemRepository(
 
     @Transactional
     override fun failByDeadline(id: Long, now: Instant): Int = savedItemJpaRepository.failByDeadline(id, now)
-
-    companion object {
-        /** 카테고리가 있으면 컬렉션에 들어가는 처리 상태(spec `be/api-collection.md` 2절). 가져오기 목록은 이 상태의 카테고리 있는 저장물을 뺀다. */
-        private val COLLECTED = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
-
-        /** 정리 전 · 정리 중에는 메모를 쓸 수 없다(S-6 409). */
-        private val MEMO_EDITABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
-
-        /** 처리가 끝난 저장물만 카테고리를 고칠 수 있다. 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */
-        private val CATEGORY_CHANGEABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
-    }
 }

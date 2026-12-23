@@ -191,6 +191,39 @@ class JpaSavedItemImportTest : StorageTest() {
         assertEquals(setOf(pending, pendingOld), ids.toSet())
     }
 
+    @Test
+    fun `첫 페이지와 이어 받기와 개수는 필터마다 SavedItem 의 가져오기 목록 기준과 같은 저장물을 본다`() {
+        for (status in ProcessStatus.entries) {
+            for (category in listOf(null, Category.PLACE)) {
+                item(status = status, category = category)
+                item(status = status, category = category, deleted = true)
+                item(status = status, category = category, memberId = OTHER_MEMBER)
+            }
+        }
+        val beforeAll = ItemCursor(NOW, Long.MAX_VALUE)
+
+        val expected = ImportFilter.entries.associateWith { listedIds(it) }
+
+        for ((filter, ids) in expected) {
+            assertEquals(ids, savedItemRepository.findImportItems(MEMBER, filter, after = null, limit = 50).ids())
+            assertEquals(ids, savedItemRepository.findImportItems(MEMBER, filter, beforeAll, limit = 50).ids())
+        }
+        assertEquals(
+            ImportCounts(
+                all = expected.getValue(ImportFilter.ALL).size.toLong(),
+                unclassified = expected.getValue(ImportFilter.UNCLASSIFIED).size.toLong(),
+            ),
+            savedItemRepository.countImportItems(MEMBER),
+        )
+    }
+
+    /** 지우지 않은 내 저장물 중 도메인 판정([SavedItem.isInImportList])에 맞는 것. 저장한 시각이 모두 같아 ID 내림차순이다. */
+    private fun listedIds(filter: ImportFilter): List<Long> =
+        jdbcTemplate.queryForList("select id from saved_item order by id desc", Long::class.java)
+            .mapNotNull { savedItemRepository.findById(it!!) }
+            .filter { it.isOwnedBy(MEMBER) && it.isAlive() && it.isInImportList(filter) }
+            .map { it.id!! }
+
     private fun item(
         memberId: Long = MEMBER,
         savedAt: Instant = NOW,
