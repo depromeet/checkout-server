@@ -341,7 +341,7 @@ class JpaSavedItemCollectionTest : StorageTest() {
                 item(status = status, category = category, bookmarkedAt = NOW, memberId = OTHER_MEMBER)
             }
         }
-        val beforeAll = ItemCursor(NOW.plusSeconds(1), 1)
+        val beforeAll = ItemCursor(NOW, Long.MAX_VALUE)
 
         for (filter in ItemFilter.entries) {
             val expected = collectedIds(filter)

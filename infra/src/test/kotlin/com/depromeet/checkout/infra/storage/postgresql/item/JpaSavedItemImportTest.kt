@@ -200,7 +200,7 @@ class JpaSavedItemImportTest : StorageTest() {
                 item(status = status, category = category, memberId = OTHER_MEMBER)
             }
         }
-        val beforeAll = ItemCursor(NOW.plusSeconds(1), 1)
+        val beforeAll = ItemCursor(NOW, Long.MAX_VALUE)
 
         val expected = ImportFilter.entries.associateWith { listedIds(it) }
 
