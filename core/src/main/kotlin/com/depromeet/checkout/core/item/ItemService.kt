@@ -12,6 +12,7 @@ import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.ExternalAiAllowedListener
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventName
@@ -42,7 +43,7 @@ class ItemService(
     private val deadline: ProcessingDeadline,
     private val memberAccountService: MemberAccountService,
     private val clock: Clock,
-) {
+) : ExternalAiAllowedListener {
     /**
      * I-1 링크 저장. 저장물과 첫 정리 작업을 커밋한 뒤 작업을 발행한다.
      * 발행이 실패해도 저장은 성공이다. 발행하지 못한 작업은 재발행 예약 작업(`republishStale`)이 다시 보낸다.
@@ -88,6 +89,11 @@ class ItemService(
      */
     fun resumePendingItems(memberId: Long): Int =
         savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
+
+    /** 약관 동의로 외부 AI 로 보낼 수 있게 된 회원의 멈춘 정리를 이어 간다. */
+    override fun onExternalAiAllowed(memberId: Long) {
+        resumePendingItems(memberId)
+    }
 
     private fun reclassifiedToday(memberId: Long, now: Instant): Int =
         jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()

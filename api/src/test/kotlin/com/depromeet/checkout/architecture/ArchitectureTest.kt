@@ -140,7 +140,6 @@ class ArchitectureTest {
 
         /** 아직 남은 반대 방향 참조. 늘리지 않는다. */
         private val KNOWN_EXCEPTIONS = setOf(
-            FeatureReference("member", "AuthService", "item", "ItemService"),
             FeatureReference("member", "AuthService", "metric", "BehaviorEventName"),
             FeatureReference("member", "AuthService", "metric", "BehaviorEventService"),
         )

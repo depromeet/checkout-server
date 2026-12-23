@@ -2,7 +2,6 @@ package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
-import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import org.springframework.stereotype.Service
@@ -22,7 +21,7 @@ class AuthService(
     private val refreshTokenRepository: RefreshTokenRepository,
     private val accessTokenIssuer: AccessTokenIssuer,
     private val settings: AuthSettings,
-    private val itemService: ItemService,
+    private val externalAiAllowedListener: ExternalAiAllowedListener,
     private val clock: Clock,
     private val behaviorEventService: BehaviorEventService,
     private val memberWithdrawalService: MemberWithdrawalService,
@@ -59,8 +58,9 @@ class AuthService(
      * 약관에 동의한다. 아직 동의하지 않은 필수 약관이 [termsTypes] 에 모두 있어야 한다. 이미 동의한 약관은 다시 기록하지 않는다.
      * 동의 기록은 회원 행의 이력 뒤에 붙인다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
      *
-     * 동의한 뒤 외부 AI 로 보낼 수 있는 회원이면(외부 AI 전송 다시 동의 등) 정리 전에 멈춘 저장물을 이어서 정리한다
-     * ([ItemService.resumePendingItems]). 새 동의 기록이 없어도 부른다. 작업 발행이 있어 트랜잭션을 걸지 않는다. 동의 기록은 저장소 메서드 하나로 커밋한다.
+     * 동의한 뒤 외부 AI 로 보낼 수 있는 회원이면(외부 AI 전송 다시 동의 등) [ExternalAiAllowedListener] 를 부른다.
+     * 정리 전에 멈춘 저장물을 이어서 정리하는 일이다. 새 동의 기록이 없어도 부른다. 작업 발행이 있어 트랜잭션을 걸지 않는다.
+     * 동의 기록은 저장소 메서드 하나로 커밋한다.
      */
     fun agreeToTerms(memberId: Long, termsTypes: Set<TermsType>) {
         val member = memberRepository.findById(memberId)
@@ -77,7 +77,7 @@ class AuthService(
         // 새 기록이 없어도 부른다. 동의 기록을 커밋한 뒤 작업 넣기가 실패했으면 다시 동의할 때 이어 가야 하기 때문이다.
         // 이미 정리 작업이 있는 저장물은 넣지 않는다.
         if (memberRepository.findById(memberId)?.canSendToExternalAi() == true) {
-            itemService.resumePendingItems(memberId)
+            externalAiAllowedListener.onExternalAiAllowed(memberId)
         }
     }
 
