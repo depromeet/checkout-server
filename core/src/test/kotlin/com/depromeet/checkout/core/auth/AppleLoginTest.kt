@@ -173,16 +173,18 @@ class AppleLoginTest {
     }
 
     @Test
-    fun `모르는 사용자나 탈퇴한 회원의 알림은 무시한다`() {
+    fun `모르는 사용자나 탈퇴한 회원의 알림은 무시하고 다른 회원을 로그아웃시키지 않는다`() {
         val withdrawnId = signedUp()
         authService.withdraw(withdrawnId, setOf(WithdrawalReason.OTHER))
+        apple.register("other", "apple-other", TOKEN)
+        val otherId = authService.login(AuthProvider.APPLE, web("other")).memberId
         for (user in listOf("apple-signup", "apple-unknown")) {
             apple.registerNotification("payload", AppleNotification(AppleNotificationType.CONSENT_REVOKED, user))
 
             authService.receiveAppleNotification("payload")
-        }
 
-        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(withdrawnId)!!.status)
+            assertEquals(1, refreshTokenRepository.findAll(otherId).size, user)
+        }
     }
 
     private fun signedUp(): Long {
