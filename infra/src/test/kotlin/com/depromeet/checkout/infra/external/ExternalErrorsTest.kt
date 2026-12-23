@@ -1,7 +1,10 @@
 package com.depromeet.checkout.infra.external
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.ErrorCategory
+import com.depromeet.checkout.core.link.LinkError
 import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.member.AuthError
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import org.springframework.web.client.HttpClientErrorException
@@ -53,6 +56,16 @@ class ExternalErrorsTest {
 
         assertEquals(converted, assertFailsWith<AppException> { call { throw converted } })
         assertEquals("값", call { "값" })
+    }
+
+    @Test
+    fun `호출 한도 초과와 연동 실패의 분류는 연동마다 같다`() {
+        listOf(AuthError.AUTH_OAUTH_RATE_LIMITED, LlmError.LLM_RATE_LIMITED, LinkError.LINK_RATE_LIMITED).forEach {
+            assertEquals(ErrorCategory.UPSTREAM_RATE_LIMITED, it.category, it.name)
+        }
+        listOf(AuthError.AUTH_OAUTH_UNAVAILABLE, LlmError.LLM_UNAVAILABLE, LinkError.LINK_UNAVAILABLE).forEach {
+            assertEquals(ErrorCategory.SERVICE_UNAVAILABLE, it.category, it.name)
+        }
     }
 
     private fun <T> call(block: () -> T): T = errors.call(

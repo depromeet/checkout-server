@@ -25,7 +25,7 @@
 - 에러 코드는 `ErrorCode`를 구현한 기능별 enum으로 `core`의 기능 패키지에 둔다(`ItemError`). 코드 이름은 기능 이름으로 시작한다(`ITEM_NOT_FOUND`). `AuthError`(`AUTH_…`)는 로그인(`auth`)과 회원(`member`)이 함께 쓰므로 `core/member`에 둔다. `member`는 `auth`를 참조하지 않는다.
 - 처리 작업의 실패 코드는 `JobErrorCode`(이름 + 재시도 여부)이고 기능이 정한다. 재시도 여부는 코드마다 한 번 정하고 작업을 실패시키는 곳(`JobFailure`)에서 따로 적지 않는다. 기능이 따로 정하는 코드(`ITEM_DELETED` 등)는 이를 구현한 enum으로 그 기능 패키지의 한 파일에 모으고, 서비스와 화면 상태 계산이 작업 수행 클래스(`JobHandler` 구현)를 참조하지 않게 한다. 외부 오류를 작업 실패로 바꾸는 규칙(재시도 여부 포함)도 그 파일에 외부 오류 종류(LLM · 링크 수집)마다 한 번 둔다. 재시도 여부는 `else` 없는 `when`으로 정해, 새 오류를 더하면 정해야 컴파일되게 한다. 에러 코드 enum 이름을 그대로 쓰는 코드(`LinkError`, `LlmError`)는 enum이 원본이라 다시 적지 않고, 재시도 여부만 그 파일의 변환 함수(`asJobError`)가 붙인다. 처리 작업 서비스 자신의 코드(`JobServiceError`)는 `core/job`에 둔다.
 - 실패 코드 값(enum 이름 포함)은 운영 경보 · 대시보드가 문자열로 조회한다. 값을 바꾸거나 사용자 쪽 사정으로 끝나는 실패 코드를 새로 만들 때 함께 고칠 곳은 `logging.md`의 "경보 · 대시보드가 읽는 로그"를 따른다.
-- 외부 연동 오류 변환의 공통 매핑은 `infra/external`의 공통 도구 하나(`ExternalErrors`)에 둔다. 새 연동도 이것을 쓴다. 응답 오류 429는 `*_RATE_LIMITED`, 그 밖의 응답 오류 · 응답 시간 초과 · 연결 실패는 `*_UNAVAILABLE`이다. 로그 수준과 남길 키는 `logging.md`를 따른다. 클라이언트마다 다른 규칙은 공통 매핑보다 먼저 각 클라이언트가 가른다. 지금 있는 것은 아래와 같고, robots.txt 의 예외는 `external.md`를 따른다.
+- 외부 연동 오류 변환의 공통 매핑은 `infra/external`의 공통 도구 하나(`ExternalErrors`)에 둔다. 새 연동도 이것을 쓴다. 응답 오류 429는 `*_RATE_LIMITED`, 그 밖의 응답 오류 · 응답 시간 초과 · 연결 실패는 `*_UNAVAILABLE`이다. 에러 분류는 연동과 상관없이 `UPSTREAM_RATE_LIMITED`와 `SERVICE_UNAVAILABLE`이다. 로그 수준과 남길 키는 `logging.md`를 따른다. 클라이언트마다 다른 규칙은 공통 매핑보다 먼저 각 클라이언트가 가른다. 지금 있는 것은 아래와 같고, robots.txt 의 예외는 `external.md`를 따른다.
   - Claude: 크레딧 소진(402, 지출 한도 429 등) → Gemini
   - 링크 수집: 404 · 410 → 없음, 429 를 뺀 그 밖의 4xx → 접근 거절(`LINK_BLOCKED`), 노션 404 → 비공개
   - 링크 수집의 DNS 실패: 링크 · robots.txt 호스트 → 없음, oEmbed 호스트 → 받을 수 없음
