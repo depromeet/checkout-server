@@ -93,7 +93,8 @@ class TokenService(
         }
     }
 
-    private fun unknownRefreshToken() = AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "모르는 리프레시 토큰(발급하지 않았거나 지워짐)")
+    private fun unknownRefreshToken() =
+        AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "모르는 리프레시 토큰이다(발급하지 않았거나 지웠다)")
 
     private fun issueTokens(memberId: Long, familyId: UUID, now: Instant): IssuedTokens {
         val accessToken = accessTokenIssuer.issue(memberId, now)

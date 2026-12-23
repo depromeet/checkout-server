@@ -46,7 +46,7 @@ class ChatService(
                 content,
             )
         ) {
-            throw AppException(CommonError.INVALID_INPUT, "질문 길이=${content.length}")
+            throw AppException(CommonError.INVALID_INPUT, "length=${content.length}")
         }
         consentService.requireAiTransferAllowed(memberId)
         val now = clock.instant()

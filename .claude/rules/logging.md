@@ -103,9 +103,10 @@ paths:
 | `retryAfterSeconds` | 다시 시도하기까지 기다리는 초 |
 | `processStatus`, `category` | 저장물의 정리 상태 · 카테고리(enum 이름) |
 | `memoWrittenAt`, `lastClassifiedAt` | 메모를 고친 시각, 마지막 분류 시각(재분류 거절) |
-| `state`, `failReason` | 다시 정리할 수 있는지의 상태(`ItemRetryState` 이름), 정리 실패 사유(다시 정리 거절) |
+| `state`, `failReason` | 다시 정리할 수 있는지의 상태(`ItemRetryState` 이름), 정리 실패 사유(`ItemFailReason` 이름, 정리 실패가 아니면 null). 다시 정리 거절에 쓴다 |
 | `reason`, `missing` | 외부 AI 로 보낼 수 없는 이유(enum 이름), 동의가 남은 필수 약관 목록 |
 | `type` | 약관 종류(enum 이름) |
+| `model` | LLM 모델 이름 |
 | `scope` | 걸린 LLM 사용량 상한이 회원별(`MEMBER`)인지 전체(`GLOBAL`)인지 |
 | `sinceRevokedSeconds`, `graceSeconds` | 폐기된 리프레시 토큰이 폐기 뒤 몇 초 지나 다시 왔는지, 재사용 유예 초 |
 
