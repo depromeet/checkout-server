@@ -152,7 +152,7 @@ infra       com.depromeet.checkout.infra
 ├── storage/postgresql/
 │   ├── item/           SavedItemJpaEntity, Spring Data 저장소, JpaSavedItemRepository(구현), 변환 함수
 │   └── auth/ chat/ job/ llm/ member/ metric/   (core 의 기능 이름과 맞춘다)
-├── external/
+├── external/           연동마다 패키지 하나. 외부 오류를 내부 예외로 바꾸는 공통 매핑(ExternalErrors)은 바로 아래에 둔다
 │   ├── llm/            LlmClient · EmbeddingClient 빈 구성, Claude 크레딧 소진 시 Gemini 로 넘기는 FallbackLlmClient,
 │   │                   저장물 분석기(LlmItemAnalyzer), 채팅 답변기(LlmChatAnswerer)
 │   │   ├── claude/     Claude LLM 클라이언트(기본)
