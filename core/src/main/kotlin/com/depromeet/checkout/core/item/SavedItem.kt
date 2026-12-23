@@ -55,6 +55,12 @@ data class SavedItem(
         require(version >= 0) { "version 은 0 이상이다" }
     }
 
+    /** [memberId] 회원의 저장물인지. 지웠는지는 보지 않는다. */
+    fun isOwnedBy(memberId: Long): Boolean = this.memberId == memberId
+
+    /** 지우지 않은 저장물인지. */
+    fun isAlive(): Boolean = deletedAt == null
+
     /** 사용자가 카테고리를 직접 고를 수 있는지. 정리 완료 · 정리 실패만 된다(PRD PROCESS-02). */
     fun canChooseCategory(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 
