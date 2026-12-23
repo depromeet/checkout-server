@@ -5,7 +5,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.SavedItemEmbedding
-import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.item.itemSearchService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.LlmError
@@ -53,7 +53,7 @@ class ChatServiceTest {
     )
     private val items = FakeSavedItemRepository()
     private val embeddingClient = FakeEmbeddingClient(vectorOf = { floatArrayOf(1f, 0f) })
-    private val itemService = itemService(items = items, embeddingClient = embeddingClient, clock = clock)
+    private val itemSearchService = itemSearchService(items = items, embeddingClient = embeddingClient, clock = clock)
     private val answerService = answerServiceWith(memberRepository)
     private var memberId = 0L
 
@@ -845,7 +845,7 @@ class ChatServiceTest {
     private fun answerServiceWith(members: FakeMemberRepository) = ChatAnswerService(
         chatRepository,
         messageRepository,
-        itemService,
+        itemSearchService,
         answerer,
         MemberConsentService(members),
         BehaviorEventService(FakeBehaviorEventRepository(), clock),

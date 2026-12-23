@@ -4,7 +4,7 @@ import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.SavedItemEmbedding
-import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.item.itemSearchService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.LlmError
@@ -43,7 +43,7 @@ class ChatQuestionSentEventTest {
     private val answerService = ChatAnswerService(
         chatRepository,
         messageRepository,
-        itemService(
+        itemSearchService(
             items = items,
             embeddingClient = FakeEmbeddingClient(vectorOf = {
                 floatArrayOf(1f, 0f)

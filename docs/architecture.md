@@ -114,7 +114,8 @@ core        com.depromeet.checkout.core
 ├── item/               저장물
 │   ├── SavedItem.kt, Category.kt …        도메인 모델 (프레임워크 어노테이션 없음)
 │   ├── SavedItemRepository.kt             경계 인터페이스
-│   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 다시 정리 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 · 메모 · 카테고리 고르기 · 재분류 · 확인/북마크/삭제 · 원문 열기/조회 기록 · 채팅 검색(searchRelated) · 다시 동의 이어 가기(resumePendingItems) · 정리 5분 마감 서비스
+│   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 다시 정리 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 · 메모 · 카테고리 고르기 · 재분류 · 확인/북마크/삭제 · 원문 열기/조회 기록 · 다시 동의 이어 가기(resumePendingItems) · 정리 5분 마감 서비스
+│   ├── ItemSearchService.kt               채팅 검색(searchRelated). 채팅 답변이 부른다
 │   ├── ItemWriteService.kt                저장물과 첫 정리 작업, 메모와 임베딩 · 메모 자동 분류 작업, 재분류 작업, 다시 정리 작업을 함께 만들고, 정리 5분 마감으로 작업과 저장물을 함께 끝내는 트랜잭션
 │   ├── FindMine.kt                        내 저장물 찾기(살아 있는 것만, 없으면 404, 지운 것 포함, 여러 개). 판정은 `SavedItem`
 │   ├── ItemCollection.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 상세)
@@ -669,7 +670,7 @@ stateDiagram-v2
 - 질문과 답변 두 행은 한 트랜잭션으로 넣는다(`ChatWriteService`). 그 트랜잭션에서 회원의 살아 있는 대화 행을 `for update`로 잠근다. 대화가 없으면 `insert … on conflict do nothing`으로 만든 뒤 잠가, 동시에 와도 대화는 하나만 생긴다. 새 대화 시작과 다시 묻기도 같은 행을 잠근다.
 - 답변을 만드는 동안에는 새 질문을 보내거나 새 대화를 시작할 수 없다(409). 새 대화 시작이 동시에 두 번 오면 뒤의 요청은 지울 대화가 없어 그대로 성공한다.
 - 답변은 커밋 뒤 같은 프로세스에서 비동기로 만든다(`ChatAnswerRunner`, 작업 큐를 거치지 않는다). 동시에 만드는 수는 `chat.answer-concurrency`를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다. 실행기는 `WORKER_ENABLED`와 상관없이 켠다(4장). 웹은 답변을 폴링한다.
-- 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 관련 저장물 없음 문구(`ChatAnswer.NOT_FOUND_CONTENT`, PRD 4-4 확정 문구)로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
+- 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemSearchService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 관련 저장물 없음 문구(`ChatAnswer.NOT_FOUND_CONTENT`, PRD 4-4 확정 문구)로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
 - 검색은 회원의 지우지 않은 저장물의 벡터만 읽고(`SavedItemRepository.findEmbeddings`, 저장물 행과 조인) 코사인 유사도를 앱에서 계산한다. 다른 회원의 저장물과 지운 저장물은 나오지 않는다.
 - 하루 질문 한도를 넘었거나 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)에 걸린 답변은 `LIMIT_EXCEEDED`, 그 밖의 실패는 `ERROR`로 끝낸다. 결과 저장(`complete`)이 예외를 내도 `ERROR`로 끝낸다. 실행기가 멈출 때 칸을 기다리던 답변도 30초를 기다리지 않고 `ERROR`로 끝낸다(`ChatAnswerService.abandon`). 만들던 답변을 최대 10초 기다린 뒤라, 그 전에 프로세스가 내려가면 30초 실패 처리로 끝난다.
 - 질문 벡터를 받은 뒤 답변기를 부르기 전에 그 대화에 30초 실패 처리를 돌리고 답변이 아직 `GENERATING`이고 같은 시도인지 다시 본다. 아니면 답변기를 부르지 않는다.
@@ -930,7 +931,7 @@ sequenceDiagram
 | 서비스 테스트는 직접 만든 가짜 구현으로, 쿼리는 실제 PostgreSQL로 | 목은 구현을 그대로 따라 적기 쉬워 틀린 코드도 통과시킨다. 쿼리는 실행해 봐야 검증된다. 상세는 [testing.md](testing.md) |
 | 상태 변경 규칙은 도메인 모델의 메서드에, 조회 전용 화면은 조회 모델로 | 전이 규칙이 서비스에 흩어지면 검사가 빠지기 쉽다. 반대로 보여 주기만 하는 조회까지 도메인 모델을 만들었다가 바꾸는 것은 비용만 든다 |
 | 서비스는 기능당 하나로 시작 | 조회용·변경용 분리의 이점(읽기 전용 DB 분리, 큰 파일 나누기)이 지금은 없다. 트랜잭션 경계 · 순환 호출, 다른 기능이 부르는 진입점이면서 바뀌는 이유가 다른 묶음, 요청마다 부르는 작은 회원 확인일 때만 나누고, 의존 수나 파일 길이만으로는 나누지 않는다(아래 두 행) |
-| 채팅 검색(`searchRelated`)만 `ItemSearchService`로 뗀다(적용 전. 의존: 저장물 저장소, `LlmService`, 검색 기준값). 가져오기 · 컬렉션은 `ItemService`에 함께 둠 | 채팅 검색은 채팅 답변이 부르는 진입점이고, 검색 기준값 · 벡터 방식(pgvector 등)처럼 가져오기 · 컬렉션과 다른 이유로 바뀐다. 검색만 쓰는 의존(`LlmService`, 검색 기준값)은 `ItemSearchService`만 갖는다. 가져오기와 컬렉션은 같은 저장물 상태(정리 상태, 카테고리, 컬렉션 기준)를 다뤄 함께 바뀌므로 나누지 않는다 |
+| 채팅 검색(`searchRelated`)만 `ItemSearchService`로 뗀다(의존: 저장물 저장소, `LlmService`, 검색 기준값). 가져오기 · 컬렉션은 `ItemService`에 함께 둠 | 채팅 검색은 채팅 답변이 부르는 진입점이고, 검색 기준값 · 벡터 방식(pgvector 등)처럼 가져오기 · 컬렉션과 다른 이유로 바뀐다. 검색만 쓰는 의존(`LlmService`, 검색 기준값)은 `ItemSearchService`만 갖는다. 가져오기와 컬렉션은 같은 저장물 상태(정리 상태, 카테고리, 컬렉션 기준)를 다뤄 함께 바뀌므로 나누지 않는다 |
 | 진입점이 부르는 로그인 · 회원 서비스는 셋으로 나눈다: `AuthService`(로그인 · 가입 · 탈퇴 · 애플 서버 알림), `TokenService`(토큰 발급 · 재발급 · 로그아웃 · 만료 정리), `MemberTermsService`(약관 · 내 정보. `agreeToTerms`, `termsAgreementStatuses`, `withdrawTerms`, `myInfo`) | 셋은 바뀌는 이유가 다르다. 로그인 · 탈퇴는 로그인 제공자(카카오 연결 끊기)를 알아야 하고 다른 로그인 제공자(애플 로그인 #285)가 붙으면 바뀐다. 토큰은 발급 · 회전 · 재사용 판정 규칙으로 바뀌고, 만료 토큰 정리 예약 작업이 토큰만 의존한다. 약관 · 내 정보는 약관 버전과 동의 규칙으로 바뀌고, 다시 동의할 때 정리를 이어 가느라 `AiTransferConsentListener`에 의존하는 것은 이쪽뿐이다 |
 | 소셜 로그인은 제공자(`AuthProvider`)와 로그인한 곳(`OAuthAuthorization`의 경우)을 나눠 받고, 연결 끊기는 로그인 수단을 통째로 받음 | 같은 제공자라도 웹과 앱 SDK 는 받는 값이 다르다. SDK 에는 리다이렉트 URI 가 없고 client_id 도 다를 수 있다. 제공자마다 클래스를 플랫폼 수만큼 두면 사용자 조회 · 연결 끊기가 겹친다. 경우를 `sealed`로 두면 로그인하는 곳을 더할 때 제공자마다 받을지를 정해야 컴파일된다. 어떤 client_id 를 쓸지와 그 설정값은 제공자 구현만 안다. 연결을 끊을 때 필요한 값은 제공자마다 다르다. 카카오는 회원번호로 끊고, 애플을 붙이면(#285, 적용 전) 로그인할 때 받은 토큰과 그때의 client_id 가 필요하다. 그런 값은 제공자 구현이 돌려준 것을 로그인 수단에 보관만 한다. 앱은 웹뷰로 웹 로그인을 그대로 쓰므로 지금은 웹 경우만 둔다. 앱 SDK 로그인을 더할 때(적용 전)는 요청에 로그인한 곳을 받되 없으면 웹으로 보고, 그곳에 맞지 않는 값이 오거나 필요한 값이 빠지면 요청을 받는 곳에서 400 으로 거절한 뒤 해당 경우로 바꾼다 |
 | 링크 수집기(`HttpLinkContentFetcher`)는 같은 패키지 안에서 파일로 나눈다(적용 전): 요청 흐름(진입점), 내부 주소 판정(`PublicAddressOnly`), robots.txt(`RobotsTxt`), HTML 추출(`HtmlExtractor`), 주소 다루기(`LinkUrls`). 패키지는 나누지 않음 | 내부 주소 판정 같은 보안 규칙을 수집기 전체를 거치지 않고 표 형태로 직접 검증하려는 것이다. 수집기 구현에만 쓰는 코드라 패키지를 나눌 이유는 없다. 나눈 파일의 판정 함수는 같은 모듈의 테스트가 직접 부르도록 `internal`로 둔다 |
