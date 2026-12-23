@@ -74,10 +74,10 @@ class AuthService(
      * 사유 이벤트는 커밋 뒤에 남기고, 남기지 못해도 탈퇴는 성공이다([BehaviorEventService.record]).
      */
     fun withdraw(memberId: Long, reasons: Set<WithdrawalReason>) {
-        if (reasons.isEmpty()) throw AppException(CommonError.INVALID_INPUT, "탈퇴 사유 없음 memberId=$memberId")
+        if (reasons.isEmpty()) throw AppException(CommonError.INVALID_INPUT, "탈퇴 사유가 없다: memberId=$memberId")
         val member = memberRepository.findMemberOrReject(memberId)
         if (member.status != MemberStatus.ACTIVE) {
-            throw AppException(AuthError.AUTH_UNAUTHORIZED, "이미 탈퇴한 회원 memberId=$memberId")
+            throw AppException(AuthError.AUTH_UNAUTHORIZED, "이미 탈퇴한 회원이다: memberId=$memberId")
         }
 
         memberRepository.findCredentials(memberId).filter { it.revokedAt == null }.forEach { credential ->

@@ -15,4 +15,4 @@ internal fun MemberRepository.lockMemberOrReject(memberId: Long): Member =
  * 탈퇴(`core/auth`)만 동의와 상관없이 되어야 해서 [findMemberOrReject] 를 직접 부른다.
  * 토큰 재발급은 리프레시 토큰 거절로 답하므로 대상이 아니다.
  */
-private fun memberNotFound(memberId: Long) = AppException(AuthError.AUTH_UNAUTHORIZED, "회원이 없다 memberId=$memberId")
+private fun memberNotFound(memberId: Long) = AppException(AuthError.AUTH_UNAUTHORIZED, "회원이 없다: memberId=$memberId")

@@ -150,7 +150,7 @@ class MemberTest {
         val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=AI_TRANSFER_WITHDRAWN missing=[]", error.detail)
+        assertEquals("외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=AI_TRANSFER_WITHDRAWN, missing=[]", error.detail)
     }
 
     @Test
@@ -159,7 +159,10 @@ class MemberTest {
 
         val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=REQUIRED_TERMS_MISSING missing=[AI_TRANSFER]", error.detail)
+        assertEquals(
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=REQUIRED_TERMS_MISSING, missing=[AI_TRANSFER]",
+            error.detail,
+        )
     }
 
     @Test

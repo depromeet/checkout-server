@@ -31,4 +31,4 @@ internal fun SavedItemRepository.findAllMine(memberId: Long, itemIds: List<Long>
 }
 
 private fun itemNotFound(memberId: Long, itemId: Long) =
-    AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+    AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId, savedItemId=$itemId")

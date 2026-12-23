@@ -196,7 +196,7 @@ class ItemService(
         if (!item.canChooseCategory()) {
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
-                "itemId=$itemId processStatus=${item.processStatus}",
+                "savedItemId=$itemId, processStatus=${item.processStatus}",
             )
         }
         if (item.category == category) return category
@@ -205,7 +205,7 @@ class ItemService(
             val current = savedItemRepository.getMine(memberId, itemId)
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
-                "itemId=$itemId processStatus=${current.processStatus}",
+                "savedItemId=$itemId, processStatus=${current.processStatus}",
             )
         }
         return category
@@ -246,7 +246,10 @@ class ItemService(
         val item = savedItemRepository.getMine(memberId, itemId)
         val newMemo = SaveInput.memo(memo)
         if (!item.canEditMemo()) {
-            throw AppException(ItemError.ITEM_MEMO_NOT_EDITABLE, "itemId=$itemId processStatus=${item.processStatus}")
+            throw AppException(
+                ItemError.ITEM_MEMO_NOT_EDITABLE,
+                "savedItemId=$itemId, processStatus=${item.processStatus}",
+            )
         }
         if (item.memo == newMemo) return newMemo
         writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it) }

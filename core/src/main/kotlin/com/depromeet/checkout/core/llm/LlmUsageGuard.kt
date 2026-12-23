@@ -29,7 +29,7 @@ class LlmUsageGuard(
         if (usageRepository.sumTokensByMembersSince(memberAccountService.sameAccountMemberIds(memberId), since) >=
             settings.memberDailyTokenLimit
         ) {
-            throw AppException(LlmError.LLM_LIMIT_EXCEEDED, "scope=MEMBER memberId=$memberId")
+            throw AppException(LlmError.LLM_LIMIT_EXCEEDED, "scope=MEMBER, memberId=$memberId")
         }
         val used = usageRepository.sumTokensSince(since)
         if (used >= settings.globalDailyTokenLimit) {

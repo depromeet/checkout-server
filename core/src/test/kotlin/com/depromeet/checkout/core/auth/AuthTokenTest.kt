@@ -146,7 +146,15 @@ class AuthTokenTest {
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
         val detail = assertNotNull(error.detail)
-        assertTrue("폐기 뒤 95초 지나 다시 옴(유예 ${REUSE_GRACE.seconds}초)" in detail, detail)
+        assertTrue(
+            detail.matches(
+                Regex(
+                    ".*: refreshTokenId=\\d+, memberId=${login.memberId}, sinceRevokedSeconds=95, " +
+                        "graceSeconds=${REUSE_GRACE.seconds}, count=\\d+",
+                ),
+            ),
+            detail,
+        )
     }
 
     @Test
