@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.MemberCredential
+import com.depromeet.checkout.infra.external.ExternalErrors
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.slf4j.LoggerFactory
@@ -15,8 +16,6 @@ import org.springframework.http.MediaType
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.util.LinkedMultiValueMap
 import org.springframework.web.client.RestClient
-import org.springframework.web.client.RestClientException
-import org.springframework.web.client.RestClientResponseException
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -85,7 +84,7 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                     // 본문은 오류 코드만 읽고 남기지 않는다. 핸들러가 예외 없이 끝나면 정상 응답으로 처리된다.
                     val code = runCatching { res.body.use { ERROR_JSON.readTree(it).get("code")?.asInt() } }
                         .getOrNull()
-                    if (code != NOT_LINKED_USER) throw unavailable("연결 끊기", "status=400, vendorCode=$code")
+                    if (code != NOT_LINKED_USER) throw errors.unavailable("step=연결 끊기, status=400, vendorCode=$code")
                     log.info("카카오 연결 끊기를 이미 앱과 연결되지 않은 계정이라 성공으로 끝낸다: vendorCode={}", code)
                 }
                 .toBodilessEntity()
@@ -132,40 +131,32 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
     }
 
     /**
-     * 카카오 호출의 오류를 내부 예외로 바꾸는 한 곳. 이미 바꾼 [AppException] 은 그대로 던진다.
-     * 응답 오류는 먼저 그 호출에만 있는 규칙([classify])을 보고, null 이면 공통 규칙을 따른다.
-     * 공통 규칙: 429 는 어느 호출이든 호출 한도 초과([AuthError.AUTH_OAUTH_RATE_LIMITED]), 그 밖의 응답 오류와 응답 시간 초과 · 연결 실패는 연동 실패다.
-     * 원인 예외는 붙이지 않고 상태와 카카오 오류 종류 · 코드만 남긴다. 원인의 메시지에 카카오 응답 본문이 들어 있어 에러 로그에 그대로 찍히기 때문이다.
+     * 카카오 호출의 오류를 내부 예외로 바꾸는 한 곳. 이미 바꾼 [AppException] 은 그대로 나간다.
+     * 응답 오류는 먼저 그 호출에만 있는 규칙([classify])을 보고, null 이면 공통 매핑([ExternalErrors])을 따른다.
+     * 상세에는 단계와 상태, 카카오 오류 종류 · 코드만 담는다.
      */
     private fun <T> call(
         step: String,
         classify: (status: Int, reason: String) -> AppException? = { _, _ -> null },
         block: () -> T,
-    ): T = try {
-        block()
-    } catch (e: AppException) {
-        throw e
-    } catch (e: RestClientResponseException) {
-        val status = e.statusCode.value()
-        val reason = readKakaoError(ByteArrayInputStream(e.responseBodyAsByteArray)).describe(status)
-        throw classify(status, reason)
-            ?: if (status == TOO_MANY_REQUESTS) rateLimited(step, reason) else unavailable(step, reason)
-    } catch (e: RestClientException) {
-        throw unavailable(step, "cause=${causeName(e)}")
-    }
-
-    /** 카카오 호출 한도 초과. 사용자가 너무 자주 시도한 것이라 응답은 503 이어도 받는 쪽이 경고로만 남긴다(장애 경보에 넣지 않음). */
-    private fun rateLimited(step: String, reason: String) =
-        AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "카카오 호출 한도를 넘었다: step=$step, $reason")
-
-    private fun unavailable(step: String, reason: String) =
-        AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 호출이 실패했다: step=$step, $reason")
+    ): T = errors.call(
+        onResponse = { e ->
+            val status = e.statusCode.value()
+            val reason = readKakaoError(ByteArrayInputStream(e.responseBodyAsByteArray)).describe(status)
+            classify(status, reason) ?: errors.ofStatus(status, "step=$step, $reason")
+        },
+        onNoResponse = { e -> errors.unavailable("step=$step, cause=${causeName(e)}") },
+        block = block,
+    )
 
     private fun emptyResponse(step: String, status: Int) =
         AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 응답에 값이 없다: step=$step, status=$status")
 
     companion object {
         private val log = LoggerFactory.getLogger(KakaoOAuthClient::class.java)
+
+        private val errors =
+            ExternalErrors(AuthError.AUTH_OAUTH_RATE_LIMITED, AuthError.AUTH_OAUTH_UNAVAILABLE, service = "카카오")
 
         /** 카카오 오류 코드: 해당 앱에 카카오계정 연결이 완료되지 않은 사용자. */
         private const val NOT_LINKED_USER = -101

@@ -1,6 +1,7 @@
 package com.depromeet.checkout.infra.external.link
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.ErrorCode
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.FetchMiss
@@ -9,6 +10,7 @@ import com.depromeet.checkout.core.link.LinkContentFetcher
 import com.depromeet.checkout.core.link.LinkError
 import com.depromeet.checkout.core.link.LinkSites
 import com.depromeet.checkout.core.link.Platform
+import com.depromeet.checkout.infra.external.ExternalErrors
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import crawlercommons.robots.BaseRobotRules
@@ -38,8 +40,6 @@ import org.springframework.http.client.HttpComponentsClientHttpRequestFactory
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
-import org.springframework.web.client.RestClientException
-import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.util.UriComponentsBuilder
 import org.springframework.web.util.UriUtils
 import tools.jackson.core.JacksonException
@@ -145,13 +145,13 @@ class HttpLinkContentFetcher(
             task.get(properties.totalTimeout.toNanos(), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
             task.cancel(true)
-            throw AppException(LinkError.LINK_UNAVAILABLE, "cause=TimeoutException")
+            throw errors.unavailable("cause=TimeoutException")
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         } catch (e: InterruptedException) {
             task.cancel(true)
             Thread.currentThread().interrupt()
-            throw AppException(LinkError.LINK_UNAVAILABLE, "cause=InterruptedException")
+            throw errors.unavailable("cause=InterruptedException")
         }
         return link.fitted()
     }
@@ -210,26 +210,25 @@ class HttpLinkContentFetcher(
     }
 
     /**
-     * 요청의 외부 오류를 내부 예외로 바꾼다. 호출 한도 초과(429)는 다른 오류와 구분한다.
-     * 원인 예외는 붙이지 않는다. 원인의 메시지에 요청 주소가 들어 있어 에러 로그에 그대로 찍히기 때문이다.
+     * 요청의 외부 오류를 내부 예외로 바꾼다. 링크에만 있는 규칙(아래와 [linkErrorOf])을 먼저 보고 나머지는 공통 매핑([ExternalErrors])을 따른다.
      * 연결 직전에 막은 내부 주소([UnsafeAddressException])는 외부 오류가 아니라 받지 않기로 한 경우라 그대로 던져, 부른 쪽이 위험한 주소 누락으로 바꾼다.
      * DNS 가 호스트를 찾지 못하면 [unknownHost] 를 던진다. 링크의 호스트(웹 페이지·robots.txt)는 없는 링크([LinkError.LINK_NOT_FOUND])로 보고,
      * 우리가 정한 호스트(oEmbed)는 받을 수 없음으로 둔다. 없는 도메인과 DNS 서버의 잠깐 오류는 같은 예외라 구분하지 않는다.
      */
-    private fun <T> call(unknownHost: LinkError = LinkError.LINK_UNAVAILABLE, block: () -> T): T = try {
-        block()
-    } catch (e: RestClientResponseException) {
-        throw AppException(e.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE, "status=${e.statusCode.value()}")
-    } catch (e: RestClientException) {
-        when (e.cause) {
-            // UnsafeAddressException 도 UnknownHostException 이라 먼저 본다.
-            is UnsafeAddressException -> throw e
-            is UnknownHostException -> throw AppException(unknownHost, "cause=UnknownHostException")
-            // 연결 · 읽기 실패는 Spring 이 ResourceAccessException 으로 감싸므로 원인의 종류(시간 초과 · 연결 거부 · TLS 실패)를 남긴다.
-            // 원인의 메시지에는 주소가 들어 있어 넣지 않는다.
-            else -> throw AppException(LinkError.LINK_UNAVAILABLE, "cause=${(e.cause ?: e).javaClass.simpleName}")
-        }
-    }
+    private fun <T> call(unknownHost: LinkError = LinkError.LINK_UNAVAILABLE, block: () -> T): T = errors.call(
+        onResponse = { AppException(linkErrorOf(it.statusCode), "status=${it.statusCode.value()}") },
+        onNoResponse = { e ->
+            when (e.cause) {
+                // UnsafeAddressException 도 UnknownHostException 이라 먼저 본다.
+                is UnsafeAddressException -> e
+                is UnknownHostException -> AppException(unknownHost, "cause=UnknownHostException")
+                // 연결 · 읽기 실패는 Spring 이 ResourceAccessException 으로 감싸므로 원인의 종류(시간 초과 · 연결 거부 · TLS 실패)를 남긴다.
+                // 원인의 메시지에는 주소가 들어 있어 넣지 않는다.
+                else -> errors.unavailable("cause=${(e.cause ?: e).javaClass.simpleName}")
+            }
+        },
+        block = block,
+    )
 
     private fun fetchWebPage(url: String, platform: Platform, requestedBefore: List<String>): FetchedLink {
         // 요청에는 문자열이 아니라 주소 객체를 넘긴다. 문자열을 넘기면 다시 해석돼 검사한 것과 다른 주소가 될 수 있다.
@@ -299,7 +298,7 @@ class HttpLinkContentFetcher(
                     response.statusCode.is4xxClientError && response.statusCode.value() != 429 ->
                         RobotsRules(ROBOTS_PARSER.failedFetch(response.statusCode.value()))
                     else -> throw AppException(
-                        response.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE,
+                        linkErrorOf(response.statusCode),
                         "robots.txt 를 받지 못했다: status=${response.statusCode.value()}",
                     )
                 }
@@ -341,7 +340,7 @@ class HttpLinkContentFetcher(
                     platform == Platform.NOTION && response.statusCode.value() == 404 -> null
                     // 오류 응답과 새 주소로 넘기지 않는 3xx 는 받을 페이지가 없다. 3xx 의 본문은 안내 문구라 페이지로 읽지 않는다.
                     !response.statusCode.is2xxSuccessful -> throw AppException(
-                        response.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE,
+                        linkErrorOf(response.statusCode),
                         "status=${response.statusCode.value()}",
                     )
                     // PDF·이미지 등은 HTML 로 읽으면 깨진 글자가 본문이 된다. 내용을 읽지 않는다.
@@ -405,13 +404,16 @@ private const val BODY_MAX = 6_000
 /** 없는 글로 보는 응답 상태. */
 private val NOT_FOUND_STATUSES = setOf(404, 410)
 
-/** 오류 응답 상태를 링크 오류로 바꾼다. 오류가 아니면 null 이다. 4xx 는 다시 해도 소용없고, 429 와 5xx 는 다시 하면 될 수 있다. */
-private fun HttpStatusCode.toLinkError(): LinkError? = when {
-    value() in NOT_FOUND_STATUSES -> LinkError.LINK_NOT_FOUND
-    value() == HttpStatus.TOO_MANY_REQUESTS.value() -> LinkError.LINK_RATE_LIMITED
-    is4xxClientError -> LinkError.LINK_BLOCKED
-    isError -> LinkError.LINK_UNAVAILABLE
-    else -> null
+private val errors = ExternalErrors(LinkError.LINK_RATE_LIMITED, LinkError.LINK_UNAVAILABLE)
+
+/**
+ * 받을 페이지가 없는 응답 상태(오류와 새 주소로 넘기지 않는 3xx)를 링크 오류로 바꾼다.
+ * 429 를 뺀 4xx 는 다시 해도 소용없어 링크에만 있는 코드로 먼저 가르고, 429 · 5xx · 3xx 는 공통 매핑을 따른다.
+ */
+private fun linkErrorOf(status: HttpStatusCode): ErrorCode = when {
+    status.value() in NOT_FOUND_STATUSES -> LinkError.LINK_NOT_FOUND
+    status.is4xxClientError && status.value() != HttpStatus.TOO_MANY_REQUESTS.value() -> LinkError.LINK_BLOCKED
+    else -> errors.codeOf(status.value())
 }
 
 /** 비공개 노션 페이지의 결과. 주소의 제목 조각만 제목으로 쓴다. */
