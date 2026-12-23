@@ -1,4 +1,4 @@
-package com.depromeet.checkout.worker.job
+package com.depromeet.checkout.worker.chat
 
 import com.depromeet.checkout.core.chat.Chat
 import com.depromeet.checkout.core.chat.ChatAnswerDraft
