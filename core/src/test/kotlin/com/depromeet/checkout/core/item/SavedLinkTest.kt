@@ -1,6 +1,8 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

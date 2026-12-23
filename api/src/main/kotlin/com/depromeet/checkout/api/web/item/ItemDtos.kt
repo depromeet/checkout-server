@@ -11,8 +11,8 @@ import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.LastReclassifyResult
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.link.Platform
 import com.fasterxml.jackson.annotation.JsonProperty
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant

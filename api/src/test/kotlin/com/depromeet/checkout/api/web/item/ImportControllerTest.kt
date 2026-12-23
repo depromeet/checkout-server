@@ -18,7 +18,7 @@ import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
 import com.depromeet.checkout.core.item.ItemService
-import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given

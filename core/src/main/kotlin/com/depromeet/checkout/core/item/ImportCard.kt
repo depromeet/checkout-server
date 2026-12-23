@@ -1,5 +1,8 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.LinkSites
+import com.depromeet.checkout.core.link.Platform
+import com.depromeet.checkout.core.link.RegistrableDomains
 import java.time.Instant
 
 // 가져오기 화면(spec `be/api-import.md` 2절)이 그리는 값. 정리 상태 목록(E3-7)도 같은 변환을 쓴다.

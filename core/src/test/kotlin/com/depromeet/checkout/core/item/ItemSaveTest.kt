@@ -7,6 +7,8 @@ import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member

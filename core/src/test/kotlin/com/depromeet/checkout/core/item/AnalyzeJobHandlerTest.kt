@@ -8,6 +8,10 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.link.FakeLinkContentFetcher
+import com.depromeet.checkout.core.link.FetchMiss
+import com.depromeet.checkout.core.link.LinkError
+import com.depromeet.checkout.core.link.fetchedLink
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService

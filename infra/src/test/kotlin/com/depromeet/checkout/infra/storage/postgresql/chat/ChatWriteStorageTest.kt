@@ -8,10 +8,10 @@ import com.depromeet.checkout.core.chat.ChatMessageRole
 import com.depromeet.checkout.core.chat.ChatRepository
 import com.depromeet.checkout.core.chat.ChatWriteService
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.CollectLevel
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest

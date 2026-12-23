@@ -1,5 +1,8 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.LinkSites
+import com.depromeet.checkout.core.link.Platform
+import com.depromeet.checkout.core.link.RegistrableDomains
 import java.time.Instant
 
 // 컬렉션 조회 모델. 컬렉션에는 지우지 않은 내 저장물 중 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이 들어간다

@@ -10,7 +10,7 @@ import com.depromeet.checkout.core.item.ItemDailyLimit
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
-import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.link.Platform
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 

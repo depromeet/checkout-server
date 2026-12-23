@@ -2,10 +2,10 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
-import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemFailReason
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import jakarta.persistence.LockModeType
 import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository

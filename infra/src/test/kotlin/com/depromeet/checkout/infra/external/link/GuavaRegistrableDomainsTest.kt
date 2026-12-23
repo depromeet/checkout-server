@@ -1,4 +1,4 @@
-package com.depromeet.checkout.infra.external.item
+package com.depromeet.checkout.infra.external.link
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

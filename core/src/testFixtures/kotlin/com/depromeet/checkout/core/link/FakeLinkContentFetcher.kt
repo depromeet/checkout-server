@@ -1,4 +1,4 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.link
 
 /** 정해 둔 수집 결과를 돌려주는 [LinkContentFetcher]. [failWith] 를 주면 실제 구현이 외부 오류를 바꿔 던지듯 그 예외를 던진다. */
 class FakeLinkContentFetcher(var result: (String) -> FetchedLink = { fetchedLink(it) }) : LinkContentFetcher {
