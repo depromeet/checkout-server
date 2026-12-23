@@ -31,6 +31,31 @@ class ChatAnswerReferenceTest {
     }
 
     @Test
+    fun `메모를 지운 링크만 저장물은 메모 뱃지 없이 지금 제목을 준다`() {
+        val reference = reference(collectLevel = CollectLevel.LINK_MEMO, title = "인스타그램", memo = null)
+
+        assertFalse(reference.memoOnly)
+        assertEquals("인스타그램", reference.title)
+    }
+
+    @Test
+    fun `제목도 메모도 없는 링크만 저장물은 메모 뱃지 없이 제목을 null 로 주고 주소는 준다`() {
+        val url = "https://www.youtube.com/@channel"
+
+        val reference = reference(
+            platform = Platform.YOUTUBE,
+            collectLevel = CollectLevel.LINK_MEMO,
+            title = null,
+            memo = null,
+            originalUrl = url,
+        )
+
+        assertFalse(reference.memoOnly)
+        assertNull(reference.title)
+        assertEquals(url, reference.originalUrl)
+    }
+
+    @Test
     fun `내용을 받은 저장물은 지금 제목을 준다`() {
         val reference = reference(collectLevel = CollectLevel.AUTO, title = "노션 회의록 템플릿", memo = "메모")
 
