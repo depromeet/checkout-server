@@ -6,8 +6,8 @@ import java.time.Instant
 /**
  * 외부 AI 로 보내도 되는지 확인한다. 기준은 [Member.isAiTransferAllowed] 하나다.
  *
- * 저장물 정리 작업 · 채팅이 부르므로 회원 저장소 말고는 의존하지 않는다. 다시 동의할 때 정리를 이어 가는
- * [MemberTermsService] 는 실행할 때 저장물 서비스를 부르고([AiTransferConsentListener]), 저장물 정리 작업은 이 서비스를 의존해 서로 돌지 않는다.
+ * 저장물 서비스 · 정리 작업 · 채팅이 부르므로 회원 저장소 말고는 의존하지 않는다. 다시 동의할 때 정리를 이어 가는
+ * [MemberTermsService] 는 실행할 때 저장물 서비스를 부르고([AiTransferConsentListener]), 저장물 서비스와 정리 작업은 이 서비스를 의존해 서로 돌지 않는다.
  */
 @Service
 class MemberConsentService(private val memberRepository: MemberRepository) {
