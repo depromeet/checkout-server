@@ -38,7 +38,7 @@ class ChatWriteService(
     /** 실패한 답변을 다시 만들 상태로 바꾼다. 하루 한도를 넘었으면 LIMIT_EXCEEDED 로 끝낸다. 바뀐 답변을 돌려준다. */
     @Transactional
     fun retry(memberId: Long, messageId: Long, now: Instant): ChatMessage {
-        val message = messageRepository.getInChat(chatRepository.lockActive(memberId), memberId, messageId, log)
+        val message = messageRepository.failStaleAndGet(chatRepository.lockActive(memberId), memberId, messageId, log)
         if (!message.isRetryable(messageRepository.findLast(message.chatId)?.id)) {
             throw AppException(
                 ChatError.CHAT_RETRY_NOT_ALLOWED,

@@ -62,7 +62,7 @@ class ChatService(
     }
 
     fun findMessage(memberId: Long, messageId: Long): ChatMessageDetail {
-        val message = messageRepository.getInChat(chatRepository.findActive(memberId), memberId, messageId, log)
+        val message = messageRepository.failStaleAndGet(chatRepository.findActive(memberId), memberId, messageId, log)
         return detail(memberId, message, messageRepository.findLast(message.chatId)?.id)
     }
 

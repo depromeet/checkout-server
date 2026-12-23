@@ -12,7 +12,12 @@ import java.time.Instant
  * [chat](회원의 지금 대화)에 있는 메시지. 대화가 없거나 그 대화의 메시지가 아니면 [ChatError.CHAT_MESSAGE_NOT_FOUND] 다.
  * 멈춘 답변을 먼저 실패로 끝내고 메시지를 읽는다. 순서를 바꾸면 이미 멈춘 답변을 만드는 중으로 돌려준다.
  */
-internal fun ChatMessageRepository.getInChat(chat: Chat?, memberId: Long, messageId: Long, log: Logger): ChatMessage {
+internal fun ChatMessageRepository.failStaleAndGet(
+    chat: Chat?,
+    memberId: Long,
+    messageId: Long,
+    log: Logger,
+): ChatMessage {
     if (chat == null) throw messageNotFound(memberId, messageId)
     failStaleInChat(chat.id!!, log)
     return findById(messageId)?.takeIf { it.chatId == chat.id } ?: throw messageNotFound(memberId, messageId)
