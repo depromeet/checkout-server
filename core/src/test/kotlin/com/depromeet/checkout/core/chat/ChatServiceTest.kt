@@ -558,6 +558,27 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `동의 거절로 답변을 만들지 못하면 거절 이유가 상세로 남는다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+        withdrawAiTransfer()
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("detail=외부 AI 로 보낼 수 없는 회원 memberId=$memberId reason=AI_TRANSFER_WITHDRAWN" in line, line)
+    }
+
+    @Test
+    fun `회원 행이 없어 답변을 만들지 못하면 회원 없음이 원인으로 남는다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerServiceWith(FakeMemberRepository()).generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("cause=AUTH_UNAUTHORIZED, detail=회원이 없다 memberId=$memberId" in line, line)
+    }
+
+    @Test
     fun `답변기가 AppException 으로 실패하면 원인 코드와 상세를 담은 WARN 한 줄만 남긴다`(output: CapturedOutput) {
         searchable(10)
         answerer.failWith = AppException(LlmError.LLM_UNAVAILABLE, "Claude 호출이 실패했다: status=500")

@@ -6,9 +6,9 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
-import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -22,6 +22,7 @@ import java.time.Instant
 @Service
 class ItemWriteService(
     private val memberRepository: MemberRepository,
+    private val consentService: MemberConsentService,
     private val savedItemRepository: SavedItemRepository,
     private val jobRepository: ProcessingJobRepository,
     private val settings: ItemLimitSettings,
@@ -31,7 +32,7 @@ class ItemWriteService(
     /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). */
     @Transactional
     fun save(memberId: Long, url: String?, memo: String?, now: Instant): ItemSaveOutcome {
-        requireTermsAgreed(memberId)
+        consentService.requireAiTransferAllowedLocked(memberId)
         val link = SavedLink.of(SaveInput.extractUrl(url))
         val itemMemo = SaveInput.memo(memo)
 
@@ -75,7 +76,7 @@ class ItemWriteService(
      */
     @Transactional
     fun reclassify(memberId: Long, itemId: Long, now: Instant): ItemReclassifyOutcome {
-        val member = requireTermsAgreed(memberId)
+        val member = consentService.requireAiTransferAllowedLocked(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         val lastClassifiedAt =
             ReclassifyTimeLimit.lastClassifiedAt(jobRepository.findLatestAnalyze(itemId), member, now)
@@ -129,7 +130,7 @@ class ItemWriteService(
      */
     @Transactional
     fun retry(memberId: Long, itemId: Long, now: Instant): ItemRetryOutcome {
-        val member = requireTermsAgreed(memberId)
+        val member = consentService.requireAiTransferAllowedLocked(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         val keep = item.keepsCollectionOnRetry()
         // 카테고리가 있는 저장물은 다시 정리하는 중이면 409 다([RetryProgress]). 철회로 결과 없이 끝날 남은 작업은 끝내고 받는다.
@@ -190,14 +191,6 @@ class ItemWriteService(
 
     /** 하루 한도를 셀 회원들. 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 기록도 센다([MemberAccountService]). */
     private fun sameAccount(memberId: Long): Set<Long> = memberAccountService.sameAccountMemberIds(memberId)
-
-    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.isAiTransferAllowed`). */
-    private fun requireTermsAgreed(memberId: Long): Member {
-        val member = memberRepository.lockById(memberId)
-            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        member.requireAiTransferAllowed()
-        return member
-    }
 
     /** 정리(ANALYZE) 작업을 만든다. 같은 저장물에 진행 중인 정리 작업이 있으면 null 이다. 발행은 [ItemService.enqueueAnalyze] 가 한다. */
     fun createAnalyzeJob(itemId: Long, reason: JobReason, now: Instant): Long? =

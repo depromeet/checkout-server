@@ -1,6 +1,5 @@
 package com.depromeet.checkout.core.member
 
-import com.depromeet.checkout.core.common.error.AppException
 import org.springframework.stereotype.Service
 import java.time.Instant
 
@@ -13,14 +12,19 @@ import java.time.Instant
 @Service
 class MemberConsentService(private val memberRepository: MemberRepository) {
     /**
-     * 외부 AI 로 보내는 API 가 처음에 부르는 검사. 보낼 수 없는 회원이면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다.
+     * 외부 AI 로 보내는 API 가 처음에, 채팅 답변이 질문을 보내기 전에 부르는 검사. 보낼 수 없는 회원이면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다.
      * 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
      */
     fun requireAiTransferAllowed(memberId: Long) {
-        val member = memberRepository.findById(memberId)
-            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        member.requireAiTransferAllowed()
+        memberRepository.findMemberOrReject(memberId).requireAiTransferAllowed()
     }
+
+    /**
+     * [requireAiTransferAllowed] 와 같은 기준이지만 회원 행을 잠그고(`for update`) 읽는다. 바깥 트랜잭션 안에서 부른다.
+     * 잠금은 그 트랜잭션이 끝날 때까지 이어진다. 뒤 판정(철회 이력, 마지막 분류 시각)에 쓰도록 잠그고 읽은 회원을 돌려준다.
+     */
+    fun requireAiTransferAllowedLocked(memberId: Long): Member =
+        memberRepository.lockMemberOrReject(memberId).also { it.requireAiTransferAllowed() }
 
     /** 외부 AI 를 부르기 전(워커), 또는 정리 상태를 보여 주기 전에 확인한다. 회원이 없으면 거짓이다. */
     fun isAiTransferAllowed(memberId: Long): Boolean =

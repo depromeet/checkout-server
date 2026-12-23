@@ -19,6 +19,7 @@ import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
@@ -54,6 +55,7 @@ class ItemSaveStorageTest : StorageTest() {
     private val writeService by lazy {
         ItemWriteService(
             memberRepository,
+            MemberConsentService(memberRepository),
             savedItemRepository,
             jobRepository,
             ItemLimitSettings(saveDaily = LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT),
