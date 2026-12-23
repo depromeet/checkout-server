@@ -21,6 +21,9 @@ class FakeSavedItemRepository : SavedItemRepository {
     /** [updateProcessStatus] 가 갱신하기 직전에 부른다. 처리 상태를 바꾸는 순간 다른 저장소의 상태(만든 작업 등)를 볼 때 쓴다. */
     var beforeUpdateProcessStatus: ((id: Long, status: ProcessStatus) -> Unit)? = null
 
+    /** [changeCategory] 가 갱신하기 직전에 부른다. 서비스가 읽은 뒤 그사이 저장물이 지워지거나 정리 상태가 바뀌는 경합을 흉내 낸다. */
+    var beforeChangeCategory: ((id: Long) -> Unit)? = null
+
     override fun insert(item: SavedItem): SavedItemInsertResult {
         require(item.id == null && item.category == null && item.categoryData == null) { "새 저장물만 삽입한다" }
         items.values.firstOrNull {
@@ -62,8 +65,9 @@ class FakeSavedItemRepository : SavedItemRepository {
             )
         }
 
-    override fun changeCategory(id: Long, category: Category, now: Instant): Int =
-        update(id, { it.deletedAt == null && it.processStatus in CATEGORY_CHANGEABLE }) {
+    override fun changeCategory(id: Long, category: Category, now: Instant): Int {
+        beforeChangeCategory?.invoke(id)
+        return update(id, { it.deletedAt == null && it.processStatus in CATEGORY_CHANGEABLE }) {
             it.copy(
                 category = category,
                 categorySource = CategorySource.USER,
@@ -72,6 +76,7 @@ class FakeSavedItemRepository : SavedItemRepository {
                 updatedAt = now,
             )
         }
+    }
 
     override fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int {
         beforeUpdateProcessStatus?.invoke(id, status)
