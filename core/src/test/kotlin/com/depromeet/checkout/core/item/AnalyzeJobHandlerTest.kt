@@ -713,6 +713,76 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `메모 자동 분류가 사용량 상한에 걸리면 다시 시도하지 않고 연결 실패면 다시 시도한다`() {
+        val cases = mapOf(
+            LlmError.LLM_LIMIT_EXCEEDED to false,
+            LlmError.LLM_RATE_LIMITED to true,
+            LlmError.LLM_UNAVAILABLE to true,
+        )
+
+        cases.forEach { (code, retryable) ->
+            analyzer.failWith = AppException(code)
+
+            val failure = assertThrows<JobFailure> {
+                handler.handle(jobFor(failedWithMemo(), JobReason.MEMO_CLASSIFY))
+            }
+
+            assertEquals(code.name, failure.errorCode)
+            assertEquals(retryable, failure.retryable, code.name)
+        }
+    }
+
+    @Test
+    fun `메모 자동 분류 중에 저장물이 바뀌면 다시 시도하고 지워졌으면 다시 시도하지 않는다`() {
+        val changed = failedWithMemo()
+        val changedResult = handler.handle(jobFor(changed, JobReason.MEMO_CLASSIFY))
+        items.updateMemo(changed.id!!, "고친 메모", clock.instant())
+        val deleted = failedWithMemo()
+        val deletedResult = handler.handle(jobFor(deleted, JobReason.MEMO_CLASSIFY))
+        items.delete(deleted.id!!, clock.instant())
+
+        val conflict = assertThrows<JobFailure> { changedResult.save() }
+        val gone = assertThrows<JobFailure> { deletedResult.save() }
+
+        assertEquals(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, conflict.errorCode)
+        assertTrue(conflict.retryable)
+        assertNull(items.findById(changed.id)!!.category)
+        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, gone.errorCode)
+        assertFalse(gone.retryable)
+    }
+
+    @Test
+    fun `링크 수집 오류는 요청 제한과 연결 실패만 다시 시도한다`() {
+        LinkError.entries.forEach { code ->
+            fetcher.failWith = AppException(code)
+
+            val failure = assertThrows<JobFailure> { handler.handle(jobFor(pendingItem())) }
+
+            assertEquals(code.name, failure.errorCode)
+            assertEquals(
+                code == LinkError.LINK_RATE_LIMITED || code == LinkError.LINK_UNAVAILABLE,
+                failure.retryable,
+                code.name,
+            )
+        }
+    }
+
+    @Test
+    fun `외부 연동 오류가 아닌 예외는 작업 실패로 바꾸지 않고 그대로 던진다`() {
+        val error = AppException(ItemError.ITEM_NOT_FOUND)
+
+        analyzer.failWith = error
+        val fromAnalyze = assertThrows<AppException> { handler.handle(jobFor(pendingItem(memo = "메모"))) }
+        val fromMemo = assertThrows<AppException> {
+            handler.handle(jobFor(failedWithMemo(), JobReason.MEMO_CLASSIFY))
+        }
+        fetcher.failWith = error
+        val fromFetch = assertThrows<AppException> { handler.handle(jobFor(pendingItem())) }
+
+        listOf(fromAnalyze, fromMemo, fromFetch).forEach { assertEquals(ItemError.ITEM_NOT_FOUND, it.errorCode) }
+    }
+
+    @Test
     fun `메모 자동 분류 중에 카테고리를 직접 고르면 결과를 버린다`() {
         val item = failedWithMemo()
         val job = jobFor(item, JobReason.MEMO_CLASSIFY)
