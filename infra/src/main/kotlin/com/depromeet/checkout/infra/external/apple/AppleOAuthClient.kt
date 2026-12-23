@@ -37,7 +37,7 @@ class AppleOAuthClient(
 ) : AppleLoginClient {
     override val provider = AuthProvider.APPLE
 
-    private val verifier = AppleTokenVerifier(properties, clock)
+    private val verifier = AppleTokenVerifier(properties, clock, ::fetchKeys)
 
     private val restClient: RestClient = RestClient.builder()
         .requestFactory(
@@ -132,6 +132,11 @@ class AppleOAuthClient(
             )
         }
         return AppleTokens(refreshToken, idToken)
+    }
+
+    /** 애플 공개 키(JWKS) 응답 본문. */
+    private fun fetchKeys(): String = call("공개 키 조회") {
+        restClient.get().uri("${properties.baseUrl}/auth/keys").retrieve().body(String::class.java).orEmpty()
     }
 
     private fun post(path: String, clientId: String, vararg values: Pair<String, String>): RestClient.ResponseSpec {

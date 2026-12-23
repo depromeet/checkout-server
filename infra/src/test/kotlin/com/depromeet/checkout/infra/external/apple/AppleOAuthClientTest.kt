@@ -190,6 +190,19 @@ class AppleOAuthClientTest {
     }
 
     @Test
+    fun `공개 키를 받다가 애플의 호출 한도를 넘으면 조회 횟수 제한에 걸린 뒤에도 호출 한도 초과로 바꾼다`() {
+        keysResponse = { MockResponse.Builder().code(429).build() }
+
+        repeat(5) {
+            val error = assertFailsWith<AppException> { client.fetchUser(login()) }
+
+            assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode, "${it + 1}번째")
+            assertTrue("애플 호출 한도를 넘었다: step=공개 키 조회, status=429" in error.detail.toString(), error.detail)
+        }
+        assertTrue(keyRequests() <= 2, "공개 키를 너무 자주 받았다: ${keyRequests()}")
+    }
+
+    @Test
     fun `공개 키를 계속 받지 못해 조회 횟수 제한에 걸려도 정상 토큰을 잘못됐다고 하지 않는다`() {
         val broken = listOf(MockResponse.Builder().code(500).build(), json(200, "not json"))
         for (response in broken) {
