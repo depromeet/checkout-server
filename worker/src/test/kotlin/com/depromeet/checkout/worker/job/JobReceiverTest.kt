@@ -46,6 +46,8 @@ class JobReceiverTest {
     fun tearDown() {
         handler.release()
         executor.shutdownNow()
+        // 끝나기를 기다리지 않으면 늦게 찍힌 로그가 다음 테스트의 출력에 섞인다.
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS), "작업이 5초 안에 끝나지 않았다")
     }
 
     @Test
