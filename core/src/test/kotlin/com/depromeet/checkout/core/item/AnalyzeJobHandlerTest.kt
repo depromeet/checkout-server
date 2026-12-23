@@ -733,22 +733,28 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `메모 자동 분류 중에 저장물이 바뀌면 다시 시도하고 지워졌으면 다시 시도하지 않는다`() {
-        val changed = failedWithMemo()
-        val changedResult = handler.handle(jobFor(changed, JobReason.MEMO_CLASSIFY))
-        items.updateMemo(changed.id!!, "고친 메모", clock.instant())
-        val deleted = failedWithMemo()
-        val deletedResult = handler.handle(jobFor(deleted, JobReason.MEMO_CLASSIFY))
-        items.delete(deleted.id!!, clock.instant())
+    fun `메모 자동 분류 중에 저장물이 바뀌면 결과를 버리고 다시 시도할 실패다`() {
+        val item = failedWithMemo()
+        val result = handler.handle(jobFor(item, JobReason.MEMO_CLASSIFY))
+        items.updateMemo(item.id!!, "고친 메모", clock.instant())
 
-        val conflict = assertThrows<JobFailure> { changedResult.save() }
-        val gone = assertThrows<JobFailure> { deletedResult.save() }
+        val failure = assertThrows<JobFailure> { result.save() }
 
-        assertEquals(ItemJobError.ITEM_VERSION_CONFLICT, conflict.errorCode)
-        assertTrue(conflict.retryable)
-        assertNull(items.findById(changed.id)!!.category)
-        assertEquals(ItemJobError.ITEM_DELETED, gone.errorCode)
-        assertFalse(gone.retryable)
+        assertEquals(ItemJobError.ITEM_VERSION_CONFLICT, failure.errorCode)
+        assertTrue(failure.retryable)
+        assertNull(items.findById(item.id)!!.category)
+    }
+
+    @Test
+    fun `메모 자동 분류 중에 지워진 저장물은 다시 시도하지 않는 실패다`() {
+        val item = failedWithMemo()
+        val result = handler.handle(jobFor(item, JobReason.MEMO_CLASSIFY))
+        items.delete(item.id!!, clock.instant())
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(ItemJobError.ITEM_DELETED, failure.errorCode)
+        assertFalse(failure.retryable)
     }
 
     @Test
@@ -768,18 +774,30 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `외부 연동 오류가 아닌 예외는 작업 실패로 바꾸지 않고 그대로 던진다`() {
-        val error = AppException(ItemError.ITEM_NOT_FOUND)
+    fun `분석 중 LLM 오류가 아닌 예외는 그대로 던진다`() {
+        analyzer.failWith = AppException(ItemError.ITEM_NOT_FOUND)
 
-        analyzer.failWith = error
-        val fromAnalyze = assertThrows<AppException> { handler.handle(jobFor(pendingItem(memo = "메모"))) }
-        val fromMemo = assertThrows<AppException> {
-            handler.handle(jobFor(failedWithMemo(), JobReason.MEMO_CLASSIFY))
-        }
-        fetcher.failWith = error
-        val fromFetch = assertThrows<AppException> { handler.handle(jobFor(pendingItem())) }
+        val error = assertThrows<AppException> { handler.handle(jobFor(pendingItem(memo = "메모"))) }
 
-        listOf(fromAnalyze, fromMemo, fromFetch).forEach { assertEquals(ItemError.ITEM_NOT_FOUND, it.errorCode) }
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
+    fun `메모 자동 분류 중 LLM 오류가 아닌 예외는 그대로 던진다`() {
+        analyzer.failWith = AppException(ItemError.ITEM_NOT_FOUND)
+
+        val error = assertThrows<AppException> { handler.handle(jobFor(failedWithMemo(), JobReason.MEMO_CLASSIFY)) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
+    fun `링크 수집 중 링크 오류가 아닌 예외는 그대로 던진다`() {
+        fetcher.failWith = AppException(ItemError.ITEM_NOT_FOUND)
+
+        val error = assertThrows<AppException> { handler.handle(jobFor(pendingItem())) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
     }
 
     @Test
