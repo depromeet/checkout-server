@@ -9,8 +9,8 @@ interface OAuthClient {
     val provider: AuthProvider
 
     /**
-     * [authorization] 의 인가 코드로 제공자 토큰을 받아 사용자 정보를 조회한다.
-     * 웹 로그인([OAuthAuthorization.Web])의 리다이렉트 URI 는 제공자와 교환할 때 그대로 싣는다. 환경별 허용 목록에 글자 그대로 있는 주소만 쓰고,
+     * [authorization] 으로 제공자에게서 사용자 정보를 조회한다.
+     * 웹 로그인([OAuthAuthorization.Web])이면 인가 코드를 제공자 토큰으로 바꾸고, 이때 리다이렉트 URI 를 그대로 싣는다. 환경별 허용 목록에 글자 그대로 있는 주소만 쓰고,
      * 없으면 제공자를 부르지 않고 거절한다.
      */
     fun fetchUser(authorization: OAuthAuthorization): OAuthUser
