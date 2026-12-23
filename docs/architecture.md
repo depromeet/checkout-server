@@ -163,7 +163,8 @@ infra       com.depromeet.checkout.infra
 │   │                   HtmlExtractor, 주소 다루기 LinkUrls), 등록 도메인 계산(GuavaRegistrableDomains)
 │   ├── queue/          SQS 작업 큐 구현
 │   ├── kakao/          카카오 로그인 구현(OAuthClient)
-│   └── apple/          애플 로그인 구현(AppleLoginClient): 애플 토큰 검증, 클라이언트 시크릿 서명
+│   ├── apple/          애플 로그인 구현(AppleLoginClient): 애플 토큰 검증, 클라이언트 시크릿 서명
+│   └── tester/         개발용 테스트 회원의 제공자(운영에는 없음). 끊을 연결이 없어 탈퇴 때 아무것도 하지 않는다
 ├── security/
 │   ├── jwt/            액세스 토큰 발급 구현(AccessTokenIssuer), JWT 서명 키, 검증용 JwtDecoder 빈
 │   └── crypto/         DB 에 두는 로그인 제공자 토큰 암호화(AES-256-GCM)
@@ -174,6 +175,7 @@ api         com.depromeet.checkout.api    (실행 클래스 ApiApplication 만 c
 ├── web/member/         내 정보 · 약관 · 탈퇴 컨트롤러, 요청·응답 DTO
 ├── web/chat/           채팅 컨트롤러, 요청·응답 DTO
 ├── web/item/           가져오기 · 컬렉션 컨트롤러, 요청·응답 DTO
+├── web/dev/            개발용 토큰 발급 · 애플 로그인 시험과 그 보안 · Swagger 설정(운영에는 없음)
 ├── web/common/         응답 포맷, 예외 변환, API 실패 로그, 인증 실패 응답, 활성 회원 확인 필터, 현재 사용자 해석, 요청 본문 문자열의 NUL 거절
 └── config/             보안, Swagger, LLM · 저장물 · 인증 설정값, 트레이싱, 시계 등 설정
 
@@ -907,7 +909,7 @@ sequenceDiagram
   - 서비스는 `AppException(에러 코드, 상세)`를 던진다.
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 실패를 남기는 로그 수준은 `.claude/rules/logging.md`를 따른다. `UPSTREAM_RATE_LIMITED`는 503이어도 ERROR로 남기지 않는다. 호출이 몰려 외부 서비스가 거절한 것이고 우리 장애가 아니라 장애 경보(ERROR 로그 수)에 넣지 않는다. ERROR 건수는 경보 `app-error-spike`가 센다([.claude/rules/logging.md](../.claude/rules/logging.md)).
-- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다. 개발 서버 전용 API(개발용 하루 한도 초기화 `POST /api/v1/dev/members/{memberId}/daily-limits/reset`, `api/web/dev`)는 `develop`에만 있고 `main`에는 없다. `@Profile("!prod")`라 운영에서는 경로가 생기지 않고, Swagger "개발용" 태그에 보인다. develop에만 두는 규칙은 [conventions.md](conventions.md)에 있다.
+- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다. 개발 서버 전용 API(개발용 하루 한도 초기화 `POST /api/v1/dev/members/{memberId}/daily-limits/reset`, `api/web/dev`)는 `develop`에만 있고 `main`에는 없다. `@Profile("!prod")`라 운영에서는 경로가 생기지 않고, Swagger "개발용" 태그에 보인다. 개발용 토큰 발급(`web/dev/DevAuthController`)도 `@Profile("!prod")`이고, "개발용" 태그를 Swagger 맨 위에 둔다. `POST /api/v1/dev/tokens?tester=1`은 테스트 회원(1~5, 비우면 공용)의 토큰을 준다. 회원이 없으면 약관에 모두 동의한 상태로 만든다. `GET /api/v1/dev/apple/login`은 애플 화면을 거쳐 `/api/v1/dev/apple/callback`에서 실제 애플 로그인을 하고 토큰을 보여 준다. 셋은 토큰 없이 부른다(`DevConfig`). 개발 서버는 누구나 부를 수 있어 실제 회원을 골라 토큰을 받는 방법은 두지 않는다. develop에만 두는 규칙은 [conventions.md](conventions.md)에 있다.
 - **상태 확인**: actuator의 `/actuator/health`만 바깥에 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 운영은 앱 지표(`/actuator/prometheus`)도 열지만 서버 안 Alloy만 읽는다([deployment.md](deployment.md) 7절 "앱 지표"). 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: 수준, 문구 형식, 키, 남기면 안 되는 것, 경보가 읽는 문구는 `.claude/rules/logging.md`에 둔다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.

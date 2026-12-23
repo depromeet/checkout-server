@@ -74,7 +74,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `APPLE_TEAM_ID` | 앱, 서버 | 애플 개발자 팀 ID. 개발 · 운영이 같다. 애플 값 다섯과 `CREDENTIAL_ENCRYPTION_KEY` 중 하나라도 비어 있거나 읽을 수 없으면 어느 환경이든 경고를 남기고 뜨며, 애플 로그인 · 탈퇴 · 알림만 503으로 실패한다 |
 | `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | 앱, 서버 | 애플 로그인용 `.p8` 키의 Key ID와, `.p8` 파일을 base64 한 줄로 바꾼 값(`base64 < 키.p8 \| tr -d '\n'`). 환경마다 다른 키를 쓴다 |
 | `APPLE_WEB_CLIENT_ID` | 앱, 서버 | 그 환경의 웹 로그인용 Services ID. 앱의 Bundle ID가 아니다. 이 값에 발급된 토큰만 받는다 |
-| `APPLE_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 애플 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 애플 콘솔의 Services ID에 등록한 Return URL과 같아야 하고, 글자 그대로 같을 때만 애플과 교환한다. 애플은 `localhost`와 `http` 주소를 받지 않는다. |
+| `APPLE_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 애플 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 애플 콘솔의 Services ID에 등록한 Return URL과 같아야 하고, 글자 그대로 같을 때만 애플과 교환한다. 애플은 `localhost`와 `http` 주소를 받지 않는다. 개발 서버는 개발용 애플 로그인 시험의 콜백(`https://<개발 API 주소>/api/v1/dev/apple/callback`)도 넣는다 |
 | `CREDENTIAL_ENCRYPTION_KEY` | 앱, 서버 | DB에 저장하는 애플 토큰을 암호화하는 키. Base64 로 32바이트(`openssl rand -base64 32`). 환경마다 다르게 만든다. 바꾸면 저장한 토큰을 풀 수 없어, 애플 회원은 다시 로그인해야 탈퇴할 수 있다 |
 | `JWT_SECRET` | 앱, 서버 | 액세스 토큰 서명 키(HS256). Base64 로 32바이트 이상. 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 임시 키로 뜬다(재시작하면 토큰 무효). 바꾸면 발급한 액세스 토큰이 모두 무효가 된다 |
 | `JWT_ACCESSTOKENVALIDITY` | 앱(선택) | 액세스 토큰 유효 시간(`jwt.access-token-validity`). 기본 `30m`. `24h`처럼 적는다. 개발 서버에서만 늘리려면 개발 서버 `.env`에만 넣는다. 운영 `.env`는 SSM에서 만들어 영향이 없다 |

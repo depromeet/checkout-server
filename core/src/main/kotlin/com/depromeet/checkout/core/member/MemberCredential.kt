@@ -34,4 +34,10 @@ data class MemberCredential(
     }
 }
 
-enum class AuthProvider { KAKAO, APPLE }
+enum class AuthProvider {
+    KAKAO,
+    APPLE,
+
+    /** 개발용 테스트 회원. 바깥 서비스가 없고 운영에는 이 값의 회원이 없다. */
+    TESTER,
+}
