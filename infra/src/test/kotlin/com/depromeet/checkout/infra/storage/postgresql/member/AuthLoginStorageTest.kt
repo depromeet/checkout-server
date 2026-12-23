@@ -1,6 +1,5 @@
 package com.depromeet.checkout.infra.storage.postgresql.member
 
-import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.AuthService
 import com.depromeet.checkout.core.member.AuthSettings
@@ -13,6 +12,7 @@ import com.depromeet.checkout.core.member.MemberWithdrawalService
 import com.depromeet.checkout.core.member.OAuthAuthorization
 import com.depromeet.checkout.core.member.OAuthUser
 import com.depromeet.checkout.core.member.RefreshTokenRepository
+import com.depromeet.checkout.core.member.TokenService
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
@@ -101,10 +101,13 @@ class AuthLoginStorageTest : StorageTest() {
         return AuthService(
             listOf(kakao),
             members,
-            refreshTokenRepository,
-            FakeAccessTokenIssuer(),
-            AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
-            itemService(),
+            TokenService(
+                members,
+                refreshTokenRepository,
+                FakeAccessTokenIssuer(),
+                AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+                clock,
+            ),
             clock,
             BehaviorEventService(FakeBehaviorEventRepository(), clock),
             MemberWithdrawalService(members, refreshTokenRepository),

@@ -4,6 +4,7 @@ import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.AuthService
 import com.depromeet.checkout.core.member.OAuthAuthorization
+import com.depromeet.checkout.core.member.TokenService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
@@ -18,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController
 @Tag(name = "인증")
 @RestController
 @RequestMapping("/api/v1/auth")
-class AuthController(private val authService: AuthService) {
+class AuthController(private val authService: AuthService, private val tokenService: TokenService) {
     @Operation(
         summary = "카카오 로그인",
         description = "카카오 인가 코드로 로그인한다. 처음 보는 카카오 계정이면 가입시킨다. " +
@@ -70,12 +71,12 @@ class AuthController(private val authService: AuthService) {
     )
     @PostMapping("/reissue")
     fun reissue(@Valid @RequestBody request: RefreshTokenRequest): ApiResponse<TokenResponse> =
-        ApiResponse(TokenResponse.from(authService.reissue(request.refreshToken)))
+        ApiResponse(TokenResponse.from(tokenService.reissue(request.refreshToken)))
 
     @Operation(summary = "로그아웃", description = "리프레시 토큰을 지운다. 모르는 토큰이어도 204 다.")
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun logout(@Valid @RequestBody request: RefreshTokenRequest) {
-        authService.logout(request.refreshToken)
+        tokenService.logout(request.refreshToken)
     }
 }

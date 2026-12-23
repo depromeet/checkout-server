@@ -3,6 +3,7 @@ package com.depromeet.checkout.api.web.member
 import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.api.web.common.CurrentMemberId
 import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.MemberTermsService
 import com.depromeet.checkout.core.member.TermsType
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -21,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController
 @Tag(name = "회원")
 @RestController
 @RequestMapping("/api/v1/members/me")
-class MemberController(private val authService: AuthService) {
+class MemberController(private val authService: AuthService, private val memberTermsService: MemberTermsService) {
     @Operation(
         summary = "A-5 내 정보",
         description = "채팅 인사 문구의 닉네임, 계정 정보, 약관 동의가 남았는지(termsAgreementRequired), " +
@@ -30,7 +31,7 @@ class MemberController(private val authService: AuthService) {
     )
     @GetMapping
     fun me(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<MyInfoResponse> =
-        ApiResponse(MyInfoResponse.from(authService.myInfo(memberId)))
+        ApiResponse(MyInfoResponse.from(memberTermsService.myInfo(memberId)))
 
     @Operation(
         summary = "A-8 회원 탈퇴",
@@ -57,7 +58,7 @@ class MemberController(private val authService: AuthService) {
     fun termsAgreements(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
     ): ApiResponse<TermsAgreementStatusesResponse> =
-        ApiResponse(TermsAgreementStatusesResponse.from(authService.termsAgreementStatuses(memberId)))
+        ApiResponse(TermsAgreementStatusesResponse.from(memberTermsService.termsAgreementStatuses(memberId)))
 
     @Operation(
         summary = "약관 동의",
@@ -72,7 +73,7 @@ class MemberController(private val authService: AuthService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @Valid @RequestBody request: TermsAgreementRequest,
     ) {
-        authService.agreeToTerms(memberId, request.termsTypes)
+        memberTermsService.agreeToTerms(memberId, request.termsTypes)
     }
 
     @Operation(
@@ -84,6 +85,6 @@ class MemberController(private val authService: AuthService) {
     @DeleteMapping("/terms-agreements/{type}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun withdrawTerms(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable type: TermsType) {
-        authService.withdrawTerms(memberId, type)
+        memberTermsService.withdrawTerms(memberId, type)
     }
 }

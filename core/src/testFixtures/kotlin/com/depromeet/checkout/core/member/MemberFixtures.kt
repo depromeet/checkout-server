@@ -2,34 +2,18 @@ package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.itemService
-import com.depromeet.checkout.core.metric.BehaviorEventService
-import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
 private val FIXTURE_NOW: Instant = Instant.parse("2026-12-04T03:00:00Z")
 
-/** 회원 저장소와 저장물 서비스만 바꿔 끼우는 [AuthService]. 로그인 제공자는 없다. */
-fun authService(
+/** 회원 저장소와 저장물 서비스만 바꿔 끼우는 [MemberTermsService]. */
+fun memberTermsService(
     members: MemberRepository = FakeMemberRepository(),
     itemService: ItemService = itemService(),
     clock: Clock = Clock.fixed(FIXTURE_NOW, ZoneOffset.UTC),
-): AuthService {
-    val refreshTokens = FakeRefreshTokenRepository()
-    return AuthService(
-        emptyList(),
-        members,
-        refreshTokens,
-        FakeAccessTokenIssuer(),
-        AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
-        itemService,
-        clock,
-        BehaviorEventService(FakeBehaviorEventRepository(), clock),
-        MemberWithdrawalService(members, refreshTokens),
-    )
-}
+): MemberTermsService = MemberTermsService(members, itemService, clock)
 
 /** 모든 약관(외부 AI 전송 포함)에 동의한 회원. 외부 AI 로 보낼 수 있다. */
 fun agreedMember(id: Long? = null, now: Instant = FIXTURE_NOW): Member = Member.create("회원", null, now).copy(
