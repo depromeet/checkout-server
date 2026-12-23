@@ -67,7 +67,7 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun changeCategory(id: Long, category: Category, now: Instant): Int {
         beforeChangeCategory?.invoke(id)
-        return update(id, { it.deletedAt == null && it.processStatus in CATEGORY_CHANGEABLE }) {
+        return update(id, { it.deletedAt == null && it.processStatus in SavedItem.CATEGORY_CHANGEABLE }) {
             it.copy(
                 category = category,
                 categorySource = CategorySource.USER,
@@ -228,7 +228,7 @@ class FakeSavedItemRepository : SavedItemRepository {
     }
 
     override fun updateMemo(id: Long, memo: String?, now: Instant): Int =
-        update(id, { it.deletedAt == null && it.processStatus in MEMO_EDITABLE && it.memo != memo }) {
+        update(id, { it.deletedAt == null && it.processStatus in SavedItem.MEMO_EDITABLE && it.memo != memo }) {
             it.copy(
                 memo = memo,
                 memoWrittenAt = if (memo != null) now else it.memoWrittenAt,
@@ -271,9 +271,4 @@ class FakeSavedItemRepository : SavedItemRepository {
         update(id, { it.deletedAt == null && it.processStatus == ProcessStatus.FAILED }) {
             it.copy(processStatus = ProcessStatus.PENDING, failCode = null, updatedAt = now)
         }
-
-    companion object {
-        private val MEMO_EDITABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
-        private val CATEGORY_CHANGEABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
-    }
 }
