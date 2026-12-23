@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.member.MemberAccountService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -15,12 +16,13 @@ import java.time.Instant
 class ChatWriteService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
+    private val itemService: ItemService,
     private val memberAccountService: MemberAccountService,
 ) {
     /** 질문과 답변을 저장한다. 하루 한도를 넘었으면 답변은 LIMIT_EXCEEDED 로 저장한다. */
     @Transactional
     fun ask(memberId: Long, content: String, now: Instant): Pair<ChatMessage, ChatMessage> {
-        if (!chatRepository.findSavedItemState(memberId).hasSavedItems) {
+        if (!itemService.memberState(memberId).hasItems) {
             throw AppException(ChatError.CHAT_NO_SAVED_ITEM, "memberId=$memberId")
         }
         val chatId = chatRepository.lockOrCreateActive(memberId, now).id!!

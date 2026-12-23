@@ -405,6 +405,18 @@ class ItemService(
         }
     }
 
+    // 아래 둘은 채팅이 저장물을 물을 때 부른다.
+
+    /** 회원의 저장물 상태(저장물 유무, 정리 중 여부). */
+    fun memberState(memberId: Long): MemberItemState = savedItemRepository.findMemberState(memberId)
+
+    /**
+     * [ids] 저장물의 지금 값. 내 저장물 찾기가 아니다. 지운 저장물도 빼지 않고 삭제 여부와 함께 준다.
+     * 누구 것인지는 보지 않으므로 부르는 쪽이 자기 회원의 기록에서 얻은 ID 만 넘긴다. 행이 없는 ID 는 결과에 없다.
+     */
+    fun summaries(ids: Collection<Long>): Map<Long, ItemSummary> =
+        savedItemRepository.findByIds(ids).map { ItemSummary.of(it) }.associateBy { it.savedItemId }
+
     companion object {
         const val RECENT_SIZE = 4
         const val PAGE_MAX = 50

@@ -36,6 +36,16 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findById(id: Long): SavedItem? = items[id]
 
+    override fun findByIds(ids: Collection<Long>): List<SavedItem> = ids.toSet().mapNotNull { items[it] }
+
+    override fun findMemberState(memberId: Long): MemberItemState {
+        val alive = items.values.filter { it.memberId == memberId && it.isAlive() }
+        return MemberItemState(
+            hasItems = alive.isNotEmpty(),
+            hasProcessingItems = alive.any { it.processStatus in SavedItem.BEING_PROCESSED },
+        )
+    }
+
     override fun findByIdLocked(id: Long): SavedItem? {
         lockedIds += id
         return findById(id)

@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.itemSearchService
+import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.LlmError
@@ -28,18 +29,20 @@ class ChatQuestionSentEventTest {
     private val chatRepository = FakeChatRepository()
     private val messageRepository = FakeChatMessageRepository(chatRepository, clock)
     private val memberRepository = FakeMemberRepository()
+    private val items = FakeSavedItemRepository()
+    private val itemService = itemService(items, clock = clock)
     private val answerer = FakeChatAnswerer()
     private val events = FakeBehaviorEventRepository()
     private val service = ChatService(
         chatRepository,
         messageRepository,
+        itemService,
         MemberConsentService(memberRepository),
         MemberAccountService(memberRepository),
-        ChatWriteService(chatRepository, messageRepository, MemberAccountService(memberRepository)),
+        ChatWriteService(chatRepository, messageRepository, itemService, MemberAccountService(memberRepository)),
         FakeChatAnswerRunner(),
         clock,
     )
-    private val items = FakeSavedItemRepository()
     private val answerService = ChatAnswerService(
         chatRepository,
         messageRepository,
@@ -60,7 +63,7 @@ class ChatQuestionSentEventTest {
     @BeforeEach
     fun setUp() {
         memberId = memberRepository.save(agreedMember()).id!!
-        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = false)
+        items.put(savedItem(memberId = memberId))
     }
 
     @Test

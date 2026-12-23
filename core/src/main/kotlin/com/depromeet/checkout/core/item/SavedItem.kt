@@ -166,6 +166,9 @@ data class SavedItem(
          */
         val COLLECTED_WITH_CATEGORY: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
 
+        /** 정리가 끝나지 않은(정리 전 · 정리 중) 처리 상태. 채팅의 "정리 중인 저장물이 있는지"([MemberItemState])가 쓴다. */
+        val BEING_PROCESSED: Set<ProcessStatus> = setOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING)
+
         /** 저장 요청에서 만든다. 처리 상태는 PENDING, 분석 결과는 비어 있다. 제목은 지원하지 않는 링크의 사이트 이름만 미리 넣는다. */
         fun create(
             memberId: Long,

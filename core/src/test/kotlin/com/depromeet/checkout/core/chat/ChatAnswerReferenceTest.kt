@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.chat
 
+import com.depromeet.checkout.core.item.ItemSummary
+import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import org.junit.jupiter.api.Test
@@ -129,16 +131,20 @@ class ChatAnswerReferenceTest {
         videoStartSeconds: Int? = null,
         deletedAt: Instant? = null,
     ) = ChatAnswerReference.of(
-        savedItemId = 1,
+        ItemSummary.of(
+            savedItem(
+                id = 1,
+                createdAt = SAVED_AT,
+                title = title,
+                memo = memo,
+                originalUrl = originalUrl,
+                platform = platform,
+                collectLevel = collectLevel,
+                videoStartSeconds = videoStartSeconds,
+                deletedAt = deletedAt,
+            ),
+        ),
         cited = true,
-        savedAt = SAVED_AT,
-        title = title,
-        memo = memo,
-        originalUrl = originalUrl,
-        platform = platform,
-        collectLevel = collectLevel,
-        videoStartSeconds = videoStartSeconds,
-        deletedAt = deletedAt,
     )
 
     companion object {

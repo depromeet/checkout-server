@@ -3,6 +3,9 @@ package com.depromeet.checkout.core.chat
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.FakeSavedItemRepository
+import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.signUpAgreed
@@ -20,7 +23,13 @@ class ChatWriteServiceTest {
     private val chatRepository = FakeChatRepository()
     private val messageRepository = FakeChatMessageRepository(chatRepository, clock)
     private val memberRepository = FakeMemberRepository()
-    private val writer = ChatWriteService(chatRepository, messageRepository, MemberAccountService(memberRepository))
+    private val items = FakeSavedItemRepository()
+    private val writer = ChatWriteService(
+        chatRepository,
+        messageRepository,
+        itemService(items, clock = clock),
+        MemberAccountService(memberRepository),
+    )
     private var memberId = 0L
 
     @BeforeEach
@@ -109,6 +118,6 @@ class ChatWriteServiceTest {
     }
 
     private fun hasSavedItems(owner: Long) {
-        chatRepository.savedItemStates[owner] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = false)
+        items.put(savedItem(memberId = owner))
     }
 }

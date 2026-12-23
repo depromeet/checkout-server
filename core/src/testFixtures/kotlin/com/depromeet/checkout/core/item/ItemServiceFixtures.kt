@@ -24,7 +24,7 @@ import java.time.Instant
 
 /** 가짜 구현으로 조립한 [ItemService]. 작업 수행 구현은 없어서 발행까지만 한다. */
 fun itemService(
-    items: FakeSavedItemRepository = FakeSavedItemRepository(),
+    items: SavedItemRepository = FakeSavedItemRepository(),
     members: FakeMemberRepository = FakeMemberRepository(),
     jobs: FakeProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
     queue: FakeJobQueue = FakeJobQueue(),

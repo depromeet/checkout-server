@@ -30,8 +30,8 @@ interface ChatMessageRepository {
     /** 답변의 관련 저장물을 [ChatMessageReference.sortOrder] 순서로 돌려준다. */
     fun findReferences(chatMessageId: Long): List<ChatMessageReference>
 
-    /** 답변들의 관련 저장물을 지금 저장물 값으로 돌려준다. 답변마다 [ChatMessageReference.sortOrder] 순서다. */
-    fun findAnswerReferences(chatMessageIds: Collection<Long>): Map<Long, List<ChatAnswerReference>>
+    /** 답변들의 관련 저장물을 한 번에 돌려준다. 답변마다 [ChatMessageReference.sortOrder] 순서다. */
+    fun findReferences(chatMessageIds: Collection<Long>): List<ChatMessageReference>
 
     /** GENERATING 이고 시도 번호가 [attempt] 인 답변을 DONE 으로 바꾸고 관련 저장물을 함께 저장한다. */
     fun complete(id: Long, attempt: Int, content: String, references: List<ChatMessageReference>, now: Instant): Boolean

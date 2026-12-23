@@ -4,12 +4,11 @@ import java.time.Instant
 
 /**
  * 메모리에 저장하는 [ChatRepository]. 번호 발급과 유일 제약(회원마다 살아 있는 대화 하나)을 실제 구현처럼 지킨다.
- * 잠금은 흉내 내지 않는다. 저장물 상태는 [savedItemStates] 에 테스트가 넣는다.
+ * 잠금은 흉내 내지 않는다.
  */
 class FakeChatRepository : ChatRepository {
     private val chats = mutableMapOf<Long, Chat>()
     private var sequence = 0L
-    val savedItemStates = mutableMapOf<Long, ChatSavedItemState>()
 
     override fun save(chat: Chat): Chat {
         if (chat.deletedAt == null) {
@@ -38,7 +37,4 @@ class FakeChatRepository : ChatRepository {
         val chat = chats[chatId] ?: return
         if (chat.deletedAt == null) chats[chatId] = chat.copy(deletedAt = now)
     }
-
-    override fun findSavedItemState(memberId: Long): ChatSavedItemState =
-        savedItemStates[memberId] ?: ChatSavedItemState(hasSavedItems = false, hasProcessingItems = false)
 }

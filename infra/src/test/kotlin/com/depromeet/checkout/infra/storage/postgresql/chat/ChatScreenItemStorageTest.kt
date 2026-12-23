@@ -15,6 +15,7 @@ import com.depromeet.checkout.core.chat.FakeChatAnswerRunner
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.FakeMemberRepository
@@ -161,12 +162,14 @@ class ChatScreenItemStorageTest : StorageTest() {
     private fun service(): ChatService {
         val members = FakeMemberRepository().apply { save(agreedMember(id = MEMBER_ID)) }
         val accounts = MemberAccountService(members)
+        val items = itemService(savedItemRepository)
         return ChatService(
             chatRepository,
             messageRepository,
+            items,
             MemberConsentService(members),
             accounts,
-            ChatWriteService(chatRepository, messageRepository, accounts),
+            ChatWriteService(chatRepository, messageRepository, items, accounts),
             FakeChatAnswerRunner(),
             FixedClock(NOW),
         )
