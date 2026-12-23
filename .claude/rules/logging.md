@@ -44,7 +44,7 @@ paths:
 ## 한 사건은 한 줄
 
 - 예외를 응답이나 실패 기록으로 바꾸는 곳이 로그를 남긴다: API 는 `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`, 처리 작업은 `ProcessingJobService`, 채팅 답변은 `ChatAnswerService`.
-- 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 링크 수집 오류는 그 detail 을 넘긴다(`linkErrorAsJobFailure`). LLM 오류는 넘기지 않는다(`llmErrorAsJobFailure`, 아래 외부 호출 실패 줄 예외).
+- 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 링크 수집 오류는 그 detail 을 넘긴다(`linkErrorAsJobFailure`). LLM 호출 실패는 클라이언트 줄에 사유가 있어 넘기지 않는다(`llmErrorAsJobFailure`, 아래 외부 호출 실패 줄 예외).
 - 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보 · 대시보드가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
 - 예외: 외부 호출 실패 줄(`Claude 호출 실패:` 등, 아래 "경보 · 대시보드가 읽는 로그")은 대시보드가 건수를 세므로 던지는 쪽(외부 클라이언트)이 남긴다. 받는 쪽 실패 줄(채팅 답변 실패)은 어느 답변의 실패인지(`chatMessageId`) 잇기 위해 같은 사유를 `detail=`로 다시 남긴다. 처리 작업은 LLM 상세를 `JobFailure`로 넘기지 않아 작업 실패 줄에는 이 사유가 없다. 두 줄의 사유가 같아도 되고, 문구는 서로 다르게 둔다(클라이언트 줄 `Claude 호출 실패: status=…`, 상세 `Claude 호출이 실패했다: status=…`).
 - 받는 쪽 실패 로그는 detail 을 함께 남겨(`detail={}`) 한 줄로 원인을 알 수 있게 한다. 처리 작업은 `JobFailure`의 상세, 채팅 답변은 원인 `AppException`의 detail 이다.
@@ -128,7 +128,7 @@ paths:
 - 번호는 문구의 키로 직접 남긴다. 코드에서 MDC(요청 ID)에 값을 넣지 않는다.
 - 운영은 트레이싱이 켜져 있어 Spring 이 로그 줄에 `traceId` · `spanId`를 자동으로 붙인다. 이것은 Grafana 에서 로그와 트레이스를 오가는 데만 쓴다(docs/deployment.md 7절 "트레이스"). 로그끼리는 아래 번호로 잇는다. 개발 서버 · 로컬은 트레이싱이 꺼져 있어 붙지 않는다.
 - 처리 작업은 `jobId`, 채팅 답변은 `chatMessageId`, API 요청은 `method` · `path`(+ `memberId`)로 잇는다. 그래서 API 실패 로그는 위 필수 키대로 메서드 · 경로 · 회원 번호를 남긴다. 저장물 하나의 흐름은 `savedItemId`로 모은다.
-- 외부 클라이언트(LLM · 링크 수집 · 카카오)는 어느 작업 · 메시지의 호출인지 모른다. 그래서 외부 실패 사유는 `AppException.detail`에 담고, 받는 쪽이 번호와 함께 `detail=`로 남긴다. 처리 작업의 LLM 실패는 예외다. 외부 호출 실패의 사유는 클라이언트 줄에만 있고, 형식 오류 · 빈 응답 · 회원별 한도의 사유는 로그에 남지 않는다.
+- 외부 클라이언트(LLM · 링크 수집 · 카카오)는 어느 작업 · 메시지의 호출인지 모른다. 그래서 외부 실패 사유는 `AppException.detail`에 담고, 받는 쪽이 번호와 함께 `detail=`로 남긴다. 처리 작업의 LLM 호출 실패는 예외로, 사유는 클라이언트 줄에만 있다.
 
 ## 흐름별 반드시 남길 지점
 
