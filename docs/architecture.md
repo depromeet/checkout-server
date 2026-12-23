@@ -145,7 +145,7 @@ core        com.depromeet.checkout.core
 ├── auth/               로그인 · 가입 · 탈퇴, 토큰 발급 · 재발급, 리프레시 토큰, 소셜 로그인 인터페이스(OAuthClient), 탈퇴 사유
 ├── member/             회원, 로그인 수단, 약관 동의, 약관 · 내 정보 서비스, 회원 확인 서비스(활성 · 외부 AI 전송 동의 · 같은 계정), 가입 · 탈퇴 저장, 보낼 수 있게 됐을 때 이어서 할 일 인터페이스. 로그인(auth)을 모른다
 ├── llm/                LLM · 임베딩 호출 인터페이스, 사용량 상한
-├── metric/             지표용 행동 이벤트, 방문 기록(UserActiveService), 열람 경로(EntryPath)
+├── metric/             지표용 행동 이벤트, 방문 기록(UserActiveService), 회원과 연결하지 않는 탈퇴 사유(WithdrawalReasonService), 열람 경로(EntryPath)
 └── common/             공통 에러 타입과 로그용 예외 값(error/: cause 이름, 메시지를 뺀 스택 사본), 한국 시간 하루 경계(KoreanDay)
 
 infra       com.depromeet.checkout.infra
@@ -215,7 +215,7 @@ worker      com.depromeet.checkout.worker
 - 해시 값을 넣는 컬럼은 `_hash`로 끝낸다(`token_hash`, `normalized_url_hash`).
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
-- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`는 예외.
+- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`, 순번이 탈퇴 순서를 드러내지 않게 무작위 `uuid`를 쓰는 `analytics.withdrawal_reason`은 예외.
 - 삭제는 소프트 딜리트(`deleted_at`). 탈퇴한 회원의 데이터도 지우지 않고 남아 있다. PRD COMMON-04의 30일 보관 뒤 삭제는 아직 없다(#190).
 
 ### 애그리거트와 테이블
@@ -234,6 +234,7 @@ worker      com.depromeet.checkout.worker
 | 메시지 | chat_message_reference | 답변의 관련 저장물. 답변에 쓴 것(`cited`)과 관련 자료를 함께 둔다. 메시지 1 : N |
 | LLM 사용량 | llm_usage | LLM 호출 한 건의 토큰 |
 | 행동 이벤트 | analytics.behavior_event | `docs/metrics.md`의 이벤트. 도메인 코드가 읽지 않는다 |
+| 탈퇴 사유 | analytics.withdrawal_reason | 회원과 연결하지 않은 탈퇴 사유와 날짜(`docs/metrics.md` 3절). 도메인 코드가 읽지 않는다 |
 | 집계 제외 회원 | analytics.excluded_member | 지표 집계에서 뺄 팀원·테스트 계정(`docs/metrics.md` 4절). 운영에서 사람이 넣고, 앱 코드는 읽지도 쓰지도 않는다 |
 
 ### 카테고리와 상세 정보
@@ -365,7 +366,7 @@ erDiagram
     }
 ```
 
-모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`와 `analytics.excluded_member`는 어떤 테이블도 참조하지 않아 그림에서 뺐다.
+모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`, `analytics.withdrawal_reason`, `analytics.excluded_member`는 어떤 테이블도 참조하지 않아 그림에서 뺐다.
 
 | 참조하는 쪽 | 대상 | 관계 | 애그리거트 | 대상이 삭제·탈퇴되면 |
 | --- | --- | --- | --- | --- |
@@ -536,8 +537,16 @@ erDiagram
 | --- | --- | --- | --- |
 | event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent`, `member_withdrawn` ([metrics.md](metrics.md) 3절) |
 | member_id | bigint | N | 단순 값. 앱 코드가 도메인 테이블과 조인하지 않음 |
-| properties | jsonb | Y | `entryPath`(item_viewed · item_original_opened), `resultCount`(chat_question_sent), `reasons`(member_withdrawn) |
+| properties | jsonb | Y | `entryPath`(item_viewed · item_original_opened), `resultCount`(chat_question_sent). `reasons`가 있는 member_withdrawn 은 탈퇴 사유를 나누기 전의 행 |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
+
+#### analytics.withdrawal_reason
+
+| 컬럼 | 타입 | NULL | 설명 |
+| --- | --- | --- | --- |
+| id | uuid | N | PK. 무작위 값 |
+| reasons | jsonb | N | 고른 탈퇴 사유 코드 배열([metrics.md](metrics.md) 3절) |
+| withdrawn_on | date | N | 탈퇴한 KST 날짜. 회원 번호와 정확한 시각은 두지 않음 |
 
 #### analytics.excluded_member
 
@@ -722,6 +731,7 @@ stateDiagram-v2
   - `JobCompletionService`: 작업 완료와 결과 저장을 한 트랜잭션으로 묶는다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않아 나눴다.
 - 지표 서비스는 둘이다.
   - `BehaviorEventService`: 행동 이벤트를 남긴다. 기록 실패는 경고 로그만 남기고 삼킨다.
+  - `WithdrawalReasonService`: 탈퇴 사유를 회원과 연결하지 않고 남긴다. 회원 번호를 받지 않아 행동 이벤트와 나눴다. 기록 실패는 원인 종류만 경고 로그로 남기고 삼킨다.
   - `UserActiveService`: 방문 이벤트(`user_active`)를 남긴다. api 의 인증 필터가 요청마다 부르므로, 오늘 남긴 회원을 메모리에 기억해 요청마다 DB 를 읽지 않는다. 하루 한 번은 저장소 조건(`BehaviorEventRepository.saveIfAbsentSince`)이 지킨다. 요청마다 부르는 쪽과 이벤트를 남기는 쪽의 책임이 달라 나눴다.
 
 ### 결정
@@ -798,7 +808,7 @@ stateDiagram-v2
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 해석기는 회원 상태를 보지 않는다. 활성 회원 확인과 방문 기록은 아래 "인증"의 필터가 이미 했다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
 - **카카오 로그인**: 웹은 인가 코드와 그 코드를 받은 콜백 주소(`redirectUri`)를 함께 보낸다. 서버는 그 주소가 환경별 허용 목록(`KAKAO_ALLOWED_REDIRECT_URIS`)의 값과 글자 그대로 같을 때만 그 주소로 카카오와 교환한다. 앞부분 일치나 패턴 일치는 쓰지 않는다. 목록에 없으면 카카오를 부르지 않고 400 `AUTH_REDIRECT_URI_NOT_ALLOWED`다. 로컬 웹이 개발 서버로 로그인할 수 있게 하려는 것이다. 카카오 호출 실패는 응답 상태로 가른다. 429(호출 한도 초과)는 토큰 발급 · 사용자 조회 · 연결 끊기 어느 호출이든 503 `AUTH_OAUTH_RATE_LIMITED`이고 WARN으로 남긴다. 토큰 발급의 5xx · 응답 시간 초과 · 연결 실패 · 빈 응답, 그리고 앱 정보 오류인 401은 503 `AUTH_OAUTH_UNAVAILABLE`이다. 그 밖의 4xx(만료 · 재사용 · 주소 불일치 등 인가 코드를 쓸 수 없음)는 400 `AUTH_INVALID_OAUTH_CODE`다. 로그에는 카카오 응답의 상태와 오류 종류(`error`) · 오류 코드(`error_code`, KOE…)만 남기고, 인가 코드 · 토큰 · 응답 본문은 남기지 않는다.
 - **애플 로그인(적용 전, #285)**: `POST /api/v1/auth/apple/login`(요청은 카카오와 같은 값에 첫 로그인 때만 오는 `name`을 더함)과 애플이 부르는 서버 알림 `POST /api/v1/auth/apple/notifications`는 규격만 있다. 애플을 부르지 않고 400 `AUTH_PROVIDER_NOT_SUPPORTED`로 거절한다. 503 으로 두면 ERROR 로그가 남아, 토큰 없이 부를 수 있는 API 호출만으로 장애 경보가 울릴 수 있다.
-- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, `/actuator/prometheus`(운영에서만 열고 Caddy 가 바깥을 막음), Swagger, `POST /api/v1/auth/**`(로그인·애플 서버 알림·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰과 같은 묶음의 리프레시 토큰을 모두 지운 뒤 401 이다. 이때 로그에 폐기된 뒤 몇 초 지나 다시 왔는지를 남겨, 동시 재발급이 유예를 조금 넘긴 것인지 오래된 토큰이 다시 온 것인지 가른다. 다른 묶음(다른 기기의 로그인)은 그대로 둔다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 토큰 검증 뒤의 필터(`web/common/ActiveMemberFilter`)가 토큰으로 인증된 모든 요청에서 `MemberStatusService.requireActive`로 활성 회원인지 확인하고, 탈퇴했거나 없는 회원이면 유효한 액세스 토큰이어도 401 `AUTH_UNAUTHORIZED`다. 컨트롤러가 현재 사용자를 받는지와 상관없이 돌고, 확인을 지난 요청은 방문 기록(`UserActiveService`)에 넘긴다. 인증 API 와 토큰 없이 여는 경로는 건너뛰어, 헬스 체크에 토큰이 붙어 와도 회원을 읽지 않는다. 필터에서 난 예외는 `HandlerExceptionResolver`로 넘겨 컨트롤러의 예외와 같이 `GlobalExceptionHandler`가 응답과 로그를 만든다(DB 오류는 500 `INTERNAL_ERROR`). 필터는 빈으로 두지 않는다. 빈이면 서블릿 필터로도 등록돼 두 번 돈다. 탈퇴(`DELETE /api/v1/members/me`)는 사유 코드(`WithdrawalReason`)를 하나 이상 받아, 로그인 제공자 연결을 끊고(`OAuthClient.unlink`, 카카오는 어드민 키) 회원 상태 · 로그인 수단 끊기 · 리프레시 토큰 삭제를 한 트랜잭션으로 저장한 뒤(`MemberWithdrawalService`) 사유를 행동 이벤트(`member_withdrawn`)로 남긴다. 연결 끊기는 트랜잭션 밖에서 먼저 부르고, 실패하면 아무것도 바꾸지 않고 503 `AUTH_OAUTH_UNAVAILABLE`(호출 한도 초과는 503 `AUTH_OAUTH_RATE_LIMITED`)이라 그대로 다시 요청할 수 있다. 회원 상태는 활성일 때만 바꾸는 조건부 갱신이라, 같은 회원의 탈퇴가 동시에 오면 하나만 저장하고 늦은 쪽은 이벤트 없이 204 로 끝난다. 이벤트를 남기지 못해도 탈퇴는 성공이다. 앱과 연결되지 않은 카카오 계정(카카오 오류 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다. 어드민 키(`KAKAO_ADMIN_KEY`)가 비어 있으면 연결 끊기를 건너뛰고 경고를 남긴다. 끊은 로그인 수단의 카카오 계정으로 다시 로그인하면 새 회원으로 가입된다. 하루 한도는 예전 회원의 기록까지 이어 센다(7장 회원 구현 규칙의 `MemberAccountService`). 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의했다가 철회한 외부 AI 전송 동의는 여기서 빼, 철회한 회원에게는 약관 동의를 다시 요구하지 않는다(`Member.missingRequiredTerms`). 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다. 외부 AI 전송 동의(`AI_TRANSFER`)는 철회(`DELETE /api/v1/members/me/terms-agreements/{type}`)할 수 있고, 다시 동의는 약관 동의 API로 받는다. 가입 필수 약관이라 동의 기록이 없으면 가입이 끝나지 않은 것이고 외부 AI 로 보내지 않는다. 동의한 적 없는 회원의 철회는 기록하지 않는다. 외부 AI로 보내도 되는지는 `Member.isAiTransferAllowed`(활성 회원, 가입에 필요한 필수 약관 모두 동의, 외부 AI 전송에 동의한 상태) 하나로 판단한다. 외부 AI로 보내는 API(저장, 메모, 카테고리 고르기, 채팅 질문·다시 묻기)는 이 기준이 거짓이면 403 `AUTH_TERMS_AGREEMENT_REQUIRED`이고, 철회 전용 코드는 두지 않는다. 거절은 `Member.requireAiTransferAllowed` 한 곳에서 만들고, 로그에 거절 이유(`AiTransferRefusalReason`: 비활성 회원 · 필수 약관 남음 · 외부 AI 전송 동의 철회)와 남은 필수 약관을 남긴다. 철회한 회원은 남은 필수 약관이 비어 있어 이유로 가른다. 보기 API(목록·상세·원문 열기·북마크·삭제·조회 기록·채팅 불러오기·새 대화)는 검사하지 않는다. 외부 AI 를 부르기 전에 분석 · 임베딩 작업은 `MemberConsentService.isAiTransferAllowed`로, 채팅 답변은 `requireAiTransferAllowed`로 같은 기준을 쓴다(아래 비동기 처리 흐름). 채팅 응답의 `hasProcessingItems`(C-1 · C-2 · C-3 · C-4)는 이 기준이 거짓이면 정리가 멈춰 있으므로 정리 전 · 정리 중 저장물이 있어도 거짓이다. 약관 동의를 받은 뒤 이 기준이 참이면(외부 AI 전송 다시 동의 등) 새 동의 기록이 없어도 정리 전 저장물을 이어서 정리한다(아래 비동기 처리 흐름). 동의 확인은 `MemberConsentService`가 맡는다(서비스를 나눈 이유는 7장 회원 구현 규칙). 내 정보(`GET /api/v1/members/me`)는 `termsAgreementRequired`(로그인과 같은 기준)와 `aiTransferAgreed`(외부 AI 전송 동의의 지금 버전 마지막 기록이 동의일 때만 참. 기록이 없거나 철회했으면 거짓. 약관 동의 상태의 `AI_TRANSFER`와 같은 기준)를 따로 준다. `termsAgreementRequired`가 거짓인데 `aiTransferAgreed`가 거짓이면 철회한 회원이다. 이메일은 `@` 앞 두 글자만 남겨 가린다. 약관 동의 상태(`GET /api/v1/members/me/terms-agreements`)는 종류마다 지금 버전의 동의 여부와 마지막 동의 시각을 준다. 외부 AI 전송 동의(`AI_TRANSFER`)도 같은 기준이라, 기록이 없거나 철회했으면 `agreed`가 거짓이다.
+- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, `/actuator/prometheus`(운영에서만 열고 Caddy 가 바깥을 막음), Swagger, `POST /api/v1/auth/**`(로그인·애플 서버 알림·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰과 같은 묶음의 리프레시 토큰을 모두 지운 뒤 401 이다. 이때 로그에 폐기된 뒤 몇 초 지나 다시 왔는지를 남겨, 동시 재발급이 유예를 조금 넘긴 것인지 오래된 토큰이 다시 온 것인지 가른다. 다른 묶음(다른 기기의 로그인)은 그대로 둔다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 토큰 검증 뒤의 필터(`web/common/ActiveMemberFilter`)가 토큰으로 인증된 모든 요청에서 `MemberStatusService.requireActive`로 활성 회원인지 확인하고, 탈퇴했거나 없는 회원이면 유효한 액세스 토큰이어도 401 `AUTH_UNAUTHORIZED`다. 컨트롤러가 현재 사용자를 받는지와 상관없이 돌고, 확인을 지난 요청은 방문 기록(`UserActiveService`)에 넘긴다. 인증 API 와 토큰 없이 여는 경로는 건너뛰어, 헬스 체크에 토큰이 붙어 와도 회원을 읽지 않는다. 필터에서 난 예외는 `HandlerExceptionResolver`로 넘겨 컨트롤러의 예외와 같이 `GlobalExceptionHandler`가 응답과 로그를 만든다(DB 오류는 500 `INTERNAL_ERROR`). 필터는 빈으로 두지 않는다. 빈이면 서블릿 필터로도 등록돼 두 번 돈다. 탈퇴(`DELETE /api/v1/members/me`)는 사유 코드(`WithdrawalReason`)를 하나 이상 받아, 로그인 제공자 연결을 끊고(`OAuthClient.unlink`, 카카오는 어드민 키) 회원 상태 · 로그인 수단 끊기 · 리프레시 토큰 삭제를 한 트랜잭션으로 저장한 뒤(`MemberWithdrawalService`) 탈퇴 이벤트(`member_withdrawn`)와 탈퇴 사유를 따로 남긴다. 사유는 회원 번호 없이 탈퇴 날짜와 함께 `analytics.withdrawal_reason`에 둔다(PRD COMMON-04). 연결 끊기는 트랜잭션 밖에서 먼저 부르고, 실패하면 아무것도 바꾸지 않고 503 `AUTH_OAUTH_UNAVAILABLE`(호출 한도 초과는 503 `AUTH_OAUTH_RATE_LIMITED`)이라 그대로 다시 요청할 수 있다. 회원 상태는 활성일 때만 바꾸는 조건부 갱신이라, 같은 회원의 탈퇴가 동시에 오면 하나만 저장하고 늦은 쪽은 이벤트와 사유 없이 204 로 끝난다. 이벤트나 사유를 남기지 못해도 탈퇴는 성공이다. 앱과 연결되지 않은 카카오 계정(카카오 오류 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다. 어드민 키(`KAKAO_ADMIN_KEY`)가 비어 있으면 연결 끊기를 건너뛰고 경고를 남긴다. 끊은 로그인 수단의 카카오 계정으로 다시 로그인하면 새 회원으로 가입된다. 하루 한도는 예전 회원의 기록까지 이어 센다(7장 회원 구현 규칙의 `MemberAccountService`). 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의했다가 철회한 외부 AI 전송 동의는 여기서 빼, 철회한 회원에게는 약관 동의를 다시 요구하지 않는다(`Member.missingRequiredTerms`). 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다. 외부 AI 전송 동의(`AI_TRANSFER`)는 철회(`DELETE /api/v1/members/me/terms-agreements/{type}`)할 수 있고, 다시 동의는 약관 동의 API로 받는다. 가입 필수 약관이라 동의 기록이 없으면 가입이 끝나지 않은 것이고 외부 AI 로 보내지 않는다. 동의한 적 없는 회원의 철회는 기록하지 않는다. 외부 AI로 보내도 되는지는 `Member.isAiTransferAllowed`(활성 회원, 가입에 필요한 필수 약관 모두 동의, 외부 AI 전송에 동의한 상태) 하나로 판단한다. 외부 AI로 보내는 API(저장, 메모, 카테고리 고르기, 채팅 질문·다시 묻기)는 이 기준이 거짓이면 403 `AUTH_TERMS_AGREEMENT_REQUIRED`이고, 철회 전용 코드는 두지 않는다. 거절은 `Member.requireAiTransferAllowed` 한 곳에서 만들고, 로그에 거절 이유(`AiTransferRefusalReason`: 비활성 회원 · 필수 약관 남음 · 외부 AI 전송 동의 철회)와 남은 필수 약관을 남긴다. 철회한 회원은 남은 필수 약관이 비어 있어 이유로 가른다. 보기 API(목록·상세·원문 열기·북마크·삭제·조회 기록·채팅 불러오기·새 대화)는 검사하지 않는다. 외부 AI 를 부르기 전에 분석 · 임베딩 작업은 `MemberConsentService.isAiTransferAllowed`로, 채팅 답변은 `requireAiTransferAllowed`로 같은 기준을 쓴다(아래 비동기 처리 흐름). 채팅 응답의 `hasProcessingItems`(C-1 · C-2 · C-3 · C-4)는 이 기준이 거짓이면 정리가 멈춰 있으므로 정리 전 · 정리 중 저장물이 있어도 거짓이다. 약관 동의를 받은 뒤 이 기준이 참이면(외부 AI 전송 다시 동의 등) 새 동의 기록이 없어도 정리 전 저장물을 이어서 정리한다(아래 비동기 처리 흐름). 동의 확인은 `MemberConsentService`가 맡는다(서비스를 나눈 이유는 7장 회원 구현 규칙). 내 정보(`GET /api/v1/members/me`)는 `termsAgreementRequired`(로그인과 같은 기준)와 `aiTransferAgreed`(외부 AI 전송 동의의 지금 버전 마지막 기록이 동의일 때만 참. 기록이 없거나 철회했으면 거짓. 약관 동의 상태의 `AI_TRANSFER`와 같은 기준)를 따로 준다. `termsAgreementRequired`가 거짓인데 `aiTransferAgreed`가 거짓이면 철회한 회원이다. 이메일은 `@` 앞 두 글자만 남겨 가린다. 약관 동의 상태(`GET /api/v1/members/me/terms-agreements`)는 종류마다 지금 버전의 동의 여부와 마지막 동의 시각을 준다. 외부 AI 전송 동의(`AI_TRANSFER`)도 같은 기준이라, 기록이 없거나 철회했으면 `agreed`가 거짓이다.
 - **꺼내기**: 인사이트(대시보드 · 컬렉션)와 채팅 검색이다. 둘 다 저장물 조회와 열람 로그 기록을 공통으로 쓴다. 채팅 검색의 임베딩은 PostgreSQL에 `bytea`로 저장하고 유사도는 앱에서 계산한다. 질문 벡터(`task: search result | query: …`)와 회원의 지우지 않은 저장물 벡터의 코사인 유사도가 기준값(`item.search.min-similarity`, 기본 0.62)을 넘는 것을 관련도순으로 쓴다. 질문 벡터 호출도 `LlmService`를 거쳐 사용량(EMBED, `chat_message_id`)을 남긴다.
 
 ### 비동기 처리 흐름
@@ -908,7 +918,7 @@ sequenceDiagram
 | 화살표가 `core`를 향하는 의존 방향 | `core`가 DB 모듈을 알면 DB 기술을 더하거나 바꿀 때 `core`를 고쳐야 한다 |
 | DB와 외부 연동 구현을 `infra` 한 모듈에 패키지로 구분 | 둘 다 "`core`의 경계 인터페이스를 구현한다"는 같은 역할이다. 모듈을 나눠 얻는 것은 둘이 서로를 부르지 못하게 하는 것뿐인데, 그것은 아키텍처 테스트로 막는다 |
 | 워커·스케줄러를 `worker` 모듈로 분리, 실행 모듈은 `api` 하나 | 컨트롤러와 워커가 서로의 코드를 부르지 못하게 하고, 따로 띄울 때 옮길 코드가 없게 한다. `worker` 전용 실행 모듈을 두지 않는 이유는 이미지 · 빌드가 두 벌이 되기 때문이다. 컨테이너는 역할 플래그로 나눈다 |
-| 로그인 · 토큰 · 탈퇴를 `core/member`에서 `core/auth`로 뗌. 참조는 `auth` → `member` 한 방향 | 로그인은 제공자(카카오 · 애플)와 토큰 규칙으로 바뀌고, 회원 · 약관 · 동의는 저장물 · 채팅 · LLM 이 함께 쓴다. 탈퇴는 제공자 연결 끊기와 리프레시 토큰 삭제를 함께 하고 탈퇴 사유를 지표로 남기므로 `auth`에 둔다. 그래서 회원이 지표를 참조하지 않는다. 로그인 수단(`MemberCredential`)은 내 정보와 같은 계정 찾기도 쓰고 회원 저장소가 함께 저장하므로 `member`에 둔다. `AuthError`는 둘이 함께 써서 `member`에 둔다 |
+| 로그인 · 토큰 · 탈퇴를 `core/member`에서 `core/auth`로 뗌. 참조는 `auth` → `member` 한 방향 | 로그인은 제공자(카카오 · 애플)와 토큰 규칙으로 바뀌고, 회원 · 약관 · 동의는 저장물 · 채팅 · LLM 이 함께 쓴다. 탈퇴는 제공자 연결 끊기와 리프레시 토큰 삭제를 함께 하고 탈퇴 이벤트와 탈퇴 사유를 지표로 남기므로 `auth`에 둔다. 그래서 회원이 지표를 참조하지 않는다. 로그인 수단(`MemberCredential`)은 내 정보와 같은 계정 찾기도 쓰고 회원 저장소가 함께 저장하므로 `member`에 둔다. `AuthError`는 둘이 함께 써서 `member`에 둔다 |
 | 데이터를 바꾸는 것은 그 데이터를 가진 기능만 함. 인증(`auth`)은 `refresh_token`에, 회원(`member`)은 `member` · `member_credential`에 씀. 가입 · 탈퇴 저장은 `auth`가 `MemberAccountService`에 맡김 | 인증은 "누구인지 확인됐는지", 회원은 "우리 회원인지와 어떤 상태인지"에 답한다. 두 기능이 같은 행을 바꾸면 회원 상태 규칙을 고칠 때 양쪽을 확인해야 한다. 읽기는 상태를 바꾸지 않아 저장소를 직접 읽게 둔다. 처리 작업은 여러 기능이 함께 쓰는 기반이라 예외다 |
 | `core`의 기능 사이 참조 방향을 표로 정하고 아키텍처 테스트로 강제 | 한 모듈 안이라 컴파일러가 막지 못한다. 기능이 서로 돌아서 참조하면 하나를 고칠 때 나머지도 확인해야 하고 따로 떼어 낼 수 없다. 코드 대부분을 에이전트가 쓰므로 리뷰보다 빌드 실패가 확실하다. |
 | 회원이 다시 동의했을 때 저장물이 정리를 이어 가는 일은 회원 쪽 인터페이스(`AiTransferConsentListener`)를 `ItemService`가 구현 | 회원이 저장물 서비스를 직접 부르면 저장물 → 회원 참조와 맞물려 서로 돈다. Spring 이벤트로 알리면 누가 이어받는지 코드에서 잘 보이지 않고 `core`가 쓰는 Spring 범위도 넓어진다. 컨트롤러가 두 서비스를 차례로 부르면 진입점에 로직이 생기고, 다른 진입점이 생기면 빠뜨릴 수 있다. 인터페이스는 부르는 순서와 실패했을 때의 동작이 직접 부를 때와 같다 |

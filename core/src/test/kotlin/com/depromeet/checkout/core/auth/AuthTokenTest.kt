@@ -8,6 +8,8 @@ import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
+import com.depromeet.checkout.core.metric.FakeWithdrawalReasonRepository
+import com.depromeet.checkout.core.metric.WithdrawalReasonService
 import org.junit.jupiter.api.Test
 import java.security.MessageDigest
 import java.time.Clock
@@ -35,6 +37,7 @@ class AuthTokenTest {
         tokenServiceAt(now),
         Clock.fixed(now, ZoneOffset.UTC),
         BehaviorEventService(FakeBehaviorEventRepository(), Clock.fixed(now, ZoneOffset.UTC)),
+        WithdrawalReasonService(FakeWithdrawalReasonRepository(), Clock.fixed(now, ZoneOffset.UTC)),
         MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository),
     )
 

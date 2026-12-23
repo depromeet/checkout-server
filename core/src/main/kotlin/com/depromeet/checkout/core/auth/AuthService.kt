@@ -12,6 +12,7 @@ import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.findMemberOrReject
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.WithdrawalReasonService
 import org.springframework.stereotype.Service
 import java.time.Clock
 
@@ -24,6 +25,7 @@ class AuthService(
     private val tokenService: TokenService,
     private val clock: Clock,
     private val behaviorEventService: BehaviorEventService,
+    private val withdrawalReasonService: WithdrawalReasonService,
     private val memberWithdrawalService: MemberWithdrawalService,
 ) {
     private val oauthClients: Map<AuthProvider, OAuthClient> = oauthClients.associateBy { it.provider }
@@ -70,8 +72,8 @@ class AuthService(
      * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 연결 끊기가 실패하면 아무것도 바꾸지 않고 실패해 다시 요청할 수 있다.
      * 그다음 회원 · 로그인 수단 · 리프레시 토큰은 [MemberWithdrawalService] 가 한 트랜잭션으로 커밋한다. 저장이 실패하면 모두 되돌아가고,
      * 다시 요청할 때 제공자가 이미 끊긴 계정으로 답하면 구현은 이를 성공으로 본다.
-     * 같은 회원의 탈퇴가 동시에 오면 회원 행의 조건부 갱신으로 하나만 저장하고, 늦은 쪽은 이벤트 없이 성공으로 끝낸다.
-     * 사유 이벤트는 커밋 뒤에 남기고, 남기지 못해도 탈퇴는 성공이다([BehaviorEventService.record]).
+     * 같은 회원의 탈퇴가 동시에 오면 회원 행의 조건부 갱신으로 하나만 저장하고, 늦은 쪽은 이벤트와 사유 없이 성공으로 끝낸다.
+     * 탈퇴 이벤트와 사유는 커밋 뒤에 남기고, 남기지 못해도 탈퇴는 성공이다. 사유는 회원과 연결하지 않고 따로 남긴다([WithdrawalReasonService]).
      */
     fun withdraw(memberId: Long, reasons: Set<WithdrawalReason>) {
         if (reasons.isEmpty()) throw AppException(CommonError.INVALID_INPUT, "탈퇴 사유가 없다: memberId=$memberId")
@@ -85,11 +87,8 @@ class AuthService(
             client.unlink(credential)
         }
         if (!memberWithdrawalService.withdraw(member.withdraw(clock.instant()))) return
-        behaviorEventService.record(
-            BehaviorEventName.MEMBER_WITHDRAWN,
-            memberId,
-            mapOf("reasons" to WithdrawalReason.entries.filter { it in reasons }.map { it.name }),
-        )
+        behaviorEventService.record(BehaviorEventName.MEMBER_WITHDRAWN, memberId, emptyMap())
+        withdrawalReasonService.record(WithdrawalReason.entries.filter { it in reasons }.map { it.name })
     }
 
     private fun signUp(user: OAuthUser): SignUpResult =

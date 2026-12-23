@@ -16,6 +16,8 @@ import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
+import com.depromeet.checkout.core.metric.FakeWithdrawalReasonRepository
+import com.depromeet.checkout.core.metric.WithdrawalReasonService
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -112,6 +114,7 @@ class AuthLoginStorageTest : StorageTest() {
             ),
             clock,
             BehaviorEventService(FakeBehaviorEventRepository(), clock),
+            WithdrawalReasonService(FakeWithdrawalReasonRepository(), clock),
             MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
         )
     }
