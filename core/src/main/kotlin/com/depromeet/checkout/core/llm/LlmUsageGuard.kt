@@ -1,10 +1,10 @@
 package com.depromeet.checkout.core.llm
 
+import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.member.MemberAccountService
 import org.slf4j.LoggerFactory
 import java.time.Clock
-import java.time.LocalDate
 
 /**
  * LLM 사용량 상한 검사. 호출 전의 오늘 합계로 검사하는 느슨한 상한이라, 동시에 들어온 호출이 함께 통과해 조금 넘을 수 있다.
@@ -25,7 +25,7 @@ class LlmUsageGuard(
 ) {
     /** 사용자별·전체 상한 중 하나라도 이미 찼으면 [LlmError.LLM_LIMIT_EXCEEDED] 를 던진다. */
     fun check(memberId: Long) {
-        val since = LocalDate.now(clock.withZone(settings.zone)).atStartOfDay(settings.zone).toInstant()
+        val since = KoreanDay.start(clock.instant())
         if (usageRepository.sumTokensByMembersSince(memberAccountService.sameAccountMemberIds(memberId), since) >=
             settings.memberDailyTokenLimit
         ) {
