@@ -51,10 +51,16 @@ class ExternalErrorsTest {
     }
 
     @Test
-    fun `이미 바꾼 예외는 그대로 나가고 성공한 값은 그대로 돌려준다`() {
+    fun `이미 바꾼 예외는 그대로 나간다`() {
         val converted = AppException(LlmError.LLM_LIMIT_EXCEEDED, "이미 바꿈")
 
-        assertEquals(converted, assertFailsWith<AppException> { call { throw converted } })
+        val thrown = assertFailsWith<AppException> { call { throw converted } }
+
+        assertEquals(converted, thrown)
+    }
+
+    @Test
+    fun `성공한 값은 그대로 돌려준다`() {
         assertEquals("값", call { "값" })
     }
 
