@@ -61,9 +61,9 @@ enum class JobType {
 
 /** 작업을 만든 사유. 사유를 더하면 두 분류([isProcessing], [isAutoClassify])를 함께 정한다. */
 enum class JobReason(
-    /** 처음 정리 · 다시 정리인가. 저장물의 정리 상태를 바꾸는 작업이다. */
+    /** 처음 정리 · 다시 정리인가. */
     val isProcessing: Boolean,
-    /** 자동 분류(재분류 S-9 · 메모 자동 분류 S-6)의 사유인가. 이 사유의 ANALYZE 작업은 카테고리만 다시 고르고, 5분 제한과 철회 규칙을 따른다. */
+    /** 자동 분류(재분류 S-9 · 메모 자동 분류 S-6)의 사유인가. 이 사유의 ANALYZE 작업은 5분 제한과 철회 규칙을 따른다. */
     val isAutoClassify: Boolean,
 ) {
     INITIAL(isProcessing = true, isAutoClassify = false),
