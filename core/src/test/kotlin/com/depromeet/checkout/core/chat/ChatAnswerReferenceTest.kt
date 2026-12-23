@@ -59,6 +59,28 @@ class ChatAnswerReferenceTest {
     }
 
     @Test
+    fun `start 로 시작 시점을 읽은 주소에 프래그먼트가 있으면 시작 시점을 프래그먼트 앞에 붙인다`() {
+        val reference = reference(
+            platform = Platform.YOUTUBE,
+            originalUrl = "https://www.youtube.com/watch?v=abc&start=30#x",
+            videoStartSeconds = 30,
+        )
+
+        assertEquals("https://www.youtube.com/watch?v=abc&start=30&t=30#x", reference.originalUrl)
+    }
+
+    @Test
+    fun `프래그먼트에만 있는 t 는 시작 시점으로 보지 않는다`() {
+        val reference = reference(
+            platform = Platform.YOUTUBE,
+            originalUrl = "https://www.youtube.com/watch?v=abc&start=30#?t=10",
+            videoStartSeconds = 30,
+        )
+
+        assertEquals("https://www.youtube.com/watch?v=abc&start=30&t=30#?t=10", reference.originalUrl)
+    }
+
+    @Test
     fun `주소에 이미 시작 시점이 있으면 그대로 준다`() {
         val url = "https://youtu.be/abc?t=90"
 
