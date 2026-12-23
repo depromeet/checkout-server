@@ -122,16 +122,18 @@ core        com.depromeet.checkout.core
 │   ├── ReclassifyProgress.kt              자동 분류(재분류 · 메모 자동 분류) 5분 제한, 마지막 분류 시각, 진행 상태(분류 중, 마지막 결과)
 │   ├── RetryProgress.kt                   카테고리가 있는 정리 실패 저장물의 다시 정리 진행 상태(S-3 `retry`의 `IN_PROGRESS`)와 판정 재료를 정해진 순서로 읽는 함수
 │   ├── ProcessingDeadline.kt              정리 5분 마감(마감 판정, 마감으로 끝낸 저장물 · 단계)
-│   ├── ProcessingPause.kt, EmbedFinishesProcessing.kt  외부 AI 전송 철회로 건너뛴 작업의 마무리, 벡터 작업이 정리를 마무리하는지
 │   ├── AnalysisResult.kt, SavedItemKeyword.kt, SavedItemEmbedding.kt, SavedItemInsertResult.kt  분석 결과 · 주제어 · 벡터 · 저장물 삽입 결과
 │   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드 · 목록 페이지 · 확인 결과, 하루 한도
 │   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(목록 필터, 카드 유형, 실패 원인, 버튼 상태), 목록 커서
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
 │   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
-│   ├── AnalyzeJobHandler.kt, EmbedJobHandler.kt  ANALYZE · EMBED 작업 수행(수집 → 분석, 벡터 저장과 정리 완료)
 │   ├── ItemJobFailures.kt  저장물 작업의 실패 코드, 외부 오류(LLM · 링크 수집) → 작업 실패 변환, 다시 정리 동의 확인
-│   ├── ItemAnalyzer.kt, ItemSearch.kt     분석기 인터페이스, 채팅 검색 기준값 · 검색 결과
-│   └── ItemError.kt                       기능별 에러 코드
+│   ├── ItemSearch.kt                      채팅 검색 기준값 · 검색 결과
+│   ├── ItemError.kt                       기능별 에러 코드
+│   └── processing/                        정리 작업 수행. 저장물 쪽(item 바로 아래)은 이 패키지를 참조하지 않는다
+│       ├── AnalyzeJobHandler.kt, EmbedJobHandler.kt  ANALYZE · EMBED 작업 수행(수집 → 분석, 벡터 저장과 정리 완료)
+│       ├── ProcessingPause.kt, EmbedFinishesProcessing.kt  외부 AI 전송 철회로 건너뛴 작업의 마무리, 벡터 작업이 정리를 마무리하는지
+│       └── ItemAnalyzer.kt                경계 인터페이스 (저장물 분석기)와 분석 요청 · 결과
 ├── link/               링크. 저장물을 모른다
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)와 수집 결과
 │   ├── RegistrableDomains.kt              경계 인터페이스 (등록 도메인, 화면 이름에 씀)
@@ -188,6 +190,7 @@ worker      com.depromeet.checkout.worker
 | 컨트롤러는 `api`의 `web` 패키지에 두고 이름을 `Controller`로 끝낸다 | 아키텍처 테스트 |
 | 예약 작업(`@Scheduled`)은 `worker`에 둔다 | 아키텍처 테스트 |
 | `core`의 기능은 허용한 방향으로만 서로를 참조하고, 허용한 방향은 서로 돌지 않는다. 남은 예외(`AuthService`)와 테스트가 못 보는 참조는 규칙 파일에 있다 | 아키텍처 테스트 |
+| 정리 작업을 수행하는 `core/item/processing`은 `core`의 다른 곳에서 참조하지 않는다 | 아키텍처 테스트 |
 | `infra`의 저장소 구현과 외부 연동 구현은 서로를 부르지 않는다 | 아키텍처 테스트 |
 | 기능 간에는 상대 서비스를 호출하고 ID로 연결한다 | 코드 리뷰 |
 | 외부 호출을 하는 서비스 메서드에 `@Transactional`을 붙이지 않는다 | 코드 리뷰 |
@@ -900,6 +903,7 @@ sequenceDiagram
 | 워커·스케줄러를 `worker` 모듈로 분리, 실행 모듈은 `api` 하나 | 컨트롤러와 워커가 서로의 코드를 부르지 못하게 하고, 따로 띄울 때 옮길 코드가 없게 한다. `worker` 전용 실행 모듈을 두지 않는 이유는 이미지 · 빌드가 두 벌이 되기 때문이다. 컨테이너는 역할 플래그로 나눈다 |
 | `core`의 기능 사이 참조 방향을 표로 정하고 아키텍처 테스트로 강제 | 한 모듈 안이라 컴파일러가 막지 못한다. 기능이 서로 돌아서 참조하면 하나를 고칠 때 나머지도 확인해야 하고 따로 떼어 낼 수 없다. 코드 대부분을 에이전트가 쓰므로 리뷰보다 빌드 실패가 확실하다. 이미 있는 반대 방향 참조는 예외 목록에 적어 늘지 않게 한다 |
 | 링크(주소 읽기, 사이트 표, 수집 경계)를 `core/item`에서 `core/link`로 뗌 | 링크가 저장물에서 쓰던 것은 플랫폼 · 수집 수준 값뿐이라, 그 값을 링크로 옮기면 저장물 → 링크 한 방향이 된다. 저장할 링크를 정규화하는 `SavedLink`와 원문 보기 주소 `OriginalUrl`은 저장물 규칙이라 `item`에 둔다. 앞으로 묶음을 뗄 때도 파일 수가 아니라 참조가 한 방향인지로 정한다. 서로 참조하는 채로 나누면 파일만 흩어지고 여전히 함께 고쳐야 한다. 옮기기와 로직 변경은 PR 을 나눈다. 섞이면 옮긴 줄 사이에서 바뀐 동작을 찾기 어렵다 |
+| 정리 작업을 수행하는 파일을 `core/item/processing`으로 묶고, 정리 5분 마감 · 진행 상태 계산 · 실패 코드는 `core/item`에 둠 | 작업 수행은 저장물의 모델 · 저장소를 쓰지만 저장물 쪽은 작업 수행을 부르지 않아 한 방향으로 떼어진다. 마감 · 진행 상태 · 실패 코드는 서비스와 화면 상태 계산도 써서, 함께 옮기면 두 패키지가 서로 참조한다. 링크와 달리 저장물 없이 설 수 없어 기능 패키지가 아니라 하위 패키지로 둔다 |
 | 헥사고날 구조를 전부 따르지 않음 | 의존 방향을 안쪽으로 모으는 것과 바깥 경계의 인터페이스는 가져온다. 서비스마다 두는 입력 인터페이스, 유스케이스별 클래스, 계층마다의 모델 변환은 가져오지 않는다. 구현이 하나뿐인 인터페이스와 변환 코드는 2명 규모에서 비용만 든다 |
 | Spring MVC + 가상 스레드, WebFlux 미사용 | JPA가 블로킹이라 WebFlux의 이점을 얻기 어렵고, 오래 걸리는 LLM 호출은 워커가 요청 밖에서 처리한다. 응답을 기다리는 동안 스레드를 잡는 문제는 가상 스레드로 푼다 |
 | 트랜잭션은 서비스의 `@Transactional`, 외부 호출이 낀 흐름은 저장소 메서드 단위 커밋 | 함께 저장할 일이 많은 요청 처리에서는 묶는 쪽이 기본이어야 실수가 적다. 외부 호출을 기다리는 동안 DB 커넥션을 잡지 않으려고 그 흐름만 끊는다 |

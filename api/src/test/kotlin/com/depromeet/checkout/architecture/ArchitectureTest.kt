@@ -95,6 +95,15 @@ class ArchitectureTest {
     }
 
     @Test
+    fun `정리 작업을 수행하는 패키지는 core 의 다른 곳에서 참조하지 않는다`() {
+        noClasses().that().resideInAPackage(CORE)
+            .and().resideOutsideOfPackage(ITEM_PROCESSING)
+            .should().dependOnClassesThat().resideInAPackage(ITEM_PROCESSING)
+            .because("저장물 서비스와 화면 상태 계산이 작업 수행 클래스에 묶이지 않게 참조를 한 방향으로 둔다")
+            .check(productionClasses)
+    }
+
+    @Test
     fun `infra 의 저장소 구현과 외부 연동 구현은 서로를 부르지 않는다`() {
         noClasses().that().resideInAPackage(STORAGE)
             .should().dependOnClassesThat().resideInAPackage(EXTERNAL)
@@ -143,6 +152,7 @@ class ArchitectureTest {
 
         private const val CORE_ROOT = "com.depromeet.checkout.core"
         private const val CORE = "com.depromeet.checkout.core.."
+        private const val ITEM_PROCESSING = "com.depromeet.checkout.core.item.processing.."
         private const val STORAGE = "com.depromeet.checkout.infra.storage.."
         private const val EXTERNAL = "com.depromeet.checkout.infra.external.."
         private const val API_WEB = "com.depromeet.checkout.api.web.."
