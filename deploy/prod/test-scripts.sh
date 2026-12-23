@@ -389,7 +389,8 @@ rm -f "$work/worker-down"
 cp "$work/env-deploy-before" "$work/srv/.env"
 rm -f "$work"/seen-app "$work"/seen-worker
 touch "$work/worker-flap"
-CHECKOUT_HEALTH_TIMEOUT=1 run deploy.sh "$new_ref"
+# deploy.sh 는 시간을 초 단위로 센다. 1초면 첫 확인 중에 초가 넘어가 두 번째 확인 없이 끝날 수 있다. 확인 간격(5초)보다는 짧아 두 번만 확인한다.
+CHECKOUT_HEALTH_TIMEOUT=3 run deploy.sh "$new_ref"
 [[ $status -ne 0 ]] || fail "deploy: 먼저 UP 이던 worker 가 다시 DOWN 이면 실패"
 contains "$work/out" "UP 이 되지 않음 (worker," "deploy: 다시 DOWN 이 된 쪽(worker)을 알림"
 rm -f "$work/worker-flap" "$work"/seen-app "$work"/seen-worker
