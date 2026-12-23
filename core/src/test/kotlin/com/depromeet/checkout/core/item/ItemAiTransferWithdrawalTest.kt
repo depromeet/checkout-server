@@ -49,6 +49,21 @@ class ItemAiTransferWithdrawalTest {
     }
 
     @Test
+    fun `철회한 회원의 메모 · 카테고리 고르기 · 다시 정리는 저장물이 없어도 404 가 아니라 403 이다`() {
+        val calls = listOf<() -> Unit>(
+            { service.writeMemo(memberId, 999, "메모") },
+            { service.chooseCategory(memberId, 999, Category.WORK_STUDY) },
+            { service.retry(memberId, 999) },
+        )
+
+        calls.forEach { call ->
+            val error = assertFailsWith<AppException> { call() }
+
+            assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
+        }
+    }
+
+    @Test
     fun `철회한 회원을 막은 로그에는 저장 · 메모 어느 경로든 철회가 이유라고 남는다`() {
         val blocked = listOf(
             assertFailsWith<AppException> { service.save(memberId, "https://example.com/a", null) },

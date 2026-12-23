@@ -317,6 +317,15 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `다른 회원이 이미 지운 저장물을 지우면 ITEM_NOT_FOUND 다`() {
+        val id = put(memberId = OTHER_MEMBER, deletedAt = BASE)
+
+        val error = assertFailsWith<AppException> { service.delete(MEMBER, id) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
     fun `정리 중인 저장물도 지운다`() {
         val id = put(status = ProcessStatus.PROCESSING)
 
