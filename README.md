@@ -68,13 +68,13 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/system-architecture-dark.svg">
-  <img src=".github/assets/system-architecture-light.svg" width="100%" alt="시스템 구성. 웹 요청이 Caddy를 거쳐 app 컨테이너로 들어오고, 그 안에서 api 모듈과 worker 모듈이 한 JVM 프로세스로 돈다. api가 SQS에 작업을 발행하고 worker가 소비한다. api와 worker 모두 PostgreSQL을 쓰고 LLM · 카카오 · 링크 원문을 호출한다. 관측 도구가 Discord로 경보를 보내고, 운영 서버만 S3에 백업한다. GitHub Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다. 예정: worker 컨테이너 증설, 이미지 처리 · 저장소 추가.">
+  <img src=".github/assets/system-architecture-light.svg" width="100%" alt="시스템 구성. 웹 요청이 Caddy를 거쳐 app 컨테이너로 들어온다. 같은 이미지를 app(API · 채팅 답변)과 worker(작업 큐 · 예약 작업) 컨테이너 둘로 띄운다. app이 SQS에 작업을 발행하고 worker가 받아 처리한다. 둘 다 같은 PostgreSQL을 쓰고 외부(LLM · 카카오 · 링크 원문)를 호출한다. 관측 도구가 Discord로 경보를 보내고, 운영 서버만 S3에 백업한다. GitHub Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다. 예정: 이미지 처리 · 저장소 추가.">
 </picture>
 
 1. **요청**: 웹(Vercel)이 `/api/v1` 요청을 서버로 넘기고, Caddy가 HTTPS로 받는다
-2. **작업 발행**: 오래 걸리는 일(링크 수집 · 정리 · 임베딩)은 api가 SQS에 올린다
+2. **작업 발행**: 오래 걸리는 일(링크 수집 · 정리 · 임베딩)은 app이 SQS에 올린다. 정리 뒤의 임베딩과 재발행은 worker가 올린다
 3. **작업 소비**: worker가 받아 처리한다. 실패하면 DB 기준으로 재시도한다
-4. **DB**: api와 worker가 같은 PostgreSQL을 쓴다
+4. **DB**: app과 worker가 같은 PostgreSQL을 쓴다
 5. **외부 호출**: LLM, 카카오 로그인, 링크 원문 수집
 6. **관측**: 로그 · 지표 · 트레이스를 모으고 경보를 Discord로 보낸다
 7. **백업**: 운영 서버만 S3에 백업한다
@@ -97,7 +97,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 | `core` | 도메인 모델 · 서비스 · 경계 인터페이스 |
 | `infra` | DB · 외부 연동 · 토큰 구현 |
 | `api` | 컨트롤러 · DTO · 설정. 지금 유일한 실행 모듈 |
-| `worker` | 작업 큐 수신 · 예약 작업 |
+| `worker` | 작업 큐 수신 · 예약 작업 · 채팅 답변 실행기 |
 
 `api`는 `infra` · `worker`를 `runtimeOnly`로만 의존한다. 그래서 컨트롤러에서 JPA 엔티티나 LLM 클라이언트를 쓰면 컴파일되지 않는다.
 
