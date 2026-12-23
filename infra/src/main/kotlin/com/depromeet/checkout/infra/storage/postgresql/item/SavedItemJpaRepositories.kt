@@ -17,6 +17,20 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
+    @Query("select count(e) > 0 from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null")
+    fun existsAlive(@Param("memberId") memberId: Long): Boolean
+
+    @Query(
+        """
+        select count(e) > 0 from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus in :statuses
+        """,
+    )
+    fun existsAliveIn(
+        @Param("memberId") memberId: Long,
+        @Param("statuses") statuses: Collection<ProcessStatus>,
+    ): Boolean
+
     /** 저장물 행을 `for update` 로 잠근다. 호출한 쪽의 트랜잭션이 끝날 때까지 이 행을 바꾸는 요청은 기다린다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from SavedItemJpaEntity s where s.id = :id")

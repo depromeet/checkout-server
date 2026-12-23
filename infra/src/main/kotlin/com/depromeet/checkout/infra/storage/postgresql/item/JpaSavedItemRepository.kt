@@ -10,6 +10,7 @@ import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.MemberItemState
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
@@ -60,6 +61,16 @@ class JpaSavedItemRepository(
     override fun findById(id: Long): SavedItem? = savedItemJpaRepository.findById(id).orElse(null)?.toDomain()
 
     override fun findByIdLocked(id: Long): SavedItem? = savedItemJpaRepository.lockById(id)?.toDomain()
+
+    override fun findByIds(ids: Collection<Long>): List<SavedItem> {
+        if (ids.isEmpty()) return emptyList()
+        return savedItemJpaRepository.findAllById(ids).map { it.toDomain() }
+    }
+
+    override fun findMemberState(memberId: Long): MemberItemState = MemberItemState(
+        hasItems = savedItemJpaRepository.existsAlive(memberId),
+        hasProcessingItems = savedItemJpaRepository.existsAliveIn(memberId, SavedItem.BEING_PROCESSED),
+    )
 
     override fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem? =
         savedItemJpaRepository.findByMemberIdAndNormalizedUrlHashAndDeletedAtIsNull(

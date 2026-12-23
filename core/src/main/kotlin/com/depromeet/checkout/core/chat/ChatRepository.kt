@@ -19,6 +19,4 @@ interface ChatRepository {
 
     /** 대화를 지운다(`deleted_at`). 이미 지웠으면 아무것도 하지 않는다. */
     fun delete(chatId: Long, now: Instant)
-
-    fun findSavedItemState(memberId: Long): ChatSavedItemState
 }

@@ -18,6 +18,12 @@ interface SavedItemRepository {
      */
     fun findByIdLocked(id: Long): SavedItem?
 
+    /** [ids] 의 저장물. 지운 것도, 누구 것인지도 가리지 않고 준다. 행이 없는 ID 는 빠진다. 순서는 정하지 않는다. */
+    fun findByIds(ids: Collection<Long>): List<SavedItem>
+
+    /** 회원의 저장물 상태(저장물 유무, 정리 중 여부). 지운 저장물은 세지 않는다. */
+    fun findMemberState(memberId: Long): MemberItemState
+
     /** 회원이 저장한, 지우지 않은 같은 링크(URL 해시). 없으면 null. */
     fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem?
 

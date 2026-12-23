@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory
@@ -18,6 +19,7 @@ import java.time.Clock
 class ChatService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
+    private val itemService: ItemService,
     private val consentService: MemberConsentService,
     private val memberAccountService: MemberAccountService,
     private val writer: ChatWriteService,
@@ -86,9 +88,11 @@ class ChatService(
      * hasProcessingItems 를 거짓으로 준다(PRD COMMON-03). 기준은 정리 작업이 멈추는 기준과 같다([MemberConsentService.isAiTransferAllowed]).
      */
     private fun savedItemState(memberId: Long): ChatSavedItemState {
-        val state = chatRepository.findSavedItemState(memberId)
-        if (!state.hasProcessingItems || consentService.isAiTransferAllowed(memberId)) return state
-        return state.copy(hasProcessingItems = false)
+        val state = itemService.memberState(memberId)
+        return ChatSavedItemState(
+            hasSavedItems = state.hasItems,
+            hasProcessingItems = state.hasProcessingItems && consentService.isAiTransferAllowed(memberId),
+        )
     }
 
     private fun detail(memberId: Long, message: ChatMessage, lastId: Long?) = ChatMessageDetail(
@@ -101,8 +105,17 @@ class ChatService(
         val doneAnswerIds = messages
             .filter { it.role == ChatMessageRole.ASSISTANT && it.status == ChatMessageStatus.DONE }
             .map { it.id!! }
-        val references = messageRepository.findAnswerReferences(doneAnswerIds)
+        val references = answerReferences(doneAnswerIds)
         return messages.map { ChatMessageView(it, it.isRetryable(lastId), references[it.id].orEmpty()) }
+    }
+
+    /** 답변들의 관련 저장물에 지금 저장물 값을 붙인다. 답변마다 묻지 않고, 저장물 ID 를 모아 한 번에 묻는다. */
+    private fun answerReferences(answerIds: List<Long>): Map<Long, List<ChatAnswerReference>> {
+        val references = messageRepository.findReferences(answerIds)
+        val items = itemService.summaries(references.map { it.savedItemId }.toSet())
+        return references.groupBy({ it.chatMessageId }) { reference ->
+            items[reference.savedItemId]?.let { ChatAnswerReference.of(it, reference.cited) }
+        }.mapValues { (_, found) -> found.filterNotNull() }
     }
 
     companion object {

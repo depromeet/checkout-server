@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.AppException
 // 내 저장물 찾기. 사용자 요청으로 저장물을 읽는 곳은 이 파일의 함수를 쓴다. 누구 것인지 · 살아 있는지는 [SavedItem] 이 판정한다.
 // 다른 회원의 저장물은 없는 것과 같게 다룬다. 워커가 작업 대상을 읽는 곳과, 내 저장물인지 이미 확인한 뒤 다시 읽는
 // 곳([ItemWriteService.changeMemo] 등)은 쓰지 않는다.
+// 채팅이 묻는 ID 목록의 요약([ItemService.summaries])도 지운 저장물까지 주는 조회라 쓰지 않는다.
 
 /** [memberId] 의 지우지 않은 저장물. 없거나 다른 회원의 것이거나 지웠으면 null 이다. */
 internal fun SavedItemRepository.findMine(memberId: Long, itemId: Long): SavedItem? =
