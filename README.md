@@ -68,7 +68,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/system-architecture-dark.svg">
-  <img src=".github/assets/system-architecture-light.svg" width="100%" alt="시스템 구성. 웹 요청이 Caddy를 거쳐 app 컨테이너로 들어온다. 같은 이미지를 app(API · 채팅 답변)과 worker(작업 큐 · 예약 작업) 컨테이너 둘로 띄운다. app이 SQS에 작업을 발행하고 worker가 받아 처리한다. 둘 다 같은 PostgreSQL을 쓰고 외부(LLM · 카카오 · 링크 원문)를 호출한다. 관측 도구가 Discord로 경보를 보내고, 운영 서버만 S3에 백업한다. GitHub Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다. 예정: 이미지 처리 · 저장소 추가.">
+  <img src=".github/assets/system-architecture-light.svg" width="100%" alt="시스템 구성. 웹 요청이 Caddy를 거쳐 app 컨테이너로 들어온다. 같은 이미지를 app(API · 채팅 답변)과 worker(작업 큐 · 예약 작업) 컨테이너 둘로 띄운다. app이 SQS에 작업을 발행하고 worker가 받아 처리한다. 둘 다 같은 PostgreSQL을 쓴다. app은 LLM · 카카오를, worker는 LLM · 링크 원문을 호출한다. 관측 도구가 Discord로 경보를 보내고, 운영 서버만 S3에 백업한다. GitHub Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다. 예정: 이미지 처리 · 저장소 추가.">
 </picture>
 
 1. **요청**: 웹(Vercel)이 `/api/v1` 요청을 서버로 넘기고, Caddy가 HTTPS로 받는다

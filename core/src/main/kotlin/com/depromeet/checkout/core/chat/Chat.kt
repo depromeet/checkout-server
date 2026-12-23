@@ -6,7 +6,7 @@ import java.time.Instant
 data class Chat(
     val id: Long?,
     val memberId: Long,
-    /** 서버가 만들어 보관한다. 화면에는 노출하지 않는다. */
+    /** 지금은 채우는 곳이 없어 늘 null 이다. 화면에는 노출하지 않는다. */
     val title: String?,
     val createdAt: Instant,
     val deletedAt: Instant?,
