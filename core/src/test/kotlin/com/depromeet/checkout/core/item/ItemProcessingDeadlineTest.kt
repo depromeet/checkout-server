@@ -3,11 +3,11 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
-import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.jobFailure
 import com.depromeet.checkout.core.link.FakeLinkContentFetcher
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
@@ -352,7 +352,7 @@ class ItemProcessingDeadlineTest {
         val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
         clock.advance(LIMIT)
 
-        embedHandler.onFailed(retryEmbed, JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
+        embedHandler.onFailed(retryEmbed, jobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
 
         assertFailedTemporary(itemId)
     }

@@ -50,7 +50,7 @@ class ProcessingJobService(
 
         val failure = try {
             val handler = handlers[job.jobType]
-                ?: throw JobFailure(JobError.JOB_HANDLER_MISSING, detail = "jobType=${job.jobType}")
+                ?: throw JobFailure(JobServiceError.JOB_HANDLER_MISSING, detail = "jobType=${job.jobType}")
             handler.onStart(job)
             val result = handler.handle(job)
             val outcome = completion.complete(job.id!!, attempt, result)
@@ -73,10 +73,10 @@ class ProcessingJobService(
                 job.id,
                 job.savedItemId,
                 attempt,
-                JobError.JOB_UNEXPECTED_ERROR.name,
+                JobServiceError.JOB_UNEXPECTED_ERROR.name,
                 e.withoutForeignMessages(),
             )
-            JobFailure(JobError.JOB_UNEXPECTED_ERROR, detail = e.javaClass.simpleName, cause = e)
+            JobFailure(JobServiceError.JOB_UNEXPECTED_ERROR, detail = e.javaClass.simpleName, cause = e)
         }
 
         if (failure == null) {

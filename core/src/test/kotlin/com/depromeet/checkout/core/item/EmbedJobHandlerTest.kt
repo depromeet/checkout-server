@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.jobFailure
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
@@ -338,8 +339,8 @@ class EmbedJobHandlerTest {
         val limited = analyzedItem(summary = "요약")
         val broken = analyzedItem(summary = "요약")
 
-        handler.onFailed(jobFor(limited), JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
-        handler.onFailed(jobFor(broken), JobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true))
+        handler.onFailed(jobFor(limited), jobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
+        handler.onFailed(jobFor(broken), jobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true))
 
         assertEquals(ItemFailReason.DAILY_LIMIT, items.findById(limited.id!!)!!.failCode)
         assertEquals(ProcessStatus.FAILED, items.findById(broken.id!!)!!.processStatus)
@@ -395,7 +396,7 @@ class EmbedJobHandlerTest {
                     Outcome.SUCCESS, Outcome.WITHDRAWN -> handler.handle(job).save()
                     Outcome.FAILURE -> handler.onFailed(
                         job,
-                        JobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true),
+                        jobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true),
                     )
                 }
 
@@ -440,7 +441,7 @@ class EmbedJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.MEMO_CHANGED),
-            JobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true),
+            jobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true),
         )
 
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
@@ -465,7 +466,7 @@ class EmbedJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.RETRY),
-            JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false),
+            jobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false),
         )
 
         val saved = items.findById(item.id!!)!!
@@ -592,7 +593,7 @@ class EmbedJobHandlerTest {
 
         handler.onFailed(
             jobFor(item, JobReason.MEMO_CHANGED),
-            JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false),
+            jobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false),
         )
 
         assertEquals(ItemFailReason.TEMPORARY, items.findById(item.id)!!.failCode)

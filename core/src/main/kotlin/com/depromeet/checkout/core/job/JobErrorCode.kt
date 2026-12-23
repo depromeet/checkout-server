@@ -12,7 +12,7 @@ interface JobErrorCode {
 }
 
 /** 처리 작업 서비스 자신의 실패 코드. */
-enum class JobError(override val retryable: Boolean) : JobErrorCode {
+enum class JobServiceError(override val retryable: Boolean) : JobErrorCode {
     /** 작업 종류를 맡은 [JobHandler] 가 없다. */
     JOB_HANDLER_MISSING(retryable = false),
 

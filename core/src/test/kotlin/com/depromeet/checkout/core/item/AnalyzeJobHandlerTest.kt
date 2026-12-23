@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.jobFailure
 import com.depromeet.checkout.core.link.FakeLinkContentFetcher
 import com.depromeet.checkout.core.link.FetchMiss
 import com.depromeet.checkout.core.link.LinkError
@@ -586,7 +587,7 @@ class AnalyzeJobHandlerTest {
 
         cases.forEach { (code, reason) ->
             val item = pendingItem()
-            handler.onFailed(jobFor(item), JobFailure(code, retryable = false))
+            handler.onFailed(jobFor(item), jobFailure(code, retryable = false))
 
             val saved = items.findById(item.id!!)!!
             assertEquals(ProcessStatus.FAILED, saved.processStatus, code)
@@ -598,7 +599,7 @@ class AnalyzeJobHandlerTest {
     fun `재분류가 실패해도 화면 상태는 그대로다`() {
         val item = items.put(savedItem(processStatus = ProcessStatus.DONE))
 
-        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
     }
@@ -607,7 +608,7 @@ class AnalyzeJobHandlerTest {
     fun `재분류가 오류로 끝나면 카테고리를 AI 가 고른 기타로 두고 화면 상태는 그대로다`() {
         val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
 
-        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         val saved = items.findById(item.id!!)!!
         assertEquals(Category.ETC, saved.category)
@@ -620,7 +621,7 @@ class AnalyzeJobHandlerTest {
         val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "메모"))
         val job = jobFor(item, JobReason.CATEGORY_CHANGED)
 
-        handler.onFailed(job, JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(job, jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         val line = output.out.lines().single { "자동 분류가 오류로 끝나 기타로 둔다" in it }
         assertTrue("INFO" in line, line)
@@ -649,7 +650,7 @@ class AnalyzeJobHandlerTest {
             ),
         )
 
-        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         val saved = items.findById(item.id!!)!!
         assertEquals(Category.PLACE, saved.category)
@@ -687,7 +688,7 @@ class AnalyzeJobHandlerTest {
     fun `처음 정리가 실패로 끝나면 카테고리를 기타로 두지 않는다`() {
         val item = pendingItem()
 
-        handler.onFailed(jobFor(item), JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(jobFor(item), jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         assertNull(items.findById(item.id!!)!!.category)
     }
@@ -842,7 +843,7 @@ class AnalyzeJobHandlerTest {
     fun `메모 자동 분류가 오류로 끝나도 처리 상태와 실패 원인은 그대로다`() {
         val item = failedWithMemo()
 
-        handler.onFailed(jobFor(item, JobReason.MEMO_CLASSIFY), JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(jobFor(item, JobReason.MEMO_CLASSIFY), jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         val saved = items.findById(item.id!!)!!
         assertEquals(Category.ETC, saved.category)
@@ -874,7 +875,7 @@ class AnalyzeJobHandlerTest {
             ),
         )
 
-        handler.onFailed(jobFor(item, JobReason.MEMO_CLASSIFY), JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(jobFor(item, JobReason.MEMO_CLASSIFY), jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         assertEquals(Category.ETC, items.findById(item.id!!)!!.category)
     }
@@ -912,7 +913,7 @@ class AnalyzeJobHandlerTest {
         withdraw(MEMBER)
         clock.advance(Duration.ofSeconds(30))
 
-        handler.onFailed(job, JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(job, jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         assertNull(items.findById(item.id!!)!!.category)
     }
@@ -925,7 +926,7 @@ class AnalyzeJobHandlerTest {
         clock.advance(Duration.ofSeconds(10))
         jobFor(item, JobReason.MEMO_CLASSIFY)
 
-        handler.onFailed(old, JobFailure("LLM_UNAVAILABLE", retryable = false))
+        handler.onFailed(old, jobFailure("LLM_UNAVAILABLE", retryable = false))
 
         assertNull(items.findById(item.id!!)!!.category)
     }
@@ -964,7 +965,7 @@ class AnalyzeJobHandlerTest {
     fun `카테고리가 있는 정리 실패 저장물의 다시 정리가 실패하면 정리 실패 그대로 실패 원인만 바꾼다`() {
         val item = failedWithCategory()
 
-        handler.onFailed(jobFor(item, JobReason.RETRY), JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
+        handler.onFailed(jobFor(item, JobReason.RETRY), jobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
 
         val saved = items.findById(item.id!!)!!
         assertEquals(ProcessStatus.FAILED, saved.processStatus)
@@ -978,7 +979,7 @@ class AnalyzeJobHandlerTest {
 
         val nextJobIds = handler.onFailed(
             failedJobFor(item),
-            JobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false),
+            jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false),
         )
 
         val created = nextJobIds.map { jobs.findById(it)!! }
@@ -1000,7 +1001,7 @@ class AnalyzeJobHandlerTest {
             if (status == ProcessStatus.FAILED) latestWhenFailed = jobs.findLatestAnalyze(id)
         }
 
-        handler.onFailed(failedJobFor(item), JobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
+        handler.onFailed(failedJobFor(item), jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
 
         assertEquals(JobReason.MEMO_CLASSIFY, latestWhenFailed?.reason)
     }
@@ -1013,7 +1014,7 @@ class AnalyzeJobHandlerTest {
         codes.forEach { code ->
             val item = pendingItem(memo = "나트랑 숙소")
 
-            val nextJobIds = handler.onFailed(failedJobFor(item), JobFailure(code, retryable = false))
+            val nextJobIds = handler.onFailed(failedJobFor(item), jobFailure(code, retryable = false))
 
             assertEquals(2, nextJobIds.size, code)
         }
@@ -1025,7 +1026,7 @@ class AnalyzeJobHandlerTest {
 
         val nextJobIds = handler.onFailed(
             failedJobFor(item, JobReason.RETRY),
-            JobFailure("LINK_NOT_FOUND", retryable = false),
+            jobFailure("LINK_NOT_FOUND", retryable = false),
         )
 
         assertEquals(JobReason.MEMO_CLASSIFY, jobs.findById(nextJobIds.first())!!.reason)
@@ -1051,7 +1052,7 @@ class AnalyzeJobHandlerTest {
         )
         val before = jobs.all().size
 
-        val nextJobIds = cases.flatMap { handler.onFailed(it, JobFailure("LINK_NOT_FOUND", retryable = false)) }
+        val nextJobIds = cases.flatMap { handler.onFailed(it, jobFailure("LINK_NOT_FOUND", retryable = false)) }
 
         assertTrue(nextJobIds.isEmpty())
         assertEquals(before, jobs.all().size)
@@ -1065,7 +1066,7 @@ class AnalyzeJobHandlerTest {
         val job = failedJobFor(item)
         jobs.createFailureFor = { if (it.jobType == JobType.EMBED) IllegalStateException("DB 장애") else null }
 
-        val nextJobIds = handler.onFailed(job, JobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
+        val nextJobIds = handler.onFailed(job, jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
 
         assertEquals(listOf(JobReason.MEMO_CLASSIFY), nextJobIds.map { jobs.findById(it)!!.reason })
         assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
@@ -1077,7 +1078,7 @@ class AnalyzeJobHandlerTest {
         val job = failedJobFor(item)
         jobs.createFailureFor = { if (it.jobType == JobType.ANALYZE) IllegalStateException("DB 장애") else null }
 
-        val nextJobIds = handler.onFailed(job, JobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
+        val nextJobIds = handler.onFailed(job, jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
 
         assertEquals(listOf(JobReason.MEMO_CHANGED), nextJobIds.map { jobs.findById(it)!!.reason })
         assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
