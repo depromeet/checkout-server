@@ -138,22 +138,23 @@ class AuthTokenTest {
 
     @Test
     fun `탈취 감지 로그에 폐기된 뒤 지난 시간과 유예 시간을 남긴다`() {
+        // 먼저 두 번 로그인해 토큰 번호 · 회원 번호 · 지운 개수가 서로 다르게 한다. 같으면 값을 바꿔 넣어도 통과한다.
+        repeat(2) { login("other-$it") }
         val login = login()
+        val reused = assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(login.tokens.refreshToken)))
         tokenService.reissue(login.tokens.refreshToken)
+        val before = refreshTokenRepository.findAll(login.memberId).size
         val later = tokenServiceAt(NOW.plusSeconds(95))
 
         val error = assertFailsWith<AppException> { later.reissue(login.tokens.refreshToken) }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
-        val detail = assertNotNull(error.detail)
-        assertTrue(
-            detail.matches(
-                Regex(
-                    ".*: refreshTokenId=\\d+, memberId=${login.memberId}, sinceRevokedSeconds=95, " +
-                        "graceSeconds=${REUSE_GRACE.seconds}, count=\\d+",
-                ),
-            ),
-            detail,
+        val deleted = before - refreshTokenRepository.findAll(login.memberId).size
+        assertEquals(3, setOf(reused.id, login.memberId, deleted.toLong()).size, "세 값이 서로 달라야 한다")
+        assertEquals(
+            "refreshTokenId=${reused.id}, memberId=${login.memberId}, sinceRevokedSeconds=95, " +
+                "graceSeconds=${REUSE_GRACE.seconds}, count=$deleted",
+            error.detail?.substringAfter(": "),
         )
     }
 
