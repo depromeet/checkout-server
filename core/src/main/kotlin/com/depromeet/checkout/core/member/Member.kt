@@ -86,7 +86,7 @@ data class Member(
      * 보낼 수 있게 되는 것은 약관 동의(외부 AI 전송 · 필수 약관)를 기록할 때뿐이라 그 시각보다 늦지 않다.
      * 정리 5분 마감([com.depromeet.checkout.core.item.ProcessingDeadline])이 철회로 멈춘 동안을 세지 않으려고 쓴다.
      */
-    fun sendableSince(): Instant? {
+    fun aiTransferAllowedSince(): Instant? {
         if (!isAiTransferAllowed()) return null
         return termsAgreements.filter { it.action == TermsAction.AGREED }.maxOfOrNull { it.at }
     }
