@@ -12,8 +12,8 @@ import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.member.AiTransferConsentListener
-import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
@@ -37,6 +37,7 @@ class ItemService(
     private val limitSettings: ItemLimitSettings,
     private val domains: RegistrableDomains,
     private val memberRepository: MemberRepository,
+    private val consentService: MemberConsentService,
     private val behaviorEventService: BehaviorEventService,
     private val llmService: LlmService,
     private val searchSettings: ItemSearchSettings,
@@ -190,7 +191,7 @@ class ItemService(
      * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 나중에 끝난 분석 · 재분류는 고른 값을 덮지 않는다(`AnalyzeJobHandler`).
      */
     fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
-        requireTermsAgreed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         if (!item.canChooseCategory()) {
             throw AppException(
@@ -241,7 +242,7 @@ class ItemService(
      * 바뀌면 메모와 임베딩 작업(정리 실패 저장물이면 메모 자동 분류 작업도, [ItemWriteService.changeMemo])을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
      */
     fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
-        requireTermsAgreed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         val newMemo = SaveInput.memo(memo)
         if (!item.canEditMemo()) {
@@ -278,13 +279,6 @@ class ItemService(
                         ItemSearchHit(it, savedItemRepository.findKeywords(itemId).map { k -> k.keyword }, similarity)
                     }
             }
-    }
-
-    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.isAiTransferAllowed`). */
-    private fun requireTermsAgreed(memberId: Long) {
-        val member =
-            memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        member.requireAiTransferAllowed()
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).

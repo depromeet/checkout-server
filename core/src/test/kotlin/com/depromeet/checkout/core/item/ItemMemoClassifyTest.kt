@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -30,6 +31,7 @@ class ItemMemoClassifyTest {
     private val writeService =
         ItemWriteService(
             members,
+            MemberConsentService(members),
             items,
             jobs,
             settings,

@@ -16,8 +16,7 @@ class MemberStatusService(private val memberRepository: MemberRepository) {
      * 활성 회원이면 가입을 마쳤는지(남은 필수 약관 동의가 없는지)를 함께 돌려준다. 이미 읽은 회원 행으로 정해 따로 조회하지 않는다.
      */
     fun requireActive(memberId: Long): ActiveMember {
-        val member = memberRepository.findById(memberId)
-            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "회원이 없다 memberId=$memberId")
+        val member = memberRepository.findMemberOrReject(memberId)
         if (member.status != MemberStatus.ACTIVE) {
             throw AppException(AuthError.AUTH_UNAUTHORIZED, "탈퇴한 회원의 액세스 토큰 memberId=$memberId")
         }

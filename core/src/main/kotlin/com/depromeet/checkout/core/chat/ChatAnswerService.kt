@@ -5,7 +5,6 @@ import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.common.error.withoutForeignMessages
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.llm.LlmError
-import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
@@ -23,7 +22,7 @@ import java.time.Duration
  *
  * 답변 만들기: 질문 벡터로 내 저장물을 찾고([ItemService.searchRelated]), 기준값을 넘는 것이 없으면 LLM 을 부르지 않고
  * 관련 저장물 없음으로 답한다. 있으면 찾은 저장물만 답변기에 주고, 관련 저장물은 최대 [ChatAnswer.MAX_SOURCES] 개다.
- * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.requireAiTransferAllowed])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
  *
  * 답변이 완료(DONE)로 저장되면 `chat_question_sent` 를 남긴다(docs/metrics.md). 관련 저장물 없음 답변도 남기고, 실패한 답변과
  * 차례가 지나 버린 결과는 남기지 않는다. 남기지 못해도 답변은 완료다.
@@ -121,7 +120,7 @@ class ChatAnswerService(
     /** 차례가 지나 답변기를 부르지 않았으면 null 이다. */
     private fun answer(memberId: Long, message: ChatMessage, question: String): ChatAnswer? {
         val messageId = message.id!!
-        if (!consentService.isAiTransferAllowed(memberId)) throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED)
+        consentService.requireAiTransferAllowed(memberId)
         val hits = itemService.searchRelated(memberId, question, messageId, ChatAnswer.MAX_SOURCES)
         if (hits.isEmpty()) return ChatAnswer.notFound()
         if (!stillGenerating(message)) {

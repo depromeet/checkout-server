@@ -21,8 +21,7 @@ class MemberTermsService(
      * 동의 기록은 저장소 메서드 하나로 커밋한다.
      */
     fun agreeToTerms(memberId: Long, termsTypes: Set<TermsType>) {
-        val member = memberRepository.findById(memberId)
-            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "약관 동의할 회원이 없다 memberId=$memberId")
+        val member = memberRepository.findMemberOrReject(memberId)
         val missing = member.missingRequiredTerms() - termsTypes
         if (missing.isNotEmpty()) {
             throw AppException(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, "memberId=$memberId missing=$missing")
