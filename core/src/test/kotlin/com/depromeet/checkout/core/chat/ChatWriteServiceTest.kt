@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
@@ -12,6 +13,7 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 class ChatWriteServiceTest {
     private val clock = FixedClock(Instant.parse("2026-12-12T00:00:00Z"))
@@ -30,6 +32,7 @@ class ChatWriteServiceTest {
     @Test
     fun `대화가 없으면 다시 물을 메시지를 찾을 수 없다`() {
         assertNotFound(messageId = 1)
+        assertNull(chatRepository.findActive(memberId))
     }
 
     @Test
@@ -73,6 +76,18 @@ class ChatWriteServiceTest {
         val retried = writer.retry(again, failed, clock.instant())
 
         assertEquals(ChatMessageFailCode.LIMIT_EXCEEDED, retried.failCode)
+    }
+
+    @Test
+    fun `어제 하루 한도를 다 썼어도 한국 시간 자정이 지나면 다시 물을 수 있다`() {
+        repeat(ChatDailyLimit.LIMIT) { askAndComplete(memberId) }
+        val overLimit = writer.ask(memberId, "질문", clock.instant()).second
+        clock.advance(Duration.between(clock.instant(), KoreanDay.nextStart(clock.instant())))
+
+        val today = writer.ask(memberId, "질문", clock.instant()).second
+
+        assertEquals(ChatMessageFailCode.LIMIT_EXCEEDED, overLimit.failCode)
+        assertEquals(ChatMessageStatus.GENERATING, today.status)
     }
 
     private fun assertNotFound(messageId: Long) {
