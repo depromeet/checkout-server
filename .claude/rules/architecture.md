@@ -74,6 +74,7 @@
 | 처리 작업 실패 코드 | 기능 패키지의 한 파일(위 "위치와 이름") |
 | 처리 작업의 진행 중 상태 · 사유 분류 | `core/job`의 enum(`JobStatus`, `JobReason`) |
 | 컬렉션에 남긴 다시 정리의 동의 확인(요청 뒤 철회했으면 결과 없이 끝냄) | 실패 코드와 같은 파일(`core/item`의 `checkRetryConsent`) |
+| 채팅의 지금 대화 메시지 찾기, 하루 질문 한도 계산 | `core/chat`의 한 파일(`ChatMessageLookup.kt`). 대화를 잠글지는 부르는 쪽이 정한다 |
 
 ## 도메인 모델
 
