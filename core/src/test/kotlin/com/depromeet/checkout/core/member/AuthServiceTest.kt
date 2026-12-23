@@ -63,6 +63,13 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `애플 서버 알림은 아직 지원하지 않는 방식으로 거절한다`() {
+        val e = assertFailsWith<AppException> { authService.receiveAppleNotification("signed-jwt") }
+
+        assertEquals(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, e.errorCode)
+    }
+
+    @Test
     fun `이미 가입한 카카오 계정이면 같은 회원으로 로그인한다`() {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "바뀐 닉네임", null))

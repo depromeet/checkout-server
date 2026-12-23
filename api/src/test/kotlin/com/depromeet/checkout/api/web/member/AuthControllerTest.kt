@@ -117,6 +117,44 @@ class AuthControllerTest {
     }
 
     @Test
+    fun `애플 로그인은 인가 코드와 콜백 주소와 이름을 넘긴다`() {
+        given(authService.login(AuthProvider.APPLE, OAuthAuthorization.Web("apple-code", APPLE_REDIRECT_URI, "홍길동")))
+            .willReturn(LoginResult(memberId = 42, newMember = true, termsAgreementRequired = true, tokens = TOKENS))
+
+        mockMvc
+            .perform(
+                json(
+                    post("/api/v1/auth/apple/login"),
+                    """{"code":"apple-code","redirectUri":"$APPLE_REDIRECT_URI","name":"홍길동"}""",
+                ),
+            )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.memberId").value(42))
+    }
+
+    @Test
+    fun `애플 로그인을 아직 지원하지 않으면 이름 없는 요청에 400 AUTH_PROVIDER_NOT_SUPPORTED 로 응답한다`() {
+        given(authService.login(AuthProvider.APPLE, OAuthAuthorization.Web("apple-code", APPLE_REDIRECT_URI)))
+            .willThrow(AppException(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, "test"))
+
+        mockMvc
+            .perform(
+                json(post("/api/v1/auth/apple/login"), """{"code":"apple-code","redirectUri":"$APPLE_REDIRECT_URI"}"""),
+            )
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("AUTH_PROVIDER_NOT_SUPPORTED"))
+    }
+
+    @Test
+    fun `애플 서버 알림은 토큰 없이 받아 서명된 내용을 넘기고 204 로 응답한다`() {
+        mockMvc
+            .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":"signed-jwt"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(authService).receiveAppleNotification("signed-jwt")
+    }
+
+    @Test
     fun `리프레시 토큰으로 재발급하면 새 토큰 쌍을 준다`() {
         given(authService.reissue("old-refresh")).willReturn(TOKENS)
 
@@ -155,6 +193,7 @@ class AuthControllerTest {
 
     companion object {
         private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
+        private const val APPLE_REDIRECT_URI = "https://web.example.com/auth/apple/callback"
         private val TOKENS = IssuedTokens(
             accessToken = "access",
             accessTokenExpiresAt = Instant.parse("2026-11-21T03:30:00Z"),

@@ -7,6 +7,9 @@ enum class AuthError(override val message: String, override val category: ErrorC
     AUTH_REDIRECT_URI_NOT_ALLOWED("허용하지 않은 로그인 주소입니다.", ErrorCategory.BAD_REQUEST),
     AUTH_INVALID_OAUTH_CODE("로그인 정보가 올바르지 않습니다. 다시 로그인해 주세요.", ErrorCategory.BAD_REQUEST),
 
+    /** 규격만 있고 아직 구현하지 않은 로그인 제공자(애플). 장애가 아니라 경보에 잡히지 않게 400 으로 둔다. */
+    AUTH_PROVIDER_NOT_SUPPORTED("아직 지원하지 않는 로그인 방식입니다.", ErrorCategory.BAD_REQUEST),
+
     /** 로그인 제공자에 닿지 못했거나 제공자가 실패했다(5xx · 응답 시간 초과 · 빈 응답 · 앱 정보 오류). */
     AUTH_OAUTH_UNAVAILABLE("로그인 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.", ErrorCategory.SERVICE_UNAVAILABLE),
 
