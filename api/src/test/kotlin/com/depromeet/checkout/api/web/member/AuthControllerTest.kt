@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.AuthService
 import com.depromeet.checkout.core.member.IssuedTokens
 import com.depromeet.checkout.core.member.LoginResult
+import com.depromeet.checkout.core.member.OAuthAuthorization
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
@@ -36,7 +37,7 @@ class AuthControllerTest {
 
     @Test
     fun `카카오 인가 코드로 로그인하면 토큰과 약관 동의 필요 여부를 준다`() {
-        given(authService.login(AuthProvider.KAKAO, "kakao-code", REDIRECT_URI))
+        given(authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("kakao-code", REDIRECT_URI)))
             .willReturn(LoginResult(memberId = 42, newMember = true, termsAgreementRequired = true, tokens = TOKENS))
 
         mockMvc
@@ -72,7 +73,9 @@ class AuthControllerTest {
 
     @Test
     fun `허용하지 않은 리다이렉트 URI 면 400 AUTH_REDIRECT_URI_NOT_ALLOWED 로 응답한다`() {
-        given(authService.login(AuthProvider.KAKAO, "kakao-code", "https://evil.example.com/cb"))
+        given(
+            authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("kakao-code", "https://evil.example.com/cb")),
+        )
             .willThrow(AppException(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, "test"))
 
         mockMvc
@@ -88,7 +91,7 @@ class AuthControllerTest {
 
     @Test
     fun `카카오가 인가 코드를 거절하면 400 AUTH_INVALID_OAUTH_CODE 로 응답한다`() {
-        given(authService.login(AuthProvider.KAKAO, "used-code", REDIRECT_URI))
+        given(authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("used-code", REDIRECT_URI)))
             .willThrow(AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "test"))
 
         mockMvc
@@ -102,7 +105,7 @@ class AuthControllerTest {
         for (code in listOf(AuthError.AUTH_OAUTH_RATE_LIMITED, AuthError.AUTH_OAUTH_UNAVAILABLE)) {
             willThrow(
                 AppException(code, "test"),
-            ).given(authService).login(AuthProvider.KAKAO, "kakao-code", REDIRECT_URI)
+            ).given(authService).login(AuthProvider.KAKAO, OAuthAuthorization.Web("kakao-code", REDIRECT_URI))
 
             mockMvc
                 .perform(
@@ -111,6 +114,69 @@ class AuthControllerTest {
                 .andExpect(status().isServiceUnavailable)
                 .andExpect(jsonPath("$.code").value(code.name))
         }
+    }
+
+    @Test
+    fun `애플 로그인은 인가 코드와 콜백 주소와 이름을 넘긴다`() {
+        given(authService.login(AuthProvider.APPLE, OAuthAuthorization.Web("apple-code", APPLE_REDIRECT_URI, "홍길동")))
+            .willReturn(LoginResult(memberId = 42, newMember = true, termsAgreementRequired = true, tokens = TOKENS))
+
+        mockMvc
+            .perform(
+                json(
+                    post("/api/v1/auth/apple/login"),
+                    """{"code":"apple-code","redirectUri":"$APPLE_REDIRECT_URI","name":"홍길동"}""",
+                ),
+            )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.memberId").value(42))
+    }
+
+    @Test
+    fun `애플 로그인을 아직 지원하지 않으면 이름 없는 요청에 400 AUTH_PROVIDER_NOT_SUPPORTED 로 응답한다`() {
+        given(authService.login(AuthProvider.APPLE, OAuthAuthorization.Web("apple-code", APPLE_REDIRECT_URI)))
+            .willThrow(AppException(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, "test"))
+
+        mockMvc
+            .perform(
+                json(post("/api/v1/auth/apple/login"), """{"code":"apple-code","redirectUri":"$APPLE_REDIRECT_URI"}"""),
+            )
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("AUTH_PROVIDER_NOT_SUPPORTED"))
+    }
+
+    @Test
+    fun `애플 로그인의 인가 코드나 콜백 주소가 비어 있으면 400 INVALID_INPUT 으로 응답한다`() {
+        val bodies = listOf(
+            """{"code":" ","redirectUri":"$APPLE_REDIRECT_URI"}""",
+            """{"code":"apple-code","redirectUri":" "}""",
+        )
+        for (body in bodies) {
+            mockMvc
+                .perform(json(post("/api/v1/auth/apple/login"), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(authService)
+    }
+
+    @Test
+    fun `애플 서버 알림의 내용이 비어 있으면 400 INVALID_INPUT 으로 응답한다`() {
+        mockMvc
+            .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":" "}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+
+        verifyNoInteractions(authService)
+    }
+
+    @Test
+    fun `애플 서버 알림은 토큰 없이 받아 서명된 내용을 넘기고 204 로 응답한다`() {
+        mockMvc
+            .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":"signed-jwt"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(authService).receiveAppleNotification("signed-jwt")
     }
 
     @Test
@@ -152,6 +218,7 @@ class AuthControllerTest {
 
     companion object {
         private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
+        private const val APPLE_REDIRECT_URI = "https://web.example.com/auth/apple/callback"
         private val TOKENS = IssuedTokens(
             accessToken = "access",
             accessTokenExpiresAt = Instant.parse("2026-11-21T03:30:00Z"),

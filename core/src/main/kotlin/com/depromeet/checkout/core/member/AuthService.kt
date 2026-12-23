@@ -29,13 +29,13 @@ class AuthService(
     private val oauthClients: Map<AuthProvider, OAuthClient> = oauthClients.associateBy { it.provider }
 
     /**
-     * 제공자 인가 코드로 로그인한다. [redirectUri] 는 인가 코드를 받은 웹 콜백 주소다. 처음 보는 제공자 계정이면 가입시킨다.
+     * 제공자 로그인 화면에서 받아 온 값([authorization])으로 로그인한다. 처음 보는 제공자 계정이면 가입시킨다.
      * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 가입은 저장소 메서드 하나([MemberRepository.signUp])로 커밋한다.
      * 같은 제공자 계정의 첫 로그인이 동시에 와서 가입이 겹치면, 늦은 쪽은 먼저 가입한 회원으로 로그인하고 새 회원이 아니다.
      */
-    fun login(provider: AuthProvider, authorizationCode: String, redirectUri: String): LoginResult {
+    fun login(provider: AuthProvider, authorization: OAuthAuthorization): LoginResult {
         val client = checkNotNull(oauthClients[provider]) { "로그인 제공자 구현이 없다: $provider" }
-        val user = client.fetchUser(authorizationCode, redirectUri)
+        val user = client.fetchUser(authorization)
 
         val credential = memberRepository.findActiveCredential(user.provider, user.providerUserId)
         val signUp = if (credential == null) signUp(user) else null
@@ -53,6 +53,16 @@ class AuthService(
             tokens = issueTokens(memberId, UUID.randomUUID(), clock.instant()),
         )
     }
+
+    /**
+     * 애플이 보낸 서버 알림을 처리한다. [payload] 는 애플이 서명한 JWT 다. 아직 구현하지 않아 모두 거절한다(#285).
+     *
+     * 구현할 때 지킬 것: 서명 검증과 알림 해석은 `infra/external/apple` 이 구현하는 경계 인터페이스에 두고, 여기서는 그 결과로 회원을 찾는다.
+     * 연결 끊김 · 애플 계정 삭제면 그 회원의 리프레시 토큰을 지우고 탈퇴 처리는 하지 않는다.
+     * 이메일 전달 변경은 기록만 한다. 탈퇴했거나 모르는 사용자면 아무것도 하지 않는다.
+     */
+    fun receiveAppleNotification(payload: String): Unit =
+        throw AppException(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, "애플 서버 알림을 아직 구현하지 않았다")
 
     /**
      * 약관에 동의한다. 아직 동의하지 않은 필수 약관이 [termsTypes] 에 모두 있어야 한다. 이미 동의한 약관은 다시 기록하지 않는다.
@@ -160,7 +170,7 @@ class AuthService(
 
         memberRepository.findCredentials(memberId).filter { it.revokedAt == null }.forEach { credential ->
             val client = checkNotNull(oauthClients[credential.provider]) { "로그인 제공자 구현이 없다: ${credential.provider}" }
-            client.unlink(credential.providerUserId)
+            client.unlink(credential)
         }
         if (!memberWithdrawalService.withdraw(member.withdraw(clock.instant()))) return
         behaviorEventService.record(

@@ -4,6 +4,8 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.MemberCredential
+import com.depromeet.checkout.core.member.OAuthAuthorization
 import com.depromeet.checkout.core.member.OAuthClient
 import com.depromeet.checkout.core.member.OAuthUser
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
@@ -37,7 +39,11 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         )
         .build()
 
-    override fun fetchUser(authorizationCode: String, redirectUri: String): OAuthUser {
+    override fun fetchUser(authorization: OAuthAuthorization): OAuthUser = when (authorization) {
+        is OAuthAuthorization.Web -> fetchWebUser(authorization)
+    }
+
+    private fun fetchWebUser(authorization: OAuthAuthorization.Web): OAuthUser {
         // local 에서는 앱 정보 없이도 뜬다(KakaoConfiguration). 이때는 카카오를 부르지 않고 실패시킨다.
         if (!properties.isConfigured()) {
             throw AppException(
@@ -45,28 +51,28 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                 "카카오 앱 정보가 비어 있어 로그인할 수 없다(KAKAO_CLIENT_ID, KAKAO_CLIENT_SECRET, KAKAO_ALLOWED_REDIRECT_URIS)",
             )
         }
-        if (!properties.isAllowedRedirectUri(redirectUri)) {
+        if (!properties.isAllowedRedirectUri(authorization.redirectUri)) {
             // 요청 값은 상세에 넣지 않는다. 사용자가 보낸 값이라 로그에 무엇이 들어올지 모른다.
             throw AppException(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, "카카오 리다이렉트 URI 가 허용 목록에 없다")
         }
-        val accessToken = requestToken(authorizationCode, redirectUri)
+        val accessToken = requestToken(authorization)
         return requestUser(accessToken).toOAuthUser()
     }
 
     /**
-     * 어드민 키로 연결을 끊는다(`POST /v1/user/unlink`). 어드민 키가 없으면(local) 부르지 않고 경고만 남긴다.
+     * 어드민 키와 로그인 수단의 카카오 회원번호로 연결을 끊는다(`POST /v1/user/unlink`). 어드민 키가 없으면(local) 부르지 않고 경고만 남긴다.
      * 앱과 연결되지 않은 계정(400, 카카오 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다. 오류가 아니라 성공으로 돌려야 해서
      * [call] 이 아니라 상태 처리기에서 가른다. 그 밖의 실패는 [call] 의 공통 규칙을 따른다(429 는 호출 한도 초과).
      * 연결은 끊었는데 탈퇴 저장이 실패해 다시 요청한 경우가 여기에 걸린다.
      */
-    override fun unlink(providerUserId: String) {
+    override fun unlink(credential: MemberCredential) {
         if (!properties.isUnlinkConfigured()) {
             log.warn("카카오 어드민 키가 비어 있어 연결 끊기를 건너뛴다(KAKAO_ADMIN_KEY)")
             return
         }
         val form = LinkedMultiValueMap<String, String>().apply {
             add("target_id_type", "user_id")
-            add("target_id", providerUserId)
+            add("target_id", credential.providerUserId)
         }
         call("연결 끊기") {
             restClient.post()
@@ -86,13 +92,13 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         }
     }
 
-    private fun requestToken(authorizationCode: String, redirectUri: String): String {
+    private fun requestToken(authorization: OAuthAuthorization.Web): String {
         val form = LinkedMultiValueMap<String, String>().apply {
             add("grant_type", "authorization_code")
             add("client_id", properties.clientId)
             add("client_secret", properties.clientSecret)
-            add("redirect_uri", redirectUri)
-            add("code", authorizationCode)
+            add("redirect_uri", authorization.redirectUri)
+            add("code", authorization.code)
         }
         val response = call("토큰 발급", ::invalidAuthorizationCode) {
             restClient.post()

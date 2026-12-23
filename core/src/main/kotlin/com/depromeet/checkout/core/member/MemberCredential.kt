@@ -32,4 +32,4 @@ data class MemberCredential(
     }
 }
 
-enum class AuthProvider { KAKAO }
+enum class AuthProvider { KAKAO, APPLE }

@@ -40,7 +40,7 @@ class AuthServiceTest {
     fun `처음 보는 카카오 계정이면 회원과 로그인 수단을 만든다`() {
         kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", "user@example.com"))
 
-        val result = authService.login(AuthProvider.KAKAO, "code", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("code", REDIRECT_URI))
 
         assertTrue(result.newMember)
         val member = memberRepository.findById(result.memberId)!!
@@ -54,18 +54,28 @@ class AuthServiceTest {
     fun `로그인 요청의 리다이렉트 URI 로 제공자와 인가 코드를 교환한다`() {
         kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
 
-        authService.login(AuthProvider.KAKAO, "code", "http://localhost:3000/auth/kakao/callback")
+        authService.login(
+            AuthProvider.KAKAO,
+            OAuthAuthorization.Web("code", "http://localhost:3000/auth/kakao/callback"),
+        )
 
         assertEquals(listOf("http://localhost:3000/auth/kakao/callback"), kakao.redirectUris)
+    }
+
+    @Test
+    fun `애플 서버 알림은 아직 지원하지 않는 방식으로 거절한다`() {
+        val e = assertFailsWith<AppException> { authService.receiveAppleNotification("signed-jwt") }
+
+        assertEquals(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, e.errorCode)
     }
 
     @Test
     fun `이미 가입한 카카오 계정이면 같은 회원으로 로그인한다`() {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "바뀐 닉네임", null))
-        val first = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI)
+        val first = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("first", REDIRECT_URI))
 
-        val second = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
+        val second = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("second", REDIRECT_URI))
 
         assertFalse(second.newMember)
         assertEquals(first.memberId, second.memberId)
@@ -80,7 +90,7 @@ class AuthServiceTest {
         )
         kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
 
-        val result = authService.login(AuthProvider.KAKAO, "code", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("code", REDIRECT_URI))
 
         assertTrue(result.newMember)
         assertNotEquals(oldMember.id, result.memberId)
@@ -98,7 +108,7 @@ class AuthServiceTest {
             }
         }
 
-        val result = authServiceWith(members).login(AuthProvider.KAKAO, "code", REDIRECT_URI)
+        val result = authServiceWith(members).login(AuthProvider.KAKAO, OAuthAuthorization.Web("code", REDIRECT_URI))
 
         assertEquals(otherTab?.id, result.memberId)
         assertFalse(result.newMember)
@@ -108,7 +118,7 @@ class AuthServiceTest {
     fun `카카오 닉네임이 없으면 기본 닉네임으로 가입한다`() {
         kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", null, null))
 
-        val result = authService.login(AuthProvider.KAKAO, "code", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("code", REDIRECT_URI))
 
         assertEquals("회원", memberRepository.findById(result.memberId)!!.nickname)
     }
@@ -117,14 +127,17 @@ class AuthServiceTest {
     fun `카카오 닉네임이 30자를 넘으면 30자까지만 쓴다`() {
         kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", "가".repeat(40), null))
 
-        val result = authService.login(AuthProvider.KAKAO, "code", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("code", REDIRECT_URI))
 
         assertEquals("가".repeat(30), memberRepository.findById(result.memberId)!!.nickname)
     }
 
     @Test
     fun `카카오가 인가 코드를 거절하면 회원을 만들지 않는다`() {
-        val error = assertFailsWith<AppException> { authService.login(AuthProvider.KAKAO, "unknown", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> {
+                authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("unknown", REDIRECT_URI))
+            }
 
         assertEquals(AuthError.AUTH_INVALID_OAUTH_CODE, error.errorCode)
         assertEquals(null, memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-1"))
@@ -134,7 +147,7 @@ class AuthServiceTest {
     fun `필수 약관에 동의하지 않은 회원은 로그인 결과에 약관 동의가 필요하다고 알린다`() {
         kakao.register("code", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
 
-        val result = authService.login(AuthProvider.KAKAO, "code", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("code", REDIRECT_URI))
 
         assertTrue(result.termsAgreementRequired)
     }
@@ -157,7 +170,7 @@ class AuthServiceTest {
     fun `동의를 철회한 필수 약관은 다음 로그인에서 다시 동의해야 하고 다시 동의하면 기록을 더한다`() {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
+        val memberId = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("first", REDIRECT_URI)).memberId
         authService.agreeToTerms(memberId, ALL_TERMS)
         memberRepository.appendTermsAgreements(
             memberId,
@@ -165,7 +178,7 @@ class AuthServiceTest {
             NOW,
         )
 
-        val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("second", REDIRECT_URI))
         authService.agreeToTerms(memberId, ALL_TERMS)
 
         assertTrue(result.termsAgreementRequired)
@@ -185,10 +198,10 @@ class AuthServiceTest {
     fun `필수 약관에 모두 동의한 회원은 다음 로그인에서 약관 동의가 필요 없다`() {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
+        val memberId = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("first", REDIRECT_URI)).memberId
         authService.agreeToTerms(memberId, ALL_TERMS)
 
-        val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("second", REDIRECT_URI))
 
         assertFalse(result.termsAgreementRequired)
     }
@@ -207,12 +220,12 @@ class AuthServiceTest {
     fun `외부 AI 전송 동의가 빠져 있으면 거절하고 다음 로그인에서도 약관 동의가 필요하다`() {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
+        val memberId = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("first", REDIRECT_URI)).memberId
 
         val error = assertFailsWith<AppException> {
             authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
         }
-        val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("second", REDIRECT_URI))
 
         assertEquals(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, error.errorCode)
         assertTrue(termsAgreements(memberId).isEmpty())
@@ -223,11 +236,11 @@ class AuthServiceTest {
     fun `외부 AI 전송 동의를 철회한 회원은 다음 로그인에서 약관 동의가 필요 없다`() {
         kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
         kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        val memberId = authService.login(AuthProvider.KAKAO, "first", REDIRECT_URI).memberId
+        val memberId = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("first", REDIRECT_URI)).memberId
         authService.agreeToTerms(memberId, ALL_TERMS)
         authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
 
-        val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("second", REDIRECT_URI))
 
         assertFalse(result.termsAgreementRequired)
         assertFalse(consentService.isAiTransferAllowed(memberId))
@@ -268,7 +281,7 @@ class AuthServiceTest {
     @Test
     fun `내 정보는 닉네임 로그인 방식 가린 이메일 가입 시각과 약관 상태를 준다`() {
         kakao.register("me", OAuthUser(AuthProvider.KAKAO, "kakao-me", "나현", "hyeon@kakao.com"))
-        val memberId = authService.login(AuthProvider.KAKAO, "me", REDIRECT_URI).memberId
+        val memberId = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("me", REDIRECT_URI)).memberId
 
         val info = authService.myInfo(memberId)
 
@@ -428,7 +441,7 @@ class AuthServiceTest {
     @Test
     fun `탈퇴하면 다른 기기의 것까지 회원의 리프레시 토큰을 모두 지운다`() {
         val memberId = signedUpMemberId()
-        authService.login(AuthProvider.KAKAO, "signup", REDIRECT_URI)
+        authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("signup", REDIRECT_URI))
 
         authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
 
@@ -466,7 +479,7 @@ class AuthServiceTest {
         val oldMemberId = signedUpMemberId()
         authService.withdraw(oldMemberId, setOf(WithdrawalReason.OTHER))
 
-        val result = authService.login(AuthProvider.KAKAO, "signup", REDIRECT_URI)
+        val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("signup", REDIRECT_URI))
 
         assertTrue(result.newMember)
         assertNotEquals(oldMemberId, result.memberId)
@@ -536,7 +549,7 @@ class AuthServiceTest {
 
     private fun signedUpMemberId(): Long {
         kakao.register("signup", OAuthUser(AuthProvider.KAKAO, "kakao-signup", "나현", null))
-        return authService.login(AuthProvider.KAKAO, "signup", REDIRECT_URI).memberId
+        return authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("signup", REDIRECT_URI)).memberId
     }
 
     /** 회원 저장소만 [members] 로 바꾼 [AuthService]. 나머지는 이 테스트의 가짜 구현을 같이 쓴다. */

@@ -3,6 +3,7 @@ package com.depromeet.checkout.api.web.member
 import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.OAuthAuthorization
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
@@ -13,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
-/** 로그인·재발급·로그아웃. 토큰 없이 부른다(SecurityConfig). */
+/** 로그인·애플 서버 알림·재발급·로그아웃. 토큰 없이 부른다(SecurityConfig). */
 @Tag(name = "인증")
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -27,8 +28,37 @@ class AuthController(private val authService: AuthService) {
             "503 AUTH_OAUTH_UNAVAILABLE 이고, 둘 다 잠시 뒤 다시 로그인하면 된다.",
     )
     @PostMapping("/kakao/login")
-    fun kakaoLogin(@Valid @RequestBody request: KakaoLoginRequest): ApiResponse<LoginResponse> =
-        ApiResponse(LoginResponse.from(authService.login(AuthProvider.KAKAO, request.code, request.redirectUri)))
+    fun kakaoLogin(@Valid @RequestBody request: KakaoLoginRequest): ApiResponse<LoginResponse> = ApiResponse(
+        LoginResponse.from(
+            authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web(request.code, request.redirectUri)),
+        ),
+    )
+
+    @Operation(
+        summary = "애플 로그인 (준비 중)",
+        description = "아직 구현하지 않아 요청 형식이 맞아도 400 AUTH_PROVIDER_NOT_SUPPORTED 다. 요청 · 응답 모양만 정해 두었다. " +
+            "애플 인가 코드로 로그인하고, 처음 보는 애플 계정이면 가입시킨다. 응답과 그 밖의 오류 코드는 카카오 로그인과 같다.",
+    )
+    @PostMapping("/apple/login")
+    fun appleLogin(@Valid @RequestBody request: AppleLoginRequest): ApiResponse<LoginResponse> = ApiResponse(
+        LoginResponse.from(
+            authService.login(
+                AuthProvider.APPLE,
+                OAuthAuthorization.Web(request.code, request.redirectUri, request.name),
+            ),
+        ),
+    )
+
+    @Operation(
+        summary = "애플 서버 알림 (준비 중)",
+        description = "애플이 부르는 API 다. 웹 · 앱은 부르지 않는다. 사용자가 애플 쪽에서 우리 앱 연결을 끊거나 애플 계정을 지우면 온다. " +
+            "아직 구현하지 않아 요청 형식이 맞아도 400 AUTH_PROVIDER_NOT_SUPPORTED 다.",
+    )
+    @PostMapping("/apple/notifications")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun appleNotification(@Valid @RequestBody request: AppleNotificationRequest) {
+        authService.receiveAppleNotification(request.payload)
+    }
 
     @Operation(
         summary = "토큰 재발급",
