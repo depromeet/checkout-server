@@ -145,10 +145,10 @@ class JpaSavedItemRepository(
         bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
         recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
         unconfirmedLastSavedAt = collectionJpaRepository
-            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, ProcessStatus.FAILED, Limit.of(1))
+            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
             .firstOrNull(),
         unconfirmedThumbnailUrl = collectionJpaRepository
-            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, ProcessStatus.FAILED, Limit.of(1))
+            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
             .firstOrNull(),
     )
 
@@ -157,7 +157,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findFirstPage(
                 memberId,
                 ProcessStatus.DONE,
-                ProcessStatus.FAILED,
+                SavedItem.COLLECTED_WITH_CATEGORY,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 Limit.of(limit),
@@ -166,7 +166,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findPageAfter(
                 memberId,
                 ProcessStatus.DONE,
-                ProcessStatus.FAILED,
+                SavedItem.COLLECTED_WITH_CATEGORY,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 after.savedAt,
@@ -180,7 +180,7 @@ class JpaSavedItemRepository(
     override fun countCards(memberId: Long, filter: ItemFilter): Long = collectionJpaRepository.count(
         memberId,
         ProcessStatus.DONE,
-        ProcessStatus.FAILED,
+        SavedItem.COLLECTED_WITH_CATEGORY,
         filter.unconfirmedOnly(),
         filter.bookmarkedOnly(),
     )

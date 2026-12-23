@@ -256,11 +256,11 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
 
 /**
  * 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물.
- * 파라미터는 memberId, done, failed 다. `or` 가 있어 바깥 괄호까지 상수에 둔다.
+ * 파라미터는 memberId, done, collected 다. `or` 가 있어 바깥 괄호까지 상수에 둔다.
  */
 private const val IN_COLLECTION =
     "e.memberId = :memberId and e.deletedAt is null " +
-        "and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))"
+        "and (e.processStatus = :done or (e.processStatus in :collected and e.category is not null))"
 
 /**
  * 가져오기 전체 목록에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInImportList]) 지우지 않은 회원의 저장물.
@@ -275,7 +275,7 @@ private const val AFTER_CURSOR =
 
 /**
  * 컬렉션 조회(S-1 · S-2). 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물만 본다.
- * 정리가 끝났거나([done]) 카테고리가 있는 정리 실패([failed])다.
+ * 정리가 끝났거나([done]) 카테고리가 있으면 컬렉션에 들어가는 처리 상태([collected])이고 카테고리가 있는 것이다.
  * [unconfirmedOnly] 는 원문을 연 적이 없는 것, [bookmarkedOnly] 는 북마크한 것만 남긴다.
  * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
  */
@@ -292,7 +292,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun findFirstPage(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         limit: Limit,
@@ -311,7 +311,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun findPageAfter(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         @Param("afterSavedAt") afterSavedAt: Instant,
@@ -330,7 +330,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun count(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
     ): Long
@@ -347,7 +347,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun findUnconfirmedSavedAt(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         limit: Limit,
     ): List<Instant>
 
@@ -367,7 +367,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun findUnconfirmedThumbnailUrls(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         limit: Limit,
     ): List<String>
 }

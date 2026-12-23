@@ -162,7 +162,7 @@ data class SavedItem(
 
         /**
          * 카테고리가 있으면 컬렉션에 들어가는 처리 상태([isInCollection]). 가져오기 목록은 이 상태의 카테고리 있는 저장물을 뺀다.
-         * 컬렉션 조회 JPQL(`IN_COLLECTION`)은 상태마다 카테고리 조건이 달라 이 값을 받지 않는다. 값을 바꾸면 함께 고친다.
+         * 정리 완료는 카테고리가 없어도 컬렉션에 들어가므로, 이 값만으로 컬렉션을 정하지 않는다.
          */
         val COLLECTED_WITH_CATEGORY: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
 
