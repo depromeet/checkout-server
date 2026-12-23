@@ -1,8 +1,8 @@
 package com.depromeet.checkout.core.chat
 
-import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.OriginalUrl
-import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import java.time.Instant
 
 /**

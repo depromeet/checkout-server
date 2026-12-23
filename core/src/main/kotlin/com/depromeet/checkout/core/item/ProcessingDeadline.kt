@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.Member
 import java.time.Duration
 import java.time.Instant

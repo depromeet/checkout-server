@@ -20,8 +20,8 @@ import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.LastReclassifyResult
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberStatusService
 import com.depromeet.checkout.core.metric.EntryPath

@@ -1,4 +1,4 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.link
 
 import com.depromeet.checkout.core.common.error.ErrorCategory
 import com.depromeet.checkout.core.common.error.ErrorCode

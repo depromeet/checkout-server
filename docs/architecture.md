@@ -94,7 +94,7 @@ flowchart TB
 | `api`·`worker` ↔ `infra` | 진입점이 서비스를 건너뛰고 구현을 직접 쓰는 것 |
 | `api` ↔ `worker` | 컨트롤러와 워커가 서로의 코드를 부르는 것. 공유할 로직은 `core`의 서비스에 둔다 |
 
-`infra` 안에서 저장소 구현과 외부 연동 구현이 서로를 부르는 것은 컴파일러가 막지 못한다. 코드 리뷰로 본다.
+`infra` 안에서 저장소 구현과 외부 연동 구현이 서로를 부르는 것과, `core` 안에서 기능이 서로를 참조하는 방향은 컴파일러가 막지 못한다. 아키텍처 테스트가 막는다(6장).
 
 **확장할 때 하는 일**
 
@@ -114,8 +114,6 @@ core        com.depromeet.checkout.core
 ├── item/               저장물
 │   ├── SavedItem.kt, Category.kt …        도메인 모델 (프레임워크 어노테이션 없음)
 │   ├── SavedItemRepository.kt             경계 인터페이스
-│   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
-│   ├── RegistrableDomains.kt              경계 인터페이스 (등록 도메인, 화면 이름에 씀)
 │   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 다시 정리 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 · 메모 · 카테고리 고르기 · 재분류 · 확인/북마크/삭제 · 원문 열기/조회 기록 · 채팅 검색(searchRelated) · 다시 동의 이어 가기(resumePendingItems) · 정리 5분 마감 서비스
 │   ├── ItemWriteService.kt                저장물과 첫 정리 작업, 메모와 임베딩 · 메모 자동 분류 작업, 재분류 작업, 다시 정리 작업을 함께 만들고, 정리 5분 마감으로 작업과 저장물을 함께 끝내는 트랜잭션
 │   ├── FindMine.kt                        내 저장물 찾기(살아 있는 것만, 없으면 404, 지운 것 포함, 여러 개). 판정은 `SavedItem`
@@ -129,11 +127,16 @@ core        com.depromeet.checkout.core
 │   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드 · 목록 페이지 · 확인 결과, 하루 한도
 │   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(목록 필터, 카드 유형, 실패 원인, 버튼 상태), 목록 커서
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
-│   ├── LinkSites.kt, LinkUrl.kt           도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)와 주소 읽기. 수집기도 쓴다
 │   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
 │   ├── AnalyzeJobHandler.kt, EmbedJobHandler.kt  ANALYZE · EMBED 작업 수행(수집 → 분석, 벡터 저장과 정리 완료)
 │   ├── ItemAnalyzer.kt, ItemSearch.kt     분석기 인터페이스, 채팅 검색 기준값 · 검색 결과
-│   └── LinkError.kt, ItemError.kt         기능별 에러 코드
+│   └── ItemError.kt                       기능별 에러 코드
+├── link/               링크. 저장물을 모른다
+│   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)와 수집 결과
+│   ├── RegistrableDomains.kt              경계 인터페이스 (등록 도메인, 화면 이름에 씀)
+│   ├── LinkSites.kt, LinkUrl.kt           도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)와 주소 읽기. 저장과 수집기가 함께 쓴다
+│   ├── Platform.kt, CollectLevel.kt       플랫폼, 수집 수준. 저장물에도 저장한다
+│   └── LinkError.kt                       기능별 에러 코드
 ├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
 ├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
 ├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 인증 서비스, 외부 AI 전송 동의 확인 서비스
@@ -150,8 +153,7 @@ infra       com.depromeet.checkout.infra
 │   │                   저장물 분석기(LlmItemAnalyzer), 채팅 답변기(LlmChatAnswerer)
 │   │   ├── claude/     Claude LLM 클라이언트(기본)
 │   │   └── gemini/     Gemini LLM 클라이언트(대체), Gemini 임베딩 클라이언트
-│   ├── link/           링크 본문·메타데이터 수집 구현
-│   ├── item/           등록 도메인 계산(GuavaRegistrableDomains, 연동 대상이 없어 core 의 기능 이름을 쓴다)
+│   ├── link/           링크 본문·메타데이터 수집 구현, 등록 도메인 계산(GuavaRegistrableDomains)
 │   ├── queue/          SQS 작업 큐 구현
 │   └── kakao/          카카오 로그인 구현(OAuthClient)
 ├── security/
@@ -183,6 +185,8 @@ worker      com.depromeet.checkout.worker
 | JPA 엔티티는 `infra`의 `storage` 패키지에 두고 이름을 `JpaEntity`로 끝낸다 | 아키텍처 테스트 |
 | 컨트롤러는 `api`의 `web` 패키지에 두고 이름을 `Controller`로 끝낸다 | 아키텍처 테스트 |
 | 예약 작업(`@Scheduled`)은 `worker`에 둔다 | 아키텍처 테스트 |
+| `core`의 기능은 허용한 방향으로만 서로를 참조하고, 허용한 방향은 서로 돌지 않는다. 남은 예외(`AuthService`)와 테스트가 못 보는 참조는 규칙 파일에 있다 | 아키텍처 테스트 |
+| `infra`의 저장소 구현과 외부 연동 구현은 서로를 부르지 않는다 | 아키텍처 테스트 |
 | 기능 간에는 상대 서비스를 호출하고 ID로 연결한다 | 코드 리뷰 |
 | 외부 호출을 하는 서비스 메서드에 `@Transactional`을 붙이지 않는다 | 코드 리뷰 |
 | 다른 기능의 데이터는 그 기능의 서비스에 묻고, 저장소는 자기 애그리거트의 테이블만 읽고 쓴다 | 코드 리뷰 |
@@ -667,8 +671,8 @@ stateDiagram-v2
 - 회원 행을 잠그는 것은 같은 회원의 저장이 동시에 와도 하루 한도를 넘기지 않기 위해서다. 같은 링크가 동시에 오는 경우는 유일 인덱스(`ON CONFLICT`)로도 막힌다.
 - 하루 저장 수는 그 회원이 한국 시간 오늘 만든 저장물 수다. 지운 저장물도 센다. 한도 값은 `item.limit.*`(application.yml)이다.
 - 같은 링크는 정규화한 주소의 해시로 가린다(`SavedLink`). 정규화는 문자열 변환만 하고 원문에 접속하지 않는다(결정 15).
-- 도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)는 `core/item/LinkSites.kt` 하나에 두고 저장과 수집기(`external/link`)가 같이 쓴다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다. 표에 없는 도메인의 화면 이름(`platformName`)은 등록 도메인의 이름 부분(`blog.example.co.kr` → `example`)이다. 이름 부분이 표의 사이트와 같은데 표에 없는 도메인(`coupang.shop`)은 진짜처럼 보이지 않게 접미사까지 준다. 퓨니코드는 풀지 않는다. 등록 도메인을 정할 수 없으면 `www.`만 뗀 호스트다. IP 주소나 `localhost`처럼 점이 없는 주소는 이름이 없다(`null`).
-- 등록 도메인은 공용 접미사 목록(Public Suffix List)이 있어야 정할 수 있다. 목록을 담은 라이브러리(Guava)를 core에 들이지 않으려고 경계 인터페이스(`RegistrableDomains`)로 빼고 infra(`external/item`)에서 구현한다. 연동 대상이 없는 경계 구현이라 core의 기능 이름 패키지에 둔다. 그래서 컬렉션 카드(`ItemCard`)의 화면 이름은 저장소가 아니라 `ItemService`가 채운다.
+- 도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)는 `core/link/LinkSites.kt` 하나에 두고 저장과 수집기(`external/link`)가 같이 쓴다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다. 표에 없는 도메인의 화면 이름(`platformName`)은 등록 도메인의 이름 부분(`blog.example.co.kr` → `example`)이다. 이름 부분이 표의 사이트와 같은데 표에 없는 도메인(`coupang.shop`)은 진짜처럼 보이지 않게 접미사까지 준다. 퓨니코드는 풀지 않는다. 등록 도메인을 정할 수 없으면 `www.`만 뗀 호스트다. IP 주소나 `localhost`처럼 점이 없는 주소는 이름이 없다(`null`).
+- 등록 도메인은 공용 접미사 목록(Public Suffix List)이 있어야 정할 수 있다. 목록을 담은 라이브러리(Guava)를 core에 들이지 않으려고 경계 인터페이스(`RegistrableDomains`)로 빼고 infra(`external/link`)에서 구현한다. 연동 대상이 없는 경계 구현이라 core의 기능 이름 패키지에 둔다. 그래서 컬렉션 카드(`ItemCard`)의 화면 이름은 저장소가 아니라 `ItemService`가 채운다.
 - 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 인스타그램과 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다. 단축 주소처럼 저장할 때는 사이트를 알 수 없는 링크는 수집기가 넘어간 곳을 보고 사이트 이름을 제목으로 돌려준다.
 - 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
@@ -775,7 +779,7 @@ stateDiagram-v2
 | `JobQueue` | 작업 발행·받기·메시지 삭제·재시도 대기 뒤 다시 받기(`retryLater`) | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다. 결과 저장이 만든 다음 작업은 서비스가 커밋 뒤 발행한다. 시작(`onStart`) · 최종 실패(`onFailed`) 때 저장물 화면 상태를 바꾼다. 최종 실패 후처리(`onFailed`)가 만든 작업은 그 ID 를 돌려받아 서비스가 바로 발행한다 | `core/item`의 `AnalyzeJobHandler`(ANALYZE), `EmbedJobHandler`(EMBED). 외부 연동은 경계 인터페이스로만 하므로 core에 둔다. 서비스가 아니라 Spring 애너테이션을 붙이지 않고, 빈은 `worker/job/JobHandlerConfig`가 만든다 |
 | `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
-| `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/item`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
+| `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/link`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
 | `ChatAnswerer` | 질문 + 찾은 저장물 → 답변 글 + 답변에 쓴 저장물 번호. 후보 밖의 번호는 버린다. 검색 · 찾지 못함 · 최대 5개는 `ChatAnswerService`가 정한다 | `external/llm`의 `LlmChatAnswerer`. `LlmService`를 거치고 응답 타임아웃은 `llm.chat-timeout` |
 | `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/job/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
 
@@ -890,8 +894,10 @@ sequenceDiagram
 | 환경은 local / dev / prod | 개발 서버에서 확인한 구성을 운영에 그대로 쓴다. 운영은 별도 AWS 계정의 Lightsail 한 대이고 Terraform으로 관리한다 |
 | 멀티모듈 4개 (`core`, `infra`, `api`, `worker`) | 지키려는 규칙을 컴파일러가 강제하게 한다. 코드 대부분을 에이전트가 쓰므로, 문서로만 둔 규칙보다 컴파일 오류가 확실하다 |
 | 화살표가 `core`를 향하는 의존 방향 | `core`가 DB 모듈을 알면 DB 기술을 더하거나 바꿀 때 `core`를 고쳐야 한다 |
-| DB와 외부 연동 구현을 `infra` 한 모듈에 패키지로 구분 | 둘 다 "`core`의 경계 인터페이스를 구현한다"는 같은 역할이다. 모듈을 나눠 얻는 것은 둘이 서로를 부르지 못하게 하는 것뿐인데, 2명 규모에서는 코드 리뷰로 충분하다 |
+| DB와 외부 연동 구현을 `infra` 한 모듈에 패키지로 구분 | 둘 다 "`core`의 경계 인터페이스를 구현한다"는 같은 역할이다. 모듈을 나눠 얻는 것은 둘이 서로를 부르지 못하게 하는 것뿐인데, 그것은 아키텍처 테스트로 막는다 |
 | 워커·스케줄러를 `worker` 모듈로 분리, 실행 모듈은 `api` 하나 | 컨트롤러와 워커가 서로의 코드를 부르지 못하게 하고, 따로 띄울 때 옮길 코드가 없게 한다. `worker` 전용 실행 모듈을 두지 않는 이유는 이미지 · 빌드가 두 벌이 되기 때문이다. 컨테이너는 역할 플래그로 나눈다 |
+| `core`의 기능 사이 참조 방향을 표로 정하고 아키텍처 테스트로 강제 | 한 모듈 안이라 컴파일러가 막지 못한다. 기능이 서로 돌아서 참조하면 하나를 고칠 때 나머지도 확인해야 하고 따로 떼어 낼 수 없다. 코드 대부분을 에이전트가 쓰므로 리뷰보다 빌드 실패가 확실하다. 이미 있는 반대 방향 참조는 예외 목록에 적어 늘지 않게 한다 |
+| 링크(주소 읽기, 사이트 표, 수집 경계)를 `core/item`에서 `core/link`로 뗌 | 링크가 저장물에서 쓰던 것은 플랫폼 · 수집 수준 값뿐이라, 그 값을 링크로 옮기면 저장물 → 링크 한 방향이 된다. 저장할 링크를 정규화하는 `SavedLink`와 원문 보기 주소 `OriginalUrl`은 저장물 규칙이라 `item`에 둔다. 앞으로 묶음을 뗄 때도 파일 수가 아니라 참조가 한 방향인지로 정한다. 서로 참조하는 채로 나누면 파일만 흩어지고 여전히 함께 고쳐야 한다. 옮기기와 로직 변경은 PR 을 나눈다. 섞이면 옮긴 줄 사이에서 바뀐 동작을 찾기 어렵다 |
 | 헥사고날 구조를 전부 따르지 않음 | 의존 방향을 안쪽으로 모으는 것과 바깥 경계의 인터페이스는 가져온다. 서비스마다 두는 입력 인터페이스, 유스케이스별 클래스, 계층마다의 모델 변환은 가져오지 않는다. 구현이 하나뿐인 인터페이스와 변환 코드는 2명 규모에서 비용만 든다 |
 | Spring MVC + 가상 스레드, WebFlux 미사용 | JPA가 블로킹이라 WebFlux의 이점을 얻기 어렵고, 오래 걸리는 LLM 호출은 워커가 요청 밖에서 처리한다. 응답을 기다리는 동안 스레드를 잡는 문제는 가상 스레드로 푼다 |
 | 트랜잭션은 서비스의 `@Transactional`, 외부 호출이 낀 흐름은 저장소 메서드 단위 커밋 | 함께 저장할 일이 많은 요청 처리에서는 묶는 쪽이 기본이어야 실수가 적다. 외부 호출을 기다리는 동안 DB 커넥션을 잡지 않으려고 그 흐름만 끊는다 |

@@ -1,4 +1,4 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.link
 
 /**
  * 정해 둔 공용 접미사만 아는 [RegistrableDomains]. 실제 구현(Public Suffix List)과 같은 계약을 따른다:

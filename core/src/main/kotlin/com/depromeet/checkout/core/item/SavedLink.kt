@@ -1,7 +1,11 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.LinkSites.isUnder
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.LinkSites
+import com.depromeet.checkout.core.link.LinkSites.isUnder
+import com.depromeet.checkout.core.link.LinkUrl
+import com.depromeet.checkout.core.link.Platform
 import java.security.MessageDigest
 
 /**

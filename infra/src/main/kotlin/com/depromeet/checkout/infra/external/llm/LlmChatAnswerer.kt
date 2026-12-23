@@ -5,7 +5,7 @@ import com.depromeet.checkout.core.chat.ChatAnswerRequest
 import com.depromeet.checkout.core.chat.ChatAnswerer
 import com.depromeet.checkout.core.chat.ChatCandidate
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmRequest

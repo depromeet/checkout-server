@@ -1,6 +1,6 @@
-package com.depromeet.checkout.infra.external.item
+package com.depromeet.checkout.infra.external.link
 
-import com.depromeet.checkout.core.item.RegistrableDomains
+import com.depromeet.checkout.core.link.RegistrableDomains
 import com.google.common.net.InternetDomainName
 import org.springframework.stereotype.Component
 

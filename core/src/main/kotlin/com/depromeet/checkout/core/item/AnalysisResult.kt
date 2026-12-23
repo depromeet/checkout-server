@@ -1,5 +1,8 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
+
 /**
  * 처리 작업이 저장물에 반영하는 수집·분석 결과. 주제어는 [SavedItemRepository.replaceKeywords] 로 따로 바꾼다.
  *

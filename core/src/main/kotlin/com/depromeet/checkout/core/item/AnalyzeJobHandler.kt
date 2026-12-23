@@ -8,6 +8,10 @@ import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.FetchMiss
+import com.depromeet.checkout.core.link.FetchedLink
+import com.depromeet.checkout.core.link.LinkContentFetcher
+import com.depromeet.checkout.core.link.LinkError
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory

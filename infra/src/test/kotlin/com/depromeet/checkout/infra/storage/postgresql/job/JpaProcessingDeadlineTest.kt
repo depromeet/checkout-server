@@ -1,8 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemFailReason
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
@@ -10,6 +8,8 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired

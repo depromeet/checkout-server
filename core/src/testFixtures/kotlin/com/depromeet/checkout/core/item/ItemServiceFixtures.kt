@@ -6,6 +6,8 @@ import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobCompletionService
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.job.ProcessingJobSettings
+import com.depromeet.checkout.core.link.FakeRegistrableDomains
+import com.depromeet.checkout.core.link.RegistrableDomains
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository

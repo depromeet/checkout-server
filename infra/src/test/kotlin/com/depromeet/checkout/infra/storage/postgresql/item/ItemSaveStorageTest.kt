@@ -1,7 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemLimitSettings
@@ -9,7 +8,6 @@ import com.depromeet.checkout.core.item.ItemReclassifyOutcome
 import com.depromeet.checkout.core.item.ItemRetryOutcome
 import com.depromeet.checkout.core.item.ItemSaveOutcome
 import com.depromeet.checkout.core.item.ItemWriteService
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
@@ -17,6 +15,8 @@ import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository

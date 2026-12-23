@@ -1,4 +1,4 @@
-package com.depromeet.checkout.core.item
+package com.depromeet.checkout.core.link
 
 /**
  * 도메인으로 정하는 사이트 규칙. 저장(플랫폼 · 수집 수준 · 같은 링크 · 화면 이름)과 수집기(`HttpLinkContentFetcher`)가 같은 표를 쓴다.

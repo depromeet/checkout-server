@@ -2,7 +2,7 @@ package com.depromeet.checkout.core.job
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.LinkError
+import com.depromeet.checkout.core.link.LinkError
 import com.depromeet.checkout.core.llm.LlmError
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith

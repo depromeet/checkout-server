@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.Platform
+
 /** 원문 보기로 여는 주소. 저장물 상세(S-3)와 채팅의 관련 저장물이 같은 규칙을 쓴다. */
 object OriginalUrl {
     private val START_PARAM = Regex("[?&]t=")
