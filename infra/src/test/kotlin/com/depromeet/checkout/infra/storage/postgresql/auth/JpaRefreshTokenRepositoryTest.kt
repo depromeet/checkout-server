@@ -1,7 +1,7 @@
-package com.depromeet.checkout.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.auth
 
-import com.depromeet.checkout.core.member.RefreshToken
-import com.depromeet.checkout.core.member.RefreshTokenRepository
+import com.depromeet.checkout.core.auth.RefreshToken
+import com.depromeet.checkout.core.auth.RefreshTokenRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired

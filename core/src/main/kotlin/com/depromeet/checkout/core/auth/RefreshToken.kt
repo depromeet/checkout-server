@@ -1,4 +1,4 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
 import java.time.Duration
 import java.time.Instant

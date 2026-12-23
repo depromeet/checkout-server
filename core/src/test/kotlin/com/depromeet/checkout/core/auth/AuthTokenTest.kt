@@ -1,6 +1,10 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.Test

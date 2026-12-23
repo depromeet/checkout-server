@@ -78,9 +78,9 @@ class ArchitectureTest {
             "core 에 기능 패키지를 더하거나 빼면 ALLOWED_FEATURES 도 고친다",
         )
         assertEquals(
-            KNOWN_EXCEPTIONS,
+            emptySet(),
             references.filter { it.target !in ALLOWED_FEATURES.getValue(it.feature) }.toSet(),
-            "허용하지 않은 참조는 없애고, 없어진 예외는 KNOWN_EXCEPTIONS 에서 지운다",
+            "허용하지 않은 참조는 없앤다",
         )
     }
 
@@ -132,16 +132,11 @@ class ArchitectureTest {
             "link" to setOf("common"),
             "job" to setOf("common"),
             "member" to setOf("common"),
+            "auth" to setOf("common", "member", "metric"),
             "llm" to setOf("common", "member"),
             "metric" to setOf("common", "member"),
             "item" to setOf("common", "link", "job", "member", "llm", "metric"),
             "chat" to setOf("common", "link", "member", "llm", "metric", "item"),
-        )
-
-        /** 아직 남은 반대 방향 참조. 늘리지 않는다. */
-        private val KNOWN_EXCEPTIONS = setOf(
-            FeatureReference("member", "AuthService", "metric", "BehaviorEventName"),
-            FeatureReference("member", "AuthService", "metric", "BehaviorEventService"),
         )
 
         private fun simpleNameOf(type: JavaClass): String = type.name.substringAfterLast('.').substringBefore('$')

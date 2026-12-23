@@ -1,5 +1,7 @@
-package com.depromeet.checkout.core.member
+package com.depromeet.checkout.core.auth
 
+import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
