@@ -143,7 +143,7 @@ class AuthTokenTest {
         val login = login()
         authService.reissue(login.tokens.refreshToken)
         kakao.register("someone", OAuthUser(AuthProvider.KAKAO, "kakao-2", "다른 회원", null))
-        val someone = authService.login(AuthProvider.KAKAO, "someone", REDIRECT_URI)
+        val someone = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("someone", REDIRECT_URI))
 
         assertFailsWith<AppException> {
             authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(login.tokens.refreshToken)
@@ -159,7 +159,7 @@ class AuthTokenTest {
         val afterGrace = authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
         assertFailsWith<AppException> { afterGrace.reissue(login.tokens.refreshToken) }
         kakao.register("relogin", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        val relogin = afterGrace.login(AuthProvider.KAKAO, "relogin", REDIRECT_URI)
+        val relogin = afterGrace.login(AuthProvider.KAKAO, OAuthAuthorization.Web("relogin", REDIRECT_URI))
 
         val error = assertFailsWith<AppException> { afterGrace.reissue(reissued.refreshToken) }
 
@@ -315,8 +315,11 @@ class AuthTokenTest {
         authService.reissue(expiredRevoked.tokens.refreshToken)
         val validityEnd = NOW.plus(RefreshToken.VALIDITY)
         val later = authServiceAt(validityEnd.minusSeconds(60))
-        val live = later.login(AuthProvider.KAKAO, register("live"), REDIRECT_URI)
-        val liveRevoked = later.login(AuthProvider.KAKAO, register("live-revoked"), REDIRECT_URI)
+        val live = later.login(AuthProvider.KAKAO, OAuthAuthorization.Web(register("live"), REDIRECT_URI))
+        val liveRevoked = later.login(
+            AuthProvider.KAKAO,
+            OAuthAuthorization.Web(register("live-revoked"), REDIRECT_URI),
+        )
         later.reissue(liveRevoked.tokens.refreshToken)
 
         val deleted = authServiceAt(validityEnd).deleteExpiredRefreshTokens()
@@ -329,7 +332,7 @@ class AuthTokenTest {
     }
 
     private fun login(code: String = "code"): LoginResult =
-        authService.login(AuthProvider.KAKAO, register(code), REDIRECT_URI)
+        authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web(register(code), REDIRECT_URI))
 
     private fun register(code: String): String {
         kakao.register(code, OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))

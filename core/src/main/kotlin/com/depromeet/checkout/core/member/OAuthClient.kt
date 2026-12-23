@@ -9,17 +9,18 @@ interface OAuthClient {
     val provider: AuthProvider
 
     /**
-     * 인가 코드로 제공자 토큰을 받아 사용자 정보를 조회한다. [redirectUri] 는 인가 코드를 받은 웹 콜백 주소이고, 제공자와 교환할 때 그대로 싣는다.
-     * 환경별 허용 목록에 글자 그대로 있는 주소만 쓰고, 없으면 제공자를 부르지 않고 거절한다.
+     * [authorization] 의 인가 코드로 제공자 토큰을 받아 사용자 정보를 조회한다.
+     * 웹 로그인([OAuthAuthorization.Web])의 리다이렉트 URI 는 제공자와 교환할 때 그대로 싣는다. 환경별 허용 목록에 글자 그대로 있는 주소만 쓰고,
+     * 없으면 제공자를 부르지 않고 거절한다.
      */
-    fun fetchUser(authorizationCode: String, redirectUri: String): OAuthUser
+    fun fetchUser(authorization: OAuthAuthorization): OAuthUser
 
     /**
-     * 탈퇴할 때 제공자 계정과 앱의 연결을 끊는다. [providerUserId] 는 로그인 수단의 제공자 사용자 ID 다.
+     * 탈퇴할 때 제공자 계정과 앱의 연결을 끊는다. 무엇으로 끊는지(사용자 ID, 로그인할 때 받은 토큰)는 제공자마다 달라 로그인 수단을 통째로 받는다.
      * 이미 끊긴 계정이면 성공으로 본다. 호출 한도 초과는 [AuthError.AUTH_OAUTH_RATE_LIMITED], 그 밖의 실패는
      * [AuthError.AUTH_OAUTH_UNAVAILABLE] 로 던진다.
      */
-    fun unlink(providerUserId: String)
+    fun unlink(credential: MemberCredential)
 }
 
 /** 제공자가 알려 준 사용자. 닉네임과 이메일은 사용자가 제공에 동의하지 않으면 없다. */

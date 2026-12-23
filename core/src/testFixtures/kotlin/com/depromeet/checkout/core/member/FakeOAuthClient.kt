@@ -26,18 +26,25 @@ class FakeOAuthClient(override val provider: AuthProvider = AuthProvider.KAKAO) 
     /** 다음 연결 끊기 때 한 번 실행한다. 카카오를 기다리는 동안 같은 회원의 다른 요청이 먼저 끝나는 상황을 재현할 때 쓴다. */
     var duringNextUnlink: (() -> Unit)? = null
 
-    override fun unlink(providerUserId: String) {
+    override fun unlink(credential: MemberCredential) {
         duringNextUnlink?.let {
             duringNextUnlink = null
             it()
         }
-        if (unlinkFails) throw AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "unlink providerUserId=$providerUserId")
-        unlinkedUserIds += providerUserId
+        if (unlinkFails) {
+            throw AppException(
+                AuthError.AUTH_OAUTH_UNAVAILABLE,
+                "unlink providerUserId=${credential.providerUserId}",
+            )
+        }
+        unlinkedUserIds += credential.providerUserId
     }
 
-    override fun fetchUser(authorizationCode: String, redirectUri: String): OAuthUser {
-        redirectUris += redirectUri
-        return users[authorizationCode]
-            ?: throw AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "code=$authorizationCode")
+    override fun fetchUser(authorization: OAuthAuthorization): OAuthUser = when (authorization) {
+        is OAuthAuthorization.Web -> {
+            redirectUris += authorization.redirectUri
+            users[authorization.code]
+                ?: throw AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "code=${authorization.code}")
+        }
     }
 }

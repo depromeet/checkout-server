@@ -10,6 +10,7 @@ import com.depromeet.checkout.core.member.LoginResult
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberWithdrawalService
+import com.depromeet.checkout.core.member.OAuthAuthorization
 import com.depromeet.checkout.core.member.OAuthUser
 import com.depromeet.checkout.core.member.RefreshTokenRepository
 import com.depromeet.checkout.core.metric.BehaviorEventService
@@ -69,7 +70,13 @@ class AuthLoginStorageTest : StorageTest() {
 
         val results: List<LoginResult> = try {
             listOf("code-tab-1", "code-tab-2")
-                .map { code -> executor.submit(Callable { authService.login(AuthProvider.KAKAO, code, REDIRECT_URI) }) }
+                .map { code ->
+                    executor.submit(
+                        Callable {
+                            authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web(code, REDIRECT_URI))
+                        },
+                    )
+                }
                 .map { it.get(20, TimeUnit.SECONDS) }
         } finally {
             executor.shutdownNow()

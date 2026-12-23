@@ -3,6 +3,7 @@ package com.depromeet.checkout.api.web.member
 import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.OAuthAuthorization
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
@@ -27,8 +28,11 @@ class AuthController(private val authService: AuthService) {
             "503 AUTH_OAUTH_UNAVAILABLE 이고, 둘 다 잠시 뒤 다시 로그인하면 된다.",
     )
     @PostMapping("/kakao/login")
-    fun kakaoLogin(@Valid @RequestBody request: KakaoLoginRequest): ApiResponse<LoginResponse> =
-        ApiResponse(LoginResponse.from(authService.login(AuthProvider.KAKAO, request.code, request.redirectUri)))
+    fun kakaoLogin(@Valid @RequestBody request: KakaoLoginRequest): ApiResponse<LoginResponse> = ApiResponse(
+        LoginResponse.from(
+            authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web(request.code, request.redirectUri)),
+        ),
+    )
 
     @Operation(
         summary = "토큰 재발급",
