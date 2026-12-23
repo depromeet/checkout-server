@@ -76,8 +76,8 @@ class JpaMemberRepositoryTest : StorageTest() {
             "apple-token",
         ).signedUpMember()
 
-        val first = memberRepository.saveOAuthToken(AuthProvider.APPLE, "apple-token", OAuthToken("old", "ios"))
-        val second = memberRepository.saveOAuthToken(AuthProvider.APPLE, "apple-token", OAuthToken("new", "ios-2"))
+        val first = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("old", "ios"))
+        val second = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("new", "ios-2"))
 
         assertTrue(first)
         assertTrue(second)
@@ -85,23 +85,25 @@ class JpaMemberRepositoryTest : StorageTest() {
     }
 
     @Test
-    fun `탈퇴하면 애플 토큰을 지우고 그 뒤에는 저장하지 않는다`() {
+    fun `탈퇴하면 애플 토큰을 지우고 그 뒤에는 다시 가입한 회원의 것도 바꾸지 않는다`() {
         val member = memberRepository.signUp(
             Member.create("나현", null, NOW),
             AuthProvider.APPLE,
             "apple-withdraw",
         ).signedUpMember()
-        memberRepository.saveOAuthToken(AuthProvider.APPLE, "apple-withdraw", OAuthToken("token", "ios"))
+        memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("token", "ios"))
 
         memberRepository.withdraw(member.withdraw(LATER))
-        val savedAfter = memberRepository.saveOAuthToken(
+        val rejoined = memberRepository.signUp(
+            Member.create("나현", null, LATER),
             AuthProvider.APPLE,
             "apple-withdraw",
-            OAuthToken("late", "ios"),
-        )
+        ).signedUpMember()
+        val savedAfter = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("late", "ios"))
 
         assertFalse(savedAfter)
         assertNull(memberRepository.findCredentials(member.id!!).single().oauthToken)
+        assertNull(memberRepository.findCredentials(rejoined.id!!).single().oauthToken)
     }
 
     @Test

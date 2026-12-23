@@ -37,7 +37,8 @@ class AppleSigningKey private constructor(private val key: ECPrivateKey) {
             val pem = String(Base64.getDecoder().decode(encoded.trim()))
             val der = Base64.getMimeDecoder().decode(pem.replace(PEM_BOUNDARY, ""))
             val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der)) as ECPrivateKey
-            ECDSASigner(key) // P-256 이 아닌 키를 여기서 거른다.
+            // 다른 곡선(P-384 등)의 키도 읽히지만 ES256 으로 서명할 수 없다. 로그인할 때가 아니라 여기서 거른다.
+            require(JWSAlgorithm.ES256 in ECDSASigner(key).supportedJWSAlgorithms()) { "ES256 으로 서명할 수 없는 키다" }
             return AppleSigningKey(key)
         }
     }

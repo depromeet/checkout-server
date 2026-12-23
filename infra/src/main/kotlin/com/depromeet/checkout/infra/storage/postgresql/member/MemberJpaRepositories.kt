@@ -57,16 +57,16 @@ interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntit
     )
     fun revokeActiveByMemberId(@Param("memberId") memberId: Long, @Param("revokedAt") revokedAt: Instant): Int
 
-    /** 제공자 계정의 활성 로그인 수단에 제공자 토큰을 덮어쓰고 바꾼 수를 돌려준다. */
+    /** 회원의 활성 로그인 수단에 제공자 토큰을 덮어쓰고 바꾼 수를 돌려준다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         "update MemberCredentialJpaEntity c " +
             "set c.encryptedRefreshToken = :encryptedRefreshToken, c.clientId = :clientId " +
-            "where c.provider = :provider and c.providerUserId = :providerUserId and c.revokedAt is null",
+            "where c.memberId = :memberId and c.provider = :provider and c.revokedAt is null",
     )
     fun updateActiveToken(
+        @Param("memberId") memberId: Long,
         @Param("provider") provider: AuthProvider,
-        @Param("providerUserId") providerUserId: String,
         @Param("encryptedRefreshToken") encryptedRefreshToken: String,
         @Param("clientId") clientId: String,
     ): Int

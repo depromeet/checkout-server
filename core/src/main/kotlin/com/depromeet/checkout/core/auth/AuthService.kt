@@ -50,9 +50,7 @@ class AuthService(
         }
         val memberId = member.id!!
         val oauthToken = user.oauthToken
-        if (oauthToken != null &&
-            !memberAccountService.saveOAuthToken(user.provider, user.providerUserId, oauthToken)
-        ) {
+        if (oauthToken != null && !memberAccountService.saveOAuthToken(memberId, user.provider, oauthToken)) {
             throw AppException(AuthError.AUTH_UNAUTHORIZED, "로그인하는 사이 탈퇴해 제공자 토큰을 저장하지 못했다: memberId=$memberId")
         }
         return LoginResult(

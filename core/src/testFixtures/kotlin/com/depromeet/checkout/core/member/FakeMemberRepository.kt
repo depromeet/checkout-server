@@ -45,8 +45,10 @@ class FakeMemberRepository : MemberRepository {
     override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
         credentials.find { it.provider == provider && it.providerUserId == providerUserId && it.revokedAt == null }
 
-    override fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken): Boolean {
-        val credential = findActiveCredential(provider, providerUserId) ?: return false
+    override fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken): Boolean {
+        val credential = credentials.find {
+            it.memberId == memberId && it.provider == provider && it.revokedAt == null
+        } ?: return false
         credentials[credentials.indexOf(credential)] = credential.copy(oauthToken = token)
         return true
     }

@@ -57,6 +57,14 @@ class AppleConfigurationTest {
     }
 
     @Test
+    fun `ES256 으로 서명할 수 없는 키면 읽을 수 없는 키로 본다`(output: CapturedOutput) {
+        runner.withPropertyValues(*VALID, "apple.private-key=${AppleTestKeys.p384PrivateKeyBase64}")
+            .run { context -> assertNull(context.startupFailure) }
+
+        assertTrue("(APPLE_PRIVATE_KEY)" in output.out)
+    }
+
+    @Test
     fun `값이 모두 있으면 경고를 남기지 않는다`(output: CapturedOutput) {
         runner.withPropertyValues(*VALID).run { context -> assertNull(context.startupFailure) }
 

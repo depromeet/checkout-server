@@ -73,7 +73,7 @@ class AppleLoginTest {
     fun `애플 토큰을 저장하지 못하면 로그인도 실패하고 우리 토큰을 주지 않는다`() {
         apple.register("code", "apple-1", TOKEN)
         val members = object : MemberRepository by memberRepository {
-            override fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken) = false
+            override fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken) = false
         }
 
         val error = assertFailsWith<AppException> { authServiceWith(members).login(AuthProvider.APPLE, web("code")) }
@@ -81,6 +81,26 @@ class AppleLoginTest {
         assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
         val memberId = memberRepository.findActiveCredential(AuthProvider.APPLE, "apple-1")!!.memberId
         assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
+    }
+
+    @Test
+    fun `로그인하는 사이 탈퇴하고 다시 가입했으면 새 회원의 애플 토큰을 덮어쓰지 않고 실패한다`() {
+        signedUp()
+        apple.register("again", "apple-signup", NEW_TOKEN)
+        var newMemberId: Long? = null
+        val members = object : MemberRepository by memberRepository {
+            override fun findById(id: Long): Member? {
+                val found = memberRepository.findById(id)
+                authService.withdraw(id, setOf(WithdrawalReason.OTHER))
+                newMemberId = authService.login(AuthProvider.APPLE, web("again")).memberId
+                return found
+            }
+        }
+
+        val error = assertFailsWith<AppException> { authServiceWith(members).login(AuthProvider.APPLE, web("signup")) }
+
+        assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
+        assertEquals(NEW_TOKEN, memberRepository.findCredentials(newMemberId!!).single().oauthToken)
     }
 
     @Test

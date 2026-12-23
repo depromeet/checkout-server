@@ -24,11 +24,11 @@ class MemberAccountService(private val memberRepository: MemberRepository) {
     ): SignUpResult = memberRepository.signUp(Member.create(nicknameOf(nickname), email, now), provider, providerUserId)
 
     /**
-     * 제공자 계정의 활성 로그인 수단에 연결을 끊을 때 쓸 제공자 토큰을 저장한다. 이미 있으면 덮어쓴다.
+     * [memberId] 의 활성 로그인 수단에 연결을 끊을 때 쓸 제공자 토큰을 저장한다. 이미 있으면 덮어쓴다.
      * 활성 로그인 수단이 없으면(그사이 탈퇴) 아무것도 바꾸지 않고 거짓이다.
      */
-    fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken): Boolean =
-        memberRepository.saveOAuthToken(provider, providerUserId, token)
+    fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken): Boolean =
+        memberRepository.saveOAuthToken(memberId, provider, token)
 
     /**
      * [Member.withdraw] 의 결과 [withdrawn] 을 저장하고 그 회원의 로그인 수단을 끊는다. 회원이 아직 활성일 때만 저장하고 참을 돌려준다.

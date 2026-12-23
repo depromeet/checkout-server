@@ -497,6 +497,8 @@ done < <(grep -h -A2 '"datasource": {' "$here"/observability/grafana/dashboards*
 logs_dash=("$here/observability/grafana/dashboards/prod-logs.json" "$here/observability/grafana/dashboards-dev/dev-logs.json")
 [[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | wc -l) -eq 4 ]] || fail "grafana: 로그 대시보드 질의 네 곳에 도메인 규칙이 있음"
 [[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | sort -u | wc -l) -eq 1 ]] || fail "grafana: 도메인 규칙 네 곳이 모두 같음"
+# 로그인 연동(카카오·애플)의 로그는 member 로 묶는다. 빠지면 common 으로 가서 member 를 골라도 안 보인다.
+[[ $(grep -ohF 'external[.](kakao|apple)|security)[.]' "${logs_dash[@]}" | wc -l) -eq 4 ]] || fail "grafana: 도메인 규칙이 카카오·애플 연동 로그를 member 로 묶음"
 # 도메인 칸 목록(common·기타 뺀 값)과 규칙 안 기능 목록이 같아야 한다. 칸에만 있으면 골라도 비고, 규칙에만 있으면 그 줄이 common 으로 간다.
 rule_features=$(grep -ohE 'printf \\" %s \\" \$c\) \\"[a-z ]+\\"' "${logs_dash[0]}" | head -1 | sed -E 's/.*\$c\) \\"(.*)\\"$/\1/' | xargs || true)
 for f in "${logs_dash[@]}"; do

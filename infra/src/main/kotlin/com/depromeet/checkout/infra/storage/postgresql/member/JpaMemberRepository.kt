@@ -31,10 +31,10 @@ class JpaMemberRepository(
         credentialJpaRepository.findByMemberId(memberId).map { it.toDomain() }
 
     @Transactional
-    override fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken): Boolean =
+    override fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken): Boolean =
         credentialJpaRepository.updateActiveToken(
+            memberId,
             provider,
-            providerUserId,
             token.encryptedRefreshToken,
             token.clientId,
         ) > 0

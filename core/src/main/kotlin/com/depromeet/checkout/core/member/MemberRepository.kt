@@ -29,10 +29,10 @@ interface MemberRepository {
     fun signUp(member: Member, provider: AuthProvider, providerUserId: String): SignUpResult
 
     /**
-     * 제공자 계정의 활성 로그인 수단에 제공자 토큰을 저장한다. 이미 있으면 덮어쓴다.
-     * 활성 로그인 수단이 없으면(그사이 탈퇴) 아무것도 바꾸지 않고 거짓이다.
+     * [memberId] 의 활성 로그인 수단에 제공자 토큰을 저장한다. 이미 있으면 덮어쓴다.
+     * 활성 로그인 수단이 없으면(그사이 탈퇴) 아무것도 바꾸지 않고 거짓이다. 같은 제공자 계정으로 다시 가입한 새 회원의 것도 바꾸지 않는다.
      */
-    fun saveOAuthToken(provider: AuthProvider, providerUserId: String, token: OAuthToken): Boolean
+    fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken): Boolean
 
     /**
      * [memberId] 의 로그인 수단과 같은 제공자 계정으로 가입한 회원 ID. 연결을 끊은 로그인 수단도 본다.
