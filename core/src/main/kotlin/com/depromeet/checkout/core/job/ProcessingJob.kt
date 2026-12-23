@@ -59,19 +59,40 @@ enum class JobType {
     EMBED,
 }
 
-enum class JobReason {
-    INITIAL,
-    CATEGORY_CHANGED,
-    RETRY,
+/** 작업을 만든 사유. 사유를 더하면 두 분류([isProcessing], [isAutoClassify])를 함께 정한다. */
+enum class JobReason(
+    /** 처음 정리 · 다시 정리인가. 저장물의 정리 상태를 바꾸는 작업이다. */
+    val isProcessing: Boolean,
+    /** 자동 분류(재분류 S-9 · 메모 자동 분류 S-6)의 사유인가. 이 사유의 ANALYZE 작업은 카테고리만 다시 고르고, 5분 제한과 철회 규칙을 따른다. */
+    val isAutoClassify: Boolean,
+) {
+    INITIAL(isProcessing = true, isAutoClassify = false),
+    CATEGORY_CHANGED(isProcessing = false, isAutoClassify = true),
+    RETRY(isProcessing = true, isAutoClassify = false),
 
     /** 사용자가 메모를 바꿨다(S-6). EMBED 작업만 이 사유로 만든다. */
-    MEMO_CHANGED,
+    MEMO_CHANGED(isProcessing = false, isAutoClassify = false),
 
     /**
      * 정리 실패 저장물에 메모를 쓰거나 고쳐 메모로 카테고리를 고른다(S-6, PRD PROCESS-02). ANALYZE 작업만 이 사유로 만든다.
      * 화면에서는 재분류와 같이 분류 중 · 결과로 보이지만 하루 재분류 횟수에 세지 않는다.
      */
-    MEMO_CLASSIFY,
+    MEMO_CLASSIFY(isProcessing = false, isAutoClassify = true),
 }
 
-enum class JobStatus { PENDING, QUEUED, RUNNING, DONE, FAILED }
+enum class JobStatus(
+    /** 아직 끝나지 않았는가. */
+    val isActive: Boolean,
+) {
+    PENDING(isActive = true),
+    QUEUED(isActive = true),
+    RUNNING(isActive = true),
+    DONE(isActive = false),
+    FAILED(isActive = false),
+    ;
+
+    companion object {
+        /** 끝나지 않은 상태. JPQL · SQL 문자열은 부분 인덱스 조건과 글자를 맞추려고 이 값을 쓰지 않고 직접 적는다. */
+        val ACTIVE: Set<JobStatus> = entries.filter { it.isActive }.toSet()
+    }
+}

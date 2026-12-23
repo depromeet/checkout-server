@@ -3,7 +3,6 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.JobReason
-import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
@@ -171,7 +170,7 @@ class ItemWriteService(
         // 저장물마다 하나만 진행하므로 끝낸 메모 자동 분류는 이어 가지 않는다. 고친 메모로 다시 분류하려면 메모를 다시 고친다.
         // 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 받지 않는다. 5분 마감은 저장물을 정리 실패로
         // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], [AnalyzeJobHandler]) 마감으로 정리 실패가 된 저장물은 바로 받는다.
-        val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status in ACTIVE_STATUSES }
+        val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status.isActive }
         if (active?.reason == JobReason.MEMO_CLASSIFY) {
             jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now)
         } else if (active != null) {
@@ -263,7 +262,7 @@ class ItemWriteService(
     /** 진행 중인 메모 자동 분류 작업을 끝낸다. 끝냈으면 참이다. 0 건이면 그사이 워커가 끝낸 것이다. */
     private fun endActiveMemoClassify(itemId: Long, now: Instant): Boolean {
         val active = jobRepository.findLatestAnalyze(itemId)
-            ?.takeIf { it.status in ACTIVE_STATUSES && it.reason == JobReason.MEMO_CLASSIFY }
+            ?.takeIf { it.status.isActive && it.reason == JobReason.MEMO_CLASSIFY }
             ?: return false
         return jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now) ==
             1
@@ -284,7 +283,7 @@ class ItemWriteService(
         ) {
             return null
         }
-        val active = latest?.takeIf { it.status in ACTIVE_STATUSES }
+        val active = latest?.takeIf { it.status.isActive }
         if (active != null) {
             if (active.reason != JobReason.MEMO_CLASSIFY) return null
             jobRepository.failUnfinished(active.id!!, AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, null, now)
@@ -315,7 +314,7 @@ class ItemWriteService(
         val active = jobRepository.findActive(itemId)
         val requestedAt = deadlineRequestedAt(item, active, member) ?: return null
         if (!deadline.isOver(requestedAt, member, now)) return null
-        val processing = active.filter { it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY }
+        val processing = active.filter { it.reason.isProcessing }
         val ended = processing.count {
             jobRepository.failUnfinished(it.id!!, AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, null, now) == 1
         }
@@ -340,7 +339,7 @@ class ItemWriteService(
         when (item.processStatus) {
             ProcessStatus.PROCESSING -> latestRequestedAt(item)
             ProcessStatus.PENDING -> latestRequestedAt(item).takeIf {
-                active.any { it.jobType == JobType.ANALYZE && it.reason in PROCESSING_REASONS }
+                active.any { it.jobType == JobType.ANALYZE && it.reason.isProcessing }
             }
             ProcessStatus.FAILED -> if (item.keepsCollectionOnRetry()) {
                 jobRepository.findRetryRequestedAt(item, active.filter { it.reason == JobReason.RETRY })
@@ -356,8 +355,6 @@ class ItemWriteService(
         jobRepository.findLatestAnalyzeCreatedAt(listOf(item.id!!))[item.id] ?: item.createdAt
 
     companion object {
-        private val PROCESSING_REASONS = setOf(JobReason.INITIAL, JobReason.RETRY)
-        private val ACTIVE_STATUSES = setOf(JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING)
         private val NOT_ALLOWED_STATES =
             setOf(ItemRetryState.HIDDEN, ItemRetryState.WAIT_NEXT_DAY, ItemRetryState.IN_PROGRESS)
     }

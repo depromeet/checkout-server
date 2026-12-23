@@ -31,6 +31,6 @@ internal fun embedFinishesProcessing(
         return latest.reason == JobReason.RETRY && latest.status == JobStatus.DONE
     }
     if (item.processStatus != ProcessStatus.PROCESSING) return false
-    if (job.reason == JobReason.INITIAL || job.reason == JobReason.RETRY) return true
+    if (job.reason.isProcessing) return true
     return !jobRepository.existsActiveAnalyze(item.id!!)
 }

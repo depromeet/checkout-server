@@ -33,7 +33,7 @@ internal fun pauseForExternalAiWithdrawal(
         val reason = if (job.jobType == JobType.ANALYZE) JobReason.INITIAL else job.reason
         return jobRepository.create(ProcessingJob.create(job.savedItemId, job.jobType, reason, now))?.id
     }
-    val firstProcessing = job.reason == JobReason.INITIAL || job.reason == JobReason.RETRY
+    val firstProcessing = job.reason.isProcessing
     val pause = when (job.jobType) {
         // 처음 정리 · 다시 정리 저장물은 시작 전에 정리 전이고, 시작할 때 철회 상태면 그대로 둔다. 정리 전이 아니면(정리 중) 정리 전으로 둔다.
         JobType.ANALYZE -> firstProcessing && item.processStatus != ProcessStatus.PENDING

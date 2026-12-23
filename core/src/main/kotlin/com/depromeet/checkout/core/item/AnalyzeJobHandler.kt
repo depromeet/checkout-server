@@ -341,14 +341,14 @@ class AnalyzeJobHandler(
         )
     }
 
-    private fun ProcessingJob.changesScreenStatus() = reason == JobReason.INITIAL || reason == JobReason.RETRY
+    private fun ProcessingJob.changesScreenStatus() = reason.isProcessing
 
     /** 카테고리가 있는 정리 실패 저장물을 컬렉션에 남긴 채 다시 정리하는 작업인가. 실행할 때의 저장물로 본다. */
     private fun ProcessingJob.keepsCollection(item: SavedItem) =
         reason == JobReason.RETRY && item.keepsCollectionOnRetry()
 
     /** 카테고리만 다시 고르는 자동 분류 작업(재분류 · 메모 자동 분류)인가. 오류로 끝나면 기타가 된다. */
-    private fun ProcessingJob.classifies() = reason in ReclassifyTimeLimit.CLASSIFY_REASONS
+    private fun ProcessingJob.classifies() = reason.isAutoClassify
 
     private fun failReasonOf(failure: JobFailure): ItemFailReason = when (failure.errorCode) {
         LinkError.LINK_NOT_FOUND.name, LinkError.LINK_BLOCKED.name -> ItemFailReason.ACCESS_DENIED
