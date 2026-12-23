@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.auth
 
+import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
@@ -31,6 +32,8 @@ import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -539,6 +542,26 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `탈퇴를 저장하고 사유를 남기기 전에 자정이 지나도 사유의 날짜는 회원의 탈퇴 날짜다`() {
+        val memberId = signedUpMemberId()
+        // 한국 시간 11월 21일 23:59:59 에서 시작해 읽을 때마다 1초씩 흐른다.
+        val clock = object : Clock() {
+            private val time = FixedClock(Instant.parse("2026-11-21T14:59:59Z"))
+
+            override fun instant(): Instant = time.instant().also { time.advance(Duration.ofSeconds(1)) }
+
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+
+            override fun withZone(zone: ZoneId): Clock = this
+        }
+
+        authServiceWith(memberRepository, clock).withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(LocalDate.of(2026, 11, 21), withdrawalReasons.all().single().withdrawnOn)
+        assertEquals(LocalDate.of(2026, 11, 21), KoreanDay.date(memberRepository.findById(memberId)!!.withdrawnAt!!))
+    }
+
+    @Test
     fun `탈퇴 사유를 남기지 못해도 탈퇴는 끝난다`() {
         val memberId = signedUpMemberId()
         withdrawalReasons.failing = true
@@ -598,17 +621,18 @@ class AuthServiceTest {
         return authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("signup", REDIRECT_URI)).memberId
     }
 
-    /** 회원 저장소만 [members] 로 바꾼 [AuthService]. 나머지는 이 테스트의 가짜 구현을 같이 쓴다. */
-    private fun authServiceWith(members: MemberRepository) = AuthService(
-        listOf(kakao),
-        members,
-        MemberAccountService(members),
-        tokenServiceWith(members),
-        Clock.fixed(NOW, ZoneOffset.UTC),
-        BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
-        WithdrawalReasonService(withdrawalReasons),
-        MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
-    )
+    /** 회원 저장소(와 시계)만 바꾼 [AuthService]. 나머지는 이 테스트의 가짜 구현을 같이 쓴다. */
+    private fun authServiceWith(members: MemberRepository, clock: Clock = Clock.fixed(NOW, ZoneOffset.UTC)) =
+        AuthService(
+            listOf(kakao),
+            members,
+            MemberAccountService(members),
+            tokenServiceWith(members),
+            clock,
+            BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
+            WithdrawalReasonService(withdrawalReasons),
+            MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
+        )
 
     private fun tokenServiceWith(members: MemberRepository) = TokenService(
         members,
