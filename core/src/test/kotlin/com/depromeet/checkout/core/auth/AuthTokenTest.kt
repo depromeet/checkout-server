@@ -37,7 +37,7 @@ class AuthTokenTest {
         tokenServiceAt(now),
         Clock.fixed(now, ZoneOffset.UTC),
         BehaviorEventService(FakeBehaviorEventRepository(), Clock.fixed(now, ZoneOffset.UTC)),
-        WithdrawalReasonService(FakeWithdrawalReasonRepository(), Clock.fixed(now, ZoneOffset.UTC)),
+        WithdrawalReasonService(FakeWithdrawalReasonRepository()),
         MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository),
     )
 

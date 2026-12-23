@@ -114,7 +114,7 @@ class AuthLoginStorageTest : StorageTest() {
             ),
             clock,
             BehaviorEventService(FakeBehaviorEventRepository(), clock),
-            WithdrawalReasonService(FakeWithdrawalReasonRepository(), clock),
+            WithdrawalReasonService(FakeWithdrawalReasonRepository()),
             MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
         )
     }

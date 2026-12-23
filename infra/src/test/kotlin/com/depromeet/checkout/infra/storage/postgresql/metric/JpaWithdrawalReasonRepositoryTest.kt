@@ -22,10 +22,12 @@ class JpaWithdrawalReasonRepositoryTest : StorageTest() {
             """
             select withdrawn_on || ':' || reason || ':' || count(*)
             from analytics.withdrawal_reason, jsonb_array_elements_text(reasons) as reason
+            where withdrawn_on = ?
             group by withdrawn_on, reason
             order by reason
             """.trimIndent(),
             String::class.java,
+            day,
         )
 
         assertEquals(listOf("2026-12-23:CHAT_HARD_TO_FIND:1", "2026-12-23:OTHER:2"), counts)

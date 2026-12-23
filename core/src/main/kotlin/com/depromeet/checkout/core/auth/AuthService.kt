@@ -86,9 +86,10 @@ class AuthService(
             val client = checkNotNull(oauthClients[credential.provider]) { "로그인 제공자 구현이 없다: ${credential.provider}" }
             client.unlink(credential)
         }
-        if (!memberWithdrawalService.withdraw(member.withdraw(clock.instant()))) return
+        val withdrawnAt = clock.instant()
+        if (!memberWithdrawalService.withdraw(member.withdraw(withdrawnAt))) return
         behaviorEventService.record(BehaviorEventName.MEMBER_WITHDRAWN, memberId, emptyMap())
-        withdrawalReasonService.record(WithdrawalReason.entries.filter { it in reasons }.map { it.name })
+        withdrawalReasonService.record(WithdrawalReason.entries.filter { it in reasons }.map { it.name }, withdrawnAt)
     }
 
     private fun signUp(user: OAuthUser): SignUpResult =

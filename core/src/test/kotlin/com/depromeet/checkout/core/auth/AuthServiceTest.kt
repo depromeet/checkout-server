@@ -52,7 +52,7 @@ class AuthServiceTest {
         tokenServiceWith(memberRepository),
         Clock.fixed(NOW, ZoneOffset.UTC),
         BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
-        WithdrawalReasonService(withdrawalReasons, Clock.fixed(NOW, ZoneOffset.UTC)),
+        WithdrawalReasonService(withdrawalReasons),
         MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository),
     )
     private val termsService = MemberTermsService(memberRepository, itemService(), Clock.fixed(NOW, ZoneOffset.UTC))
@@ -606,7 +606,7 @@ class AuthServiceTest {
         tokenServiceWith(members),
         Clock.fixed(NOW, ZoneOffset.UTC),
         BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
-        WithdrawalReasonService(withdrawalReasons, Clock.fixed(NOW, ZoneOffset.UTC)),
+        WithdrawalReasonService(withdrawalReasons),
         MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
     )
 
