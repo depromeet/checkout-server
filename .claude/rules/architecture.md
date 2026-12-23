@@ -18,7 +18,7 @@
 - 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `chat/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`). 연동 대상이 없는 경계 구현은 `core`의 기능 이름을 쓴다(`link/`의 `GuavaRegistrableDomains`).
 - 기능 패키지에서 묶음을 떼어 낼 때는 떼어 낸 쪽과 남은 쪽의 참조가 한 방향이어야 한다(저장물 → 링크). 서로 참조하면 참조를 먼저 끊고 옮긴다. 파일 수만으로는 나누지 않는다. 옮기는 PR 에 로직 변경을 섞지 않는다.
   - 위 조건대로 한 방향으로 떼어지지만 그 기능 없이는 설 수 없고 `core`의 다른 기능이 쓰지 않는 묶음은, 기능 패키지가 아니라 그 기능의 하위 패키지로 둔다. 지금은 정리 작업을 수행하는 `core/item/processing` 하나다. `core`의 다른 곳은 이 패키지를 참조하지 않는다(아키텍처 테스트가 막는다). 서비스 · 화면 상태 계산도 쓰는 것(`ProcessingDeadline`, `RetryProgress`, `ReclassifyProgress`, `ItemJobFailures`)은 `core/item`에 둔다.
-- 경계 인터페이스는 `core`에, 구현은 `infra`에 둔다. 구현 이름은 기술 이름 + 인터페이스 이름이다. (`SavedItemRepository` → `JpaSavedItemRepository`)
+- 경계 인터페이스는 `core`에, 구현은 `infra`에 둔다. 구현 이름은 기술 이름 + 인터페이스 이름이다. (`SavedItemRepository` → `JpaSavedItemRepository`) 기능 사이 반대 방향 호출에 쓰는 인터페이스는 예외로 `core`의 서비스가 구현한다(아래 "호출").
 - JPA 엔티티는 `infra`의 `storage` 패키지에 두고 이름을 `JpaEntity`로 끝낸다.
 - 컨트롤러는 `api`의 `web/<기능>/`에 두고 이름을 `Controller`로 끝낸다. 요청·응답 DTO는 `api`에만 둔다.
 - `@Scheduled`는 `worker`에만 둔다.
@@ -42,7 +42,8 @@
   - 예외: 처리 작업(`job`)은 기능이 작업을 만들고 끝내는 공용 기반이라, 작업을 쓰는 기능의 서비스가 `ProcessingJobRepository`를 직접 읽고 쓴다. 회원 저장소는 아래 동의 규칙 밖에서 회원 값이 필요할 때 읽기만 한다.
 - 기능 사이의 참조 방향: `core`의 기능은 아래 표의 기능만 참조한다. 아키텍처 테스트가 막는다. 방향을 더하거나 기능 패키지를 새로 만들려면 구현하기 전에 사람에게 확인하고, 이 표와 `ArchitectureTest`의 `ALLOWED_FEATURES`를 같은 PR 에서 고친다. 새 기능 패키지면 로그 대시보드의 도메인 규칙(`docs/deployment.md` "개발 서버 로그")도 함께 고친다. 서로 도는 방향은 허용하지 않는다.
   - `infra`의 저장소 구현(`storage`)과 외부 연동 구현(`external`)도 서로를 부르지 않는다.
-  - 남은 예외는 `AuthService` → `item`(다시 동의하면 멈춘 정리를 이어 감) · `metric`(탈퇴 사유 이벤트)이다. 테스트의 `KNOWN_EXCEPTIONS`에 클래스 단위로 있고, 늘리지 않는다(참조하는 클래스를 나누거나 이름을 바꾸면 예외의 이름만 바꾼다). 참조를 없애면 예외도 지워야 테스트가 통과한다.
+  - 남은 예외는 `AuthService` → `metric`(탈퇴 사유 이벤트) 하나다. 테스트의 `KNOWN_EXCEPTIONS`에 클래스 단위로 있고, 늘리지 않는다(참조하는 클래스를 나누거나 이름을 바꾸면 예외의 이름만 바꾼다). 참조를 없애면 예외도 지워야 테스트가 통과한다.
+  - 표와 반대 방향으로 불러야 하면(회원이 다시 동의하면 저장물이 멈춘 정리를 이어 감) 부르는 기능에 인터페이스를 두고 할 일이 있는 기능의 서비스가 구현한다(`AiTransferConsentListener` → `ItemService`). 인터페이스 이름은 부르는 기능의 말로 "언제 불리는지"를 쓰고, 지금 누가 무엇을 하는지는 KDoc 에 적는다. 새로 두려면 구현하기 전에 사람에게 확인한다.
   - 표는 main 코드에 적용한다. 테스트와 testFixtures 의 가짜 구현은 대상이 아니다.
   - 테스트는 컴파일된 코드를 본다. 다른 기능의 `const val`만 쓰는 참조, KDoc, JPQL 문자열 안의 다른 기능 테이블은 잡지 못하므로 코드 리뷰로 본다.
 
@@ -54,7 +55,8 @@
 | `item` | `common`, `link`, `job`, `member`, `llm`, `metric` |
 | `chat` | `common`, `link`, `member`, `llm`, `metric`, `item` |
 
-- 외부 AI 전송 동의 확인과 거절은 `MemberConsentService`로 한다(채팅 답변 포함). 회원이 없으면 401, 보낼 수 없으면 403이고, 거절 상세는 `Member.requireExternalAiAllowed`가 남긴다. 다른 기능의 서비스가 회원 저장소를 읽어 동의를 다시 판정하거나 거절을 직접 만들지 않는다.
+- 외부 AI 전송 동의 확인과 거절은 `MemberConsentService`로 한다(채팅 답변 포함). 회원이 없으면 401, 보낼 수 없으면 403이고, 거절 상세는 `Member.requireAiTransferAllowed`가 남긴다. 다른 기능의 서비스가 회원 저장소를 읽어 동의를 다시 판정하거나 거절을 직접 만들지 않는다.
+  - 이 동의를 다루는 이름은 약관 이름(`AI_TRANSFER`)에 맞춰 `AiTransfer`로 쓴다. 약관에 동의했는지는 `aiTransferAgreed`, 활성 회원 · 필수 약관까지 보고 보내도 되는지는 `isAiTransferAllowed`다.
   - 회원 행을 잠가야 하는 곳(저장 · 재분류 · 다시 정리)은 `MemberConsentService`에 잠그고 거절까지 한 뒤 `Member`를 돌려주는 함수를 두고 그것을 쓴다. 뒤 판정(철회 이력, 마지막 분류 시각)은 돌려받은 `Member`로 한다.
   - 동의를 거절하는 판정이 아닌 곳(정리 상태 칩, 진행 상태 계산 `RetryProgress` · `ReclassifyProgress`에 넘기는 회원)에서 회원 값이 필요하면 회원 저장소를 읽는다.
 - 회원 행이 없을 때의 401 거절은 `member` 기능 안 한 함수로 만든다.

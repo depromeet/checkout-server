@@ -10,7 +10,7 @@ import com.depromeet.checkout.core.job.ProcessingJobRepository
 
 /**
  * 벡터 작업 [job] 이 정리 중인 저장물 [item] 의 정리를 마무리하는가. 마무리하는 작업은 끝날 때 저장물을 정리 완료 · 정리 실패로 바꾸고,
- * 외부 AI 로 보낼 수 없어 건너뛰면 정리 전으로 둔다([EmbedJobHandler], [pauseForExternalAiWithdrawal]). 두 경로가 이 함수 하나를 쓴다.
+ * 외부 AI 로 보낼 수 없어 건너뛰면 정리 전으로 둔다([EmbedJobHandler], [pauseForAiTransferWithdrawal]). 두 경로가 이 함수 하나를 쓴다.
  *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)의 벡터 작업은 마무리한다. 메모 변경 · 재분류의 벡터 작업은 같은 저장물에 진행 중인 정리 작업이
  * 없을 때만 마무리한다. 진행 중인 정리 작업이 있으면 그 작업이 마무리하고, 없으면 정리의 벡터 작업이 대기 중인 이 작업에 막혀

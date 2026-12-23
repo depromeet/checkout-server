@@ -55,17 +55,17 @@ data class Member(
      * 외부 AI(LLM)로 회원의 정보를 보내도 되는지. 활성 회원이고, 가입에 필요한 필수 약관에 모두 동의했고, 외부 AI 전송에 동의한 상태여야 한다.
      * 외부 AI 로 보내는 API 와 워커가 같은 기준으로 쓴다.
      */
-    fun canSendToExternalAi(): Boolean = externalAiRefusalReason() == null
+    fun isAiTransferAllowed(): Boolean = aiTransferRefusalReason() == null
 
     /**
-     * 외부 AI 로 보낼 수 없는 이유. 보낼 수 있으면 null 이다. [canSendToExternalAi] 의 조건을 앞에서부터 본다.
+     * 외부 AI 로 보낼 수 없는 이유. 보낼 수 있으면 null 이다. [isAiTransferAllowed] 의 조건을 앞에서부터 본다.
      * 남은 필수 약관이 없는데 외부 AI 전송 동의 상태가 아니면 철회한 것이다. 외부 AI 전송 동의는 필수 약관이라
      * 동의한 적이 없으면 [missingRequiredTerms] 에 남기 때문이다.
      */
-    fun externalAiRefusalReason(): ExternalAiRefusalReason? = when {
-        status != MemberStatus.ACTIVE -> ExternalAiRefusalReason.MEMBER_NOT_ACTIVE
-        missingRequiredTerms().isNotEmpty() -> ExternalAiRefusalReason.REQUIRED_TERMS_MISSING
-        !aiTransferAgreed() -> ExternalAiRefusalReason.AI_TRANSFER_WITHDRAWN
+    fun aiTransferRefusalReason(): AiTransferRefusalReason? = when {
+        status != MemberStatus.ACTIVE -> AiTransferRefusalReason.MEMBER_NOT_ACTIVE
+        missingRequiredTerms().isNotEmpty() -> AiTransferRefusalReason.REQUIRED_TERMS_MISSING
+        !aiTransferAgreed() -> AiTransferRefusalReason.AI_TRANSFER_WITHDRAWN
         else -> null
     }
 
@@ -73,8 +73,8 @@ data class Member(
      * 외부 AI 로 보낼 수 없으면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다. 외부 AI 로 보내는 API 가 같은 문구로 거절하도록 이곳에서만 만든다.
      * 로그에 남는 상세에는 이유와 남은 필수 약관을 담는다. 철회한 회원은 남은 필수 약관이 비어 있어 이유로 가른다.
      */
-    fun requireExternalAiAllowed() {
-        val reason = externalAiRefusalReason() ?: return
+    fun requireAiTransferAllowed() {
+        val reason = aiTransferRefusalReason() ?: return
         throw AppException(
             AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
             "외부 AI 로 보낼 수 없는 회원 memberId=$id reason=$reason missing=${missingRequiredTerms()}",
@@ -86,14 +86,14 @@ data class Member(
      * 보낼 수 있게 되는 것은 약관 동의(외부 AI 전송 · 필수 약관)를 기록할 때뿐이라 그 시각보다 늦지 않다.
      * 정리 5분 마감([com.depromeet.checkout.core.item.ProcessingDeadline])이 철회로 멈춘 동안을 세지 않으려고 쓴다.
      */
-    fun sendableSince(): Instant? {
-        if (!canSendToExternalAi()) return null
+    fun aiTransferAllowedSince(): Instant? {
+        if (!isAiTransferAllowed()) return null
         return termsAgreements.filter { it.action == TermsAction.AGREED }.maxOfOrNull { it.at }
     }
 
     /**
      * [from] 부터 [until] 전까지 외부 AI 전송 동의를 줄곧 유지했는지. [from] 에 동의한 상태였고 그사이 철회한 적이 없어야 한다.
-     * [until] 이 null 이면 지금까지이고, 지금 외부 AI 로 보낼 수 있어야 한다([canSendToExternalAi]).
+     * [until] 이 null 이면 지금까지이고, 지금 외부 AI 로 보낼 수 있어야 한다([isAiTransferAllowed]).
      * 재분류는 요청부터 끝날 때까지 한 번이라도 철회하면 다시 동의해도 결과 없이 끝난다(spec `be/api-collection.md` S-9).
      */
     fun keptAiTransferConsent(from: Instant, until: Instant?): Boolean {
@@ -103,7 +103,7 @@ data class Member(
         val withdrawnBetween = records.any {
             it.action == TermsAction.WITHDRAWN && it.at.isAfter(from) && (until == null || it.at.isBefore(until))
         }
-        return !withdrawnBetween && (until != null || canSendToExternalAi())
+        return !withdrawnBetween && (until != null || isAiTransferAllowed())
     }
 
     /**
@@ -133,7 +133,7 @@ data class Member(
 
     /**
      * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 지금 버전의 마지막 기록이 동의일 때만 참이다.
-     * 기록이 없거나(가입 전) 철회했으면 거짓이다. 둘은 [missingRequiredTerms] 로 나눈다. 외부 AI 로 보내도 되는지는 [canSendToExternalAi] 로 판단한다.
+     * 기록이 없거나(가입 전) 철회했으면 거짓이다. 둘은 [missingRequiredTerms] 로 나눈다. 외부 AI 로 보내도 되는지는 [isAiTransferAllowed] 로 판단한다.
      */
     fun aiTransferAgreed(): Boolean = TermsType.AI_TRANSFER in agreedCurrentTerms()
 
@@ -168,8 +168,8 @@ data class Member(
 
 enum class MemberStatus { ACTIVE, WITHDRAWN }
 
-/** 외부 AI 로 보낼 수 없는 이유([Member.externalAiRefusalReason]). 로그로 원인을 가르는 데 쓴다. */
-enum class ExternalAiRefusalReason {
+/** 외부 AI 로 보낼 수 없는 이유([Member.aiTransferRefusalReason]). 로그로 원인을 가르는 데 쓴다. */
+enum class AiTransferRefusalReason {
     /** 탈퇴 등으로 활성 회원이 아니다. */
     MEMBER_NOT_ACTIVE,
 
