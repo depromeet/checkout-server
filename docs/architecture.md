@@ -46,7 +46,7 @@
 
 - **이미지 하나, 컨테이너 둘**: 산출물은 컨테이너 이미지 1개다(`api`가 실행 모듈이고 `worker`를 포함한다). 개발 · 운영 서버는 이 이미지를 컨테이너 둘로 띄운다. `app`은 API와 채팅 답변 실행기, `worker`는 작업 큐 받기와 예약 작업을 맡는다. 가져오기 작업이 몰리거나 워커 쪽이 메모리를 넘겨도 API가 함께 느려지거나 죽지 않게 하려는 것이다. 두 컨테이너는 늘 같은 이미지 태그로 함께 바꾼다([deployment.md](deployment.md) 7절).
 - **역할 켜고 끄기**: 워커와 스케줄러는 설정 플래그(`WORKER_ENABLED`, `SCHEDULER_ENABLED`)로 켜고 끈다. 서버에서는 `compose.yaml`이 `app`은 둘 다 끄고 `worker`는 둘 다 켠다. 로컬은 기본값(둘 다 켬)으로 한 프로세스에서 모두 돈다. `worker`도 같은 실행 클래스로 떠서 API 컨트롤러가 함께 올라오지만, 바깥 포트가 없고 Caddy가 넘기지 않아 상태 확인 · 지표에만 쓴다.
-  - 예외: 채팅 답변 실행기(`worker/job/ExecutorChatAnswerRunner`)는 플래그와 상관없이 켠다. 질문을 받은 프로세스가 커밋 뒤 바로 답변을 만들어야 해서다(작업 큐를 거치지 않는다). 서버가 재시작해 만드는 중이던 답변이 사라지면 30초 실패 처리(예약 작업과 채팅 화면 읽기)가 `FAILED`로 끝낸다.
+  - 예외: 채팅 답변 실행기(`worker/chat/ExecutorChatAnswerRunner`)는 플래그와 상관없이 켠다. 질문을 받은 프로세스가 커밋 뒤 바로 답변을 만들어야 해서다(작업 큐를 거치지 않는다). 서버가 재시작해 만드는 중이던 답변이 사라지면 30초 실패 처리(예약 작업과 채팅 화면 읽기)가 `FAILED`로 끝낸다.
 - **환경**: `local`(각자 PC, Docker Compose) / `dev`(개발 서버) / `prod`(운영 서버). 운영 서버는 별도 AWS 계정의 서울 Lightsail 한 대(4GB)이고, 구성은 개발 서버와 같다(앱·PostgreSQL·Caddy Compose). 운영 AWS 자원은 Terraform(`terraform/`)으로 관리한다([deployment.md](deployment.md) 7절).
 - **개발 서버**: AWS Lightsail 서버 한 대(2GB)에 앱·PostgreSQL·Caddy(HTTPS) 컨테이너를 Docker Compose로 띄운다. 구성은 [deployment.md](deployment.md) 7절에 있다.
 - **도메인**: 웹과 API를 `check-out.dev`(Porkbun, DNS도 Porkbun) 한 도메인 아래에 둔다. API는 서브도메인이고, 웹은 루트 도메인이나 서브도메인이다. 개발 서버 API는 `dev-api.check-out.dev`다. 개발 웹은 `dev.check-out.dev`다. 운영 API는 `api.check-out.dev`, 운영 웹은 루트 도메인 `check-out.dev`다.
@@ -168,7 +168,8 @@ api         com.depromeet.checkout.api    (실행 클래스 ApiApplication 만 c
 └── config/             보안, Swagger, LLM · 저장물 · 인증 설정값, 트레이싱, 시계 등 설정
 
 worker      com.depromeet.checkout.worker
-├── job/                작업 큐 수신, 작업 실행, 작업 수행 구현 빈 구성(JobHandlerConfig), 채팅 답변 실행기
+├── job/                작업 큐 수신, 작업 실행, 작업 수행 구현 빈 구성(JobHandlerConfig)
+├── chat/               채팅 답변 실행기. 작업 큐를 거치지 않고 질문을 받은 프로세스에서 답변을 만든다
 └── schedule/           정해진 시각에 도는 작업
 ```
 
@@ -781,7 +782,7 @@ stateDiagram-v2
 | `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
 | `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/link`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
 | `ChatAnswerer` | 질문 + 찾은 저장물 → 답변 글 + 답변에 쓴 저장물 번호. 후보 밖의 번호는 버린다. 검색 · 찾지 못함 · 최대 5개는 `ChatAnswerService`가 정한다 | `external/llm`의 `LlmChatAnswerer`. `LlmService`를 거치고 응답 타임아웃은 `llm.chat-timeout` |
-| `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/job/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
+| `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/chat/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 상한은 Claude와 Gemini의 토큰을 합쳐 센다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분하고, 이런 일시 오류는 Gemini로 넘기지 않는다. Claude 크레딧 소진은 Anthropic 오류 문서 기준으로 HTTP 402(오류 유형과 상관없이), 429 중 `error.details.error_code`가 `enforced_spend_limit_reached`인 것(월 지출 한도), 400 `invalid_request_error` 중 Console에서 정한 지출 한도에 닿았다는 메시지이거나 선불 잔액이 부족하다는 메시지("credit balance is too low", 공식 문서에는 없다)인 것으로 판정하고 Gemini로 다시 호출한다. 사용량 기록의 모델은 실제로 응답한 모델이다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 해석기는 회원 상태를 보지 않는다. 활성 회원 확인과 방문 기록은 아래 "인증"의 필터가 이미 했다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.

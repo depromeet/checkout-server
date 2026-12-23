@@ -34,7 +34,7 @@ import com.depromeet.checkout.core.member.RefreshToken
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
-import com.depromeet.checkout.worker.job.ChatAnswerRunnerConfig
+import com.depromeet.checkout.worker.chat.ChatAnswerRunnerConfig
 import com.depromeet.checkout.worker.job.JobReceiveLoop
 import com.depromeet.checkout.worker.job.JobWorkerConfig
 import com.depromeet.checkout.worker.schedule.ChatStaleAnswerScheduler

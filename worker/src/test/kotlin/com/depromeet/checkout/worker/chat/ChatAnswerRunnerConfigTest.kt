@@ -1,4 +1,4 @@
-package com.depromeet.checkout.worker.job
+package com.depromeet.checkout.worker.chat
 
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationHandler
