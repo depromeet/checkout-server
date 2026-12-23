@@ -67,7 +67,7 @@ class ArchitectureTest {
             from.directDependenciesFromSelf.mapNotNull { dependency ->
                 val feature = featureOf(from) ?: return@mapNotNull null
                 val target = featureOf(dependency.targetClass)?.takeIf { it != feature } ?: return@mapNotNull null
-                FeatureReference(feature, from.name.substringAfterLast('.').substringBefore('$'), target)
+                FeatureReference(feature, simpleNameOf(from), target, simpleNameOf(dependency.targetClass))
             }
         }.toSet()
 
@@ -99,8 +99,13 @@ class ArchitectureTest {
             .check(productionClasses)
     }
 
-    /** [feature] 의 [className] 이 다른 기능 [target] 을 참조한다. */
-    private data class FeatureReference(val feature: String, val className: String, val target: String)
+    /** [feature] 의 [className] 이 다른 기능 [target] 의 [targetClassName] 을 참조한다. */
+    private data class FeatureReference(
+        val feature: String,
+        val className: String,
+        val target: String,
+        val targetClassName: String,
+    )
 
     companion object {
         /** 기능마다 참조해도 되는 다른 기능. 규칙은 .claude/rules/architecture.md "기능 사이의 참조 방향"에 있다. */
@@ -117,16 +122,21 @@ class ArchitectureTest {
 
         /** 아직 남은 반대 방향 참조. 늘리지 않는다. */
         private val KNOWN_EXCEPTIONS = setOf(
-            FeatureReference("member", "AuthService", "item"),
-            FeatureReference("member", "AuthService", "metric"),
+            FeatureReference("member", "AuthService", "item", "ItemService"),
+            FeatureReference("member", "AuthService", "metric", "BehaviorEventName"),
+            FeatureReference("member", "AuthService", "metric", "BehaviorEventService"),
         )
 
+        private fun simpleNameOf(type: JavaClass): String = type.name.substringAfterLast('.').substringBefore('$')
+
+        /** `core` 바로 아래에 둔 클래스는 빈 이름의 기능이 되어 기능 목록 검사에 걸린다. */
         private fun featureOf(type: JavaClass): String? = type.packageName
-            .takeIf { it.startsWith(CORE_PREFIX) }
-            ?.removePrefix(CORE_PREFIX)
+            .takeIf { it == CORE_ROOT || it.startsWith("$CORE_ROOT.") }
+            ?.removePrefix(CORE_ROOT)
+            ?.removePrefix(".")
             ?.substringBefore('.')
 
-        private const val CORE_PREFIX = "com.depromeet.checkout.core."
+        private const val CORE_ROOT = "com.depromeet.checkout.core"
         private const val CORE = "com.depromeet.checkout.core.."
         private const val STORAGE = "com.depromeet.checkout.infra.storage.."
         private const val EXTERNAL = "com.depromeet.checkout.infra.external.."
