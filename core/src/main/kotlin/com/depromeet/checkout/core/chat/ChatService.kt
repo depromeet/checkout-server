@@ -26,7 +26,7 @@ class ChatService(
     private val clock: Clock,
 ) {
     fun current(memberId: Long, beforeId: Long?, limit: Int): ChatScreen {
-        if (limit !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "limit=$limit")
+        if (limit !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$limit")
         val now = clock.instant()
         val chat = chatRepository.findActive(memberId)
         chat?.let { failStale(it.id!!) }
