@@ -152,7 +152,7 @@ data class SavedItem(
         const val CODE_MAX = 30
         private val HASH_PATTERN = Regex("^[0-9a-f]{64}$")
 
-        // 아래 셋은 지금 값이 같지만 서로 다른 규칙이라 합치지 않는다. 저장소 조건도 이 값을 쓴다.
+        // 아래 셋은 지금 값이 같지만 서로 다른 규칙이라 합치지 않는다. 저장소 구현도 이 값을 쓴다.
 
         /** 메모를 쓸 수 있는 처리 상태([canEditMemo]). 정리 전 · 정리 중에는 쓸 수 없다(S-6 409). */
         val MEMO_EDITABLE: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
@@ -160,7 +160,10 @@ data class SavedItem(
         /** 카테고리를 직접 고를 수 있는 처리 상태([canChooseCategory]). 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */
         val CATEGORY_CHANGEABLE: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
 
-        /** 카테고리가 있으면 컬렉션에 들어가는 처리 상태([isInCollection]). 가져오기 목록은 이 상태의 카테고리 있는 저장물을 뺀다. */
+        /**
+         * 카테고리가 있으면 컬렉션에 들어가는 처리 상태([isInCollection]). 가져오기 목록은 이 상태의 카테고리 있는 저장물을 뺀다.
+         * 컬렉션 조회 JPQL(`IN_COLLECTION`)은 상태마다 카테고리 조건이 달라 이 값을 받지 않는다. 값을 바꾸면 함께 고친다.
+         */
         val COLLECTED_WITH_CATEGORY: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
 
         /** 저장 요청에서 만든다. 처리 상태는 PENDING, 분석 결과는 비어 있다. 제목은 지원하지 않는 링크의 사이트 이름만 미리 넣는다. */
