@@ -119,7 +119,7 @@ class ChatAnswerWritingEvalTest {
             // 예외 메시지에는 외부 응답 내용이 섞일 수 있어 종류와 오류 코드만 남긴다.
             tally.failed++
             val code = (e as? AppException)?.errorCode?.toString() ?: "-"
-            // 답변기가 붙인 형식 오류 사유("JSON 아님", "답변 없음")는 응답 내용이 아니라서 남긴다.
+            // 답변기가 붙인 형식 오류 사유("JSON 이 아니다", "답변이 없다")는 응답 내용이 아니라서 남긴다.
             val reason = (e as? AppException)?.detail?.takeIf { it.startsWith(FORMAT_ERROR_PREFIX) }
                 ?: "원인 종류 ${e.cause?.javaClass?.simpleName ?: "없음"}"
             appendLine("- 오류: ${e.javaClass.simpleName} / $code / $reason (${elapsedMillis(startedAt)}ms)")

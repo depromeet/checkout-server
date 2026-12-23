@@ -22,8 +22,8 @@ import org.springframework.web.ErrorResponse as SpringErrorResponse
  * 응답 메시지는 에러 코드의 문구만 쓰고, 예외의 상세 내용은 로그에만 남긴다. 500대 응답은 ERROR, 나머지는 WARN 으로 기록한다.
  * 로그 한 줄에 어느 요청인지(메서드 · 경로, 인증된 요청이면 회원 번호)를 남긴다([ApiFailureLog]).
  * ERROR 의 스택은 직접 만들지 않은 예외의 메시지를 뺀 사본이다([withoutForeignMessages]).
- * 다만 외부 서비스의 호출 한도 초과([ErrorCategory.UPSTREAM_RATE_LIMITED])는 503 이어도 WARN 이다. 사용자가 너무 자주 시도해 생기는 일이라
- * 장애 경보(ERROR 로그 수)에 넣지 않는다.
+ * 다만 외부 서비스의 호출 한도 초과([ErrorCategory.UPSTREAM_RATE_LIMITED])는 503 이어도 WARN 이다. 호출이 몰려 외부 서비스가 거절한 것이고
+ * 우리 장애가 아니라 장애 경보(ERROR 로그 수)에 넣지 않는다.
  */
 @RestControllerAdvice
 class GlobalExceptionHandler {

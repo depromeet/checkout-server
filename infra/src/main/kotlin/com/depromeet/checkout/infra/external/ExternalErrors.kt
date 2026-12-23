@@ -11,9 +11,10 @@ import org.springframework.web.client.RestClientResponseException
  * 응답 오류 429 는 호출 한도 초과([rateLimited]), 그 밖의 응답 오류 · 응답 시간 초과 · 연결 실패는 연동 실패([unavailable])다.
  *
  * 연동마다 다른 규칙(카카오 인가 코드 오류, Claude 크레딧 소진, 없는 링크 등)은 이 매핑보다 먼저 각 클라이언트가 [call] 에 넘기는 함수에서 가른다.
- * 로그는 남기지 않는다. 경보 · 대시보드가 찾는 문구를 각 클라이언트에서 그대로 검색할 수 있게 하기 위해서다.
+ * 로그는 남기지 않는다. 경보 · 대시보드가 찾는 Claude · Gemini 의 로그 문구를 각 클라이언트에서 그대로 검색할 수 있게 하기 위해서다.
  *
  * [service] 가 있으면 예외 상세를 "<서비스> 호출이 실패했다: <이유>" 문장으로, 없으면(링크 수집) 이유만 담는다.
+ * 카카오의 상세 문장은 외부 API 실패 대시보드가 찾는다(logging.md). 문장을 바꾸면 대시보드도 고친다.
  */
 internal class ExternalErrors(
     private val rateLimited: ErrorCode,
@@ -22,6 +23,7 @@ internal class ExternalErrors(
 ) {
     /**
      * [block] 의 외부 오류를 바꿔 던진다. 응답을 받은 오류는 [onResponse], 받지 못한 오류(응답 시간 초과 · 연결 실패 등)는 [onNoResponse] 가 만든 예외다.
+     * [onResponse] 는 그 연동에만 있는 규칙을 먼저 가르고 나머지를 [ofStatus] 로 돌린다. [unavailable] 로 돌리면 429 가 구분되지 않는다.
      * 만든 예외에 원인 예외를 붙이지 않는다. 원인의 메시지에 응답 본문이나 요청 주소가 들어 있어 에러 로그에 그대로 찍히기 때문이다.
      */
     fun <T> call(
