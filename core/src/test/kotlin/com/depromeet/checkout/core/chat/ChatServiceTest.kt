@@ -777,11 +777,11 @@ class ChatServiceTest {
         assertTrue("멈춘 답변을 실패로 끝냈다: chatId=$chatId, count=1" in line, line)
     }
 
-    /** 질문 벡터(1, 0)와 같은 방향의 벡터가 있는 저장물. [vector] 를 바꾸면 관련도가 달라진다. */
     private fun hasSavedItem(owner: Long, status: ProcessStatus = ProcessStatus.DONE) {
         items.put(savedItem(memberId = owner, processStatus = status))
     }
 
+    /** 질문 벡터(1, 0)와 같은 방향의 벡터가 있는 저장물. [vector] 를 바꾸면 관련도가 달라진다. */
     private fun searchable(id: Long, owner: Long = memberId, vector: FloatArray = floatArrayOf(1f, 0f)) {
         items.put(savedItem(id = id, memberId = owner, summary = "요약"))
         items.saveEmbedding(SavedItemEmbedding(id, owner, vector, "fake-embedding", 0, NOW))
