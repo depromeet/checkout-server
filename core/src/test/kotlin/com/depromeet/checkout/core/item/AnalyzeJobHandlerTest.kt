@@ -64,6 +64,17 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `자동 분류 작업은 정리 전 저장물이어도 시작할 때 정리 중으로 바꾸지 않는다`() {
+        listOf(JobReason.CATEGORY_CHANGED, JobReason.MEMO_CLASSIFY).forEach { reason ->
+            val item = pendingItem()
+
+            handler.onStart(jobFor(item, reason))
+
+            assertEquals(ProcessStatus.PENDING, items.findById(item.id!!)!!.processStatus, "$reason")
+        }
+    }
+
+    @Test
     fun `외부 AI 전송 동의를 철회한 회원이면 수집 · 분석 없이 건너뛰고 정리 전에 그대로 둔다`() {
         val item = pendingItem(memberId = WITHDRAWN_MEMBER)
         val job = jobFor(item)
