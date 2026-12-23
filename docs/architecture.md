@@ -205,7 +205,7 @@ worker      com.depromeet.checkout.worker
 
 ## 7. 도메인 모델
 
-테이블 13개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
+테이블 14개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
 
 ### 공통 규칙
 
@@ -729,9 +729,9 @@ stateDiagram-v2
 - 처리 작업 서비스는 둘이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다.
   - `ProcessingJobService`: 실행 잡기 · 실패 기록 · 재발행. 워커와 스케줄러가 부른다.
   - `JobCompletionService`: 작업 완료와 결과 저장을 한 트랜잭션으로 묶는다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않아 나눴다.
-- 지표 서비스는 둘이다.
+- 지표 서비스는 셋이다.
   - `BehaviorEventService`: 행동 이벤트를 남긴다. 기록 실패는 경고 로그만 남기고 삼킨다.
-  - `WithdrawalReasonService`: 탈퇴 사유를 회원과 연결하지 않고 남긴다. 회원 번호를 받지 않아 행동 이벤트와 나눴다. 기록 실패는 원인 종류만 경고 로그로 남기고 삼킨다.
+  - `WithdrawalReasonService`: 탈퇴 사유를 회원과 연결하지 않고 남긴다. `auth`가 따로 부르고, 계정과 연결하지 않는다는 PRD COMMON-04 로만 바뀌어 행동 이벤트와 나눴다. 회원 번호를 받지 않는다. 기록 실패는 원인 종류만 경고 로그로 남기고 삼킨다.
   - `UserActiveService`: 방문 이벤트(`user_active`)를 남긴다. api 의 인증 필터가 요청마다 부르므로, 오늘 남긴 회원을 메모리에 기억해 요청마다 DB 를 읽지 않는다. 하루 한 번은 저장소 조건(`BehaviorEventRepository.saveIfAbsentSince`)이 지킨다. 요청마다 부르는 쪽과 이벤트를 남기는 쪽의 책임이 달라 나눴다.
 
 ### 결정
