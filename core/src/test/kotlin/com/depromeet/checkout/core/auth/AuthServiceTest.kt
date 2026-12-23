@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
@@ -41,10 +42,11 @@ class AuthServiceTest {
     private val authService = AuthService(
         listOf(kakao),
         memberRepository,
+        MemberAccountService(memberRepository),
         tokenServiceWith(memberRepository),
         Clock.fixed(NOW, ZoneOffset.UTC),
         BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
-        MemberWithdrawalService(memberRepository, refreshTokenRepository),
+        MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository),
     )
     private val termsService = MemberTermsService(memberRepository, itemService(), Clock.fixed(NOW, ZoneOffset.UTC))
     private val consentService = MemberConsentService(memberRepository)
@@ -569,10 +571,11 @@ class AuthServiceTest {
     private fun authServiceWith(members: MemberRepository) = AuthService(
         listOf(kakao),
         members,
+        MemberAccountService(members),
         tokenServiceWith(members),
         Clock.fixed(NOW, ZoneOffset.UTC),
         BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
-        MemberWithdrawalService(members, refreshTokenRepository),
+        MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
     )
 
     private fun tokenServiceWith(members: MemberRepository) = TokenService(

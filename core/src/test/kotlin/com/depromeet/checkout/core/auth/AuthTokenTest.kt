@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
@@ -30,10 +31,11 @@ class AuthTokenTest {
     private fun authServiceAt(now: Instant) = AuthService(
         listOf(kakao),
         memberRepository,
+        MemberAccountService(memberRepository),
         tokenServiceAt(now),
         Clock.fixed(now, ZoneOffset.UTC),
         BehaviorEventService(FakeBehaviorEventRepository(), Clock.fixed(now, ZoneOffset.UTC)),
-        MemberWithdrawalService(memberRepository, refreshTokenRepository),
+        MemberWithdrawalService(MemberAccountService(memberRepository), refreshTokenRepository),
     )
 
     private fun tokenServiceAt(now: Instant, reuseGrace: Duration = REUSE_GRACE) = TokenService(

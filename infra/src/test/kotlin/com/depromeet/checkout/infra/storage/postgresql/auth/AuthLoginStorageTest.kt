@@ -11,6 +11,7 @@ import com.depromeet.checkout.core.auth.OAuthUser
 import com.depromeet.checkout.core.auth.RefreshTokenRepository
 import com.depromeet.checkout.core.auth.TokenService
 import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventService
@@ -101,6 +102,7 @@ class AuthLoginStorageTest : StorageTest() {
         return AuthService(
             listOf(kakao),
             members,
+            MemberAccountService(members),
             TokenService(
                 members,
                 refreshTokenRepository,
@@ -110,7 +112,7 @@ class AuthLoginStorageTest : StorageTest() {
             ),
             clock,
             BehaviorEventService(FakeBehaviorEventRepository(), clock),
-            MemberWithdrawalService(members, refreshTokenRepository),
+            MemberWithdrawalService(MemberAccountService(members), refreshTokenRepository),
         )
     }
 

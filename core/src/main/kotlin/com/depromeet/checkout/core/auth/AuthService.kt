@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.member.SignUpResult
@@ -19,6 +20,7 @@ import java.time.Clock
 class AuthService(
     oauthClients: List<OAuthClient>,
     private val memberRepository: MemberRepository,
+    private val memberAccountService: MemberAccountService,
     private val tokenService: TokenService,
     private val clock: Clock,
     private val behaviorEventService: BehaviorEventService,
@@ -28,7 +30,7 @@ class AuthService(
 
     /**
      * 제공자 로그인 화면에서 받아 온 값([authorization])으로 로그인한다. 처음 보는 제공자 계정이면 가입시킨다.
-     * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 가입은 저장소 메서드 하나([MemberRepository.signUp])로 커밋한다.
+     * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 가입은 [MemberAccountService.signUp] 이 한 번에 커밋한다.
      * 같은 제공자 계정의 첫 로그인이 동시에 와서 가입이 겹치면, 늦은 쪽은 먼저 가입한 회원으로 로그인하고 새 회원이 아니다.
      */
     fun login(provider: AuthProvider, authorization: OAuthAuthorization): LoginResult {
@@ -90,21 +92,9 @@ class AuthService(
         )
     }
 
-    private fun signUp(user: OAuthUser): SignUpResult {
-        val member = Member.create(nicknameOf(user), user.email, clock.instant())
-        return memberRepository.signUp(member, user.provider, user.providerUserId)
-    }
+    private fun signUp(user: OAuthUser): SignUpResult =
+        memberAccountService.signUp(user.provider, user.providerUserId, user.nickname, user.email, clock.instant())
 
     private fun findCredentialMember(memberId: Long): Member =
         checkNotNull(memberRepository.findById(memberId)) { "로그인 수단의 회원이 없다: $memberId" }
-
-    /** 제공자가 닉네임을 주지 않으면(동의 안 함) 기본 닉네임을 쓰고, 길면 자른다. */
-    private fun nicknameOf(user: OAuthUser): String {
-        val nickname = user.nickname?.trim()
-        return if (nickname.isNullOrEmpty()) DEFAULT_NICKNAME else nickname.take(Member.NICKNAME_MAX)
-    }
-
-    companion object {
-        const val DEFAULT_NICKNAME = "회원"
-    }
 }
