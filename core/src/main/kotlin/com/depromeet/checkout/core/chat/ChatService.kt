@@ -48,7 +48,7 @@ class ChatService(
         ) {
             throw AppException(CommonError.INVALID_INPUT, "질문 길이=${content.length}")
         }
-        consentService.requireExternalAiAllowed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val now = clock.instant()
         val (question, answer) = writer.ask(memberId, content, now)
         startIfGenerating(answer)
@@ -71,7 +71,7 @@ class ChatService(
     }
 
     fun retry(memberId: Long, messageId: Long): ChatMessageDetail {
-        consentService.requireExternalAiAllowed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val retried = writer.retry(memberId, messageId, clock.instant())
         startIfGenerating(retried)
         return detail(memberId, retried, retried.id)
@@ -91,11 +91,11 @@ class ChatService(
 
     /**
      * 외부 AI 로 보낼 수 없는 회원(외부 AI 전송 동의 철회 등)은 저장물 정리가 멈춰 있으므로, 정리 전 · 정리 중 저장물이 있어도
-     * hasProcessingItems 를 거짓으로 준다(PRD COMMON-03). 기준은 정리 작업이 멈추는 기준과 같다([MemberConsentService.canSendToExternalAi]).
+     * hasProcessingItems 를 거짓으로 준다(PRD COMMON-03). 기준은 정리 작업이 멈추는 기준과 같다([MemberConsentService.isAiTransferAllowed]).
      */
     private fun savedItemState(memberId: Long): ChatSavedItemState {
         val state = chatRepository.findSavedItemState(memberId)
-        if (!state.hasProcessingItems || consentService.canSendToExternalAi(memberId)) return state
+        if (!state.hasProcessingItems || consentService.isAiTransferAllowed(memberId)) return state
         return state.copy(hasProcessingItems = false)
     }
 

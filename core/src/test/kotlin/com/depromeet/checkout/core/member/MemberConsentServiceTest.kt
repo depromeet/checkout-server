@@ -16,27 +16,27 @@ class MemberConsentServiceTest {
     fun `필수 약관에 모두 동의한 회원은 외부 AI 로 보낼 수 있고 검사를 통과한다`() {
         val memberId = members.save(agreedMember()).id!!
 
-        service.requireExternalAiAllowed(memberId)
+        service.requireAiTransferAllowed(memberId)
 
-        assertTrue(service.canSendToExternalAi(memberId))
+        assertTrue(service.isAiTransferAllowed(memberId))
     }
 
     @Test
     fun `외부 AI 전송 동의를 철회한 회원은 보낼 수 없고 검사에서 403 으로 막는다`() {
         val memberId = members.save(aiTransferWithdrawnMember()).id!!
 
-        val error = assertFailsWith<AppException> { service.requireExternalAiAllowed(memberId) }
+        val error = assertFailsWith<AppException> { service.requireAiTransferAllowed(memberId) }
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
         assertTrue("reason=AI_TRANSFER_WITHDRAWN missing=[]" in error.detail.orEmpty(), error.detail)
-        assertFalse(service.canSendToExternalAi(memberId))
+        assertFalse(service.isAiTransferAllowed(memberId))
     }
 
     @Test
     fun `필수 약관 동의가 남은 회원은 외부 AI 로 보낼 수 없다`() {
         val memberId = members.save(Member.create("회원", null, NOW)).id!!
 
-        assertFalse(service.canSendToExternalAi(memberId))
+        assertFalse(service.isAiTransferAllowed(memberId))
     }
 
     @Test
@@ -45,19 +45,19 @@ class MemberConsentServiceTest {
             .map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, NOW) }
         val memberId = members.save(Member.create("회원", null, NOW).copy(termsAgreements = agreements)).id!!
 
-        val error = assertFailsWith<AppException> { service.requireExternalAiAllowed(memberId) }
+        val error = assertFailsWith<AppException> { service.requireAiTransferAllowed(memberId) }
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
-        assertFalse(service.canSendToExternalAi(memberId))
-        assertFalse(service.canSendToExternalAiLocked(memberId))
+        assertFalse(service.isAiTransferAllowed(memberId))
+        assertFalse(service.isAiTransferAllowedLocked(memberId))
     }
 
     @Test
     fun `회원 행이 없으면 외부 AI 로 보낼 수 없고 검사는 로그인이 필요하다고 거절한다`() {
-        val error = assertFailsWith<AppException> { service.requireExternalAiAllowed(999) }
+        val error = assertFailsWith<AppException> { service.requireAiTransferAllowed(999) }
 
         assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
-        assertFalse(service.canSendToExternalAi(999))
+        assertFalse(service.isAiTransferAllowed(999))
     }
 
     @Test
@@ -65,9 +65,9 @@ class MemberConsentServiceTest {
         val agreed = members.save(agreedMember()).id!!
         val withdrawn = members.save(aiTransferWithdrawnMember()).id!!
 
-        assertTrue(service.canSendToExternalAiLocked(agreed))
-        assertFalse(service.canSendToExternalAiLocked(withdrawn))
-        assertFalse(service.canSendToExternalAiLocked(999))
+        assertTrue(service.isAiTransferAllowedLocked(agreed))
+        assertFalse(service.isAiTransferAllowedLocked(withdrawn))
+        assertFalse(service.isAiTransferAllowedLocked(999))
     }
 
     companion object {

@@ -32,7 +32,7 @@ enum class TermsType(val required: Boolean, val currentVersion: String, val with
 
     /**
      * 외부 AI 전송 동의(PRD COMMON-03). 가입할 때 필수로 받고, 동의 기록이 없으면 동의하지 않은 것이다.
-     * 철회할 수 있고, 철회한 회원은 가입이 끝난 회원이며 외부 AI 로 보내는 일만 막는다([Member.canSendToExternalAi]).
+     * 철회할 수 있고, 철회한 회원은 가입이 끝난 회원이며 외부 AI 로 보내는 일만 막는다([Member.isAiTransferAllowed]).
      */
     AI_TRANSFER(required = true, currentVersion = "1", withdrawable = true),
 }

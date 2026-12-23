@@ -31,8 +31,8 @@ import java.time.Clock
  * 정리 중인 저장물은 벡터를 저장하는 트랜잭션에서 정리 완료로 바꾸고, 벡터를 끝내 만들지 못하면 정리 실패로 바꾼다([embedFinishesProcessing]).
  * 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다. 정리 중이 아닌 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
  *
- * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
- * 정리 전(PENDING)으로 되돌리고, 그사이 다시 동의했으면 처음 정리 작업을 다시 넣는다([pauseForExternalAiWithdrawal]).
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
+ * 정리 전(PENDING)으로 되돌리고, 그사이 다시 동의했으면 처음 정리 작업을 다시 넣는다([pauseForAiTransferWithdrawal]).
  * 정리가 끝난 저장물(메모 변경 등)은 그대로 둔다. 이때도 요약도 메모도 없는 저장물의 벡터는 지운다(외부 호출이 없는 일이다).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리 벡터 작업은 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
@@ -57,11 +57,11 @@ class EmbedJobHandler(
             ?: throw JobFailure(ItemJobError.ITEM_DELETED)
         val keepsCollection = job.reason == JobReason.RETRY && item.keepsCollectionOnRetry()
         if (keepsCollection) consentService.checkRetryConsent(job, item.memberId, log)
-        if (!consentService.canSendToExternalAi(item.memberId)) {
+        if (!consentService.isAiTransferAllowed(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 벡터 만들기를 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult {
                 deleteEmbeddingIfNoContent(job.savedItemId)
-                pauseForExternalAiWithdrawal(job, itemRepository, jobRepository, consentService, clock.instant())
+                pauseForAiTransferWithdrawal(job, itemRepository, jobRepository, consentService, clock.instant())
             }
         }
         val text = documentText(item, itemRepository.findKeywords(item.id!!).map { it.keyword })

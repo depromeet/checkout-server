@@ -230,7 +230,7 @@ class AuthServiceTest {
         val result = authService.login(AuthProvider.KAKAO, "second", REDIRECT_URI)
 
         assertFalse(result.termsAgreementRequired)
-        assertFalse(consentService.canSendToExternalAi(memberId))
+        assertFalse(consentService.isAiTransferAllowed(memberId))
     }
 
     @Test
@@ -315,7 +315,7 @@ class AuthServiceTest {
 
         assertTrue(info.aiTransferAgreed)
         assertTrue(info.termsAgreementRequired)
-        assertFalse(consentService.canSendToExternalAi(memberId))
+        assertFalse(consentService.isAiTransferAllowed(memberId))
     }
 
     @Test
@@ -346,7 +346,7 @@ class AuthServiceTest {
         authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
 
         assertEquals(TermsAction.WITHDRAWN, termsAgreements(memberId).last().action)
-        assertFalse(consentService.canSendToExternalAi(memberId))
+        assertFalse(consentService.isAiTransferAllowed(memberId))
     }
 
     @Test
@@ -381,7 +381,7 @@ class AuthServiceTest {
         authService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
 
         assertEquals(TermsAction.AGREED, termsAgreements(memberId).last().action)
-        assertTrue(consentService.canSendToExternalAi(memberId))
+        assertTrue(consentService.isAiTransferAllowed(memberId))
     }
 
     @Test

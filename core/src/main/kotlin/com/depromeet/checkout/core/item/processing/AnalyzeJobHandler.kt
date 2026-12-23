@@ -48,9 +48,9 @@ import java.time.Instant
  * 동의를 철회한 적이 있으면 결과 없이 끝내고([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를
  * 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
  *
- * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
  * 바꾸지 않고, 시작한 뒤 철회했으면 작업을 끝낼 때 정리 전(PENDING)으로 되돌린다. 정리 실패로는 바꾸지 않는다.
- * 작업을 끝낼 때 그사이 다시 동의했으면 정리 작업을 다시 넣는다([pauseForExternalAiWithdrawal]).
+ * 작업을 끝낼 때 그사이 다시 동의했으면 정리 작업을 다시 넣는다([pauseForAiTransferWithdrawal]).
  */
 class AnalyzeJobHandler(
     private val itemRepository: SavedItemRepository,
@@ -67,7 +67,7 @@ class AnalyzeJobHandler(
         val item = itemRepository.findById(job.savedItemId)
         if (item != null && job.keepsCollection(item)) return
         val memberId = item?.memberId
-        if (memberId != null && !consentService.canSendToExternalAi(memberId)) return
+        if (memberId != null && !consentService.isAiTransferAllowed(memberId)) return
         itemRepository.startProcessing(job.savedItemId, clock.instant())
     }
 
@@ -85,7 +85,7 @@ class AnalyzeJobHandler(
             checkReclassify(job, item.memberId)
         } else if (keepsCollection) {
             consentService.checkRetryConsent(job, item.memberId, log)
-        } else if (!consentService.canSendToExternalAi(item.memberId)) {
+        } else if (!consentService.isAiTransferAllowed(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return pauseIfWithdrawn(job)
         }
@@ -290,11 +290,11 @@ class AnalyzeJobHandler(
         if (until != null) throw JobFailure(ItemJobError.RECLASSIFY_TIME_LIMIT)
     }
 
-    /** 처음 정리 · 다시 정리만 정리 전으로 두거나 다시 넣는다([pauseForExternalAiWithdrawal]). 메모 수정 정리 작업은 작업만 끝낸다. */
+    /** 처음 정리 · 다시 정리만 정리 전으로 두거나 다시 넣는다([pauseForAiTransferWithdrawal]). 메모 수정 정리 작업은 작업만 끝낸다. */
     private fun pauseIfWithdrawn(job: ProcessingJob): JobResult {
         if (!job.changesScreenStatus()) return JobResult.NOTHING
         return JobResult {
-            pauseForExternalAiWithdrawal(
+            pauseForAiTransferWithdrawal(
                 job,
                 itemRepository,
                 jobRepository,

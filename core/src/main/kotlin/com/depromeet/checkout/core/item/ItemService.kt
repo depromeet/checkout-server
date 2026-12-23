@@ -11,8 +11,8 @@ import com.depromeet.checkout.core.link.RegistrableDomains
 import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmService
+import com.depromeet.checkout.core.member.AiTransferConsentListener
 import com.depromeet.checkout.core.member.AuthError
-import com.depromeet.checkout.core.member.ExternalAiAllowedListener
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventName
@@ -43,7 +43,7 @@ class ItemService(
     private val deadline: ProcessingDeadline,
     private val memberAccountService: MemberAccountService,
     private val clock: Clock,
-) : ExternalAiAllowedListener {
+) : AiTransferConsentListener {
     /**
      * I-1 링크 저장. 저장물과 첫 정리 작업을 커밋한 뒤 작업을 발행한다.
      * 발행이 실패해도 저장은 성공이다. 발행하지 못한 작업은 재발행 예약 작업(`republishStale`)이 다시 보낸다.
@@ -91,7 +91,7 @@ class ItemService(
         savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
 
     /** 약관 동의로 외부 AI 로 보낼 수 있게 된 회원의 멈춘 정리를 이어 간다. */
-    override fun onExternalAiAllowed(memberId: Long) {
+    override fun onAiTransferAgreed(memberId: Long) {
         resumePendingItems(memberId)
     }
 
@@ -280,11 +280,11 @@ class ItemService(
             }
     }
 
-    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.canSendToExternalAi`). */
+    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.isAiTransferAllowed`). */
     private fun requireTermsAgreed(memberId: Long) {
         val member =
             memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        member.requireExternalAiAllowed()
+        member.requireAiTransferAllowed()
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
@@ -379,7 +379,7 @@ class ItemService(
         val retryLimitReached = items.firstOrNull { it.failReason() != null }
             ?.let { retriedToday(it.memberId, now) >= limitSettings.retryDaily }
             ?: false
-        val canSendToExternalAi = member?.canSendToExternalAi() ?: false
+        val isAiTransferAllowed = member?.isAiTransferAllowed() ?: false
         // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
         val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
             item.id?.takeIf { jobRepository.isRetryInProgress(item, deadline, now) { member } }
@@ -392,7 +392,7 @@ class ItemService(
                 lastRequestedAt = lastRequestedAt[it.id],
                 retryFailedToday = it.id in failedToday,
                 retryLimitReached = retryLimitReached,
-                canSendToExternalAi = canSendToExternalAi,
+                isAiTransferAllowed = isAiTransferAllowed,
                 retryInProgress = it.id in retrying,
             )
         }

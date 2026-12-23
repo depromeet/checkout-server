@@ -23,7 +23,7 @@ import java.time.Instant
  *   벡터 작업은 [embedFinishesProcessing] 이 정한다(메모 변경 · 재분류 벡터도 진행 중인 정리 작업이 없으면 마무리한다).
  *   철회 때 정리 중이던 저장물은 정리 전으로 보이고(PRD COMMON-03), 다시 동의하면 이어 간다. 다시 정리는 요청(I-3) 때 이미 정리 전이다.
  */
-internal fun pauseForExternalAiWithdrawal(
+internal fun pauseForAiTransferWithdrawal(
     job: ProcessingJob,
     itemRepository: SavedItemRepository,
     jobRepository: ProcessingJobRepository,
@@ -31,7 +31,7 @@ internal fun pauseForExternalAiWithdrawal(
     now: Instant,
 ): Long? {
     val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null } ?: return null
-    if (consentService.canSendToExternalAiLocked(item.memberId)) {
+    if (consentService.isAiTransferAllowedLocked(item.memberId)) {
         val reason = if (job.jobType == JobType.ANALYZE) JobReason.INITIAL else job.reason
         return jobRepository.create(ProcessingJob.create(job.savedItemId, job.jobType, reason, now))?.id
     }

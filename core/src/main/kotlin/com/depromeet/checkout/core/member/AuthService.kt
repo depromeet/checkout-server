@@ -21,7 +21,7 @@ class AuthService(
     private val refreshTokenRepository: RefreshTokenRepository,
     private val accessTokenIssuer: AccessTokenIssuer,
     private val settings: AuthSettings,
-    private val externalAiAllowedListener: ExternalAiAllowedListener,
+    private val aiTransferConsentListener: AiTransferConsentListener,
     private val clock: Clock,
     private val behaviorEventService: BehaviorEventService,
     private val memberWithdrawalService: MemberWithdrawalService,
@@ -58,7 +58,7 @@ class AuthService(
      * 약관에 동의한다. 아직 동의하지 않은 필수 약관이 [termsTypes] 에 모두 있어야 한다. 이미 동의한 약관은 다시 기록하지 않는다.
      * 동의 기록은 회원 행의 이력 뒤에 붙인다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
      *
-     * 동의한 뒤 외부 AI 로 보낼 수 있는 회원이면(외부 AI 전송 다시 동의 등) [ExternalAiAllowedListener] 를 부른다.
+     * 동의한 뒤 외부 AI 로 보낼 수 있는 회원이면(외부 AI 전송 다시 동의 등) [AiTransferConsentListener] 를 부른다.
      * 새 동의 기록이 없어도 부른다. 이어서 할 일은 동의 기록을 커밋한 뒤에 해야 하므로 트랜잭션을 걸지 않는다.
      * 동의 기록은 저장소 메서드 하나로 커밋한다.
      */
@@ -75,8 +75,8 @@ class AuthService(
         if (agreements.isNotEmpty()) memberRepository.appendTermsAgreements(memberId, agreements, now)
 
         // 새 기록이 없어도 부른다. 동의 기록을 커밋한 뒤 이어서 할 일이 실패했으면 다시 동의할 때 다시 해야 하기 때문이다.
-        if (memberRepository.findById(memberId)?.canSendToExternalAi() == true) {
-            externalAiAllowedListener.onExternalAiAllowed(memberId)
+        if (memberRepository.findById(memberId)?.isAiTransferAllowed() == true) {
+            aiTransferConsentListener.onAiTransferAgreed(memberId)
         }
     }
 
