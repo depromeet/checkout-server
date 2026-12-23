@@ -126,6 +126,34 @@ class ItemMemoClassifyTest {
     }
 
     @Test
+    fun `메모 자동 분류가 실행 중이어도 메모를 고치면 앞 작업을 끝내고 새 메모로 다시 분류한다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "처음 메모")
+        val first = analyzeJobs(itemId).single()
+        jobs.start(first.id!!, clock.instant(), clock.instant())
+
+        service.writeMemo(memberId, itemId, "고친 메모")
+
+        val (old, new) = analyzeJobs(itemId)
+        assertEquals(JobStatus.FAILED, old.status)
+        assertEquals(AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED, old.lastErrorCode)
+        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+    }
+
+    @Test
+    fun `처음 정리 작업이 실행 중이어도 메모만 저장하고 메모 자동 분류를 만들지 않는다`() {
+        val itemId = failed()
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, SAVED_AT))!!
+        jobs.start(job.id!!, SAVED_AT, SAVED_AT)
+
+        service.writeMemo(memberId, itemId, "메모")
+
+        assertEquals("메모", items.findById(itemId)?.memo)
+        assertEquals(listOf(JobReason.INITIAL), analyzeJobs(itemId).map { it.reason })
+        assertEquals(JobStatus.RUNNING, jobs.findById(job.id)!!.status)
+    }
+
+    @Test
     fun `메모 자동 분류 중이면 상세는 분류 중이고 정리 상태 카드는 정리 실패 칩에 분류 중이다`() {
         val itemId = failed()
         service.writeMemo(memberId, itemId, "메모")

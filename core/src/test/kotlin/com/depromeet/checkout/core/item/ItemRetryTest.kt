@@ -237,6 +237,17 @@ class ItemRetryTest {
     }
 
     @Test
+    fun `정리 실패인데 정리 작업이 실행 중이어도 되돌리지 않고 409 다`() {
+        val itemId = failed(ItemFailReason.TEMPORARY)
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, NOW))!!
+        jobs.start(job.id!!, NOW, NOW)
+
+        assertError(ItemError.ITEM_RETRY_NOT_ALLOWED) { service.retry(memberId, itemId) }
+        assertEquals(ProcessStatus.FAILED, items.findById(itemId)!!.processStatus)
+        assertEquals(JobStatus.RUNNING, jobs.findById(job.id)!!.status)
+    }
+
+    @Test
     fun `이미 받아들인 저장물에 다시 보내면 409 다`() {
         val itemId = failed(ItemFailReason.TEMPORARY)
         service.retry(memberId, itemId)

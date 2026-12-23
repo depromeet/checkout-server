@@ -64,7 +64,7 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
         }
 
     override fun findActive(savedItemId: Long): List<ProcessingJob> =
-        jobJpaRepository.findBySavedItemIdAndStatusInOrderById(savedItemId, ACTIVE).map { it.toDomain() }
+        jobJpaRepository.findBySavedItemIdAndStatusInOrderById(savedItemId, JobStatus.ACTIVE).map { it.toDomain() }
 
     override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> =
         jobJpaRepository.findSavedItemIdsWithActiveProcessing(requestedUntil, limit)
@@ -107,8 +107,4 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
                     it.completedAt
             }
         }
-
-    companion object {
-        private val ACTIVE = listOf(JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING)
-    }
 }

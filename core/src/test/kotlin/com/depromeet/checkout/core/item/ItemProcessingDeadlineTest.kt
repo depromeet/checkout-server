@@ -218,6 +218,31 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
+    fun `재분류 벡터 작업은 끝내지 않는다`() {
+        val itemId = item(ProcessStatus.PROCESSING)
+        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        val reclassified = job(itemId, JobType.EMBED, JobReason.CATEGORY_CHANGED)
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        assertFailedTemporary(itemId)
+        assertEquals(JobStatus.PENDING, jobs.findById(reclassified.id!!)!!.status)
+    }
+
+    @Test
+    fun `다시 정리로 차례를 기다리던 정리 전 저장물도 5분이 지나면 정리 실패가 된다`() {
+        val itemId = item(ProcessStatus.PENDING)
+        val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        assertFailedTemporary(itemId)
+        assertEquals(JobStatus.FAILED, jobs.findById(retry.id!!)!!.status)
+    }
+
+    @Test
     fun `카테고리가 있는 정리 실패 저장물의 다시 정리도 5분이 지나면 남은 작업을 끝내고 일시적 오류로 둔다`() {
         val itemId = failedWithCategory(ItemFailReason.DAILY_LIMIT)
         clock.advance(Duration.ofDays(1))

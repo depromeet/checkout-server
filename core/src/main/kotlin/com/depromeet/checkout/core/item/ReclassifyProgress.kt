@@ -11,9 +11,6 @@ import java.time.Instant
 object ReclassifyTimeLimit {
     val LIMIT: Duration = Duration.ofMinutes(5)
 
-    /** 5분 제한과 철회 규칙을 따르는 자동 분류 작업의 사유. 재분류(S-9)와 메모 자동 분류(S-6)다. */
-    val CLASSIFY_REASONS: Set<JobReason> = setOf(JobReason.CATEGORY_CHANGED, JobReason.MEMO_CLASSIFY)
-
     /** [requestedAt] 에 만든 재분류가 [now] 에 시간을 넘겼는가. */
     fun isOver(requestedAt: Instant, now: Instant): Boolean = !now.isBefore(requestedAt.plus(LIMIT))
 
@@ -45,22 +42,20 @@ object ReclassifyTimeLimit {
      */
     fun lastClassifiedAt(latestAnalyze: ProcessingJob?, member: Member?, now: Instant): Instant? {
         val job = latestAnalyze ?: return null
-        if (job.reason in CLASSIFY_REASONS && endedByWithdrawal(job, member, now)) return null
-        val endedAt = when (job.status) {
-            JobStatus.DONE, JobStatus.FAILED -> job.completedAt ?: job.statusChangedAt
-            JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING -> job.createdAt.plus(LIMIT)
-        }
+        if (job.reason.isAutoClassify && endedByWithdrawal(job, member, now)) return null
+        val endedAt =
+            if (job.status.isActive) job.createdAt.plus(LIMIT) else job.completedAt ?: job.statusChangedAt
         // 자동 분류는 요청하고 5분이 되면 끝난 것이다. 워커가 그 뒤에 실패로 끝내도 그때를 넘기지 않는다(spec S-9).
-        return if (job.reason in CLASSIFY_REASONS) minOf(endedAt, job.createdAt.plus(LIMIT)) else endedAt
+        return if (job.reason.isAutoClassify) minOf(endedAt, job.createdAt.plus(LIMIT)) else endedAt
     }
 
     /** 자동 분류 작업이 동의 철회로 결과 없이 끝났거나 끝날 것인가. [ReclassifyProgress] 와 같은 기준이다. */
-    fun endedByWithdrawal(job: ProcessingJob, member: Member?, now: Instant): Boolean = when (job.status) {
-        JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING -> endsByWithdrawal(member, job.createdAt, now)
-        JobStatus.FAILED ->
+    fun endedByWithdrawal(job: ProcessingJob, member: Member?, now: Instant): Boolean = when {
+        job.status.isActive -> endsByWithdrawal(member, job.createdAt, now)
+        job.status == JobStatus.FAILED ->
             job.lastErrorCode == AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN ||
                 withdrewBefore(member, job.createdAt, job.completedAt ?: job.statusChangedAt)
-        JobStatus.DONE -> false
+        else -> false
     }
 }
 
@@ -84,14 +79,14 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
         fun of(item: SavedItem, latestJob: ProcessingJob?, member: Member?, now: Instant): ReclassifyProgress {
             if (!item.isAutoClassifyTarget() ||
                 latestJob == null ||
-                latestJob.reason !in ReclassifyTimeLimit.CLASSIFY_REASONS
+                !latestJob.reason.isAutoClassify
             ) {
                 return NONE
             }
             // 메모를 지워 메모 자동 분류할 재료가 없다. 워커가 결과 없이 끝내고([AnalyzeJobHandler]) 기타로 두지 않는다.
             val memoGone = latestJob.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)
-            return when (latestJob.status) {
-                JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING -> when {
+            return when {
+                latestJob.status.isActive -> when {
                     // 워커는 메모를 시간 초과 · 철회보다 먼저 본다.
                     memoGone -> noMaterial(item)
                     ReclassifyTimeLimit.endsByWithdrawal(member, latestJob.createdAt, now) -> NONE
@@ -101,7 +96,7 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                     ) -> NONE.copy(result = LastReclassifyResult.ERROR)
                     else -> ReclassifyProgress(inProgress = true, result = null)
                 }
-                JobStatus.FAILED ->
+                latestJob.status == JobStatus.FAILED ->
                     // 새 메모 · 다시 정리로 대신해 끝낸 작업은 결과 없이 끝난 것이다.
                     if (latestJob.lastErrorCode == AnalyzeJobHandler.ERROR_MEMO_CLASSIFY_SUPERSEDED) {
                         NONE
@@ -119,8 +114,8 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                     } else {
                         NONE.copy(result = LastReclassifyResult.ERROR)
                     }
-                // AI 가 기타를 찾았으면 결과가 없다. 오류로 끝난 기타는 실패한 작업이라 여기 오지 않는다.
-                JobStatus.DONE ->
+                // 끝난(DONE) 작업이다. AI 가 기타를 찾았으면 결과가 없다. 오류로 끝난 기타는 실패한 작업이라 여기 오지 않는다.
+                else ->
                     if (item.category == null) NONE.copy(result = LastReclassifyResult.NOT_FOUND) else NONE
             }
         }

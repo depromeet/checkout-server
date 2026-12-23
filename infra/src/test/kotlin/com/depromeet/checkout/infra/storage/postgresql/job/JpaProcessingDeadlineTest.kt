@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
@@ -86,6 +87,25 @@ class JpaProcessingDeadlineTest : StorageTest() {
         val active = jobRepository.findActive(itemId)
 
         assertEquals(listOf(analyze.id, embed.id), active.map { it.id })
+    }
+
+    @Test
+    fun `진행 중인 작업에는 발행한 작업과 실행 중인 작업이 들고 같은 저장물의 끝난 작업은 빠진다`() {
+        val itemId = item()
+        failed(create(itemId, JobReason.INITIAL))
+        val completed = create(itemId, JobReason.INITIAL)
+        jobRepository.complete(completed.id!!, jobRepository.start(completed.id!!, NOW, NOW)!!, NOW)
+        val running = create(itemId, JobReason.RETRY)
+        jobRepository.start(running.id!!, NOW, NOW)
+        val queued = create(itemId, JobReason.MEMO_CHANGED, type = JobType.EMBED)
+        jobRepository.markQueued(queued.id!!, NOW)
+
+        val active = jobRepository.findActive(itemId)
+
+        assertEquals(
+            listOf(running.id to JobStatus.RUNNING, queued.id to JobStatus.QUEUED),
+            active.map { it.id to it.status },
+        )
     }
 
     @Test
