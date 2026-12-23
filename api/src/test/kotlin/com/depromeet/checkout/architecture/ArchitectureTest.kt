@@ -7,11 +7,12 @@ import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
-import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.web.bind.annotation.RestController
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * 모듈 안의 구조 규칙을 검사한다. 모듈 사이의 의존 방향은 Gradle 설정이 컴파일 단계에서 막으므로 여기서 다루지 않는다.
@@ -71,12 +72,16 @@ class ArchitectureTest {
             }
         }.toSet()
 
-        assertThat(productionClasses.mapNotNull(::featureOf).toSet())
-            .describedAs("core 에 기능 패키지를 더하거나 빼면 ALLOWED_FEATURES 도 고친다")
-            .isEqualTo(ALLOWED_FEATURES.keys)
-        assertThat(references.filter { it.target !in ALLOWED_FEATURES.getValue(it.feature) }.toSet())
-            .describedAs("허용하지 않은 참조는 없애고, 없어진 예외는 KNOWN_EXCEPTIONS 에서 지운다")
-            .isEqualTo(KNOWN_EXCEPTIONS)
+        assertEquals(
+            ALLOWED_FEATURES.keys,
+            productionClasses.mapNotNull(::featureOf).toSet(),
+            "core 에 기능 패키지를 더하거나 빼면 ALLOWED_FEATURES 도 고친다",
+        )
+        assertEquals(
+            KNOWN_EXCEPTIONS,
+            references.filter { it.target !in ALLOWED_FEATURES.getValue(it.feature) }.toSet(),
+            "허용하지 않은 참조는 없애고, 없어진 예외는 KNOWN_EXCEPTIONS 에서 지운다",
+        )
     }
 
     @Test
@@ -84,7 +89,7 @@ class ArchitectureTest {
         var left = ALLOWED_FEATURES
         while (left.isNotEmpty()) {
             val free = left.filterValues { targets -> targets.none { it in left } }.keys
-            assertThat(free).describedAs("서로 도는 기능: ${left.keys}").isNotEmpty()
+            assertTrue(free.isNotEmpty(), "서로 도는 기능: ${left.keys}")
             left = left - free
         }
     }
@@ -145,6 +150,8 @@ class ArchitectureTest {
 
         private val productionClasses: JavaClasses = ClassFileImporter()
             .withImportOption(ImportOption.DoNotIncludeTests())
+            // DoNotIncludeTests 는 testFixtures 를 빼지 않는다. 가짜 구현은 방향 검사 대상이 아니다.
+            .withImportOption { !it.contains("testFixtures") && !it.contains("test-fixtures") }
             .importPackages("com.depromeet.checkout")
     }
 }
