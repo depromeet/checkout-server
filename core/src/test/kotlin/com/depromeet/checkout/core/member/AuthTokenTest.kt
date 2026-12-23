@@ -220,6 +220,29 @@ class AuthTokenTest {
     }
 
     @Test
+    fun `재발급으로 폐기하기 직전에 토큰이 지워지면 모르는 토큰으로 거절하고 새 토큰을 만들지 않는다`() {
+        val login = login()
+        refreshTokenRepository.beforeNextRevoke = { authService.logout(login.tokens.refreshToken) }
+
+        val error = assertFailsWith<AppException> { authService.reissue(login.tokens.refreshToken) }
+
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty())
+    }
+
+    @Test
+    fun `유예 시간이 0초면 재발급으로 폐기된 토큰이 바로 다시 와도 탈취로 보고 그 묶음을 지운다`() {
+        val login = login()
+        authService.reissue(login.tokens.refreshToken)
+        val rightAfter = authServiceAt(NOW.plusMillis(1), reuseGrace = Duration.ZERO)
+
+        val error = assertFailsWith<AppException> { rightAfter.reissue(login.tokens.refreshToken) }
+
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty())
+    }
+
+    @Test
     fun `탈퇴한 회원의 리프레시 토큰은 거절하고 그 회원의 토큰을 모두 지운다`() {
         val login = login()
         login("other-device")
