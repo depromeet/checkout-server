@@ -1,11 +1,13 @@
 package com.depromeet.checkout.architecture
 
+import com.tngtech.archunit.core.domain.JavaClass
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
@@ -59,9 +61,75 @@ class ArchitectureTest {
             .check(productionClasses)
     }
 
+    @Test
+    fun `core 의 기능은 허용한 방향으로만 서로를 참조한다`() {
+        val references = productionClasses.flatMap { from ->
+            from.directDependenciesFromSelf.mapNotNull { dependency ->
+                val feature = featureOf(from) ?: return@mapNotNull null
+                val target = featureOf(dependency.targetClass)?.takeIf { it != feature } ?: return@mapNotNull null
+                FeatureReference(feature, from.name.substringAfterLast('.').substringBefore('$'), target)
+            }
+        }.toSet()
+
+        assertThat(productionClasses.mapNotNull(::featureOf).toSet())
+            .describedAs("core 에 기능 패키지를 더하거나 빼면 ALLOWED_FEATURES 도 고친다")
+            .isEqualTo(ALLOWED_FEATURES.keys)
+        assertThat(references.filter { it.target !in ALLOWED_FEATURES.getValue(it.feature) }.toSet())
+            .describedAs("허용하지 않은 참조는 없애고, 없어진 예외는 KNOWN_EXCEPTIONS 에서 지운다")
+            .isEqualTo(KNOWN_EXCEPTIONS)
+    }
+
+    @Test
+    fun `core 의 기능 사이에 허용한 방향은 서로 돌지 않는다`() {
+        var left = ALLOWED_FEATURES
+        while (left.isNotEmpty()) {
+            val free = left.filterValues { targets -> targets.none { it in left } }.keys
+            assertThat(free).describedAs("서로 도는 기능: ${left.keys}").isNotEmpty()
+            left = left - free
+        }
+    }
+
+    @Test
+    fun `infra 의 저장소 구현과 외부 연동 구현은 서로를 부르지 않는다`() {
+        noClasses().that().resideInAPackage(STORAGE)
+            .should().dependOnClassesThat().resideInAPackage(EXTERNAL)
+            .check(productionClasses)
+        noClasses().that().resideInAPackage(EXTERNAL)
+            .should().dependOnClassesThat().resideInAPackage(STORAGE)
+            .check(productionClasses)
+    }
+
+    /** [feature] 의 [className] 이 다른 기능 [target] 을 참조한다. */
+    private data class FeatureReference(val feature: String, val className: String, val target: String)
+
     companion object {
+        /** 기능마다 참조해도 되는 다른 기능. 규칙은 .claude/rules/architecture.md "기능 사이의 참조 방향"에 있다. */
+        private val ALLOWED_FEATURES: Map<String, Set<String>> = mapOf(
+            "common" to emptySet(),
+            "link" to setOf("common"),
+            "job" to setOf("common"),
+            "member" to setOf("common"),
+            "llm" to setOf("common", "member"),
+            "metric" to setOf("common", "member"),
+            "item" to setOf("common", "link", "job", "member", "llm", "metric"),
+            "chat" to setOf("common", "link", "member", "llm", "metric", "item"),
+        )
+
+        /** 아직 남은 반대 방향 참조. 늘리지 않는다. */
+        private val KNOWN_EXCEPTIONS = setOf(
+            FeatureReference("member", "AuthService", "item"),
+            FeatureReference("member", "AuthService", "metric"),
+        )
+
+        private fun featureOf(type: JavaClass): String? = type.packageName
+            .takeIf { it.startsWith(CORE_PREFIX) }
+            ?.removePrefix(CORE_PREFIX)
+            ?.substringBefore('.')
+
+        private const val CORE_PREFIX = "com.depromeet.checkout.core."
         private const val CORE = "com.depromeet.checkout.core.."
         private const val STORAGE = "com.depromeet.checkout.infra.storage.."
+        private const val EXTERNAL = "com.depromeet.checkout.infra.external.."
         private const val API_WEB = "com.depromeet.checkout.api.web.."
         private const val WORKER = "com.depromeet.checkout.worker.."
 
