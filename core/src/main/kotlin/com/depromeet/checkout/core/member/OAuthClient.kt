@@ -4,6 +4,7 @@ package com.depromeet.checkout.core.member
  * 소셜 로그인 제공자 연동. 제공자마다 구현을 하나씩 둔다.
  * 실패는 [AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED](허용하지 않은 리다이렉트 URI), [AuthError.AUTH_INVALID_OAUTH_CODE](인가 코드 거절),
  * [AuthError.AUTH_OAUTH_RATE_LIMITED](제공자 호출 한도 초과), [AuthError.AUTH_OAUTH_UNAVAILABLE](그 밖의 연동 실패 · 앱 정보 오류)로 던진다.
+ * 아직 구현하지 않은 제공자는 두 함수 모두 [AuthError.AUTH_PROVIDER_NOT_SUPPORTED] 로 거절한다.
  */
 interface OAuthClient {
     val provider: AuthProvider

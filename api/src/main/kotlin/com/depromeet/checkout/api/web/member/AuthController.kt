@@ -36,7 +36,7 @@ class AuthController(private val authService: AuthService) {
 
     @Operation(
         summary = "애플 로그인 (준비 중)",
-        description = "아직 구현하지 않아 언제나 400 AUTH_PROVIDER_NOT_SUPPORTED 다. 요청 · 응답 모양만 정해 두었다. " +
+        description = "아직 구현하지 않아 요청 형식이 맞아도 400 AUTH_PROVIDER_NOT_SUPPORTED 다. 요청 · 응답 모양만 정해 두었다. " +
             "애플 인가 코드로 로그인하고, 처음 보는 애플 계정이면 가입시킨다. 응답과 그 밖의 오류 코드는 카카오 로그인과 같다.",
     )
     @PostMapping("/apple/login")
@@ -52,7 +52,7 @@ class AuthController(private val authService: AuthService) {
     @Operation(
         summary = "애플 서버 알림 (준비 중)",
         description = "애플이 부르는 API 다. 웹 · 앱은 부르지 않는다. 사용자가 애플 쪽에서 우리 앱 연결을 끊거나 애플 계정을 지우면 온다. " +
-            "아직 구현하지 않아 언제나 400 AUTH_PROVIDER_NOT_SUPPORTED 다.",
+            "아직 구현하지 않아 요청 형식이 맞아도 400 AUTH_PROVIDER_NOT_SUPPORTED 다.",
     )
     @PostMapping("/apple/notifications")
     @ResponseStatus(HttpStatus.NO_CONTENT)

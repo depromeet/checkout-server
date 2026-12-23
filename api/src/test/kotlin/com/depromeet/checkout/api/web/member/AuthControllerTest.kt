@@ -146,6 +146,31 @@ class AuthControllerTest {
     }
 
     @Test
+    fun `애플 로그인의 인가 코드나 콜백 주소가 비어 있으면 400 INVALID_INPUT 으로 응답한다`() {
+        val bodies = listOf(
+            """{"code":" ","redirectUri":"$APPLE_REDIRECT_URI"}""",
+            """{"code":"apple-code","redirectUri":" "}""",
+        )
+        for (body in bodies) {
+            mockMvc
+                .perform(json(post("/api/v1/auth/apple/login"), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(authService)
+    }
+
+    @Test
+    fun `애플 서버 알림의 내용이 비어 있으면 400 INVALID_INPUT 으로 응답한다`() {
+        mockMvc
+            .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":" "}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+
+        verifyNoInteractions(authService)
+    }
+
+    @Test
     fun `애플 서버 알림은 토큰 없이 받아 서명된 내용을 넘기고 204 로 응답한다`() {
         mockMvc
             .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":"signed-jwt"}"""))

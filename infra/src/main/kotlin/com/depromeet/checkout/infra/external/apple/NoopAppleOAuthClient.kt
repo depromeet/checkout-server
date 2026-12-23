@@ -22,5 +22,5 @@ class NoopAppleOAuthClient : OAuthClient {
     override fun unlink(credential: MemberCredential): Unit = throw notSupported("연결 끊기")
 
     private fun notSupported(step: String) =
-        AppException(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, "애플 로그인을 아직 구현하지 않았다: $step")
+        AppException(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, "애플 로그인을 아직 구현하지 않았다: step=$step")
 }
