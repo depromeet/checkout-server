@@ -96,6 +96,10 @@ class ArchitectureTest {
 
     @Test
     fun `정리 작업을 수행하는 패키지는 core 의 다른 곳에서 참조하지 않는다`() {
+        assertTrue(
+            productionClasses.any { it.packageName == ITEM_PROCESSING.removeSuffix("..") },
+            "패키지를 옮기면 ITEM_PROCESSING 도 고친다. 맞는 클래스가 없으면 아래 검사가 아무것도 막지 않는다",
+        )
         noClasses().that().resideInAPackage(CORE)
             .and().resideOutsideOfPackage(ITEM_PROCESSING)
             .should().dependOnClassesThat().resideInAPackage(ITEM_PROCESSING)

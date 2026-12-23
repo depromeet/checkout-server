@@ -4,7 +4,6 @@ import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemJobError
-import com.depromeet.checkout.core.item.ItemWriteService
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ReclassifyTimeLimit
 import com.depromeet.checkout.core.item.SavedItem
@@ -168,7 +167,7 @@ class AnalyzeJobHandler(
         }
     }
 
-    /** 정리 실패 직후 메모 자동 분류 작업과 메모 벡터 작업을 만든다. 메모 벡터 작업은 메모를 고칠 때와 같다([ItemWriteService.changeMemo]). */
+    /** 정리 실패 직후 메모 자동 분류 작업과 메모 벡터 작업을 만든다. 메모 벡터 작업은 메모를 고칠 때와 같다(`ItemWriteService.changeMemo`). */
     private fun startMemoClassify(job: ProcessingJob): List<Long> {
         val item = itemRepository.findById(job.savedItemId)
         if (item == null || item.deletedAt != null || !item.classifiesMemoOnFailure()) return emptyList()
@@ -199,7 +198,7 @@ class AnalyzeJobHandler(
 
     /**
      * 메모로만 카테고리를 고르고 카테고리만 저장한다. 제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로 둔다. 메모가 없으면 분석하지 않고 미분류로 끝난다.
-     * 메모가 바뀌면 새 작업이 이 작업을 끝내므로([ItemWriteService.changeMemo]) 저장할 때 version 이 어긋나면 다시 실행해 새로 읽는다.
+     * 메모가 바뀌면 새 작업이 이 작업을 끝내므로(`ItemWriteService.changeMemo`) 저장할 때 version 이 어긋나면 다시 실행해 새로 읽는다.
      */
     private fun classifyByMemo(job: ProcessingJob, item: SavedItem): JobResult {
         val request = AnalysisRequest(
@@ -319,10 +318,10 @@ class AnalyzeJobHandler(
         if (item.deletedAt != null || !item.isAutoClassifyTarget()) return
         // 실패를 기록한 뒤 후처리 전에 새 분류 작업이 생겼으면 그 작업이 결과를 정한다. 앞 작업의 실패로 새 결과를 덮지 않는다.
         if (jobRepository.findLatestAnalyze(item.id!!)?.id != job.id) return
-        // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다([ReclassifyProgress] 와 같은 기준).
+        // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다(`ReclassifyProgress` 와 같은 기준).
         val failedAt = minOf(clock.instant(), job.createdAt.plus(ReclassifyTimeLimit.LIMIT))
         if (!consentService.keptAiTransferConsent(item.memberId, job.createdAt, failedAt)) return
-        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니라 미분류로 끝난 것이다([ReclassifyProgress] 의 못 찾음).
+        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니라 미분류로 끝난 것이다(`ReclassifyProgress` 의 못 찾음).
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
         log.info(

@@ -4,7 +4,6 @@ import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemJobError
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ProcessingDeadline
-import com.depromeet.checkout.core.item.RetryProgress
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.SavedItemRepository
@@ -37,7 +36,7 @@ import java.time.Clock
  * 정리가 끝난 저장물(메모 변경 등)은 그대로 둔다. 이때도 요약도 메모도 없는 저장물의 벡터는 지운다(외부 호출이 없는 일이다).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리 벡터 작업은 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
- * ([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 실행할 때와 결과를 저장하기 전에 본다([RetryProgress]).
+ * ([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 실행할 때와 결과를 저장하기 전에 본다(`RetryProgress`).
  *
  * 정리 실패 저장물은 다시 정리를 요청하고 5분 마감([ProcessingDeadline])이 지났으면 정리 완료로 바꾸지 않고(벡터는 저장한다), 성공하든
  * 실패하든 정리 실패(일시적 오류)로 끝낸다. 마감 예약 작업보다 이 작업이 먼저 끝나면 예약 작업은 진행 중인 작업이 없어 이 저장물을 다시 보지
