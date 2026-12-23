@@ -79,7 +79,7 @@ class ChatWriteServiceTest {
     }
 
     @Test
-    fun `어제 하루 한도를 다 썼어도 한국 시간 자정이 지나면 다시 물을 수 있다`() {
+    fun `어제 하루 한도를 다 썼어도 한국 시간 자정이 지나면 새 질문을 보낼 수 있다`() {
         repeat(ChatDailyLimit.LIMIT) { askAndComplete(memberId) }
         val overLimit = writer.ask(memberId, "질문", clock.instant()).second
         clock.advance(Duration.between(clock.instant(), KoreanDay.nextStart(clock.instant())))
