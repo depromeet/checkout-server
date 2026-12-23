@@ -77,7 +77,7 @@ data class Member(
         val reason = aiTransferRefusalReason() ?: return
         throw AppException(
             AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
-            "외부 AI 로 보낼 수 없는 회원이다: memberId=$id, reason=$reason, missing=${missingRequiredTerms()}",
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=$id, reason=$reason, missing=${missingRequiredTerms().joinToString(",")}",
         )
     }
 

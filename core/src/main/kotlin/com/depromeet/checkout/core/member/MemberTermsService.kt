@@ -24,7 +24,10 @@ class MemberTermsService(
         val member = memberRepository.findMemberOrReject(memberId)
         val missing = member.missingRequiredTerms() - termsTypes
         if (missing.isNotEmpty()) {
-            throw AppException(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, "memberId=$memberId, missing=$missing")
+            throw AppException(
+                AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED,
+                "memberId=$memberId, missing=${missing.joinToString(",")}",
+            )
         }
 
         val now = clock.instant()

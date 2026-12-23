@@ -228,6 +228,7 @@ class AuthServiceTest {
         val error = assertFailsWith<AppException> { termsService.agreeToTerms(memberId, setOf(TermsType.SERVICE)) }
 
         assertEquals(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, error.errorCode)
+        assertEquals("memberId=$memberId, missing=PRIVACY,AI_TRANSFER", error.detail)
         assertTrue(termsAgreements(memberId).isEmpty())
     }
 

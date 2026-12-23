@@ -96,7 +96,7 @@ class ItemAiTransferWithdrawalTest {
 
         for (error in blocked) {
             assertEquals(
-                "외부 AI 로 보낼 수 없는 회원이다: memberId=$memberId, reason=AI_TRANSFER_WITHDRAWN, missing=[]",
+                "외부 AI 로 보낼 수 없는 회원이다: memberId=$memberId, reason=AI_TRANSFER_WITHDRAWN, missing=",
                 error.detail,
             )
         }
