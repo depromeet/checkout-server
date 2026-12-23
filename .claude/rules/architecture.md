@@ -67,6 +67,7 @@
 | 내 저장물 찾기 | 판정은 `SavedItem` 메서드, 찾기는 `core/item`의 한 파일 |
 | 처리 작업 실패 코드 | 기능 패키지의 한 파일(위 "위치와 이름") |
 | 처리 작업의 진행 중 상태 · 사유 분류 | `core/job`의 enum(`JobStatus`, `JobReason`) |
+| 컬렉션에 남긴 다시 정리의 동의 확인(요청 뒤 철회했으면 결과 없이 끝냄) | 실패 코드와 같은 파일(`core/item`의 `checkRetryConsent`) |
 
 ## 도메인 모델
 
