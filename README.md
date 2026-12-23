@@ -66,6 +66,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 
 ## System Architecture
 
+<!-- 그림 원본은 .github/assets/system-architecture.drawio 다. draw.io(app.diagrams.net)에서 열어 고치고, SVG 로 내보낼 때 투명 배경을 끄고 화면 모드(Appearance)를 Light · Dark 로 한 번씩 골라 아래 두 파일을 바꾼다. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/system-architecture-dark.svg">
   <img src=".github/assets/system-architecture-light.svg" width="100%" alt="시스템 구성. 웹 요청이 Caddy를 거쳐 app 컨테이너로 들어오고, 그 안에서 api 모듈과 worker 모듈이 한 JVM 프로세스로 돈다. api가 SQS에 작업을 발행하고 worker가 소비한다. api와 worker 모두 PostgreSQL을 쓰고 LLM · 카카오 · 링크 원문을 호출한다. 관측 도구가 Discord로 경보를 보내고, 운영 서버만 S3에 백업한다. GitHub Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다. 예정: worker 컨테이너 증설, 이미지 처리 · 저장소 추가.">
