@@ -100,7 +100,7 @@ class ItemWriteService(
                 else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "이미 재분류하고 있다: savedItemId=$itemId")
             }
             // 0 이면 그사이 워커가 끝냈다(갱신은 워커의 커밋을 기다린다). 앞에서 읽은 저장물이 낡았을 수 있어 다시 읽는다.
-            // 카테고리를 찾았으면 409, 못 찾았거나 실패로 끝났으면 그대로 받는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
+            // 재분류 대상이 아니게 됐으면 409, 아직 대상이면(미분류 · AI 기타) 그대로 받는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
             val ended = jobRepository.failUnfinished(it.id!!, errorCode, null, now)
             if (ended == 0 && savedItemRepository.findById(itemId)?.canReclassify() != true) {
                 throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "그사이 분류가 끝났다: savedItemId=$itemId")
