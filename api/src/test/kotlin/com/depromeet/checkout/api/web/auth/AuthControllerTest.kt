@@ -167,6 +167,25 @@ class AuthControllerTest {
     }
 
     @Test
+    fun `애플 요청 값이 길이 상한을 넘으면 400 INVALID_INPUT 으로 응답한다`() {
+        val login = "/api/v1/auth/apple/login"
+        val uri = APPLE_REDIRECT_URI
+        val requests = listOf(
+            login to """{"code":"${"a".repeat(2049)}","redirectUri":"$uri"}""",
+            login to """{"code":"apple-code","redirectUri":"${"a".repeat(2049)}"}""",
+            login to """{"code":"apple-code","redirectUri":"$uri","name":"${"가".repeat(101)}"}""",
+            "/api/v1/auth/apple/notifications" to """{"payload":"${"a".repeat(10_001)}"}""",
+        )
+        for ((path, body) in requests) {
+            mockMvc
+                .perform(json(post(path), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(authService)
+    }
+
+    @Test
     fun `애플 서버 알림의 내용이 비어 있으면 400 INVALID_INPUT 으로 응답한다`() {
         mockMvc
             .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":" "}"""))
@@ -177,10 +196,10 @@ class AuthControllerTest {
     }
 
     @Test
-    fun `애플 서버 알림은 토큰 없이 받아 서명된 내용을 넘기고 204 로 응답한다`() {
+    fun `애플 서버 알림은 토큰 없이 받아 서명된 내용을 넘기고 200 으로 응답한다`() {
         mockMvc
             .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":"signed-jwt"}"""))
-            .andExpect(status().isNoContent)
+            .andExpect(status().isOk)
 
         verify(authService).receiveAppleNotification("signed-jwt")
     }

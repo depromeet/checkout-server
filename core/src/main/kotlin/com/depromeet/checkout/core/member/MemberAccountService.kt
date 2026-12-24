@@ -32,11 +32,12 @@ class MemberAccountService(private val memberRepository: MemberRepository) {
 
     /**
      * [Member.withdraw] 의 결과 [withdrawn] 을 저장하고 그 회원의 로그인 수단을 끊는다. 회원이 아직 활성일 때만 저장하고 참을 돌려준다.
-     * 호출한 쪽에 트랜잭션이 있으면 함께 커밋되고 함께 되돌아간다.
+     * 호출한 쪽에 트랜잭션이 있으면 함께 커밋되고 함께 되돌아간다. [keepOAuthToken] 이 참이면 제공자 토큰을 지우지 않는다(연결을 끊지 못했을 때).
      *
      * 제공자 연결 끊기와 리프레시 토큰 삭제는 하지 않는다. 회원을 탈퇴시키려면 로그인 기능의 `AuthService.withdraw` 를 부른다.
      */
-    fun withdraw(withdrawn: Member): Boolean = memberRepository.withdraw(withdrawn)
+    fun withdraw(withdrawn: Member, keepOAuthToken: Boolean = false): Boolean =
+        memberRepository.withdraw(withdrawn, keepOAuthToken)
 
     /**
      * [memberId] 와 같은 제공자 계정으로 가입했던 회원 ID. 탈퇴한 회원을 포함하고, [memberId] 자신은 늘 들어 있다.

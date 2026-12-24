@@ -37,7 +37,7 @@ paths:
 | DEBUG | 요청 · 작업마다 찍히는 정상 경로(시작 · 완료). 필요할 때만 두고, 운영에서는 켜지 않는다 | 붙이지 않는다 |
 
 - `앱 에러 로그 급증` 경보가 ERROR 건수를 센다. ERROR 로 올리거나 내리면 경보 건수가 바뀐다는 것을 PR 에 적는다.
-- 4xx 는 외부 실패는 아니지만 요청 쪽 사정이라 우리가 고칠 결함이 아니어서 WARN 이다. 기동 때 설정 누락도 WARN 이다. 키가 없으면 꺼지는 선택 기능(Gemini 대체, 카카오 연결 끊기, 애플 로그인)은 일부러 비워 둘 수 있기 때문이다.
+- 4xx 는 외부 실패는 아니지만 요청 쪽 사정이라 우리가 고칠 결함이 아니어서 WARN 이다. 기동 때 설정 누락도 WARN 이다. 키가 없으면 꺼지는 선택 기능(Gemini 대체, 카카오 연결 끊기)은 일부러 비워 둘 수 있기 때문이다.
 - 정상 흐름은 실패로 남기지 않는다. 만료된 액세스 토큰(`AUTH_TOKEN_EXPIRED`)은 웹이 재발급하는 정상 흐름이라 로그를 남기지 않는다. 그 밖의 인증 실패(`AUTH_UNAUTHORIZED`: 위조 · 형식 오류 · 토큰 없음 · 탈퇴했거나 없는 회원의 토큰)는 WARN 이다.
 - 요청마다 반복될 수 있는 실패(행동 이벤트 기록 실패처럼 실패해도 요청이 성공하는 기록)는 WARN 에 스택을 붙이지 않는다.
 
@@ -155,6 +155,7 @@ paths:
 | | 실패 기록까지 실패해 실행기로 올라온 예외(완료 저장 예외는 `ChatAnswerService`가 실패로 기록한다) | ERROR + 메시지를 뺀 스택 | `chatMessageId`, `attempt` |
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오 · 애플) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode`(카카오만) |
+| | 애플 연결 끊기가 실패했지만 탈퇴는 계속함. 탈퇴가 성공이라 API 실패 로그가 없고, 사람이 다시 끊어야 해 호출 한도 초과도 ERROR | ERROR + 메시지를 뺀 스택 | `[코드]`, `memberId`, `detail` |
 | | 애플 서버 알림을 받음(로그아웃시킴 · 바꿀 것 없음) | INFO | `vendorType`, `memberId`, 로그아웃이면 `count` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
@@ -187,7 +188,7 @@ paths:
 | 문구 `하루 전체 토큰 상한에 걸렸다` | 경보 `llm-global-limit` | `LlmUsageGuard` |
 | 수준 ERROR 건수 | 경보 `app-error-spike`(`rules.yaml`) | 모든 `log.error`(트레이스 전송 로거 `io.opentelemetry.exporter.*` 제외) |
 | `[<에러 코드>] ` 머리말의 앞 단어, 없으면 스택(`error.stack_trace`)의 첫 우리 코드 프레임, 그것도 없으면 로거 패키지 이름 | 로그 대시보드의 도메인 분류(`prod-logs.json`, `dev-logs.json`). 스택을 빼면 분류가 로거 기준으로 바뀐다 | `GlobalExceptionHandler`, `AuthenticationErrorEntryPoint`, 모든 로거 |
-| 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:`), 카카오 실패는 API 실패 로그의 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`(애플도 `애플`로 시작하는 같은 문구다. 두 클라이언트는 실패를 따로 로그로 남기지 않는다), 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `AppleOAuthClient`, `AppleTokenVerifier`, `ExternalErrors`(카카오 · 애플 상세 문장), `GlobalExceptionHandler` |
+| 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:`), 카카오 실패는 API 실패 로그의 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`(애플도 `애플`로 시작하는 같은 문구다. 두 클라이언트는 실패를 따로 로그로 남기지 않는다. 탈퇴 때 애플 연결 끊기 실패는 머리말과 `detail=`은 같고 문구만 `애플 연결을 끊지 못했지만 탈퇴는 계속한다`다), 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `AppleOAuthClient`, `AppleTokenVerifier`, `ExternalErrors`(카카오 · 애플 상세 문장), `GlobalExceptionHandler`, `AuthService` |
 | 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
 | 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 네 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
 

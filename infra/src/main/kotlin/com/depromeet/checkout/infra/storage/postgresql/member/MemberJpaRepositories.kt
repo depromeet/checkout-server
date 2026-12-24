@@ -48,14 +48,21 @@ interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
 interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntity, Long> {
     fun findByMemberId(memberId: Long): List<MemberCredentialJpaEntity>
 
-    /** 회원의 연결을 끊지 않은 로그인 수단을 [revokedAt] 으로 끊고 제공자 토큰을 지운 뒤 끊은 수를 돌려준다. */
+    /** 회원의 연결을 끊지 않은 로그인 수단을 [revokedAt] 으로 끊고 끊은 수를 돌려준다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
-        "update MemberCredentialJpaEntity c " +
-            "set c.revokedAt = :revokedAt, c.encryptedRefreshToken = null, c.clientId = null " +
+        "update MemberCredentialJpaEntity c set c.revokedAt = :revokedAt " +
             "where c.memberId = :memberId and c.revokedAt is null",
     )
     fun revokeActiveByMemberId(@Param("memberId") memberId: Long, @Param("revokedAt") revokedAt: Instant): Int
+
+    /** 회원의 활성 로그인 수단에서 제공자 토큰을 지우고 바꾼 수를 돌려준다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update MemberCredentialJpaEntity c set c.encryptedRefreshToken = null, c.clientId = null " +
+            "where c.memberId = :memberId and c.revokedAt is null",
+    )
+    fun clearActiveTokens(@Param("memberId") memberId: Long): Int
 
     /** 회원의 활성 로그인 수단에 제공자 토큰을 덮어쓰고 바꾼 수를 돌려준다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

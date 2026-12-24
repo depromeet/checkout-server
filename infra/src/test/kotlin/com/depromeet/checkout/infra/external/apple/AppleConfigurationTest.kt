@@ -24,35 +24,51 @@ class AppleConfigurationTest {
         .withBean(Clock::class.java, { Clock.systemUTC() })
 
     @Test
-    fun `애플 값이 비어 있어도 dev 와 prod 는 기동하고 빠진 이름을 경고로 남긴다`(output: CapturedOutput) {
+    fun `애플 값이 비어 있으면 dev 와 prod 는 기동하지 않고 빠진 이름을 알린다`() {
         for (profile in listOf("dev", "prod")) {
             runner
                 .withInitializer { it.environment.setActiveProfiles(profile) }
                 .withPropertyValues("apple.team-id=team")
                 .run { context ->
-                    assertNull(context.startupFailure, profile)
-                    assertNotNull(context.getBean(AppleLoginClient::class.java))
+                    val message = rootMessage(context.startupFailure)
+                    assertTrue(
+                        "(APPLE_KEY_ID, APPLE_PRIVATE_KEY, APPLE_WEB_CLIENT_ID, APPLE_ALLOWED_REDIRECT_URIS, " +
+                            "CREDENTIAL_ENCRYPTION_KEY)" in message,
+                        "$profile: $message",
+                    )
                 }
         }
-
-        val warnings = output.out.lines().filter { "애플 로그인 값이 비어 있거나 읽을 수 없다" in it }
-        assertEquals(2, warnings.size)
-        assertTrue(
-            "(APPLE_KEY_ID, APPLE_PRIVATE_KEY, APPLE_WEB_CLIENT_ID, APPLE_ALLOWED_REDIRECT_URIS, " +
-                "CREDENTIAL_ENCRYPTION_KEY)" in warnings[0],
-        )
     }
 
     @Test
-    fun `키 모양이 틀려도 기동하고 값은 로그에 남기지 않는다`(output: CapturedOutput) {
-        runner.withPropertyValues(
-            *VALID,
-            "apple.private-key=broken-key-marker",
-            "credential.encryption-key=short-marker",
-        )
-            .run { context -> assertNull(context.startupFailure) }
+    fun `애플 값이 비어 있어도 local 은 기동하고 빠진 이름을 경고로 남긴다`(output: CapturedOutput) {
+        runner
+            .withInitializer { it.environment.setActiveProfiles("local") }
+            .withPropertyValues("apple.team-id=team")
+            .run { context ->
+                assertNull(context.startupFailure)
+                assertNotNull(context.getBean(AppleLoginClient::class.java))
+            }
 
-        assertTrue("(APPLE_PRIVATE_KEY, CREDENTIAL_ENCRYPTION_KEY)" in output.out)
+        assertTrue("(APPLE_KEY_ID, APPLE_PRIVATE_KEY, " in output.out)
+    }
+
+    @Test
+    fun `키 모양이 틀리면 dev 와 prod 는 기동하지 않고 값은 알리지 않는다`(output: CapturedOutput) {
+        for (profile in listOf("dev", "prod")) {
+            runner
+                .withInitializer { it.environment.setActiveProfiles(profile) }
+                .withPropertyValues(
+                    *VALID,
+                    "apple.private-key=broken-key-marker",
+                    "credential.encryption-key=short-marker",
+                )
+                .run { context ->
+                    val failure = assertNotNull(context.startupFailure, profile)
+                    assertTrue("(APPLE_PRIVATE_KEY, CREDENTIAL_ENCRYPTION_KEY)" in rootMessage(failure))
+                    assertFalse("marker" in failure.stackTraceToString())
+                }
+        }
         assertFalse("marker" in output.out)
     }
 
@@ -65,8 +81,11 @@ class AppleConfigurationTest {
     }
 
     @Test
-    fun `값이 모두 있으면 경고를 남기지 않는다`(output: CapturedOutput) {
-        runner.withPropertyValues(*VALID).run { context -> assertNull(context.startupFailure) }
+    fun `값이 모두 있으면 prod 도 경고 없이 기동한다`(output: CapturedOutput) {
+        runner
+            .withInitializer { it.environment.setActiveProfiles("prod") }
+            .withPropertyValues(*VALID)
+            .run { context -> assertNull(context.startupFailure) }
 
         assertFalse("애플 로그인 값" in output.out)
     }
@@ -99,6 +118,9 @@ class AppleConfigurationTest {
         assertEquals(listOf("https://a.example.com/cb", "https://b.example.com/cb"), apple.allowedRedirectUris)
         assertEquals("encryption", encryption.encryptionKey)
     }
+
+    private fun rootMessage(failure: Throwable?): String =
+        generateSequence(assertNotNull(failure)) { it.cause }.last().message.orEmpty()
 
     companion object {
         private val VALID = arrayOf(

@@ -22,7 +22,7 @@ interface OAuthClient {
     /**
      * 탈퇴할 때 제공자 계정과 앱의 연결을 끊는다. 무엇으로 끊는지(사용자 ID, 로그인할 때 받은 토큰)는 제공자마다 달라 로그인 수단을 통째로 받는다.
      * 이미 끊긴 계정이면 성공으로 본다. 호출 한도 초과는 `AuthError.AUTH_OAUTH_RATE_LIMITED`, 그 밖의 실패는
-     * `AuthError.AUTH_OAUTH_UNAVAILABLE` 로 던진다.
+     * `AuthError.AUTH_OAUTH_UNAVAILABLE` 로 던진다. 실패했을 때 탈퇴를 멈출지는 [AuthService] 가 제공자마다 정한다.
      */
     fun unlink(credential: MemberCredential)
 }

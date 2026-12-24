@@ -6,11 +6,13 @@ import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
+import org.springframework.core.env.Profiles
 import java.time.Clock
 
 /**
- * 애플 로그인 값이 비어 있거나 키를 읽을 수 없으면 어느 환경이든 경고만 남기고 뜬다. 애플 로그인 · 탈퇴 · 알림만 실패하고 카카오 로그인은 그대로 된다.
- * 카카오와 달리 기동을 막지 않는다. 애플 값은 환경마다 따로 늦게 들어올 수 있어서다.
+ * 애플 로그인 값이 비어 있거나 키를 읽을 수 없으면 카카오처럼 dev·prod 는 기동을 멈추고, 그 밖(local)은 경고만 남기고 뜬다.
+ * local 에서는 애플 로그인 · 연결 끊기 · 알림만 실패하고 카카오 로그인은 그대로 된다.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AppleProperties::class, CredentialEncryptionProperties::class)
@@ -20,6 +22,7 @@ class AppleConfiguration {
         properties: AppleProperties,
         encryption: CredentialEncryptionProperties,
         clock: Clock,
+        environment: Environment,
     ): AppleOAuthClient {
         val signingKey = runCatching { AppleSigningKey.fromBase64(properties.privateKey) }.getOrNull()
         val cipher = runCatching { CredentialCipher.fromBase64(encryption.encryptionKey) }.getOrNull()
@@ -33,7 +36,9 @@ class AppleConfiguration {
         )
         if (missing.isEmpty()) return AppleOAuthClient(properties, signingKey, cipher, clock)
         // 이름만 남긴다. 읽지 못한 키의 예외 메시지에는 값이 섞일 수 있다.
-        log.warn("애플 로그인 값이 비어 있거나 읽을 수 없다. 애플 로그인 · 탈퇴 · 알림은 실패한다({})", missing.joinToString())
+        val names = missing.joinToString()
+        check(!environment.acceptsProfiles(Profiles.of("dev | prod"))) { "애플 로그인 값이 비어 있거나 읽을 수 없다($names)" }
+        log.warn("애플 로그인 값이 비어 있거나 읽을 수 없다. 애플 로그인 · 연결 끊기 · 알림은 실패한다({})", names)
         return AppleOAuthClient(properties, null, null, clock)
     }
 

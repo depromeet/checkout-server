@@ -65,7 +65,7 @@ class FakeMemberRepository : MemberRepository {
         return SignUpResult.SignedUp(saved)
     }
 
-    override fun withdraw(member: Member): Boolean {
+    override fun withdraw(member: Member, keepOAuthToken: Boolean): Boolean {
         val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다" }
         if (members[member.id]?.status != MemberStatus.ACTIVE) return false
         save(member)
@@ -73,7 +73,7 @@ class FakeMemberRepository : MemberRepository {
             if (it.memberId == member.id &&
                 it.revokedAt == null
             ) {
-                it.copy(revokedAt = withdrawnAt, oauthToken = null)
+                it.copy(revokedAt = withdrawnAt, oauthToken = it.oauthToken.takeIf { keepOAuthToken })
             } else {
                 it
             }

@@ -10,7 +10,7 @@ data class MemberCredential(
     val providerUserId: String,
     val createdAt: Instant,
     val revokedAt: Instant?,
-    /** 탈퇴할 때 연결을 끊는 데 쓰는 제공자 토큰. 애플만 있고, 탈퇴하면 지운다. */
+    /** 탈퇴할 때 연결을 끊는 데 쓰는 제공자 토큰. 애플만 있고, 탈퇴하면 지운다. 연결을 끊지 못한 채 탈퇴했으면 남아 있다. */
     val oauthToken: OAuthToken? = null,
 ) {
     init {

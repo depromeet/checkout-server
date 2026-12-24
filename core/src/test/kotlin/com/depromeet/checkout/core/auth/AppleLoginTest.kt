@@ -13,6 +13,9 @@ import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.memberTermsService
 import com.depromeet.checkout.core.member.signedUpMember
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -24,6 +27,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [AuthService] 의 애플 로그인 · 탈퇴 · 애플 서버 알림. */
+@ExtendWith(OutputCaptureExtension::class)
 class AppleLoginTest {
     private val memberRepository = FakeMemberRepository()
     private val refreshTokenRepository = FakeRefreshTokenRepository()
@@ -34,12 +38,12 @@ class AppleLoginTest {
     fun `처음 보는 애플 계정이면 웹이 넘긴 이름으로 가입하고 애플 토큰을 저장한다`() {
         apple.register("code", "apple-1", TOKEN, "relay@privaterelay.appleid.com")
 
-        val result = authService.login(AuthProvider.APPLE, web("code", name = "김나현"))
+        val result = authService.login(AuthProvider.APPLE, web("code", name = "홍길동"))
 
         assertTrue(result.newMember)
         assertTrue(result.termsAgreementRequired)
         val member = memberRepository.findById(result.memberId)!!
-        assertEquals("김나현", member.nickname)
+        assertEquals("홍길동", member.nickname)
         assertEquals("relay@privaterelay.appleid.com", member.email)
         assertEquals(TOKEN, memberRepository.findActiveCredential(AuthProvider.APPLE, "apple-1")?.oauthToken)
         assertEquals(1, refreshTokenRepository.findAll(result.memberId).size)
@@ -144,15 +148,20 @@ class AppleLoginTest {
     }
 
     @Test
-    fun `애플 연결 끊기가 실패하면 탈퇴도 실패하고 토큰을 남긴다`() {
+    fun `애플 연결 끊기가 실패해도 탈퇴하고, 나중에 끊을 수 있게 애플 토큰을 남긴다`(output: CapturedOutput) {
         val memberId = signedUp()
         apple.unlinkFails = true
 
-        val error = assertFailsWith<AppException> { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
 
-        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
-        assertEquals(MemberStatus.ACTIVE, memberRepository.findById(memberId)!!.status)
-        assertEquals(TOKEN, memberRepository.findCredentials(memberId).single().oauthToken)
+        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(memberId)!!.status)
+        val credential = memberRepository.findCredentials(memberId).single()
+        assertEquals(NOW, credential.revokedAt)
+        assertEquals(TOKEN, credential.oauthToken)
+        assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
+        // 외부 API 실패 대시보드가 찾는 문구다.
+        val log = "[AUTH_OAUTH_UNAVAILABLE] 애플 연결을 끊지 못했지만 탈퇴는 계속한다: memberId=$memberId, detail="
+        assertTrue(output.all.lines().any { "ERROR" in it && log in it }, output.all)
     }
 
     @Test

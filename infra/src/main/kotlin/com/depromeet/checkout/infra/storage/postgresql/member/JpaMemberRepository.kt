@@ -43,7 +43,7 @@ class JpaMemberRepository(
         credentialJpaRepository.findSameAccountMemberIds(memberId).toSet()
 
     @Transactional
-    override fun withdraw(member: Member): Boolean {
+    override fun withdraw(member: Member, keepOAuthToken: Boolean): Boolean {
         val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다 id=${member.id}" }
         val updated = memberJpaRepository.updateStatusIfActive(
             member.id!!,
@@ -52,6 +52,7 @@ class JpaMemberRepository(
             member.updatedAt,
         )
         if (updated == 0) return false
+        if (!keepOAuthToken) credentialJpaRepository.clearActiveTokens(member.id!!)
         credentialJpaRepository.revokeActiveByMemberId(member.id!!, withdrawnAt)
         return true
     }

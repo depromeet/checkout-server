@@ -107,6 +107,22 @@ class JpaMemberRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `애플 연결을 끊지 못한 채 탈퇴하면 로그인 수단은 끊고 토큰은 남긴다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.APPLE,
+            "apple-withdraw-keep",
+        ).signedUpMember()
+        memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("token", "ios"))
+
+        memberRepository.withdraw(member.withdraw(LATER), keepOAuthToken = true)
+
+        val credential = memberRepository.findCredentials(member.id!!).single()
+        assertEquals(LATER, credential.revokedAt)
+        assertEquals(OAuthToken("token", "ios"), credential.oauthToken)
+    }
+
+    @Test
     fun `카카오 로그인 수단에는 토큰이 없다`() {
         val member = memberRepository.signUp(
             Member.create("나현", null, NOW),

@@ -56,10 +56,10 @@ class AuthController(private val authService: AuthService, private val tokenServ
     @Operation(
         summary = "애플 서버 알림",
         description = "애플 서버가 부른다. 웹 · 앱은 부르지 않는다. 사용자가 애플에서 연결을 끊거나 애플 계정을 지우면 그 회원을 로그아웃시킨다. " +
+            "받으면 본문 없이 200 이다. 애플은 200 이 아니면 같은 알림을 다시 보낸다. " +
             "애플이 서명한 알림이 아니면 400 AUTH_INVALID_OAUTH_CODE.",
     )
     @PostMapping("/apple/notifications")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
     fun appleNotification(@Valid @RequestBody request: AppleNotificationRequest) {
         authService.receiveAppleNotification(request.payload)
     }

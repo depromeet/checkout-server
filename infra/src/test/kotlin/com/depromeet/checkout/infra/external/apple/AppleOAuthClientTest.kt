@@ -76,10 +76,10 @@ class AppleOAuthClientTest {
 
     @Test
     fun `코드를 교환해 받은 신원 토큰으로 사용자와 암호화한 토큰을 준다`() {
-        val result = client.fetchUser(login(name = "김나현"))
+        val result = client.fetchUser(login(name = "홍길동"))
 
         assertEquals(
-            OAuthUser(AuthProvider.APPLE, USER_ID, "김나현", "relay@privaterelay.appleid.com"),
+            OAuthUser(AuthProvider.APPLE, USER_ID, "홍길동", "relay@privaterelay.appleid.com"),
             result.copy(oauthToken = null),
         )
         assertEquals(CLIENT_ID, result.oauthToken!!.clientId)

@@ -2,10 +2,12 @@ package com.depromeet.checkout.core.auth
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.common.error.withoutForeignMessages
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.member.SignUpResult
@@ -84,7 +86,8 @@ class AuthService(
      * 탈퇴한다(A-8). 제공자 연결을 끊고, 회원을 탈퇴 상태로 바꾸며 로그인 수단을 끊고, 회원의 리프레시 토큰을 모두 지운다.
      * 데이터는 지우지 않고 보관한다(PRD COMMON-04, 30일 뒤 삭제는 후속). 끊은 제공자 계정으로 다시 로그인하면 새 회원이 된다.
      *
-     * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 연결 끊기가 실패하면 아무것도 바꾸지 않고 실패해 다시 요청할 수 있다.
+     * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 카카오 연결 끊기가 실패하면 아무것도 바꾸지 않고 실패해 다시 요청할 수 있다.
+     * 애플은 연결 끊기가 실패해도 탈퇴시키고, 나중에 끊을 수 있게 애플 토큰을 남긴다([unlinkOrKeepToken]).
      * 그다음 회원 · 로그인 수단 · 리프레시 토큰은 [MemberWithdrawalService] 가 한 트랜잭션으로 커밋한다. 저장이 실패하면 모두 되돌아가고,
      * 다시 요청할 때 제공자가 이미 끊긴 계정으로 답하면 구현은 이를 성공으로 본다.
      * 같은 회원의 탈퇴가 동시에 오면 회원 행의 조건부 갱신으로 하나만 저장하고, 늦은 쪽은 이벤트와 사유 없이 성공으로 끝낸다.
@@ -97,14 +100,35 @@ class AuthService(
             throw AppException(AuthError.AUTH_UNAUTHORIZED, "이미 탈퇴한 회원이다: memberId=$memberId")
         }
 
-        memberRepository.findCredentials(memberId).filter { it.revokedAt == null }.forEach { credential ->
-            val client = checkNotNull(oauthClients[credential.provider]) { "로그인 제공자 구현이 없다: ${credential.provider}" }
-            client.unlink(credential)
-        }
+        val credentials = memberRepository.findCredentials(memberId).filter { it.revokedAt == null }
+        val unlinked = credentials.map(::unlinkOrKeepToken).all { it }
         val withdrawnAt = clock.instant()
-        if (!memberWithdrawalService.withdraw(member.withdraw(withdrawnAt))) return
+        if (!memberWithdrawalService.withdraw(member.withdraw(withdrawnAt), keepOAuthToken = !unlinked)) return
         behaviorEventService.record(BehaviorEventName.MEMBER_WITHDRAWN, memberId, emptyMap())
         withdrawalReasonService.record(WithdrawalReason.entries.filter { it in reasons }.map { it.name }, withdrawnAt)
+    }
+
+    /**
+     * 제공자 연결을 끊고 참을 돌려준다. 애플이 실패하면 던지지 않고 거짓이다. 애플 문제로 탈퇴를 못 하게 두지 않으려는 것이다.
+     * 탈퇴가 성공으로 끝나 API 실패 로그가 남지 않으므로 여기서 남긴다. 다시 끊어야 하는 일이라 호출 한도 초과도 ERROR 다.
+     */
+    private fun unlinkOrKeepToken(credential: MemberCredential): Boolean {
+        val client = checkNotNull(oauthClients[credential.provider]) { "로그인 제공자 구현이 없다: ${credential.provider}" }
+        try {
+            client.unlink(credential)
+            return true
+        } catch (e: AppException) {
+            if (credential.provider != AuthProvider.APPLE) throw e
+            // 문구와 detail 은 외부 API 실패 대시보드가 찾는다(logging.md).
+            log.error(
+                "[{}] 애플 연결을 끊지 못했지만 탈퇴는 계속한다: memberId={}, detail={}",
+                e.errorCode.name,
+                credential.memberId,
+                e.detail,
+                e.withoutForeignMessages(),
+            )
+            return false
+        }
     }
 
     private fun appleClient(): AppleLoginClient =
