@@ -94,6 +94,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.recent[0].thumbnailUrl").value("https://img.example.com/55.png"))
             .andExpect(jsonPath("$.data.recent[0].platform").value("NOTION"))
             .andExpect(jsonPath("$.data.recent[0].platformName").value("노션"))
+            .andExpect(jsonPath("$.data.recent[0].originalUrl").value("https://www.notion.so/55"))
             .andExpect(jsonPath("$.data.recent[0].savedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.recent[0].memo").value("주말"))
             .andExpect(jsonPath("$.data.recent[0].confirmed").value(false))
@@ -127,6 +128,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.count").value(null as Any?))
             .andExpect(jsonPath("$.data.items[0].itemId").value(55))
             .andExpect(jsonPath("$.data.items[0].cardType").value("C"))
+            .andExpect(jsonPath("$.data.items[0].originalUrl").value("https://www.notion.so/55"))
             .andExpect(jsonPath("$.data.nextCursor").value(next.encode()))
     }
 
