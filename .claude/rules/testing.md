@@ -20,7 +20,7 @@ paths:
 - 목(Mockito)은 컨트롤러 테스트에서 서비스를 대신할 때만 쓴다.
 - 쿼리는 실제 PostgreSQL(`PostgreSqlContainerConfiguration`)에서 실행해 검증한다. `EntityManager`나 Spring Data 리포지토리를 목으로 만들지 않는다. H2를 쓰지 않는다.
 - 외부 연동 클라이언트는 가짜 HTTP 서버로 테스트한다. 실제 LLM을 호출하지 않는다.
-  - 예외: `JobQueue`의 SQS 구현은 SQS 호환 서버(ElasticMQ, Testcontainers)로 테스트한다.
+  - 예외: `JobQueue`의 SQS 구현은 SQS 호환 서버(ElasticMQ, Testcontainers)로 테스트한다. ElasticMQ가 내지 않는 오류 응답(권한 오류 등)은 가짜 HTTP 서버로 테스트한다.
   - 예외: 실제 LLM 응답을 사람이 확인하려는 검증 테스트(`ChatAnswerWritingEvalTest`)는 환경변수(`CHAT_EVAL=1`)로 켤 때만 실제 LLM을 부른다. 빌드와 CI에서는 돌지 않고, 통과 여부로 판정하지 않는다. 결과는 `build/` 아래에 쓰고 커밋하지 않는다.
 
 ## 가짜 구현과 공용 도구

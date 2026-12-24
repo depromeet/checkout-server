@@ -13,7 +13,12 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import software.amazon.awssdk.core.exception.SdkClientException
+import software.amazon.awssdk.regions.Region
+import software.amazon.awssdk.services.sqs.SqsClient
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -126,11 +131,57 @@ class SqsJobQueueErrorLogTest {
     }
 
     @Test
-    fun `응답을 받지 못한 실패는 오류 코드가 없어 부른 쪽 로그에 맡긴다`(output: CapturedOutput) {
+    fun `응답을 받지 못한 실패는 단계와 안쪽 예외 종류를 WARN 으로 남긴다`(output: CapturedOutput) {
         server.close()
 
-        assertThrows<JobQueueException> { queue.receive(1) }
+        val thrown = assertThrows<JobQueueException> { queue.publish(1) }
 
+        val line = output.failureLine()
+        val inner = checkNotNull(thrown.cause?.cause)
+        assertTrue(" WARN " in line, line)
+        assertTrue(line.endsWith("SQS 호출이 실패했다: step=발행, cause=${inner.javaClass.simpleName}"), line)
+    }
+
+    @Test
+    fun `자격 증명을 찾지 못한 실패도 WARN 으로 남긴다`(output: CapturedOutput) {
+        SqsClient.builder()
+            .region(Region.AP_SOUTHEAST_2)
+            .endpointOverride(server.url("/").toUri())
+            .credentialsProvider { throw SdkClientException.create(MESSAGE) }
+            .build()
+            .use { client ->
+                val noKey = SqsJobQueue(client, server.url("/$ACCOUNT/jobs").toString(), Duration.ofSeconds(1))
+                assertThrows<JobQueueException> { noKey.publish(1) }
+            }
+
+        val line = output.failureLine()
+        assertTrue(" WARN " in line, line)
+        assertTrue(line.endsWith("step=발행, cause=SdkClientException"), line)
+        assertFalse(MESSAGE in output.out, output.out)
+    }
+
+    @Test
+    fun `앱 종료로 끊긴 받기는 남기지 않는다`(output: CapturedOutput) {
+        val requested = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requested.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                return MockResponse.Builder().code(500).build()
+            }
+        }
+        var thrown: Throwable? = null
+        val receiving = Thread.ofVirtual().start { thrown = runCatching { queue.receive(1) }.exceptionOrNull() }
+        try {
+            assertTrue(requested.await(10, TimeUnit.SECONDS))
+            receiving.interrupt()
+            assertTrue(receiving.join(Duration.ofSeconds(10)))
+        } finally {
+            release.countDown()
+        }
+
+        assertTrue(thrown is JobQueueException, "$thrown")
         assertFalse(FAILURE in output.out, output.out)
     }
 

@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.external.queue
 
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.job.JobMessage
 import com.depromeet.checkout.core.job.JobQueue
 import com.depromeet.checkout.core.job.JobQueueException
@@ -59,20 +60,27 @@ class SqsJobQueue(
     private fun <T> call(operation: String, block: () -> T): T = try {
         block()
     } catch (e: SdkException) {
-        if (e is AwsServiceException) logFailure(operation, e)
+        if (e is AwsServiceException) logFailure(operation, e) else logNoResponse(operation, e)
         throw JobQueueException("작업 큐 $operation 실패: ${e.javaClass.simpleName}", e)
     }
 
     /**
-     * 부른 쪽 로그에는 SDK 예외 종류만 남아 권한 문제인지 가를 수 없어, 큐가 준 오류 코드를 여기서 남긴다. 사람이 키 · 권한 · 큐 주소를
-     * 고쳐야 하는 오류만 ERROR 다. 부른 쪽은 WARN 으로 남긴다. 응답을 받지 못한 실패(네트워크, 앱 종료로 끊긴 받기)와 자격 증명을 찾지
-     * 못해 요청을 보내지 못한 실패는 오류 코드가 없어 남기지 않는다.
+     * 부른 쪽은 어느 오류인지 모르거나 감싼 예외 종류만 남겨 권한 문제인지 가를 수 없어, 큐가 준 오류 코드를 여기서 남긴다. 사람이
+     * 키 · 권한 · 큐 주소를 고쳐야 하는 오류만 ERROR 다. 부른 쪽은 WARN 으로 따로 남긴다. 삭제 실패만은 워커 실행기까지 올라가
+     * 오류 코드와 상관없이 ERROR 로 한 번 더 남는다.
      */
     private fun logFailure(operation: String, e: AwsServiceException) {
         val code = e.awsErrorDetails()?.errorCode()
         val level = if (code in MISCONFIGURED_CODES) Level.ERROR else Level.WARN
         // 경보 app-error-spike(rules.yaml)가 ERROR 건수를 센다. 받기 루프가 5초마다 다시 시도해 권한 오류가 이어지면 경보가 울린다.
         log.atLevel(level).log("SQS 호출이 실패했다: step={}, status={}, vendorCode={}", operation, e.statusCode(), code)
+    }
+
+    /** 응답을 받지 못한 실패(네트워크, 자격 증명 없음)는 오류 코드가 없고 SDK 가 같은 예외로 감싸, 안쪽 예외 종류를 남긴다. */
+    private fun logNoResponse(operation: String, e: SdkException) {
+        // 앱이 멈추면서 끊은 호출은 실패가 아니다. 받기 루프도 같은 기준으로 남기지 않는다.
+        if (Thread.currentThread().isInterrupted) return
+        log.warn("SQS 호출이 실패했다: step={}, cause={}", operation, causeName(e.cause ?: e))
     }
 
     companion object {

@@ -138,7 +138,8 @@ paths:
 | 흐름 | 지점 | 수준 | 키 |
 | --- | --- | --- | --- |
 | 저장 → 분석 → 임베딩 | 커밋 뒤 작업 발행 실패 | WARN | `jobId`, `savedItemId`, `cause` |
-| | 작업 큐(SQS)가 오류 코드로 답한 호출 실패(발행 · 받기 · 재발행 등 모두 `SqsJobQueue`가 남긴다. 부른 쪽 WARN 은 따로 남는다) | 권한 · 인증 · 설정 오류(`MISCONFIGURED_CODES`)는 ERROR(스택 없음), 그 밖(5xx · 호출 한도)은 WARN. SQS 권한 오류면 앱 SQS 키 · IP 조건 확인 | `step`, `status`, `vendorCode` |
+| | 작업 큐(SQS)가 오류 코드로 답한 호출 실패(발행 · 받기 · 재발행 등 모두 `SqsJobQueue`가 남긴다. 부른 쪽 WARN 은 따로 남는다. 삭제 실패는 예외가 `JobReceiver`까지 올라가 오류 코드와 상관없이 ERROR 로도 남는다) | 권한 · 인증 · 설정 오류(`MISCONFIGURED_CODES`)는 ERROR(스택 없음), 그 밖(5xx · 호출 한도)은 WARN. SQS 권한 오류면 앱 SQS 키 · IP 조건 확인 | `step`, `status`, `vendorCode` |
+| | 작업 큐(SQS)의 응답을 받지 못한 호출 실패(네트워크, 자격 증명 없음). 앱이 멈추면서 끊은 호출은 남기지 않는다 | WARN | `step`, `cause` |
 | | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
 | | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림) | INFO | `jobId`, `savedItemId` |
 | | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss` |
