@@ -253,7 +253,7 @@ class HttpLinkContentFetcher(
             platform = if (platform == Platform.OTHER && document.declaresBlog()) Platform.BLOG else platform,
             collectLevel = CollectLevel.AUTO,
             title = document.meta("property", "og:title") ?: document.title().ifBlank { null },
-            // 글쓴이 이름(meta author, 블로그 주소의 계정)은 외부 AI 로 보내지 않아 뽑지 않는다(PRD COMMON-03).
+            // 글쓴이 이름(meta author, 블로그 주소의 계정)은 외부 AI 로 보내지 않아 뽑지 않는다.
             author = null,
             description = document.meta("property", "og:description") ?: document.meta("name", "description"),
             body = document.bodyText(),
