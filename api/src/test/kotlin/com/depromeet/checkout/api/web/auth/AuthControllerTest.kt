@@ -137,27 +137,48 @@ class AuthControllerTest {
     }
 
     @Test
-    fun `애플 로그인을 아직 지원하지 않으면 이름 없는 요청에 400 AUTH_PROVIDER_NOT_SUPPORTED 로 응답한다`() {
+    fun `애플 로그인에 이름이 없어도 받는다`() {
         given(authService.login(AuthProvider.APPLE, OAuthAuthorization.Web("apple-code", APPLE_REDIRECT_URI)))
-            .willThrow(AppException(AuthError.AUTH_PROVIDER_NOT_SUPPORTED, "test"))
+            .willReturn(LoginResult(memberId = 42, newMember = false, termsAgreementRequired = false, tokens = TOKENS))
 
         mockMvc
             .perform(
                 json(post("/api/v1/auth/apple/login"), """{"code":"apple-code","redirectUri":"$APPLE_REDIRECT_URI"}"""),
             )
-            .andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.code").value("AUTH_PROVIDER_NOT_SUPPORTED"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.accessToken").value("access"))
     }
 
     @Test
     fun `애플 로그인의 인가 코드나 콜백 주소가 비어 있으면 400 INVALID_INPUT 으로 응답한다`() {
         val bodies = listOf(
             """{"code":" ","redirectUri":"$APPLE_REDIRECT_URI"}""",
+            """{"redirectUri":"$APPLE_REDIRECT_URI"}""",
+            """{"code":"apple-code"}""",
             """{"code":"apple-code","redirectUri":" "}""",
         )
         for (body in bodies) {
             mockMvc
                 .perform(json(post("/api/v1/auth/apple/login"), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(authService)
+    }
+
+    @Test
+    fun `애플 요청 값이 길이 상한을 넘으면 400 INVALID_INPUT 으로 응답한다`() {
+        val login = "/api/v1/auth/apple/login"
+        val uri = APPLE_REDIRECT_URI
+        val requests = listOf(
+            login to """{"code":"${"a".repeat(2049)}","redirectUri":"$uri"}""",
+            login to """{"code":"apple-code","redirectUri":"${"a".repeat(2049)}"}""",
+            login to """{"code":"apple-code","redirectUri":"$uri","name":"${"가".repeat(101)}"}""",
+            "/api/v1/auth/apple/notifications" to """{"payload":"${"a".repeat(10_001)}"}""",
+        )
+        for ((path, body) in requests) {
+            mockMvc
+                .perform(json(post(path), body))
                 .andExpect(status().isBadRequest)
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
         }
@@ -175,12 +196,23 @@ class AuthControllerTest {
     }
 
     @Test
-    fun `애플 서버 알림은 토큰 없이 받아 서명된 내용을 넘기고 204 로 응답한다`() {
+    fun `애플 서버 알림은 토큰 없이 받아 서명된 내용을 넘기고 200 으로 응답한다`() {
         mockMvc
             .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":"signed-jwt"}"""))
-            .andExpect(status().isNoContent)
+            .andExpect(status().isOk)
 
         verify(authService).receiveAppleNotification("signed-jwt")
+    }
+
+    @Test
+    fun `애플 서명이 아닌 알림이면 400 으로 응답한다`() {
+        willThrow(AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "test"))
+            .given(authService).receiveAppleNotification("forged")
+
+        mockMvc
+            .perform(json(post("/api/v1/auth/apple/notifications"), """{"payload":"forged"}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("AUTH_INVALID_OAUTH_CODE"))
     }
 
     @Test

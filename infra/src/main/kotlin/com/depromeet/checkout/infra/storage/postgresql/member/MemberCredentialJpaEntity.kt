@@ -25,4 +25,8 @@ class MemberCredentialJpaEntity(
     val providerUserId: String,
     val createdAt: Instant,
     val revokedAt: Instant?,
+    @Column(columnDefinition = "text")
+    val encryptedRefreshToken: String?,
+    @Column(length = 255)
+    val clientId: String?,
 )
