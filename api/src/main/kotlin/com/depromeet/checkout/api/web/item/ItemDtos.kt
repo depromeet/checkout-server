@@ -210,6 +210,11 @@ data class ItemOpenRequest(
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val entryPath: String,
+    @Schema(
+        description = "관련 저장물을 누른 답변의 메시지 id(C-1 · C-3 의 답변 id). entryPath 가 CHAT 일 때 보낸다. " +
+            "없거나 null 이어도 되고, DETAIL 이면 무시한다. 내 답변인지는 확인하지 않는다",
+    )
+    val messageId: Long? = null,
 )
 
 data class ItemMemoRequest(

@@ -516,6 +516,29 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-4 원문 열기는 채팅 답변 번호를 함께 넘긴다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":7}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT, 7)
+    }
+
+    @Test
+    fun `S-4 답변 번호가 null 이면 없는 것과 같다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":null}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT, null)
+    }
+
+    @Test
+    fun `S-4 답변 번호가 숫자가 아니면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":"abc"}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
     fun `S-4 모르는 entryPath 는 들어온 곳 없이 넘긴다`() {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
             .andExpect(status().isNoContent)
