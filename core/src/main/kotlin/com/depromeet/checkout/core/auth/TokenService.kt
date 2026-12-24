@@ -64,6 +64,7 @@ class TokenService(
      * 공유 시트 토큰으로는 발급하지 않는다. 새어 나간 공유 시트 토큰으로 세션을 더 만들지 못하게 한다.
      *
      * 웹 로그아웃이 토큰 확인과 저장 사이에 끝나면 공유 시트 세션이 남을 수 있다. 잠그지 않고, 앱이 늦게 온 응답을 버린다.
+     * 발급끼리 겹치면 공유 시트 세션이 둘 남을 수 있다. 다음 발급이나 웹 로그아웃 때 함께 지워진다.
      */
     fun issueShareSession(webRefreshToken: String): IssuedTokens {
         val now = clock.instant()
@@ -85,7 +86,9 @@ class TokenService(
         return issueTokens(web.memberId, now) { hash ->
             val token = RefreshToken.create(web.memberId, hash, UUID.randomUUID(), now, webFamilyId = web.familyId)
             val replaced = refreshTokenRepository.replaceShareSession(token)
-            log.info("공유 시트 세션을 발급하고 이전 세션을 지웠다: memberId={}, count={}", web.memberId, replaced)
+            if (replaced > 0) {
+                log.info("공유 시트 세션을 다시 발급해 이전 세션을 지웠다: memberId={}, count={}", web.memberId, replaced)
+            }
             token
         }
     }

@@ -11,6 +11,9 @@ import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import com.depromeet.checkout.core.metric.FakeWithdrawalReasonRepository
 import com.depromeet.checkout.core.metric.WithdrawalReasonService
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
@@ -19,12 +22,14 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [TokenService] 의 토큰 발급(로그인을 거쳐)·재발급·로그아웃·만료 정리. */
+@ExtendWith(OutputCaptureExtension::class)
 class AuthTokenTest {
     private val memberRepository = FakeMemberRepository()
     private val refreshTokenRepository = FakeRefreshTokenRepository()
@@ -567,6 +572,19 @@ class AuthTokenTest {
 
         assertDeleted(web.tokens.refreshToken)
         assertActive(afterWebExpiry.reissue(nextShare.refreshToken).refreshToken)
+    }
+
+    @Test
+    fun `공유 시트 세션을 지운 이유를 로그로 남기고 처음 발급은 남기지 않는다`(output: CapturedOutput) {
+        val web = login()
+        tokenService.issueShareSession(web.tokens.refreshToken)
+        assertFalse("공유 시트 세션을" in output.out, "지운 것이 없는데 로그를 남겼다")
+
+        tokenService.issueShareSession(web.tokens.refreshToken)
+        tokenService.logout(web.tokens.refreshToken)
+
+        assertTrue("공유 시트 세션을 다시 발급해 이전 세션을 지웠다: memberId=${web.memberId}, count=1" in output.out)
+        assertTrue("로그아웃으로 로그인 묶음을 지웠다: memberId=${web.memberId}, count=2" in output.out)
     }
 
     private fun assertDeleted(refreshToken: String) {
