@@ -1,6 +1,5 @@
 package com.depromeet.checkout.infra.external.link
 
-import com.depromeet.checkout.core.link.LinkSites
 import org.apache.hc.client5.http.utils.URIUtils
 import org.springframework.http.HttpHeaders
 import org.springframework.http.client.ClientHttpResponse
@@ -95,22 +94,3 @@ internal fun notionTitleFragment(url: String): String? {
 }
 
 private val NOTION_PAGE_ID_SUFFIX = Regex("-?[0-9a-f]{32}$")
-
-/**
- * 블로그 주소에 든 계정. 네이버 블로그 `/{blogId}/{logNo}`, 벨로그 `/@{아이디}/…`, 티스토리 `{하위 도메인}.tistory.com` 이다.
- * 그 밖의 주소면 null 이다. 페이지에 meta author 가 없을 때 작성자로 쓴다.
- */
-internal fun accountInUrl(url: String): String? {
-    val uri = UriComponentsBuilder.fromUriString(url).build()
-    val host = uri.host?.lowercase()?.removeSuffix(".") ?: return null
-    val first = uri.pathSegments.firstOrNull()
-    return when {
-        host == LinkSites.NAVER_BLOG_HOST || host == LinkSites.NAVER_BLOG_MOBILE_HOST ->
-            first?.takeIf { uri.pathSegments.size == 2 && LinkSites.NAVER_BLOG_ID.matches(it) }
-        host == LinkSites.VELOG_HOST -> first?.takeIf { it.startsWith("@") }?.removePrefix("@")?.ifBlank { null }
-        host.endsWith(TISTORY_SUFFIX) -> host.removeSuffix(TISTORY_SUFFIX).takeIf { '.' !in it && it != "www" }
-        else -> null
-    }
-}
-
-private const val TISTORY_SUFFIX = ".${LinkSites.TISTORY_HOST}"
