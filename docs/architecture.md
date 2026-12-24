@@ -143,6 +143,7 @@ core        com.depromeet.checkout.core
 │   ├── Platform.kt, CollectLevel.kt       플랫폼, 수집 수준. 저장물에도 저장한다
 │   └── LinkError.kt                       기능별 에러 코드
 ├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
+├── image/              이미지 저장소 인터페이스(ImageStorage), 파일 이름(ImageKey), 저장할 이미지. 누구의 이미지인지 모른다
 ├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
 ├── auth/               로그인 · 가입 · 탈퇴, 토큰 발급 · 재발급, 리프레시 토큰, 소셜 로그인 인터페이스(OAuthClient), 탈퇴 사유
 ├── member/             회원, 로그인 수단, 약관 동의, 약관 · 내 정보 서비스, 회원 확인 서비스(활성 · 외부 AI 전송 동의 · 같은 계정), 가입 · 탈퇴 저장, 보낼 수 있게 됐을 때 이어서 할 일 인터페이스. 로그인(auth)을 모른다
@@ -162,6 +163,7 @@ infra       com.depromeet.checkout.infra
 │   ├── link/           링크 본문·메타데이터 수집 구현(요청 흐름 HttpLinkContentFetcher, 내부 주소 차단 PublicAddressOnly, RobotsTxt,
 │   │                   HtmlExtractor, 주소 다루기 LinkUrls), 등록 도메인 계산(GuavaRegistrableDomains)
 │   ├── queue/          SQS 작업 큐 구현
+│   ├── image/          S3 이미지 저장소 구현(S3ImageStorage), 볼 주소 서명(S3ImageUrlSigner)
 │   ├── kakao/          카카오 로그인 구현(OAuthClient)
 │   └── apple/          애플 로그인 자리(NoopAppleOAuthClient). 모두 거절한다. 실제 구현은 적용 전(#285)
 ├── security/
@@ -780,7 +782,7 @@ stateDiagram-v2
 
 | 항목 | 들어올 때 |
 | --- | --- |
-| 썸네일 복사 | `thumbnail_key`, S3·Lambda 파이프라인 |
+| 썸네일 복사 | `thumbnail_key`(`ImageKey` 값). 파일은 `ImageStorage`에 둔다(8장) |
 | 이미지 저장물 | `item_type`(기본값 LINK) 추가, URL 컬럼 NULL 허용, 이미지 키 컬럼 |
 | 알림 발송·수신 설정·기기 | 범위 밖(PRD 5절). 다시 넣을 때 설계 |
 | 화면 이벤트 수집 | 클라이언트 이벤트 ID, 수신 시각 |
@@ -801,6 +803,7 @@ stateDiagram-v2
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
 | `EmbeddingClient` | 문장 → 검색 벡터. 저장물(`DOCUMENT`)과 질문(`QUERY`)을 나눠 모델에 맞는 형식으로 보낸다. `LlmService.embed`를 거쳐 상한 검사와 사용량 기록(EMBED)을 한다 | `external/llm/gemini`의 `GeminiEmbeddingClient`(`gemini-embedding-2`, 768차원). 받은 벡터 차원이 다르면 실패다. 응답에 토큰 수가 없으면 0으로 기록한다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제·재시도 대기 뒤 다시 받기(`retryLater`) | SQS |
+| `ImageStorage` | 이미지 올리기 · 볼 주소 받기(`viewUrl`) · 지우기. 파일 이름(`ImageKey`)은 폴더(`photos` · `thumbnails`)와 무작위 UUID다. 누구의 이미지인지 모르므로 주소를 주거나 지우기 전에 부르는 쪽이 소유를 확인한다. 아직 부르는 곳은 없다(#324 · #337) | `external/image`의 `S3ImageStorage`. 버킷은 비공개이고 서명한 주소(presigned URL)로만 열린다. 서명 시각을 정각으로 내림하고 기한을 2시간으로 두어, 같은 이미지는 한 시간 동안 같은 주소이고 받은 주소는 1시간 넘게, 최대 2시간 열린다. 기한이 지나면 화면이 목록 · 상세를 다시 불러 새 주소를 받는다 |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다. 결과 저장이 만든 다음 작업은 서비스가 커밋 뒤 발행한다. 시작(`onStart`) · 최종 실패(`onFailed`) 때 저장물 화면 상태를 바꾼다. 최종 실패 후처리(`onFailed`)가 만든 작업은 그 ID 를 돌려받아 서비스가 바로 발행한다 | `core/item/processing`의 `AnalyzeJobHandler`(ANALYZE), `EmbedJobHandler`(EMBED). 외부 연동은 경계 인터페이스로만 하므로 core에 둔다. 서비스가 아니라 Spring 애너테이션을 붙이지 않고, 빈은 `worker/job/JobHandlerConfig`가 만든다 |
 | `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
 | `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/link`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
@@ -960,6 +963,7 @@ sequenceDiagram
 | 실행 모듈 이름은 `api` | 배포 단위는 주된 역할로 이름 짓는다 |
 | 로컬 DB는 Docker Compose, 테스트 DB는 Testcontainers | 로컬과 테스트 모두 운영과 같은 PostgreSQL로 돌려, H2 같은 대체 DB와의 문법 차이를 없앤다 |
 | 작업 큐는 SQS | 지금 규모에는 DB 작업 테이블로도 충분하지만, 이미지 입력(PRD 5절 범위 밖)을 미리 고려했다. 이미지를 받으면 썸네일을 만드는 Lambda가 워커에 결과를 알릴 통로가 필요한데, Lambda가 서버의 PostgreSQL에 직접 쓰려면 DB 포트를 밖에 열어야 한다. 우리 규모의 요청 수는 SQS 무료 범위 안이다 |
+| 이미지 파일은 S3 비공개 버킷에 두고 1~2시간 열리는 서명 주소로 보여 줌 | 사용자 기기에만 두면 다른 기기 · 웹에서 보이지 않고 앱을 지우면 사라진다. 서버 디스크 · DB는 DB · 로그와 용량을 나눠 써 이미지가 쌓이면 서비스가 멈출 수 있다. Cloudflare R2는 전송 요금이 없지만 관리할 업체가 는다. 스크린샷에는 대화 · 예약 · 바코드가 있을 수 있어 공개 주소를 쓰지 않고, 서버가 이미지를 직접 전달하면 서버 한 대에 부담이 몰린다. 주소를 부를 때마다 새로 만들면 브라우저가 같은 이미지를 다시 받으므로 한 시간 단위로 같은 주소를 준다 |
 | SQS는 작업을 가져오는 방법만, 상태·시도 횟수·실패 기록은 DB의 처리 작업에 | 재발행, 화면의 처리 상태, 재분석 실패 처리를 한 곳에서 푼다. 진행 상태와 시도 횟수는 큐에서 조회할 수 없다 |
 | 재시도는 SQS 재전송, 실패 판정은 DB의 시도 횟수 | 재시도 대기를 DB에 따로 두지 않고 메시지의 가시성 제한 시간을 줄여 정한다. SQS 수신 횟수는 재발행 때 0으로 돌아가 판정 기준이 될 수 없다 |
 | 모든 상태 전이에 현재 상태 조건, 실행 이후 전이는 차례 번호 조건 | 늦게 끝난 갱신이나 중복 메시지가 상태를 덮지 않게 한다 |
@@ -987,7 +991,7 @@ sequenceDiagram
 | 항목 | 넣지 않는 이유 | 도입 시점·확장 지점 |
 | --- | --- | --- |
 | 추가 DB (캐시, 검색, 벡터) | 하나 늘 때마다 서버 메모리가 는다. 임베딩 검색은 PostgreSQL과 앱 계산으로 한다 | 검색이 느려지면 pgvector부터. 다른 DB는 `infra`의 `storage`에 패키지 추가 |
-| 이미지 입력 | PRD 5절 범위 밖. 작업 큐(SQS)만 미리 고려했다 | 이미지 입력을 받을 때. `core`에 경계 인터페이스 추가 |
+| 이미지 입력 | PRD 5절 범위 밖. 작업 큐(SQS)와 이미지 저장소(`ImageStorage`)만 있다 | 이미지 입력을 받을 때(#337) |
 | 푸시 (웹·앱) | PRD 5절 범위 밖. 웹팀은 웹 푸시를 구현하지 않는다 | 앱 출시 후. 그때 알림 발송 경계 인터페이스를 설계한다 |
 | SSE·WebSocket | 처리 상태는 웹이 폴링한다 | 화면 실시간 갱신이 필요해질 때 |
 | 스케줄 중복 실행 잠금 | 환경마다 서버가 1대 | 서버를 2대 이상으로 늘릴 때 |

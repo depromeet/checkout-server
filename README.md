@@ -33,6 +33,7 @@
 | Backend | Kotlin 2.3 · Spring Boot 4.1 · JDK 25 · Gradle |
 | Database | PostgreSQL 16 · Flyway |
 | Messaging | AWS SQS + DLQ (로컬은 ElasticMQ) |
+| Image storage | AWS S3 (로컬은 S3Mock) |
 | AI | Claude · Gemini |
 | Infrastructure | AWS Lightsail · Docker Compose · Caddy · Terraform · GitHub Actions · GHCR |
 | Observability | Grafana · Alloy · Loki · Prometheus · Tempo |
@@ -43,7 +44,7 @@ Docker가 필요하다. JDK 25는 Gradle이 알아서 내려받는다.
 
 ```bash
 cp .env.example .env                 # DB_NAME · DB_USERNAME · DB_PASSWORD · DB_URL 채우기
-docker compose up -d --wait          # PostgreSQL · ElasticMQ
+docker compose up -d --wait          # PostgreSQL · ElasticMQ · S3Mock
 ./gradlew :api:bootRun               # http://localhost:8080
 curl localhost:8080/actuator/health  # {"status":"UP"}
 ```

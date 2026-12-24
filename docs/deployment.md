@@ -7,7 +7,7 @@
 | 항목 | 버전 | 비고 |
 | --- | --- | --- |
 | JDK | 25 | 로컬에 없으면 Gradle이 자동으로 내려받는다 |
-| Docker | Compose v2 | 로컬 PostgreSQL·ElasticMQ와 테스트(Testcontainers)에 필요하다 |
+| Docker | Compose v2 | 로컬 PostgreSQL·ElasticMQ·S3Mock과 테스트(Testcontainers)에 필요하다 |
 
 ## 2. 빌드
 
@@ -15,7 +15,7 @@
 ./gradlew build
 ```
 
-- 테스트가 PostgreSQL·ElasticMQ 컨테이너를 띄우므로 빌드하는 곳에 Docker가 있어야 한다.
+- 테스트가 PostgreSQL·ElasticMQ·S3Mock 컨테이너를 띄우므로 빌드하는 곳에 Docker가 있어야 한다.
 - 산출물은 `api/build/libs/` 아래 실행 jar 하나다.
 - 실행: `java -jar api/build/libs/api-0.0.1-SNAPSHOT.jar`
 - 상태 확인: `GET /actuator/health`. 정상이면 200과 `{"status":"UP"}`을 돌려준다. 배포 후 확인과 외부 상태 점검에 쓴다.
@@ -51,7 +51,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `prod` | 운영 서버 | 서버의 `/srv/checkout/.env`. 원본은 SSM Parameter Store `/checkout/prod/env/` (7절 "운영 인프라 (Terraform)") |
 
 - `SPRING_PROFILES_ACTIVE`를 주지 않으면 `local`로 뜬다. 서버에서는 반드시 지정한다.
-- 프로필별 설정은 `api/src/main/resources/application-{local,dev,prod}.yml`에 있다. `local`은 레포 루트 `.env`를 읽고 ElasticMQ 기본값을 둔다. `dev`는 운영과 같은 JSON(ECS) 로그를 쓴다. `prod`는 Swagger를 끄고 `/actuator/prometheus`와 트레이싱을 켠다.
+- 프로필별 설정은 `api/src/main/resources/application-{local,dev,prod}.yml`에 있다. `local`은 레포 루트 `.env`를 읽고 ElasticMQ·S3Mock 기본값을 둔다. `dev`는 운영과 같은 JSON(ECS) 로그를 쓴다. `prod`는 Swagger를 끄고 `/actuator/prometheus`와 트레이싱을 켠다.
 - Swagger는 로컬과 개발 서버에서만 연다. 운영은 앱에서 끄고 Caddy도 막는다(7절 "바깥에 여는 경로").
 
 ## 5. 환경변수
@@ -77,7 +77,10 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `SQS_QUEUE_URL` | 앱, 서버 | 작업 큐 URL. 개발 서버는 `team1-dev-jobs`의 URL(6절). 로컬 기본값은 ElasticMQ의 `team1-jobs` |
 | `SQS_REGION` | 앱, 서버 | 작업 큐 리전. 개발 서버는 `ap-southeast-2`. 로컬 기본값도 `ap-southeast-2` |
 | `SQS_ENDPOINT` | 앱, 로컬 | SQS 호환 서버 주소. 있으면 그 주소에 자격 증명 없이 붙는다. 서버에서는 비운다 |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 앱, 서버 | SQS 자격 증명. 개발 서버는 `team1-dev-app` IAM 사용자의 액세스 키(6절). Lightsail은 IAM 역할을 붙일 수 없어 환경변수로 준다. AWS SDK가 기본 순서(환경변수, 인스턴스 역할 등)로 찾는다 |
+| `S3_IMAGE_BUCKET` | 앱, 서버 | 이미지 버킷 이름("이미지 저장소 (S3)"). 없으면 앱이 뜨지 않는다. 로컬 기본값은 S3Mock의 `team1-images` |
+| `S3_REGION` | 앱, 서버 | 이미지 버킷 리전. 개발 서버는 `ap-southeast-2`. 로컬 기본값도 `ap-southeast-2` |
+| `S3_ENDPOINT` | 앱, 로컬 | S3 호환 서버 주소. 있으면 그 주소에 가짜 키로 붙는다. 서버에서는 비운다 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 앱, 서버 | SQS·S3 자격 증명. 개발 서버는 `team1-dev-app` IAM 사용자의 액세스 키(6절). Lightsail은 IAM 역할을 붙일 수 없어 환경변수로 준다. AWS SDK가 기본 순서(환경변수, 인스턴스 역할 등)로 찾는다 |
 | `JOB_MAX_ATTEMPTS` | 앱(선택) | DB 시도 횟수 상한. 기본 3 |
 | `JOB_VISIBILITY_TIMEOUT` | 앱(선택) | 받은 메시지의 가시성 제한 시간이자 실행 중인 작업을 멈춘 것으로 보는 시간. ISO-8601(`PT5M`). 기본 5분 |
 | `JOB_RETRY_DELAY` | 앱(선택) | 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. ISO-8601. 기본 15초. `JOB_VISIBILITY_TIMEOUT`보다 짧아야 하고, 정리 5분 안에 시도 3번이 모두 끝나게 둔다(시도 하나 최대 약 83초 × 3 + 대기 × 2 < 5분) |
@@ -115,7 +118,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 
 기능이 추가되면 이 표에 함께 추가한다.
 
-## 6. 작업 큐 (SQS)
+## 6. 작업 큐 (SQS) · 이미지 저장소 (S3)
 
 처리 작업을 워커에 알리는 큐다. 구조는 [architecture.md](architecture.md) 8장 "비동기 처리 흐름"에 있다.
 
@@ -147,6 +150,28 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 - 최대 수신 횟수는 DB 재시도 상한보다 커야 한다. `JOB_MAX_ATTEMPTS`를 5 이상으로 올리면 큐의 최대 수신 횟수도 함께 올린다.
 - 재발행은 5분마다 돈다. 한 번에 100개까지 다룬다.
 - 로컬은 `docker compose`의 ElasticMQ(큐 `team1-jobs`, `docker/elasticmq.conf`)를 쓰고, 테스트는 Testcontainers로 ElasticMQ를 띄운다.
+
+### 이미지 저장소 (S3)
+
+사용자 사진(`photos/`)과 링크의 대표 이미지(`thumbnails/`)를 두는 버킷이다. 구조와 이유는 [architecture.md](architecture.md) 8장 "경계 인터페이스"와 10장에 있다.
+
+| 항목 | 값 | 이유 |
+| --- | --- | --- |
+| 버킷 | 환경마다 하나. 운영 `checkout-prod-images-<계정 ID>`(서울, Terraform), 개발은 시드니에 콘솔로 만든다 | 개발하다 실제 사용자 사진을 건드리지 않게 한다 |
+| 공개 범위 | 모든 퍼블릭 액세스 차단. 운영은 버킷 정책으로 HTTP 요청도 거절한다 | 앱이 서명한 주소로만 연다 |
+| 버전 관리 | 끔 | 지운 개인 사진이 남지 않게 한다. 지운 파일은 복구할 수 없다 |
+| 권한 | 앱 IAM 사용자에 `s3:PutObject`, `s3:DeleteObject`, `s3:GetObject`만. 운영은 올리기·지우기를 고정 IP에서만 허용하고, 읽기는 IP로 막지 않는다 | 서명한 주소는 앱 사용자의 권한으로 열리는데 요청은 사용자 기기에서 온다 |
+| 목록 보기 | `s3:ListBucket`을 주지 않는다 | 키가 새도 무작위 파일 이름을 모르면 이미지를 읽을 수 없다 |
+
+개발 버킷을 만드는 순서(콘솔, 시드니 `ap-southeast-2`). 서버 `.env`에 값이 없으면 앱이 뜨지 않으므로 이 값을 읽는 이미지를 배포하기 전에 끝낸다.
+
+1. S3에서 `team1-dev-images-<계정 ID>` 버킷을 만든다. 객체 소유권은 ACL 비활성화, 모든 퍼블릭 액세스 차단은 켬, 버전 관리는 비활성화, 암호화는 SSE-S3로 둔다.
+2. IAM 사용자 `team1-dev-app`에 인라인 정책 `team1-dev-images`를 더한다. 작업은 `s3:PutObject`, `s3:DeleteObject`, `s3:GetObject`, 리소스는 `arn:aws:s3:::team1-dev-images-<계정 ID>/*`다.
+3. 개발 서버 `.env`에 `S3_IMAGE_BUCKET`과 `S3_REGION=ap-southeast-2`를 넣는다. `S3_ENDPOINT`는 넣지 않는다.
+
+운영은 `prod/app` → `prod/server` 순서로 apply하고(`prod/server`가 버킷 ARN을 `prod/app`의 output에서 읽는다), 서버의 `write-env.sh`를 새 파일로 바꿔 `.env`를 다시 만든 뒤 앱을 배포한다. 거꾸로 하면 새 앱이 뜨지 않는다.
+
+로컬은 `docker compose`의 S3Mock(버킷 `team1-images`)을 쓰고, 테스트는 Testcontainers로 S3Mock을 띄운다.
 
 ## 7. 서버 구성
 
@@ -180,8 +205,8 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | --- | --- | --- |
 | `terraform/bootstrap` | state 버킷(버전 관리, 공개 차단, 암호화, HTTP 거부). `prevent_destroy` | 로컬 `terraform.tfstate` (커밋하지 않음) |
 | `terraform/prod/account` | 월 예산 알림, CloudTrail, IAM Access Analyzer, GuardDuty, 보안 알림 메일, 계정 단위 보안 설정 | bootstrap 버킷 `prod/account/` |
-| `terraform/prod/app` | 작업 큐·DLQ, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 작업 큐 경보(CloudWatch 경보 2개, 운영 경보 SNS 토픽 `checkout-prod-ops-alerts`, 디스코드로 보내는 Lambda `checkout-prod-alarm-to-discord`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
-| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 SQS IAM 사용자(고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
+| `terraform/prod/app` | 작업 큐·DLQ, 이미지 버킷 `checkout-prod-images-<계정 ID>`, 앱 환경변수(SSM Parameter Store `/checkout/prod/env/<이름>`), 작업 큐 경보(CloudWatch 경보 2개, 운영 경보 SNS 토픽 `checkout-prod-ops-alerts`, 디스코드로 보내는 Lambda `checkout-prod-alarm-to-discord`), 백업 버킷(DB 덤프 `postgres/` 30일, 로그 원본 `logs/` 90일 뒤 만료. 이전 버전은 1일 뒤 삭제 대상. S3 수명 주기 삭제는 비동기라 실제 삭제는 며칠 늦어질 수 있다) | bootstrap 버킷 `prod/app/` |
+| `terraform/prod/server` | Lightsail 인스턴스(`medium_3_0`, 4GB)·고정 IP·공개 포트(80, 443), 자동 스냅샷, 주간 수동 스냅샷(EventBridge Scheduler → Step Functions), SSM 노드 역할, 앱 IAM 사용자(SQS·이미지 버킷. 이미지 읽기 말고는 고정 IP 조건), 운영 배포(GitHub OIDC 공급자, 배포 역할 `checkout-prod-deploy`, 배포 명령 문서 `checkout-prod-deploy`). 인스턴스 `prevent_destroy` | bootstrap 버킷 `prod/server/`. `prod/app`의 출력과 `prod/account`의 보안 알림 토픽을 읽는다 |
 
 - 파일은 자원 종류마다 하나(`s3.tf`, `iam.tf` …)이고, IAM·버킷·토픽 정책은 `data.tf`에 둔다. 다른 리전 자원은 provider 별칭 대신 자원의 `region` 인자로 만든다.
 - 실행은 로컬에서만 한다. CI는 Terraform을 실행하지 않고, `terraform/` 변경으로 Gradle 테스트를 돌리지 않는다([ci.md](ci.md) 2장). `terraform/` 아래 스크립트·Lambda 테스트는 문서 검사 잡이 항상 돌린다.
@@ -196,7 +221,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
   - 접속: `aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <노드 ID>`. 노드 ID(`mi-…`)는 `aws ssm describe-instance-information`으로 본다. `ssm-user`로 들어간다.
   - 명령만 보낼 때: `aws ssm send-command --document-name AWS-RunShellScript`. 명령은 `sh`로 실행된다.
 - 서버의 AWS CLI는 SSM 노드 역할(`checkout-prod-node`) 자격 증명을 쓴다. 이 자격 증명은 root에만 있어서 Run Command(root로 실행)에서는 바로 쓰이고, Session Manager 세션(`ssm-user`)에서는 `sudo`로 실행해야 한다.
-- 노드 역할로는 앱 환경변수(`/checkout/prod/env/`) 읽기, 백업 버킷 `postgres/`(DB 덤프)·`logs/`(로그 원본)에 없는 이름으로 올리기(`aws s3api put-object --if-none-match '*'`, 덮어쓰기 불가)만 된다. 다른 경로의 파라미터 읽기는 명시적으로 거부한다(SSM 에이전트용 AWS 관리 정책이 파라미터 읽기를 넓게 허용하기 때문). 앱 SQS 키는 고정 IP에서만 쓸 수 있다.
+- 노드 역할로는 앱 환경변수(`/checkout/prod/env/`) 읽기, 백업 버킷 `postgres/`(DB 덤프)·`logs/`(로그 원본)에 없는 이름으로 올리기(`aws s3api put-object --if-none-match '*'`, 덮어쓰기 불가)만 된다. 다른 경로의 파라미터 읽기는 명시적으로 거부한다(SSM 에이전트용 AWS 관리 정책이 파라미터 읽기를 넓게 허용하기 때문). 앱 SQS 키는 고정 IP에서만 쓸 수 있다. 이미지 읽기만 예외다(6절 "이미지 저장소 (S3)").
 - 인스턴스를 새로 만들면(요금제 변경 등) 고정 IP 연결과 공개 포트 설정도 다시 만든다(`replace_triggered_by`). 새 인스턴스는 Lightsail 기본 포트(22 포함)로 뜨기 때문이다. 고정 IP는 따로 된 자원이라 주소는 그대로다.
 - user_data는 Lightsail이 자기 스크립트를 앞에 붙여 `sh`로 실행한다. 그래서 `sh` 껍데기가 설치 스크립트(`/usr/local/sbin/checkout-bootstrap.sh`, bash)를 써서 실행한다. 설치가 중간에 멈추면 고쳐서 이 파일을 다시 실행한다.
 
@@ -332,7 +357,7 @@ docker stats --no-stream                            # 메모리 확인
 
 개발 서버 로그는 운영 Grafana(아래 "운영 서버 관측"의 Grafana 접속)의 대시보드 목록에서 `개발` 폴더 → `개발 로그`로 본다. 운영 로그는 `운영` 폴더 → `운영 로그`다. 두 화면 모두 위쪽에서 도메인을 고른 뒤 수준과 검색어(대소문자 구분 없음)로 거르고, `운영 로그`는 컨테이너도 고른다. 줄은 "도메인 · 위치 · 메시지 (예외 종류)"로 보이고, 줄을 누르면 스택 트레이스 같은 나머지 내용이 펼쳐진다. 앱은 직접 만들지 않은 예외의 메시지를 뺀 사본(`MessageRemovedException`, 메시지는 원래 클래스 이름)을 스택으로 붙이므로, 예외 종류가 이 이름이면 화면은 메시지(원래 클래스 이름)를 예외 종류로 보인다. 이 조건은 두 대시보드에 같게 있고 `test-scripts.sh`가 확인한다.
 
-- 도메인은 core 기능 이름(chat·item·member·job·llm·metric)이다. `link`는 저장물과, `auth`는 회원과 함께 보려고 item · member에 넣는다. 그 밖의 우리 코드는 `common`, Spring 같은 라이브러리는 `기타`다. 에러 응답 줄은 에러 코드(`ITEM_…` → item, `AUTH_…` → member)로, 예외가 붙은 줄은 스택 트레이스에서 처음 나오는 우리 코드로, 나머지는 로그를 남긴 클래스의 패키지로 정한다. 연동 코드는 쓰는 기능에 넣는다(카카오·JWT → member, 링크 → item, SQS·워커·예약 작업 → job, LLM 연동 → llm).
+- 도메인은 core 기능 이름(chat·item·member·job·llm·metric)이다. `link`·`image`는 저장물과, `auth`는 회원과 함께 보려고 item · member에 넣는다. 그 밖의 우리 코드는 `common`, Spring 같은 라이브러리는 `기타`다. 에러 응답 줄은 에러 코드(`ITEM_…` → item, `AUTH_…` → member)로, 예외가 붙은 줄은 스택 트레이스에서 처음 나오는 우리 코드로, 나머지는 로그를 남긴 클래스의 패키지로 정한다. 연동 코드는 쓰는 기능에 넣는다(카카오·JWT → member, 링크·이미지 → item, SQS·워커·예약 작업 → job, LLM 연동 → llm).
 - 위치는 예외가 붙은 줄이면 그 우리 코드 줄(`클래스.메서드(파일:줄)`), 아니면 로그를 남긴 클래스다.
 - 도메인은 로그에 저장된 값이 아니라 화면이 줄마다 계산한다. core에 기능 패키지를 새로 만들면 두 대시보드의 도메인 목록(`domain` 변수)에 더한다. 다른 도메인에 넣으려면 `link` · `auth`처럼 규칙에서 그 도메인으로 바꾼다. 둘 다 하지 않으면 그 기능의 로그는 도메인 `All`에서만 보인다.
 - 도메인을 정하는 규칙은 두 대시보드의 질의 네 곳(대시보드마다 건수 그래프·로그 목록)에 똑같이 들어 있다. 규칙을 고치면 네 곳을 같이 고친다. 한 곳만 고치면 건수와 목록이 다르게 나뉜다.
@@ -692,7 +717,7 @@ printf false | terraform/scripts/put-param.sh TRACING_ENABLED
 
 ```bash
 cp .env.example .env        # 처음 한 번. 비밀번호 칸을 채운다
-docker compose up -d        # PostgreSQL, 작업 큐(ElasticMQ)
+docker compose up -d        # PostgreSQL, 작업 큐(ElasticMQ), 이미지 저장소(S3Mock)
 ./gradlew :api:bootRun      # 앱 (local 프로필)
 ```
 
