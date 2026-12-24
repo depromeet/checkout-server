@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder
 import org.springframework.web.util.UriComponentsBuilder
+import java.net.URI
 import java.time.Duration
 import java.util.UUID
 
@@ -39,6 +40,7 @@ class DevAuthController(
     private val testerLoginService: TesterLoginService,
     private val authService: AuthService,
     @Value("\${APPLE_WEB_CLIENT_ID:}") private val appleClientId: String,
+    @Value("\${KAKAO_CLIENT_ID:}") private val kakaoClientId: String,
 ) {
     @Operation(
         summary = "테스트 토큰 발급 (개발용)",
@@ -63,7 +65,7 @@ class DevAuthController(
         if (appleClientId.isBlank()) {
             throw AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "애플 로그인 값이 비어 있다(APPLE_WEB_CLIENT_ID)")
         }
-        val state = UUID.randomUUID().toString()
+        val state = newState()
         // 이름 · 이메일(scope)을 요청하지 않는다. 요청하면 애플이 콜백을 POST 로만 보낸다.
         val location = UriComponentsBuilder.fromUriString("https://appleid.apple.com/auth/authorize")
             .queryParam("client_id", "{clientId}")
@@ -72,13 +74,62 @@ class DevAuthController(
             .queryParam("response_mode", "query")
             .queryParam("state", "{state}")
             .encode()
-            .buildAndExpand(appleClientId, callbackUri(), state)
+            .buildAndExpand(appleClientId, callbackUri(APPLE_PATH), state)
             .toUri()
-        val cookie = ResponseCookie.from(STATE_COOKIE, state)
+        return redirectWithState(location, APPLE_STATE_COOKIE, APPLE_PATH, state)
+    }
+
+    /** 애플에서 돌아온 인가 코드로 실제 애플 로그인을 한다. */
+    @Hidden
+    @GetMapping("/apple/callback")
+    fun appleCallback(
+        @RequestParam(required = false) code: String?,
+        @RequestParam(required = false) state: String?,
+        @CookieValue(name = APPLE_STATE_COOKIE, required = false) expectedState: String?,
+    ): ApiResponse<LoginResponse> = login(AuthProvider.APPLE, APPLE_PATH, code, state, expectedState)
+
+    /** 카카오 로그인 화면으로 보낸다. 애플처럼 링크로 연다. */
+    @Hidden
+    @GetMapping("/kakao/login")
+    fun kakaoLogin(): ResponseEntity<Unit> {
+        if (kakaoClientId.isBlank()) {
+            throw AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "카카오 로그인 값이 비어 있다(KAKAO_CLIENT_ID)")
+        }
+        val state = newState()
+        val location = UriComponentsBuilder.fromUriString("https://kauth.kakao.com/oauth/authorize")
+            .queryParam("client_id", "{clientId}")
+            .queryParam("redirect_uri", "{redirectUri}")
+            .queryParam("response_type", "code")
+            .queryParam("state", "{state}")
+            .encode()
+            .buildAndExpand(kakaoClientId, callbackUri(KAKAO_PATH), state)
+            .toUri()
+        return redirectWithState(location, KAKAO_STATE_COOKIE, KAKAO_PATH, state)
+    }
+
+    /** 카카오에서 돌아온 인가 코드로 실제 카카오 로그인을 한다. */
+    @Hidden
+    @GetMapping("/kakao/callback")
+    fun kakaoCallback(
+        @RequestParam(required = false) code: String?,
+        @RequestParam(required = false) state: String?,
+        @CookieValue(name = KAKAO_STATE_COOKIE, required = false) expectedState: String?,
+    ): ApiResponse<LoginResponse> = login(AuthProvider.KAKAO, KAKAO_PATH, code, state, expectedState)
+
+    private fun newState(): String = UUID.randomUUID().toString()
+
+    /** 콜백에서 확인할 state 를 그 제공자의 경로에만 오는 쿠키에 남기고 로그인 화면으로 보낸다. */
+    private fun redirectWithState(
+        location: URI,
+        cookieName: String,
+        providerPath: String,
+        state: String,
+    ): ResponseEntity<Unit> {
+        val cookie = ResponseCookie.from(cookieName, state)
             .httpOnly(true)
             .secure(true)
             .sameSite("Lax")
-            .path("/api/v1/dev/apple")
+            .path(providerPath)
             .maxAge(Duration.ofMinutes(10))
             .build()
         return ResponseEntity.status(HttpStatus.FOUND)
@@ -87,27 +138,33 @@ class DevAuthController(
             .build()
     }
 
-    /** 애플에서 돌아온 인가 코드로 실제 애플 로그인을 한다. 이 브라우저가 시작한 로그인인지 state 로 확인한다. */
-    @Hidden
-    @GetMapping("/apple/callback")
-    fun appleCallback(
-        @RequestParam(required = false) code: String?,
-        @RequestParam(required = false) state: String?,
-        @CookieValue(name = STATE_COOKIE, required = false) expectedState: String?,
+    /** 이 브라우저가 시작한 로그인인지 state 로 확인한 뒤 로그인한다. 취소하고 돌아오면 인가 코드가 없다. */
+    private fun login(
+        provider: AuthProvider,
+        providerPath: String,
+        code: String?,
+        state: String?,
+        expectedState: String?,
     ): ApiResponse<LoginResponse> {
         if (code.isNullOrBlank() || state.isNullOrBlank() || state != expectedState) {
-            throw AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "애플 로그인 시험의 인가 코드가 없거나 state 가 다르다")
+            throw AppException(
+                AuthError.AUTH_INVALID_OAUTH_CODE,
+                "개발용 소셜 로그인의 인가 코드가 없거나 state 가 다르다: provider=$provider",
+            )
         }
         return ApiResponse(
-            LoginResponse.from(authService.login(AuthProvider.APPLE, OAuthAuthorization.Web(code, callbackUri()))),
+            LoginResponse.from(authService.login(provider, OAuthAuthorization.Web(code, callbackUri(providerPath)))),
         )
     }
 
-    /** 애플 콘솔의 Return URL 과 APPLE_ALLOWED_REDIRECT_URIS 에 글자 그대로 있어야 한다. */
-    private fun callbackUri(): String =
-        ServletUriComponentsBuilder.fromCurrentContextPath().path("/api/v1/dev/apple/callback").toUriString()
+    /** 제공자 콘솔과 허용 목록(APPLE_ALLOWED_REDIRECT_URIS, KAKAO_ALLOWED_REDIRECT_URIS)에 글자 그대로 있어야 한다. */
+    private fun callbackUri(providerPath: String): String =
+        ServletUriComponentsBuilder.fromCurrentContextPath().path("$providerPath/callback").toUriString()
 
     companion object {
-        private const val STATE_COOKIE = "checkout_dev_apple_state"
+        private const val APPLE_PATH = "/api/v1/dev/apple"
+        private const val KAKAO_PATH = "/api/v1/dev/kakao"
+        private const val APPLE_STATE_COOKIE = "checkout_dev_apple_state"
+        private const val KAKAO_STATE_COOKIE = "checkout_dev_kakao_state"
     }
 }

@@ -2,6 +2,8 @@ package com.depromeet.checkout.api.config
 
 import com.depromeet.checkout.infra.storage.postgresql.PostgreSqlContainerConfiguration
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Import
@@ -24,6 +26,7 @@ import kotlin.test.assertContains
         "WORKER_ENABLED=false",
         "SCHEDULER_ENABLED=false",
         "APPLE_WEB_CLIENT_ID=com.example.web",
+        "KAKAO_CLIENT_ID=kakao-key",
     ],
 )
 @Import(PostgreSqlContainerConfiguration::class)
@@ -43,9 +46,10 @@ class ForwardedHeadersTest {
         assertContains(body, "\"servers\":[{\"url\":\"https://dev.example.com\"")
     }
 
-    @Test
-    fun `프록시가 https 로 받았다고 알리면 개발용 애플 로그인의 콜백 주소가 포트 없는 https 다`() {
-        val request = HttpRequest.newBuilder(URI("http://localhost:$port/api/v1/dev/apple/login"))
+    @ParameterizedTest
+    @ValueSource(strings = ["apple", "kakao"])
+    fun `프록시가 https 로 받았다고 알리면 개발용 소셜 로그인의 콜백 주소가 포트 없는 https 다`(provider: String) {
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port/api/v1/dev/$provider/login"))
             .header("X-Forwarded-Proto", "https")
             .header("X-Forwarded-Host", "dev.example.com")
             .build()
@@ -53,6 +57,6 @@ class ForwardedHeadersTest {
         val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding())
 
         val location = URLDecoder.decode(response.headers().firstValue("Location").orElseThrow(), Charsets.UTF_8)
-        assertContains(location, "&redirect_uri=https://dev.example.com/api/v1/dev/apple/callback&")
+        assertContains(location, "&redirect_uri=https://dev.example.com/api/v1/dev/$provider/callback&")
     }
 }

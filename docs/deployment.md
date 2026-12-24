@@ -69,7 +69,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `DB_USERNAME`, `DB_PASSWORD` | 앱, Compose | DB 계정. PostgreSQL 컨테이너가 처음 뜰 때 이 계정을 만든다 |
 | `DB_NAME` | Compose | PostgreSQL 컨테이너가 처음 뜰 때 만들 DB. 서버 Compose는 `DB_URL`도 이 이름으로 만든다 |
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 앱, 서버 | 카카오 로그인 앱의 REST API 키와 클라이언트 시크릿. 이 둘과 `KAKAO_ALLOWED_REDIRECT_URIS` 중 하나라도 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 로그인만 실패한다 |
-| `KAKAO_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 카카오 콘솔에 등록한 값과 같아야 한다. 요청 값이 목록의 값과 글자 그대로 같을 때만 카카오와 교환한다 |
+| `KAKAO_ALLOWED_REDIRECT_URIS` | 앱, 서버 | 로그인 요청의 `redirectUri`로 받을 수 있는 웹 콜백 주소 목록. 쉼표로 구분한다. 카카오 콘솔에 등록한 값과 같아야 한다. 요청 값이 목록의 값과 글자 그대로 같을 때만 카카오와 교환한다. 개발 서버는 개발용 카카오 로그인의 콜백(`https://<개발 API 주소>/api/v1/dev/kakao/callback`)도 넣는다 |
 | `KAKAO_ADMIN_KEY` | 앱, 서버 | 카카오 앱 어드민 키. 탈퇴할 때 카카오 연결 끊기에 쓴다. 비어 있으면 연결 끊기를 건너뛰고 경고를 남기며, `dev`·`prod`는 시작할 때도 경고를 남긴다(기동은 한다) |
 | `APPLE_TEAM_ID` | 앱, 서버 | 애플 개발자 팀 ID. 개발 · 운영이 같다. 애플 값 다섯과 `CREDENTIAL_ENCRYPTION_KEY` 중 하나라도 비어 있거나 읽을 수 없으면 `dev` · `prod`는 기동을 멈추고, `local`은 경고를 남기고 뜨며 애플 로그인 · 알림만 503으로 실패한다 |
 | `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | 앱, 서버 | 애플 로그인용 `.p8` 키의 Key ID와, `.p8` 파일을 base64 한 줄로 바꾼 값(`base64 < 키.p8 \| tr -d '\n'`). 환경마다 다른 키를 쓴다 |

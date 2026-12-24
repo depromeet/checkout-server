@@ -28,6 +28,8 @@ class DevConfig {
                     paths.matcher(HttpMethod.POST, "/api/v1/dev/tokens"),
                     paths.matcher(HttpMethod.GET, "/api/v1/dev/apple/login"),
                     paths.matcher(HttpMethod.GET, "/api/v1/dev/apple/callback"),
+                    paths.matcher(HttpMethod.GET, "/api/v1/dev/kakao/login"),
+                    paths.matcher(HttpMethod.GET, "/api/v1/dev/kakao/callback"),
                 ),
             )
             .csrf { it.disable() }
@@ -40,7 +42,8 @@ class DevConfig {
     @Bean
     fun devTagFirst(): OpenApiCustomizer = OpenApiCustomizer { openApi ->
         val dev = Tag().name(DEV_TAG).description(
-            "운영에는 없다. 테스트 토큰을 발급하거나 [애플 로그인 시험](/api/v1/dev/apple/login) 링크로 진짜 애플 계정에 로그인한 뒤, " +
+            "운영에는 없다. 테스트 토큰을 발급하거나 [카카오 로그인](/api/v1/dev/kakao/login) · " +
+                "[애플 로그인](/api/v1/dev/apple/login) 링크로 진짜 내 계정에 로그인한 뒤, " +
                 "받은 accessToken 을 Authorize 에 넣는다.",
         )
         openApi.tags = listOf(dev) + openApi.tags.orEmpty().filter { it.name != DEV_TAG }

@@ -40,13 +40,17 @@ class OpenApiDocsTest {
     }
 
     @Test
-    fun `개발용 묶음을 맨 위에 두고 애플 로그인 시험 링크를 보인다`() {
+    fun `개발용 묶음을 맨 위에 두고 애플 · 카카오 로그인 링크를 보인다`() {
         mockMvc.perform(get("/v3/api-docs"))
             .andExpect(jsonPath("$.tags[0].name").value("개발용"))
             .andExpect(jsonPath("$.tags[0].description").value(containsString("(/api/v1/dev/apple/login)")))
+            .andExpect(jsonPath("$.tags[0].description").value(containsString("(/api/v1/dev/kakao/login)")))
             .andExpect(jsonPath("$.paths['/api/v1/dev/tokens'].post.tags[0]").value("개발용"))
             .andExpect(jsonPath("$.paths['/api/v1/dev/tokens'].post.parameters[0].schema.enum.length()").value(5))
             .andExpect(jsonPath("$.paths['/api/v1/dev/apple/callback']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/dev/kakao/callback']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/dev/members/me/daily-limits/reset'].post").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/dev/members/me/daily-limits/reset'].post.parameters").doesNotExist())
     }
 
     @Test
