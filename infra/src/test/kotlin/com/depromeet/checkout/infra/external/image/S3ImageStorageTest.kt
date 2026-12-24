@@ -16,8 +16,11 @@ import org.springframework.core.env.MapPropertySource
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
+import software.amazon.awssdk.core.exception.SdkClientException
 import software.amazon.awssdk.regions.Region
+import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 import java.net.URI
 import java.net.http.HttpClient
@@ -160,6 +163,17 @@ class S3ImageStorageTest {
     }
 
     @Test
+    fun `볼 주소를 만들 때 자격 증명을 찾지 못하면 IMAGE_UNAVAILABLE 이다`() {
+        val noCredentials = AwsCredentialsProvider { throw SdkClientException.create("자격 증명 없음") }
+        val error = S3Client.builder().region(Region.of(REGION)).credentialsProvider(noCredentials).build().use { s3 ->
+            val signer = S3ImageUrlSigner(Region.of(REGION), noCredentials)
+            assertThrows<AppException> { S3ImageStorage(s3, BUCKET, signer, FixedClock(NOW)).viewUrl(key) }
+        }
+
+        assertEquals(ImageError.IMAGE_UNAVAILABLE, error.errorCode)
+    }
+
+    @Test
     fun `서버가 꺼지면 S3 연결을 닫는다`() {
         val context = AnnotationConfigApplicationContext().apply {
             environment.propertySources.addFirst(
@@ -172,7 +186,7 @@ class S3ImageStorageTest {
                     ),
                 ),
             )
-            registerBean(Clock::class.java, Supplier { Clock.systemUTC() })
+            registerBean(Clock::class.java, Supplier { FixedClock(NOW) })
             register(S3ImageStorageConfig::class.java)
             refresh()
         }
@@ -197,7 +211,7 @@ class S3ImageStorageTest {
 
     private fun at(instant: String) = FixedClock(Instant.parse(instant))
 
-    private fun storage(clock: Clock = Clock.systemUTC(), endpoint: URI = s3MockEndpoint) =
+    private fun storage(clock: Clock = FixedClock(NOW), endpoint: URI = s3MockEndpoint) =
         S3ImageStorages.create(BUCKET, REGION, endpoint, clock)
 
     private fun get(url: String): HttpResponse<ByteArray> =
@@ -215,6 +229,7 @@ class S3ImageStorageTest {
     companion object {
         private const val BUCKET = "images"
         private const val REGION = "ap-southeast-2"
+        private val NOW = Instant.parse("2026-12-24T10:30:00Z")
         private val AMZ_DATE = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
         private val CREDENTIALS = StaticCredentialsProvider.create(AwsBasicCredentials.create("test", "test"))
         private val http = HttpClient.newHttpClient()

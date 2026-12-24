@@ -37,9 +37,9 @@ internal class S3ImageStorage(
      * 서명 시각을 정각으로 내림해, 같은 이미지는 한 시간 동안 같은 주소가 된다. 주소가 바뀌면 브라우저가 이미지를 다시 받는다.
      * 기한은 정각부터 2시간이라, 받은 주소는 1시간 넘게 열리고 2시간을 넘지 않는다.
      */
-    override fun viewUrl(key: ImageKey): String {
+    override fun viewUrl(key: ImageKey): String = call {
         val url = s3.utilities().getUrl { it.bucket(bucket).key(key.value) }.toURI()
-        return signer.sign(url, clock.instant().truncatedTo(ChronoUnit.HOURS), URL_VALID_FOR).toString()
+        signer.sign(url, clock.instant().truncatedTo(ChronoUnit.HOURS), URL_VALID_FOR).toString()
     }
 
     override fun delete(key: ImageKey) {
@@ -50,14 +50,12 @@ internal class S3ImageStorage(
     override fun close() = s3.close()
 
     /** S3 오류를 내부 예외로 바꾼다. 오류 메시지에 파일 이름이 들어 있을 수 있어 원인 예외를 붙이지 않는다. */
-    private fun call(block: () -> Unit) {
-        try {
-            block()
-        } catch (e: AwsServiceException) {
-            throw exceptionOf(e)
-        } catch (e: SdkException) {
-            throw errors.unavailable("cause=${causeName(e)}")
-        }
+    private fun <T> call(block: () -> T): T = try {
+        block()
+    } catch (e: AwsServiceException) {
+        throw exceptionOf(e)
+    } catch (e: SdkException) {
+        throw errors.unavailable("cause=${causeName(e)}")
     }
 
     /** S3 는 호출 한도 초과를 429 가 아니라 503 `SlowDown` 으로 알린다. */

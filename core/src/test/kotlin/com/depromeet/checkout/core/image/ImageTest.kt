@@ -51,4 +51,9 @@ class ImageTest {
     fun `이미지가 아닌 형식은 받지 않는다`() {
         assertThrows<IllegalArgumentException> { ImageFile(byteArrayOf(1), "text/html") }
     }
+
+    @Test
+    fun `스크립트를 담을 수 있는 SVG 는 저장할 수 없다`() {
+        assertThrows<IllegalArgumentException> { ImageFile(byteArrayOf(1), "image/svg+xml") }
+    }
 }
