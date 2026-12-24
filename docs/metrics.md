@@ -57,7 +57,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 | `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath` | 서버 |
 | `item_original_opened` | 원본 링크로 이동했을 때. 웹이 원문 열기 API(S-4)를 부른다 | `entryPath`, 채팅에서 열면 `messageId` | 서버 |
 | `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다. 실패한 답변을 다시 물어 완료되면 그때 한 번 남겨, 질문 하나에 한 번이다 | `resultCount` | 서버 |
-| `member_withdrawn` | 탈퇴가 끝났을 때(A-8). 카카오 · 애플 연결 끊기에 실패한 요청은 남기지 않는다 | 없음 | 서버 |
+| `member_withdrawn` | 탈퇴가 끝났을 때(A-8, 애플 계정 삭제 알림). 카카오 연결 끊기에 실패한 요청은 탈퇴하지 않아 남기지 않는다 | 없음 | 서버 |
 
 - `user_active`는 화면이 스스로 보내는 요청(가져오기 탭 · 컬렉션의 정리 상태 확인, 상세의 5초 재조회)과 사용자가 누른 요청을 나누지 않는다. 화면을 켜 둔 채 자정을 넘기면 다음 날 방문으로 한 번 잡힌다.
 
@@ -79,7 +79,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 ### 탈퇴 사유
 
-탈퇴 사유는 PRD COMMON-04에 따라 계정과 연결하지 않고 `analytics.withdrawal_reason`에 남긴다. 탈퇴 한 번에 한 행이고, `member_withdrawn`과 같은 때 남긴다.
+탈퇴 사유는 PRD COMMON-04에 따라 계정과 연결하지 않고 `analytics.withdrawal_reason`에 남긴다. 탈퇴 한 번에 한 행이고, `member_withdrawn`과 같은 때 남긴다. 애플 계정을 지워 탈퇴한 회원은 고른 사유가 없어 남기지 않는다.
 
 | 컬럼 | 값 |
 | --- | --- |

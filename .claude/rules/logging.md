@@ -156,7 +156,7 @@ paths:
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오 · 애플) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode`(카카오만) |
 | | 애플 연결 끊기가 실패했지만 탈퇴는 계속함. 탈퇴가 성공이라 API 실패 로그가 없고, 사람이 다시 끊어야 해 호출 한도 초과도 ERROR | ERROR + 메시지를 뺀 스택 | `[코드]`, `memberId`, `detail` |
-| | 애플 서버 알림을 받음(로그아웃시킴 · 바꿀 것 없음) | INFO | `vendorType`, `memberId`, 로그아웃이면 `count` |
+| | 애플 서버 알림을 받음(로그아웃시킴 · 탈퇴시킴 · 바꿀 것 없음) | INFO | `vendorType`, `memberId`, 로그아웃이면 `count` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |

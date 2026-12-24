@@ -12,6 +12,10 @@ import com.depromeet.checkout.core.member.OAuthToken
 import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.memberTermsService
 import com.depromeet.checkout.core.member.signedUpMember
+import com.depromeet.checkout.core.metric.BehaviorEvent
+import com.depromeet.checkout.core.metric.BehaviorEventName
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
+import com.depromeet.checkout.core.metric.FakeWithdrawalReasonRepository
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
@@ -32,6 +36,8 @@ class AppleLoginTest {
     private val memberRepository = FakeMemberRepository()
     private val refreshTokenRepository = FakeRefreshTokenRepository()
     private val apple = FakeAppleLoginClient()
+    private val events = FakeBehaviorEventRepository()
+    private val withdrawalReasons = FakeWithdrawalReasonRepository()
     private val authService = authServiceWith(memberRepository)
 
     @Test
@@ -176,17 +182,73 @@ class AppleLoginTest {
     }
 
     @Test
-    fun `연결 끊김이나 계정 삭제 알림이면 모든 기기에서 로그아웃하고 탈퇴시키지 않는다`() {
-        for (type in listOf(AppleNotificationType.CONSENT_REVOKED, AppleNotificationType.ACCOUNT_DELETED)) {
-            val memberId = signedUp()
-            authService.login(AuthProvider.APPLE, web("signup"))
-            apple.registerNotification("payload", AppleNotification(type, "apple-signup"))
+    fun `애플에서 연결만 끊었다는 알림이면 모든 기기에서 로그아웃하고 탈퇴시키지 않는다`() {
+        val memberId = signedUp()
+        authService.login(AuthProvider.APPLE, web("signup"))
 
-            authService.receiveAppleNotification("payload")
+        notify(AppleNotificationType.CONSENT_REVOKED)
 
-            assertEquals(emptyList(), refreshTokenRepository.findAll(memberId), "$type")
-            assertEquals(MemberStatus.ACTIVE, memberRepository.findById(memberId)!!.status, "$type")
+        assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
+        assertEquals(MemberStatus.ACTIVE, memberRepository.findById(memberId)!!.status)
+    }
+
+    @Test
+    fun `애플 계정을 지웠다는 알림이면 탈퇴시키고 모든 기기에서 로그아웃하고 애플 토큰을 지운다`() {
+        val memberId = signedUp()
+        authService.login(AuthProvider.APPLE, web("signup"))
+
+        notify(AppleNotificationType.ACCOUNT_DELETED)
+
+        val member = memberRepository.findById(memberId)!!
+        assertEquals(MemberStatus.WITHDRAWN, member.status)
+        assertEquals(NOW, member.withdrawnAt)
+        assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
+        val credential = memberRepository.findCredentials(memberId).single()
+        assertEquals(NOW, credential.revokedAt)
+        assertNull(credential.oauthToken)
+        // 애플 계정이 없어져 끊을 연결이 없다.
+        assertEquals(emptyList(), apple.unlinked)
+    }
+
+    @Test
+    fun `애플 계정을 지워 탈퇴하면 탈퇴 이벤트만 남기고 사유는 남기지 않는다`() {
+        val memberId = signedUp()
+
+        notify(AppleNotificationType.ACCOUNT_DELETED)
+
+        assertEquals(
+            listOf(BehaviorEvent(BehaviorEventName.MEMBER_WITHDRAWN, memberId, emptyMap(), NOW)),
+            events.all(),
+        )
+        assertEquals(emptyList(), withdrawalReasons.all())
+    }
+
+    @Test
+    fun `애플 계정 삭제 알림이 여러 번 와도 탈퇴 이벤트는 한 번만 남긴다`() {
+        signedUp()
+
+        notify(AppleNotificationType.ACCOUNT_DELETED)
+        notify(AppleNotificationType.ACCOUNT_DELETED)
+
+        assertEquals(1, events.all().size)
+    }
+
+    @Test
+    fun `애플 계정 삭제 알림을 처리하는 사이 회원이 먼저 탈퇴했으면 이벤트를 또 남기지 않는다`() {
+        val memberId = signedUp()
+        val members = object : MemberRepository by memberRepository {
+            override fun findById(id: Long): Member? {
+                val found = memberRepository.findById(id)
+                authService.withdraw(id, setOf(WithdrawalReason.OTHER))
+                return found
+            }
         }
+        apple.registerNotification("payload", AppleNotification(AppleNotificationType.ACCOUNT_DELETED, "apple-signup"))
+
+        authServiceWith(members).receiveAppleNotification("payload")
+
+        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(memberId)!!.status)
+        assertEquals(1, events.all().size)
     }
 
     @Test
@@ -216,6 +278,11 @@ class AppleLoginTest {
         }
     }
 
+    private fun notify(type: AppleNotificationType) {
+        apple.registerNotification("payload", AppleNotification(type, "apple-signup"))
+        authService.receiveAppleNotification("payload")
+    }
+
     private fun signedUp(): Long {
         apple.register("signup", "apple-signup", TOKEN)
         return authService.login(AuthProvider.APPLE, web("signup")).memberId
@@ -225,7 +292,7 @@ class AppleLoginTest {
         OAuthAuthorization.Web(code, "https://web.example.com/auth/apple/callback", name)
 
     private fun authServiceWith(members: MemberRepository) =
-        authService(listOf(FakeOAuthClient(), apple), members, refreshTokenRepository, CLOCK)
+        authService(listOf(FakeOAuthClient(), apple), members, refreshTokenRepository, CLOCK, events, withdrawalReasons)
 
     companion object {
         private val NOW = Instant.parse("2026-12-22T03:00:00Z")

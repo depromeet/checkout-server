@@ -15,6 +15,8 @@ fun authService(
     members: MemberRepository,
     refreshTokens: RefreshTokenRepository,
     clock: Clock,
+    events: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
+    withdrawalReasons: FakeWithdrawalReasonRepository = FakeWithdrawalReasonRepository(),
 ): AuthService = AuthService(
     oauthClients,
     members,
@@ -27,7 +29,7 @@ fun authService(
         clock,
     ),
     clock,
-    BehaviorEventService(FakeBehaviorEventRepository(), clock),
-    WithdrawalReasonService(FakeWithdrawalReasonRepository()),
+    BehaviorEventService(events, clock),
+    WithdrawalReasonService(withdrawalReasons),
     MemberWithdrawalService(MemberAccountService(members), refreshTokens),
 )

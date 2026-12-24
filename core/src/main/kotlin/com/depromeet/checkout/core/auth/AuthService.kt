@@ -65,21 +65,38 @@ class AuthService(
 
     /**
      * 애플 서버 알림을 처리한다. [payload] 는 애플이 서명한 JWT 다.
-     * 사용자가 애플에서 우리 앱 연결을 끊었거나 애플 계정을 지웠으면 그 회원을 모든 기기에서 로그아웃시킨다.
-     * 우리 서비스에서 탈퇴한 것은 아니라 탈퇴 처리는 하지 않는다. 탈퇴했거나 모르는 사용자의 알림은 무시한다.
+     * 사용자가 애플에서 우리 앱 연결만 끊었으면 그 회원을 모든 기기에서 로그아웃시킨다. 다시 로그인해 이어 쓸 수 있어 탈퇴시키지 않는다.
+     * 애플 계정을 지웠으면 다시 로그인할 방법이 없어 탈퇴시킨다([withdrawByAppleAccountDeletion]). 탈퇴했거나 모르는 사용자의 알림은 무시한다.
      * 우리가 탈퇴 때 연결을 끊어도 애플이 알림을 보내고, 같은 알림이 여러 번 올 수 있어 몇 번 와도 결과가 같다.
      */
     fun receiveAppleNotification(payload: String) {
         val notification = appleClient().readNotification(payload)
         val memberId = memberRepository.findActiveCredential(AuthProvider.APPLE, notification.providerUserId)?.memberId
-        val logout = notification.type == AppleNotificationType.CONSENT_REVOKED ||
-            notification.type == AppleNotificationType.ACCOUNT_DELETED
-        if (memberId == null || !logout) {
-            log.info("애플 알림을 받았지만 바꿀 것이 없어 넘어간다: vendorType={}, memberId={}", notification.type, memberId)
+        if (memberId != null && notification.type == AppleNotificationType.CONSENT_REVOKED) {
+            val deleted = tokenService.logoutAll(memberId)
+            log.info("애플 알림으로 회원을 로그아웃시켰다: vendorType={}, memberId={}, count={}", notification.type, memberId, deleted)
             return
         }
-        val deleted = tokenService.logoutAll(memberId)
-        log.info("애플 알림으로 회원을 로그아웃시켰다: vendorType={}, memberId={}, count={}", notification.type, memberId, deleted)
+        if (memberId != null &&
+            notification.type == AppleNotificationType.ACCOUNT_DELETED &&
+            withdrawByAppleAccountDeletion(memberId)
+        ) {
+            log.info("애플 알림으로 회원을 탈퇴시켰다: vendorType={}, memberId={}", notification.type, memberId)
+            return
+        }
+        log.info("애플 알림을 받았지만 바꿀 것이 없어 넘어간다: vendorType={}, memberId={}", notification.type, memberId)
+    }
+
+    /**
+     * 애플 계정을 지운 회원을 탈퇴시키고 참을 돌려준다. 그사이 이미 탈퇴했으면 아무것도 바꾸지 않고 거짓이다.
+     * 애플 계정이 없어져 끊을 연결이 없으므로 애플을 부르지 않고 저장한 애플 토큰을 지운다. 사용자가 고른 탈퇴 사유가 없어 사유는 남기지 않는다.
+     */
+    private fun withdrawByAppleAccountDeletion(memberId: Long): Boolean {
+        val member = findCredentialMember(memberId)
+        if (member.status != MemberStatus.ACTIVE) return false
+        if (!memberWithdrawalService.withdraw(member.withdraw(clock.instant()))) return false
+        behaviorEventService.record(BehaviorEventName.MEMBER_WITHDRAWN, memberId, emptyMap())
+        return true
     }
 
     /**
