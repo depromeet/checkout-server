@@ -44,11 +44,11 @@ paths:
 ## 한 사건은 한 줄
 
 - 예외를 응답이나 실패 기록으로 바꾸는 곳이 로그를 남긴다: API 는 `GlobalExceptionHandler` · `AuthenticationErrorEntryPoint`, 처리 작업은 `ProcessingJobService`, 채팅 답변은 `ChatAnswerService`.
-- 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 그 detail 을 넘긴다.
+- 예외를 던지는 쪽은 사유를 `AppException.detail`에 담고, 같은 사유로 로그를 남기지 않는다. 처리 작업은 핸들러가 `AppException`을 `JobFailure`로 감싸므로, `JobFailure`를 만들 때 링크 수집 오류는 그 detail 을 넘긴다(`linkErrorAsJobFailure`). LLM 호출 실패는 클라이언트 줄에 사유가 있어 넘기지 않는다(`llmErrorAsJobFailure`, 아래 외부 호출 실패 줄 예외).
 - 예외: 받는 쪽이 모르는 정보(외부 응답의 상태 · 오류 종류)를 detail 에 담지 못하거나, 경보 · 대시보드가 그 줄을 조회하면 던지는 쪽도 남긴다. 이때 두 줄이 같은 문구를 되풀이하지 않게 한다.
 - 예외: 외부 호출 실패 줄(`Claude 호출 실패:` 등, 아래 "경보 · 대시보드가 읽는 로그")은 대시보드가 건수를 세므로 던지는 쪽(외부 클라이언트)이 남긴다. 받는 쪽 실패 줄(채팅 답변 실패)은 어느 답변의 실패인지(`chatMessageId`) 잇기 위해 같은 사유를 `detail=`로 다시 남긴다. 처리 작업은 LLM 상세를 `JobFailure`로 넘기지 않아 작업 실패 줄에는 이 사유가 없다. 두 줄의 사유가 같아도 되고, 문구는 서로 다르게 둔다(클라이언트 줄 `Claude 호출 실패: status=…`, 상세 `Claude 호출이 실패했다: status=…`).
 - 받는 쪽 실패 로그는 detail 을 함께 남겨(`detail={}`) 한 줄로 원인을 알 수 있게 한다. 처리 작업은 `JobFailure`의 상세, 채팅 답변은 원인 `AppException`의 detail 이다.
-- 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `chatMessageId`)와 `attempt`를 남겨 서로 잇는다. 처리 작업은 그사이 다른 워커가 작업을 다시 잡았거나 API · DLQ 처리가 먼저 끝내 실패 기록이 0건이면, 실패 WARN 줄 대신 INFO 줄 `차례가 지난 실행이라 실패 기록을 버린다`가 같은 번호로 남는다. 같은 결함이 한꺼번에 터져 ERROR 가 쏟아져도 경보는 위 "원칙"의 건수 기준과 묶어 보내기로 몇 건만 온다.
+- 예외: 예상하지 못한 예외(처리 작업의 `JOB_UNEXPECTED_ERROR`, 채팅 답변의 `AppException`이 아닌 예외)는 실패 WARN 줄(재시도 · 실패로 끝냄 · 답변 실패)에 더해 스택을 붙인 ERROR 한 줄을 남긴다. 경보 `job-failed`가 WARN 줄의 `작업 실패로 끝낸다`를 읽고, 대응 표(`docs/deployment.md`)가 같은 시각의 ERROR 줄에서 스택을 보게 하기 때문이다. 두 줄 모두 `jobId`(또는 `chatMessageId`)와 `attempt`를 남겨 서로 잇는다. 처리 작업은 그사이 다른 워커가 작업을 다시 잡았거나 API · 정리 5분 마감이 먼저 끝내 실패 기록이 0건이면, 실패 WARN 줄 대신 INFO 줄 `차례가 지난 실행이라 실패 기록을 버린다`가 같은 번호로 남는다. 같은 결함이 한꺼번에 터져 ERROR 가 쏟아져도 경보는 위 "원칙"의 건수 기준과 묶어 보내기로 몇 건만 온다.
 
 ## 문구 형식
 
@@ -128,7 +128,7 @@ paths:
 - 번호는 문구의 키로 직접 남긴다. 코드에서 MDC(요청 ID)에 값을 넣지 않는다.
 - 운영은 트레이싱이 켜져 있어 Spring 이 로그 줄에 `traceId` · `spanId`를 자동으로 붙인다. 이것은 Grafana 에서 로그와 트레이스를 오가는 데만 쓴다(docs/deployment.md 7절 "트레이스"). 로그끼리는 아래 번호로 잇는다. 개발 서버 · 로컬은 트레이싱이 꺼져 있어 붙지 않는다.
 - 처리 작업은 `jobId`, 채팅 답변은 `chatMessageId`, API 요청은 `method` · `path`(+ `memberId`)로 잇는다. 그래서 API 실패 로그는 위 필수 키대로 메서드 · 경로 · 회원 번호를 남긴다. 저장물 하나의 흐름은 `savedItemId`로 모은다.
-- 외부 클라이언트(LLM · 링크 수집 · 카카오)는 어느 작업 · 메시지의 호출인지 모른다. 그래서 외부 실패 사유는 `AppException.detail`에 담고, 받는 쪽이 번호와 함께 `detail=`로 남긴다.
+- 외부 클라이언트(LLM · 링크 수집 · 카카오)는 어느 작업 · 메시지의 호출인지 모른다. 그래서 외부 실패 사유는 `AppException.detail`에 담고, 받는 쪽이 번호와 함께 `detail=`로 남긴다. 처리 작업의 LLM 호출 실패는 예외로, 사유는 클라이언트 줄에만 있다.
 
 ## 흐름별 반드시 남길 지점
 
@@ -183,13 +183,13 @@ paths:
 | 문구 `작업 실패로 끝낸다`와 `code=<코드>,` 형식(키 이름 `code`, 값 뒤 쉼표, `code`는 `detail`보다 앞), 제외하는 코드 이름. detail 안에는 `code=`를 쓰지 않는다(제외 정규식이 장애 줄까지 뺀다). 문구 `정리 5분 마감으로 끝낸다`(코드 없이 함께 센다) | 경보 `job-failed`(`user-features.yaml`) | `ProcessingJobService`, `ItemService` |
 | 문구 `Claude 크레딧·지출 한도 소진`(가운뎃점 U+00B7) | 경보 `llm-credit-exhausted` | `ClaudeLlmClient` |
 | 문구 `하루 전체 토큰 상한에 걸렸다` | 경보 `llm-global-limit` | `LlmUsageGuard` |
-| 수준 ERROR 건수 | 경보 `app-error-spike`(`rules.yaml`) | 모든 `log.error` |
+| 수준 ERROR 건수 | 경보 `app-error-spike`(`rules.yaml`) | 모든 `log.error`(트레이스 전송 로거 `io.opentelemetry.exporter.*` 제외) |
 | `[<에러 코드>] ` 머리말의 앞 단어, 없으면 스택(`error.stack_trace`)의 첫 우리 코드 프레임, 그것도 없으면 로거 패키지 이름 | 로그 대시보드의 도메인 분류(`prod-logs.json`, `dev-logs.json`). 스택을 빼면 분류가 로거 기준으로 바뀐다 | `GlobalExceptionHandler`, `AuthenticationErrorEntryPoint`, 모든 로거 |
 | 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:`), 카카오 실패는 API 실패 로그의 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`(카카오 클라이언트는 실패를 따로 로그로 남기지 않는다), 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `ExternalErrors`(카카오 상세 문장), `GlobalExceptionHandler` |
 | 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
 | 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 네 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
 
-- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 INFO 라 이 경보에 잡히지 않는다.
+- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
 - 채팅 답변 실패와 행동 이벤트 · 탈퇴 사유 기록 실패에는 경보를 두지 않는다. 사용자가 다시 묻거나 요청이 그대로 성공해, 받아도 할 일이 없기 때문이다.
 - 문구 경보는 `noDataState: OK`라 문구가 사라지면 오류 없이 울리지 않는다. 그래서 경보가 조회하는 로그 줄은
   - 출력 캡처 테스트(`OutputCaptureExtension`)로 문구와 형식을 고정하고,
