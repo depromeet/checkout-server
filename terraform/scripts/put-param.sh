@@ -17,12 +17,15 @@ env_path="/checkout/prod/env"
 type_of() {
   case "$1" in
     KAKAO_CLIENT_ID | KAKAO_CLIENT_SECRET | KAKAO_ADMIN_KEY) echo SecureString ;;
+    # 애플 .p8 키(base64 한 줄)와 DB 에 둔 애플 토큰을 암호화하는 키.
+    APPLE_PRIVATE_KEY | CREDENTIAL_ENCRYPTION_KEY) echo SecureString ;;
     ANTHROPIC_API_KEY | GEMINI_API_KEY) echo SecureString ;;
     AWS_ACCESS_KEY_ID | AWS_SECRET_ACCESS_KEY) echo SecureString ;;
     DISCORD_WEBHOOK_URL) echo SecureString ;;
     OAUTH2_PROXY_CLIENT_SECRET | OAUTH2_PROXY_COOKIE_SECRET) echo SecureString ;;
     DEV_LOKI_PASSWORD) echo SecureString ;;
     KAKAO_ALLOWED_REDIRECT_URIS) echo String ;;
+    APPLE_TEAM_ID | APPLE_KEY_ID | APPLE_WEB_CLIENT_ID | APPLE_ALLOWED_REDIRECT_URIS) echo String ;;
     GRAFANA_SITE_ADDRESS | COGNITO_DOMAIN | OAUTH2_PROXY_OIDC_ISSUER_URL | OAUTH2_PROXY_CLIENT_ID) echo String ;;
     # 운영 트레이싱을 끄는 스위치(true/false). 넣지 않으면 켜진 채다(docs/deployment.md 7절 "트레이스").
     TRACING_ENABLED | TRACING_DB_ENABLED) echo String ;;
@@ -33,6 +36,7 @@ type_of() {
 usage() {
   echo "사용: $0 <이름>" >&2
   echo "이름: KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ADMIN_KEY KAKAO_ALLOWED_REDIRECT_URIS" >&2
+  echo "      APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY" >&2
   echo "      ANTHROPIC_API_KEY GEMINI_API_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY" >&2
   echo "      DISCORD_WEBHOOK_URL" >&2
   echo "      GRAFANA_SITE_ADDRESS COGNITO_DOMAIN OAUTH2_PROXY_OIDC_ISSUER_URL OAUTH2_PROXY_CLIENT_ID" >&2
@@ -54,6 +58,11 @@ else
   IFS= read -r value || true
 fi
 [[ -n "$value" ]] || { echo "값이 비어 있다" >&2; exit 1; }
+# .p8 파일을 그대로 붙여 넣으면 첫 줄만 읽혀 키가 잘린다. base64 한 줄로 바꾼 값만 받는다.
+if [[ $name == APPLE_PRIVATE_KEY && $value == -----* ]]; then
+  echo "$name 은 .p8 파일을 base64 한 줄로 바꿔 넣는다: base64 < 키.p8 | tr -d '\n'" >&2
+  exit 1
+fi
 # 트레이싱 스위치는 true/false 만 받는다. 다른 값이면 운영 앱이 설정을 읽지 못해 뜨지 않는다.
 case "$name" in
   TRACING_ENABLED | TRACING_DB_ENABLED)

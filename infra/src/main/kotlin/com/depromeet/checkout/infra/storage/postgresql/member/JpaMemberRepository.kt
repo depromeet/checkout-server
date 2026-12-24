@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.OAuthToken
 import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAgreement
 import org.springframework.stereotype.Repository
@@ -29,11 +30,20 @@ class JpaMemberRepository(
     override fun findCredentials(memberId: Long): List<MemberCredential> =
         credentialJpaRepository.findByMemberId(memberId).map { it.toDomain() }
 
+    @Transactional
+    override fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken): Boolean =
+        credentialJpaRepository.updateActiveToken(
+            memberId,
+            provider,
+            token.encryptedRefreshToken,
+            token.clientId,
+        ) > 0
+
     override fun findSameAccountMemberIds(memberId: Long): Set<Long> =
         credentialJpaRepository.findSameAccountMemberIds(memberId).toSet()
 
     @Transactional
-    override fun withdraw(member: Member): Boolean {
+    override fun withdraw(member: Member, keepOAuthToken: Boolean): Boolean {
         val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다 id=${member.id}" }
         val updated = memberJpaRepository.updateStatusIfActive(
             member.id!!,
@@ -42,6 +52,7 @@ class JpaMemberRepository(
             member.updatedAt,
         )
         if (updated == 0) return false
+        if (!keepOAuthToken) credentialJpaRepository.clearActiveTokens(member.id!!)
         credentialJpaRepository.revokeActiveByMemberId(member.id!!, withdrawnAt)
         return true
     }

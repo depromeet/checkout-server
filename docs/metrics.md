@@ -4,7 +4,7 @@
 
 ## 1. 원칙
 
-- **내용을 넣지 않는다.** 서버 이벤트에 URL, 제목, 요약, 주제어, 메모, 채팅 질문·답변 원문, 카카오 계정 정보를 넣지 않는다. 정해진 값 중 하나인 코드와 숫자만 넣는다.
+- **내용을 넣지 않는다.** 서버 이벤트에 URL, 제목, 요약, 주제어, 메모, 채팅 질문·답변 원문, 카카오 · 애플 계정 정보를 넣지 않는다. 정해진 값 중 하나인 코드와 숫자만 넣는다.
 - **사용자는 내부 `userId`로만 가리킨다.** 탈퇴 사유는 `userId`로도 가리키지 않는다(3절 "탈퇴 사유").
 - **이벤트는 90일이 지나면 지운다.** 개인정보 처리방침에 알린 이용 기록 보관 기간이다(PRD COMMON-07). `occurred_at`에서 90일이 지난 `analytics.behavior_event` 행을 예약 작업이 하루 한 번 지운다([architecture.md](architecture.md) 8장 "예약 작업"). 그래서 2절의 지표는 최근 90일까지만 계산할 수 있다.
 - **탈퇴하거나 저장물을 삭제해도 90일까지는 이벤트를 남긴다.**
@@ -57,7 +57,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 | `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath` | 서버 |
 | `item_original_opened` | 원본 링크로 이동했을 때. 웹이 원문 열기 API(S-4)를 부른다 | `entryPath`, 채팅에서 열면 `messageId` | 서버 |
 | `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다. 실패한 답변을 다시 물어 완료되면 그때 한 번 남겨, 질문 하나에 한 번이다 | `resultCount` | 서버 |
-| `member_withdrawn` | 탈퇴가 끝났을 때(A-8). 카카오 연결 끊기에 실패한 요청은 남기지 않는다 | 없음 | 서버 |
+| `member_withdrawn` | 탈퇴가 끝났을 때(A-8, 애플 계정 삭제 알림). 카카오 연결 끊기에 실패한 요청은 탈퇴하지 않아 남기지 않는다 | 없음 | 서버 |
 
 - `user_active`는 화면이 스스로 보내는 요청(가져오기 탭 · 컬렉션의 정리 상태 확인, 상세의 5초 재조회)과 사용자가 누른 요청을 나누지 않는다. 화면을 켜 둔 채 자정을 넘기면 다음 날 방문으로 한 번 잡힌다.
 
@@ -79,7 +79,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 ### 탈퇴 사유
 
-탈퇴 사유는 PRD COMMON-04에 따라 계정과 연결하지 않고 `analytics.withdrawal_reason`에 남긴다. 탈퇴 한 번에 한 행이고, `member_withdrawn`과 같은 때 남긴다.
+탈퇴 사유는 PRD COMMON-04에 따라 계정과 연결하지 않고 `analytics.withdrawal_reason`에 남긴다. 탈퇴 한 번에 한 행이고, `member_withdrawn`과 같은 때 남긴다. 애플 계정을 지워 탈퇴한 회원은 고른 사유가 없어 남기지 않는다.
 
 | 컬럼 | 값 |
 | --- | --- |
