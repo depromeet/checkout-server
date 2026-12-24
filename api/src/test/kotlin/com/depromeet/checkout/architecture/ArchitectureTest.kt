@@ -137,6 +137,7 @@ class ArchitectureTest {
             "metric" to setOf("common", "member"),
             "item" to setOf("common", "link", "job", "member", "llm", "metric"),
             "chat" to setOf("common", "link", "member", "llm", "metric", "item"),
+            "dev" to setOf("common"),
         )
 
         private fun simpleNameOf(type: JavaClass): String = type.name.substringAfterLast('.').substringBefore('$')

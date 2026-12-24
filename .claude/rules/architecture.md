@@ -58,6 +58,7 @@
 | `auth` | `common`, `member`, `metric` |
 | `item` | `common`, `link`, `job`, `member`, `llm`, `metric` |
 | `chat` | `common`, `link`, `member`, `llm`, `metric`, `item` |
+| `dev`(개발용 API. `develop`에만 있음) | `common` |
 
 - 외부 AI 전송 동의 확인과 거절은 `MemberConsentService`로 한다(채팅 답변 포함). 회원이 없으면 401, 보낼 수 없으면 403이고, 거절 상세는 `Member.requireAiTransferAllowed`가 남긴다. 다른 기능의 서비스가 회원 저장소를 읽어 동의를 다시 판정하거나 거절을 직접 만들지 않는다.
   - 이 동의를 다루는 이름은 약관 이름(`AI_TRANSFER`)에 맞춰 `AiTransfer`로 쓴다. 약관에 동의했는지는 `aiTransferAgreed`, 활성 회원 · 필수 약관까지 보고 보내도 되는지는 `isAiTransferAllowed`다.
