@@ -541,7 +541,7 @@ erDiagram
 | event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent`, `member_withdrawn` ([metrics.md](metrics.md) 3절) |
 | member_id | bigint | N | 단순 값. 앱 코드가 도메인 테이블과 조인하지 않음 |
 | properties | jsonb | Y | `entryPath`(item_viewed · item_original_opened), `resultCount`(chat_question_sent). `reasons`가 있는 member_withdrawn 은 탈퇴 사유를 나누기 전의 행 |
-| occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각. 90일이 지난 행은 예약 작업이 하루 한 번 지운다 |
+| occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
 
 #### analytics.withdrawal_reason
 
