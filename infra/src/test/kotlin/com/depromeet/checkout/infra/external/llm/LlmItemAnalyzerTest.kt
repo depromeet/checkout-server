@@ -120,6 +120,18 @@ class LlmItemAnalyzerTest {
     }
 
     @Test
+    fun `유튜브 채널은 프롬프트에 넣고 작성자가 없는 링크는 작성자 줄을 넣지 않는다`() {
+        respond("""{"category": "기타", "summary": "", "keywords": [], "details": {}}""")
+
+        analyzer.analyze(request.copy(url = "https://www.youtube.com/watch?v=abc123def45", author = "채널 이름"))
+        analyzer.analyze(request)
+
+        val (youtube, blog) = llmClient.requests.map { it.prompt }
+        assertContains(youtube, "작성자: 채널 이름")
+        assertFalse(blog.contains("작성자"), blog)
+    }
+
+    @Test
     fun `수집한 텍스트가 없으면 요약을 지어내지 말라고 알린다`() {
         respond("""{"category": "기타", "summary": "", "keywords": [], "details": {}}""")
 

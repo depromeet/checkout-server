@@ -19,7 +19,7 @@ import java.time.Instant
 
 // 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`)의 요청 · 응답 모양과 조회 모델에서 바꾸는 함수.
 
-@Schema(description = "저장물 카드 (ItemCard). 카테고리와 원문 주소는 넣지 않는다")
+@Schema(description = "저장물 카드 (ItemCard). 카테고리는 넣지 않는다")
 data class ItemCardResponse(
     val itemId: Long,
     @Schema(
@@ -35,6 +35,11 @@ data class ItemCardResponse(
     val platform: Platform,
     @Schema(description = PLATFORM_NAME_DESCRIPTION + ". C 유형 카드가 보여 준다")
     val platformName: String?,
+    @Schema(
+        description = "저장한 원문 주소. C 유형 카드에 메모도 platformName 도 없으면 이 값을 보여 준다. " +
+            "유튜브 시작 시점은 붙이지 않는다. 원문은 상세(S-3)의 originalUrl 로 연다",
+    )
+    val originalUrl: String,
     @Schema(description = "저장한 시각")
     val savedAt: Instant,
     @Schema(description = "없으면 null. C 유형 카드가 보여 준다")
@@ -51,6 +56,7 @@ data class ItemCardResponse(
             thumbnailUrl = card.thumbnailUrl,
             platform = card.platform,
             platformName = card.platformName,
+            originalUrl = card.originalUrl,
             savedAt = card.savedAt,
             memo = card.memo,
             confirmed = card.confirmed,
@@ -204,6 +210,11 @@ data class ItemOpenRequest(
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val entryPath: String,
+    @Schema(
+        description = "관련 저장물을 누른 답변의 메시지 id(C-1 · C-3 의 답변 id). entryPath 가 CHAT 일 때 보낸다. " +
+            "없거나 null 이어도 되고, DETAIL 이면 무시한다. 내 답변인지는 확인하지 않는다",
+    )
+    val messageId: Long? = null,
 )
 
 data class ItemMemoRequest(

@@ -27,6 +27,14 @@ class FakeBehaviorEventRepository : BehaviorEventRepository {
         return !exists
     }
 
+    @Synchronized
+    override fun deleteOccurredBefore(before: Instant): Int {
+        val sizeBefore = events.size
+        events.removeAll { it.occurredAt.isBefore(before) }
+        return sizeBefore - events.size
+    }
+
     /** 테스트 확인용: 저장한 이벤트 전체. */
+    @Synchronized
     fun all(): List<BehaviorEvent> = events.toList()
 }

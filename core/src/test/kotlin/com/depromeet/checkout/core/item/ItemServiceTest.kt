@@ -411,6 +411,27 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `채팅에서 원문을 열면 답변 번호를 함께 기록한다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.CHAT, messageId = 7)
+
+        assertEquals(
+            listOf(mapOf("entryPath" to "CHAT", "messageId" to 7L)),
+            events.all().map { it.properties },
+        )
+    }
+
+    @Test
+    fun `상세에서 원문을 열면 답변 번호가 와도 기록하지 않는다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.DETAIL, messageId = 7)
+
+        assertEquals(listOf(opened(EntryPath.DETAIL)), events.all())
+    }
+
+    @Test
     fun `원문 열기에 맞지 않는 들어온 곳이면 확인만 하고 기록은 남기지 않는다`() {
         val ids = listOf(put(), put(savedAt = BASE.plusSeconds(1)))
 

@@ -96,6 +96,20 @@ class BehaviorEventServiceTest {
         assertTrue(repository.all().isEmpty())
     }
 
+    @Test
+    fun `90일이 지난 이벤트만 지우고 딱 90일이 된 이벤트는 남긴다`() {
+        val expired = NOW.minus(Duration.ofDays(90)).minusMillis(1)
+        val boundary = NOW.minus(Duration.ofDays(90))
+        listOf(expired, boundary, NOW).forEach {
+            repository.save(BehaviorEvent(BehaviorEventName.ITEM_VIEWED, MEMBER, emptyMap(), it))
+        }
+
+        val deleted = service.deleteExpired()
+
+        assertEquals(1, deleted)
+        assertEquals(listOf(boundary, NOW), repository.all().map { it.occurredAt })
+    }
+
     companion object {
         private const val MEMBER = 1L
         private val NOW = Instant.parse("2026-12-04T00:00:00Z")

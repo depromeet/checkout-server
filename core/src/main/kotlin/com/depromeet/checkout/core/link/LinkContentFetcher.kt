@@ -15,7 +15,7 @@ data class FetchedLink(
     val platform: Platform,
     val collectLevel: CollectLevel,
     val title: String?,
-    /** 작성자. 유튜브는 채널 이름이다. */
+    /** 유튜브 채널 이름. 외부 AI 로 보내므로, 다른 링크에서는 글쓴이 이름을 뽑지 않고 null 로 둔다. */
     val author: String?,
     val description: String?,
     /** 본문. 분석에만 쓰고 저장하지 않는다. */
