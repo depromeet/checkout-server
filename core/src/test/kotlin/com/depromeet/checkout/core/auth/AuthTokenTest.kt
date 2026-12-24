@@ -11,6 +11,9 @@ import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import com.depromeet.checkout.core.metric.FakeWithdrawalReasonRepository
 import com.depromeet.checkout.core.metric.WithdrawalReasonService
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
@@ -19,12 +22,14 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [TokenService] 의 토큰 발급(로그인을 거쳐)·재발급·로그아웃·만료 정리. */
+@ExtendWith(OutputCaptureExtension::class)
 class AuthTokenTest {
     private val memberRepository = FakeMemberRepository()
     private val refreshTokenRepository = FakeRefreshTokenRepository()
@@ -348,6 +353,18 @@ class AuthTokenTest {
     }
 
     @Test
+    fun `로그아웃하면 방금 재발급으로 폐기된 토큰으로도 유예 시간 안에 다시 발급받지 못한다`() {
+        val login = login()
+        val reissued = tokenService.reissue(login.tokens.refreshToken)
+
+        tokenService.logout(reissued.refreshToken)
+
+        val error = assertFailsWith<AppException> { tokenService.reissue(login.tokens.refreshToken) }
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty(), "로그아웃한 로그인의 토큰이 남았다")
+    }
+
+    @Test
     fun `모르는 토큰이나 이미 로그아웃한 토큰으로 로그아웃해도 실패하지 않는다`() {
         val login = login()
         tokenService.logout(login.tokens.refreshToken)
@@ -379,6 +396,199 @@ class AuthTokenTest {
         assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(expiredRevoked.tokens.refreshToken)))
         assertActive(live.tokens.refreshToken)
         assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(liveRevoked.tokens.refreshToken))?.revokedAt)
+    }
+
+    @Test
+    fun `웹 리프레시 토큰으로 공유 시트 세션을 발급하면 새 묶음의 토큰을 주고 웹 토큰은 그대로 둔다`() {
+        val web = login()
+
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+
+        assertEquals("access:${web.memberId}:${NOW.epochSecond}", share.accessToken)
+        assertEquals(NOW.plus(RefreshToken.VALIDITY), share.refreshTokenExpiresAt)
+        assertNotEquals(familyIdOf(web.tokens.refreshToken), familyIdOf(share.refreshToken))
+        assertActive(share.refreshToken)
+        assertActive(web.tokens.refreshToken)
+    }
+
+    @Test
+    fun `웹과 공유 시트는 각자 재발급해도 서로의 토큰을 폐기하지 않는다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+
+        val nextShare = tokenService.reissue(share.refreshToken)
+        assertActive(web.tokens.refreshToken)
+        val nextWeb = tokenService.reissue(web.tokens.refreshToken)
+
+        assertActive(nextShare.refreshToken)
+        assertActive(nextWeb.refreshToken)
+    }
+
+    @Test
+    fun `재발급으로 폐기된 웹 토큰도 유예 시간 안이면 공유 시트 세션을 발급한다`() {
+        val web = login()
+        val nextWeb = tokenService.reissue(web.tokens.refreshToken)
+
+        val share = tokenServiceAt(NOW.plus(REUSE_GRACE)).issueShareSession(web.tokens.refreshToken)
+
+        assertActive(share.refreshToken)
+        assertActive(nextWeb.refreshToken)
+    }
+
+    @Test
+    fun `폐기된 지 유예 시간이 지난 웹 토큰이면 발급을 거절만 하고 웹 로그인과 공유 시트 세션은 지우지 않는다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+        val nextWeb = tokenService.reissue(web.tokens.refreshToken)
+
+        val error = assertFailsWith<AppException> {
+            tokenServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).issueShareSession(web.tokens.refreshToken)
+        }
+
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        assertActive(nextWeb.refreshToken)
+        assertActive(share.refreshToken)
+    }
+
+    @Test
+    fun `공유 시트 토큰으로는 재발급한 뒤에도 공유 시트 세션을 발급하지 않는다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+        val nextShare = tokenService.reissue(share.refreshToken)
+
+        for (token in listOf(share.refreshToken, nextShare.refreshToken)) {
+            val error = assertFailsWith<AppException> { tokenService.issueShareSession(token) }
+            assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        }
+        assertActive(nextShare.refreshToken)
+        assertActive(web.tokens.refreshToken)
+    }
+
+    @Test
+    fun `만료됐거나 로그아웃했거나 모르는 토큰이면 공유 시트 세션을 발급하지 않는다`() {
+        val expired = login("expired")
+        val loggedOut = login("logged-out")
+        tokenService.logout(loggedOut.tokens.refreshToken)
+        val atExpiry = tokenServiceAt(NOW.plus(RefreshToken.VALIDITY))
+
+        for (token in listOf(expired.tokens.refreshToken, loggedOut.tokens.refreshToken, "not-issued-token")) {
+            val error = assertFailsWith<AppException> { atExpiry.issueShareSession(token) }
+            assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        }
+    }
+
+    @Test
+    fun `탈퇴한 회원의 토큰이면 공유 시트 세션을 발급하지 않고 그 회원의 토큰을 모두 지운다`() {
+        val web = login()
+        withdraw(web.memberId)
+
+        val error = assertFailsWith<AppException> { tokenService.issueShareSession(web.tokens.refreshToken) }
+
+        assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
+        assertTrue(refreshTokenRepository.findAll(web.memberId).isEmpty())
+    }
+
+    @Test
+    fun `같은 웹 로그인으로 다시 발급하면 이전 공유 시트 세션만 지운다`() {
+        val web = login()
+        val otherDevice = login("other-device")
+        val otherShare = tokenService.issueShareSession(otherDevice.tokens.refreshToken)
+        val old = tokenService.issueShareSession(web.tokens.refreshToken)
+        val oldNext = tokenService.reissue(old.refreshToken)
+        val nextWeb = tokenService.reissue(web.tokens.refreshToken)
+
+        val share = tokenService.issueShareSession(nextWeb.refreshToken)
+
+        assertDeleted(old.refreshToken)
+        assertDeleted(oldNext.refreshToken)
+        assertActive(share.refreshToken)
+        assertActive(nextWeb.refreshToken)
+        assertActive(otherShare.refreshToken)
+    }
+
+    @Test
+    fun `웹에서 로그아웃하면 재발급한 공유 시트 세션도 지우고 다른 기기는 그대로 둔다`() {
+        val web = login()
+        val otherDevice = login("other-device")
+        val otherShare = tokenService.issueShareSession(otherDevice.tokens.refreshToken)
+        val share = tokenService.reissue(tokenService.issueShareSession(web.tokens.refreshToken).refreshToken)
+
+        tokenService.logout(web.tokens.refreshToken)
+
+        assertDeleted(web.tokens.refreshToken)
+        assertDeleted(share.refreshToken)
+        assertActive(otherDevice.tokens.refreshToken)
+        assertActive(otherShare.refreshToken)
+        tokenService.logout(share.refreshToken)
+    }
+
+    @Test
+    fun `공유 시트 토큰으로 로그아웃하면 공유 시트 세션만 지운다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+
+        tokenService.logout(share.refreshToken)
+
+        assertDeleted(share.refreshToken)
+        assertActive(web.tokens.refreshToken)
+    }
+
+    @Test
+    fun `웹 토큰을 탈취로 보면 공유 시트 세션도 지운다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+        val nextWeb = tokenService.reissue(web.tokens.refreshToken)
+
+        assertFailsWith<AppException> {
+            tokenServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(web.tokens.refreshToken)
+        }
+
+        assertDeleted(nextWeb.refreshToken)
+        assertDeleted(share.refreshToken)
+    }
+
+    @Test
+    fun `공유 시트 토큰을 탈취로 보면 공유 시트 세션만 지우고 웹 로그인으로 다시 발급할 수 있다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+        val nextShare = tokenService.reissue(share.refreshToken)
+        val afterGrace = tokenServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
+
+        assertFailsWith<AppException> { afterGrace.reissue(share.refreshToken) }
+
+        assertDeleted(nextShare.refreshToken)
+        assertActive(web.tokens.refreshToken)
+        assertActive(afterGrace.issueShareSession(web.tokens.refreshToken).refreshToken)
+    }
+
+    @Test
+    fun `웹 로그인이 만료돼 지워진 뒤에도 공유 시트 세션은 재발급할 수 있다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+        val nextShare = tokenServiceAt(NOW.plus(Duration.ofDays(10))).reissue(share.refreshToken)
+        val afterWebExpiry = tokenServiceAt(NOW.plus(RefreshToken.VALIDITY))
+
+        afterWebExpiry.deleteExpiredRefreshTokens()
+
+        assertDeleted(web.tokens.refreshToken)
+        assertActive(afterWebExpiry.reissue(nextShare.refreshToken).refreshToken)
+    }
+
+    @Test
+    fun `공유 시트 세션을 지운 이유를 로그로 남기고 처음 발급은 남기지 않는다`(output: CapturedOutput) {
+        val web = login()
+        tokenService.issueShareSession(web.tokens.refreshToken)
+        assertFalse("공유 시트 세션을" in output.out, "지운 것이 없는데 로그를 남겼다")
+
+        tokenService.issueShareSession(web.tokens.refreshToken)
+        tokenService.logout(web.tokens.refreshToken)
+
+        assertTrue("공유 시트 세션을 다시 발급해 이전 세션을 지웠다: memberId=${web.memberId}, count=1" in output.out)
+        assertTrue("로그아웃으로 로그인 묶음을 지웠다: memberId=${web.memberId}, count=2" in output.out)
+    }
+
+    private fun assertDeleted(refreshToken: String) {
+        assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(refreshToken)), "토큰 행이 남았다")
     }
 
     private fun login(code: String = "code"): LoginResult =

@@ -78,7 +78,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `CREDENTIAL_ENCRYPTION_KEY` | 앱, 서버 | DB에 저장하는 애플 토큰을 암호화하는 키. Base64 로 32바이트(`openssl rand -base64 32`). 환경마다 다르게 만든다. 바꾸면 저장한 토큰을 풀 수 없어, 애플 회원이 다시 로그인하기 전에 탈퇴하면 애플 연결이 끊기지 않고 남는다 |
 | `JWT_SECRET` | 앱, 서버 | 액세스 토큰 서명 키(HS256). Base64 로 32바이트 이상. 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 임시 키로 뜬다(재시작하면 토큰 무효). 바꾸면 발급한 액세스 토큰이 모두 무효가 된다 |
 | `JWT_ACCESSTOKENVALIDITY` | 앱(선택) | 액세스 토큰 유효 시간(`jwt.access-token-validity`). 기본 `30m`. `24h`처럼 적는다. 개발 서버에서만 늘리려면 개발 서버 `.env`에만 넣는다. 운영 `.env`는 SSM에서 만들어 영향이 없다 |
-| `AUTH_REFRESH_TOKEN_REUSE_GRACE` | 앱(선택) | 재발급으로 폐기된 리프레시 토큰이 이 시간 안에 다시 오면 동시 재발급으로 보고 새 토큰 쌍을 준다. 지나서 오면 탈취로 보고 그 토큰과 같은 로그인 묶음의 리프레시 토큰을 지운다. 기본 `30s` |
+| `AUTH_REFRESH_TOKEN_REUSE_GRACE` | 앱(선택) | 재발급으로 폐기된 리프레시 토큰이 이 시간 안에 다시 오면 동시 재발급으로 보고 새 토큰 쌍을 준다. 지나서 오면 탈취로 보고 그 토큰과 같은 로그인 묶음의 리프레시 토큰(웹이면 거기서 나온 공유 시트 세션도)을 지운다. 공유 시트 세션 발급은 같은 시간 안이면 받고, 지나면 거절만 한다. 기본 `30s` |
 | `SQS_QUEUE_URL` | 앱, 서버 | 작업 큐 URL. 개발 서버는 `team1-dev-jobs`의 URL(6절). 로컬 기본값은 ElasticMQ의 `team1-jobs` |
 | `SQS_REGION` | 앱, 서버 | 작업 큐 리전. 개발 서버는 `ap-southeast-2`. 로컬 기본값도 `ap-southeast-2` |
 | `SQS_ENDPOINT` | 앱, 로컬 | SQS 호환 서버 주소. 있으면 그 주소에 자격 증명 없이 붙는다. 서버에서는 비운다 |

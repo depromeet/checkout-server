@@ -158,6 +158,8 @@ paths:
 | | 애플 연결 끊기가 실패했지만 탈퇴는 계속함. 탈퇴가 성공이라 API 실패 로그가 없고, 사람이 다시 끊어야 해 호출 한도 초과도 ERROR | ERROR + 메시지를 뺀 스택 | `[코드]`, `memberId`, `detail` |
 | | 애플 서버 알림을 받음(로그아웃시킴 · 탈퇴시킴 · 바꿀 것 없음) | INFO | `vendorType`, `memberId`, 로그아웃이면 `count` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
+| | 로그아웃으로 로그인 묶음을 지움. 공유 시트 로그인이 풀린 이유를 DB 로는 알 수 없어서다 | INFO | `memberId`, `count` |
+| | 공유 시트 세션을 다시 발급해 이전 세션을 지움(지운 것이 1건 이상일 때). 이전 세션이 풀린 이유를 DB 로는 알 수 없어서다 | INFO | `memberId`, 지운 토큰 `count` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
 | 탈퇴 사유 | 기록 실패 | WARN(스택 없음) | `cause`만. 사유와 `memberId`를 남기지 않는다 |

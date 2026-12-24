@@ -33,8 +33,11 @@ class FakeRefreshTokenRepository : RefreshTokenRepository {
         return true
     }
 
-    override fun delete(id: Long) {
-        tokens.remove(id)
+    override fun replaceShareSession(token: RefreshToken): Int {
+        val webFamilyId = checkNotNull(token.webFamilyId) { "공유 시트 토큰이 아니다" }
+        val deleted = deleteWhere { it.webFamilyId == webFamilyId }
+        save(token)
+        return deleted
     }
 
     override fun deleteAllByMemberId(memberId: Long): Int {
@@ -43,7 +46,8 @@ class FakeRefreshTokenRepository : RefreshTokenRepository {
         return ids.size
     }
 
-    override fun deleteAllByFamilyId(familyId: UUID): Int = deleteWhere { it.familyId == familyId }
+    override fun deleteLogin(familyId: UUID): Int =
+        deleteWhere { it.familyId == familyId || it.webFamilyId == familyId }
 
     override fun deleteExpired(now: Instant): Int = deleteWhere { !it.expiresAt.isAfter(now) }
 
