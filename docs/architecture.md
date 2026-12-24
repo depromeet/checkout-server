@@ -38,7 +38,7 @@
 | 가져오기 | 링크 단건 저장 | 기존 저장물 일괄 가져오기, 이미지 · 동영상 파일 저장(PRD 5절) |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 수집 범위와 수준은 PRD 4-1 데이터 표를 따른다 |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
-| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 실패 처리 | — |
+| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 실패 처리 | — |
 | 인증 | 카카오 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | — |
 | 탈퇴 | 카카오 연결 끊기, 로그인 수단 · 리프레시 토큰 정리. 회원 데이터는 남겨 둔다 | PRD COMMON-04의 30일 보관 뒤 삭제는 아직 없다(#190) |
 
@@ -733,7 +733,7 @@ stateDiagram-v2
   - `ProcessingJobService`: 발행 · 실행 잡기 · 실패 기록 · 재발행. 워커와 스케줄러가 부르고, 발행은 저장물 서비스(`ItemService`)도 커밋 뒤에 부른다.
   - `JobCompletionService`: 작업 완료와 결과 저장을 한 트랜잭션으로 묶는다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않아 나눴다.
 - 지표 서비스는 셋이다.
-  - `BehaviorEventService`: 행동 이벤트를 남긴다. 기록 실패는 경고 로그만 남기고 삼킨다.
+  - `BehaviorEventService`: 행동 이벤트를 남기고, 90일이 지난 것을 지운다. 기록 실패는 경고 로그만 남기고 삼킨다.
   - `WithdrawalReasonService`: 탈퇴 사유를 회원과 연결하지 않고 남긴다. `auth`가 따로 부르고, 계정과 연결하지 않는다는 PRD COMMON-04 로만 바뀌어 행동 이벤트와 나눴다. 회원 번호를 받지 않는다. 기록 실패는 원인 종류만 경고 로그로 남기고 삼킨다.
   - `UserActiveService`: 방문 이벤트(`user_active`)를 남긴다. api 의 인증 필터가 요청마다 부르므로, 오늘 남긴 회원을 메모리에 기억해 요청마다 DB 를 읽지 않는다. 하루 한 번은 저장소 조건(`BehaviorEventRepository.saveIfAbsentSince`)이 지킨다. 요청마다 부르는 쪽과 이벤트를 남기는 쪽의 책임이 달라 나눴다.
 
@@ -887,6 +887,7 @@ sequenceDiagram
 | 처음 정리 · 다시 정리를 요청하고 5분이 지나도 정리 완료가 아닌 저장물을 정리 실패로 끝냄 (`ProcessingDeadlineScheduler`, 위 정리 5분 마감) | 5초 간격 (`item.processing-deadline-check-interval`) |
 | 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
+| 일어난 지 90일이 지난 행동 이벤트 삭제 (`BehaviorEventCleanupScheduler`). 90일은 `BehaviorEventService.RETENTION` 하나에 둔다. 이벤트 이름을 가리지 않고 `occurred_at`만 보고 DELETE 한 문장으로 지운다. 이름별로 지우면 코드에서 뺀 이름의 행이 남는다 | 하루 한 번 (`metric.expired-behavior-event-cleanup-interval`) |
 
 집계는 설계 기준 규모(회원 100명, 회원당 저장물 수백 건)라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
 

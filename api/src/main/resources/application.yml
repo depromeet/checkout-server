@@ -115,12 +115,16 @@ chat:
   stale-answer-check-interval: PT10S
 
 scheduler:
-  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 정리)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
 
 auth:
   # 만료된 리프레시 토큰 행을 지우는 주기. 폐기된 행도 만료 전에는 탈취 감지에 쓰므로 남긴다.
   expired-refresh-token-cleanup-interval: P1D
+
+metric:
+  # 보관 기간이 지난 행동 이벤트를 지우는 주기. 보관 기간(90일)은 BehaviorEventService.RETENTION 에 있다.
+  expired-behavior-event-cleanup-interval: P1D
 
 server:
   # 서버에서는 Caddy 가 HTTPS 를 받아 http 로 넘긴다. 프록시가 붙인 X-Forwarded-* 로 원래 주소(https)를 알아야
