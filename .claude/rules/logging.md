@@ -155,6 +155,8 @@ paths:
 | 로그인 · 인증 · 탈퇴 | 실패 | API 실패 한 줄 | `[코드]`, `method`, `path` |
 | | 외부(카카오) 실패의 벤더 사유 | detail 에 담음 | `step`, `status`, `vendorType`, `vendorCode` |
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
+| | 로그아웃으로 로그인 묶음을 지움. 공유 시트 로그인이 풀린 이유를 DB 로는 알 수 없어서다 | INFO | `memberId`, `count` |
+| | 공유 시트 세션 발급(이전 세션 삭제 포함). 새어 나간 웹 토큰으로 발급해도 웹 쪽에 드러나지 않아서다 | INFO | `memberId`, 지운 토큰 `count` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
 | 탈퇴 사유 | 기록 실패 | WARN(스택 없음) | `cause`만. 사유와 `memberId`를 남기지 않는다 |

@@ -52,17 +52,6 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
     }
 
     @Test
-    fun `토큰 행을 지운다`() {
-        val saved = refreshTokenRepository.save(token(memberId = 1, hash = HASH_A))
-        refreshTokenRepository.save(token(memberId = 1, hash = HASH_B))
-
-        refreshTokenRepository.delete(saved.id!!)
-
-        assertNull(refreshTokenRepository.findByTokenHash(HASH_A))
-        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_B))
-    }
-
-    @Test
     fun `회원의 토큰을 폐기 여부와 무관하게 모두 지우고 다른 회원의 토큰은 남긴다`() {
         refreshTokenRepository.save(token(memberId = 1, hash = HASH_A))
         val rotated = refreshTokenRepository.save(token(memberId = 1, hash = HASH_B))
@@ -85,12 +74,57 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
         refreshTokenRepository.revoke(rotated.id!!, NOW)
         refreshTokenRepository.save(RefreshToken.create(1, HASH_C, UUID.randomUUID(), NOW))
 
-        val deleted = refreshTokenRepository.deleteAllByFamilyId(family)
+        val deleted = refreshTokenRepository.deleteLogin(family)
 
         assertEquals(2, deleted)
         assertNull(refreshTokenRepository.findByTokenHash(HASH_A))
         assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
         assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
+    }
+
+    @Test
+    fun `웹 로그인을 지우면 거기서 나온 공유 시트 세션도 지우고 다른 로그인의 것은 남긴다`() {
+        val web = UUID.randomUUID()
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_A, web, NOW))
+        refreshTokenRepository.save(shareToken(HASH_B, web))
+        refreshTokenRepository.save(shareToken(HASH_C, UUID.randomUUID()))
+
+        val deleted = refreshTokenRepository.deleteLogin(web)
+
+        assertEquals(2, deleted)
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_A))
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
+        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
+    }
+
+    @Test
+    fun `공유 시트 세션을 지우면 웹 로그인은 남긴다`() {
+        val web = UUID.randomUUID()
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_A, web, NOW))
+        val share = refreshTokenRepository.save(shareToken(HASH_B, web))
+
+        val deleted = refreshTokenRepository.deleteLogin(share.familyId)
+
+        assertEquals(1, deleted)
+        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_A))
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
+    }
+
+    @Test
+    fun `공유 시트 세션을 바꾸면 같은 웹 로그인의 이전 세션만 폐기 여부와 무관하게 지우고 새 토큰을 저장한다`() {
+        val web = UUID.randomUUID()
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_A, web, NOW))
+        val old = refreshTokenRepository.save(shareToken(HASH_B, web))
+        refreshTokenRepository.revoke(old.id!!, NOW)
+        refreshTokenRepository.save(shareToken(HASH_C, UUID.randomUUID()))
+
+        val deleted = refreshTokenRepository.replaceShareSession(shareToken(HASH_D, web))
+
+        assertEquals(1, deleted)
+        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_A))
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
+        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
+        assertEquals(web, refreshTokenRepository.findByTokenHash(HASH_D)?.webFamilyId)
     }
 
     @Test
@@ -112,6 +146,9 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
         assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
         assertNotNull(refreshTokenRepository.findByTokenHash(HASH_D)?.revokedAt)
     }
+
+    private fun shareToken(hash: String, webFamilyId: UUID) =
+        RefreshToken.create(1, hash, UUID.randomUUID(), NOW, webFamilyId)
 
     private fun token(memberId: Long, hash: String) = RefreshToken.create(memberId, hash, UUID.randomUUID(), NOW)
 

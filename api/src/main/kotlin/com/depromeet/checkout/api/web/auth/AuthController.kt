@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
-/** 로그인·애플 서버 알림·재발급·로그아웃. 토큰 없이 부른다(SecurityConfig). */
+/** 로그인·애플 서버 알림·재발급·공유 시트 세션 발급·로그아웃. 토큰 없이 부른다(SecurityConfig). */
 @Tag(name = "인증")
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -67,13 +67,30 @@ class AuthController(private val authService: AuthService, private val tokenServ
             "쓸 수 없는 토큰(만료·로그아웃·탈취 감지로 지워짐·발급한 적 없음)이면 401 AUTH_INVALID_REFRESH_TOKEN 이고 다시 로그인한다. " +
             "재발급에 이미 쓴 토큰이 30초(설정값) 안에 다시 오면 새 토큰 쌍을 주고, 지나서 오면 탈취로 보고 " +
             "그 토큰과 같은 로그인(같은 기기의 로그인 한 번)에서 이어진 리프레시 토큰을 모두 지운다. 다른 기기의 로그인은 그대로 둔다. " +
+            "웹 토큰이면 거기서 발급한 공유 시트 세션도 지우고, 공유 시트 토큰이면 웹 로그인은 그대로 둔다. " +
             "탈퇴한 회원의 토큰이면 그 회원의 리프레시 토큰을 모두 지운다.",
     )
     @PostMapping("/reissue")
     fun reissue(@Valid @RequestBody request: RefreshTokenRequest): ApiResponse<TokenResponse> =
         ApiResponse(TokenResponse.from(tokenService.reissue(request.refreshToken)))
 
-    @Operation(summary = "로그아웃", description = "리프레시 토큰을 지운다. 모르는 토큰이어도 204 다.")
+    @Operation(
+        summary = "공유 시트 세션 발급",
+        description = "앱 공유 시트가 쓸 토큰 쌍을 새로 준다. 웹의 리프레시 토큰을 보내고, 보낸 토큰은 폐기하지 않는다. " +
+            "재발급으로 폐기된 웹 토큰도 30초(설정값) 안이면 받는다. 같은 웹 로그인으로 다시 발급하면 이전 공유 시트 세션은 지운다. " +
+            "쓸 수 없는 토큰(만료·로그아웃·폐기된 지 30초가 지남·공유 시트 토큰·발급한 적 없음)이면 401 AUTH_INVALID_REFRESH_TOKEN 이고 " +
+            "웹 로그인은 지우지 않는다. 받은 토큰의 재발급과 로그아웃은 웹과 같은 API 를 쓴다. " +
+            "탈퇴한 회원의 토큰이면 그 회원의 리프레시 토큰을 모두 지운다.",
+    )
+    @PostMapping("/share-session")
+    fun issueShareSession(@Valid @RequestBody request: RefreshTokenRequest): ApiResponse<TokenResponse> =
+        ApiResponse(TokenResponse.from(tokenService.issueShareSession(request.refreshToken)))
+
+    @Operation(
+        summary = "로그아웃",
+        description = "그 리프레시 토큰의 로그인을 지운다. 웹 토큰이면 거기서 발급한 공유 시트 세션도 지우고, " +
+            "공유 시트 토큰이면 공유 시트 세션만 지운다. 다른 기기의 로그인은 그대로 둔다. 모르는 토큰이어도 204 다.",
+    )
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun logout(@Valid @RequestBody request: RefreshTokenRequest) {

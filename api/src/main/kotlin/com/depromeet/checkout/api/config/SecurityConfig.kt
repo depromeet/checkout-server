@@ -61,7 +61,7 @@ class SecurityConfig {
     }
 
     /**
-     * 인증 API(로그인·애플 서버 알림·재발급·로그아웃)에서는 Authorization 헤더를 읽지 않는다.
+     * 인증 API(로그인·애플 서버 알림·재발급·공유 시트 세션 발급·로그아웃)에서는 Authorization 헤더를 읽지 않는다.
      * 읽으면 웹이 만료된 액세스 토큰을 붙인 채 재발급을 부를 때 그 토큰 때문에 401 이 나서 재발급할 수 없다.
      */
     private fun bearerTokenResolver(): BearerTokenResolver {

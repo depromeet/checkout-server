@@ -9,6 +9,7 @@ internal fun RefreshToken.toEntity() = RefreshTokenJpaEntity(
     familyId = familyId,
     expiresAt = expiresAt,
     revokedAt = revokedAt,
+    webFamilyId = webFamilyId,
 )
 
 internal fun RefreshTokenJpaEntity.toDomain() = RefreshToken(
@@ -18,4 +19,5 @@ internal fun RefreshTokenJpaEntity.toDomain() = RefreshToken(
     familyId = familyId,
     expiresAt = expiresAt,
     revokedAt = revokedAt,
+    webFamilyId = webFamilyId,
 )

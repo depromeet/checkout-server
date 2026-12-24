@@ -207,6 +207,37 @@ class AuthControllerTest {
     }
 
     @Test
+    fun `웹 리프레시 토큰을 보내면 액세스 토큰 없이도 공유 시트 세션의 토큰 쌍을 준다`() {
+        given(tokenService.issueShareSession("web-refresh")).willReturn(TOKENS)
+
+        mockMvc
+            .perform(json(post("/api/v1/auth/share-session"), """{"refreshToken":"web-refresh"}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.accessToken").value("access"))
+            .andExpect(jsonPath("$.data.accessTokenExpiresAt").value("2026-11-21T03:30:00Z"))
+            .andExpect(jsonPath("$.data.refreshToken").value("refresh"))
+            .andExpect(jsonPath("$.data.refreshTokenExpiresAt").value("2026-12-05T03:00:00Z"))
+            .andExpect(jsonPath("$.data.memberId").doesNotExist())
+    }
+
+    @Test
+    fun `공유 시트 세션 발급에 쓸 수 없는 토큰이면 401, 토큰이 없거나 비어 있으면 400 으로 응답한다`() {
+        given(tokenService.issueShareSession("revoked"))
+            .willThrow(AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "test"))
+
+        mockMvc
+            .perform(json(post("/api/v1/auth/share-session"), """{"refreshToken":"revoked"}"""))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTH_INVALID_REFRESH_TOKEN"))
+        for (body in listOf("{}", """{"refreshToken":""}""")) {
+            mockMvc
+                .perform(json(post("/api/v1/auth/share-session"), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+    }
+
+    @Test
     fun `로그아웃하면 리프레시 토큰을 폐기하고 204 로 응답한다`() {
         mockMvc
             .perform(json(post("/api/v1/auth/logout"), """{"refreshToken":"refresh"}"""))
