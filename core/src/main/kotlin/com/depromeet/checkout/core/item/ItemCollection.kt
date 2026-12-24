@@ -9,7 +9,7 @@ import java.time.Instant
 // (`SavedItem.isInCollection`, spec `be/api-collection.md` 2절).
 
 /**
- * 저장물 카드 하나. 카테고리는 넣지 않는다. 원문 주소는 플랫폼 이름을 정하는 데만 쓰고 응답에 넣지 않는다.
+ * 저장물 카드 하나. 카테고리는 넣지 않는다.
  * 저장소는 [platformName] 을 null 로 주고, 서비스가 [withPlatformName] 으로 채운다. 등록 도메인 계산이 경계 인터페이스라서다.
  */
 data class ItemCard(

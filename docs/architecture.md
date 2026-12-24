@@ -38,7 +38,7 @@
 | 가져오기 | 링크 단건 저장 | 기존 저장물 일괄 가져오기, 이미지 · 동영상 파일 저장(PRD 5절) |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 수집 범위와 수준은 PRD 4-1 데이터 표를 따른다 |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
-| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 실패 처리 | — |
+| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 실패 처리 | — |
 | 인증 | 카카오 로그인, 애플 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | — |
 | 탈퇴 | 카카오 · 애플 연결 끊기, 로그인 수단 · 리프레시 토큰 정리. 회원 데이터는 남겨 둔다 | PRD COMMON-04의 30일 보관 뒤 삭제는 아직 없다(#190) |
 
@@ -246,7 +246,7 @@ worker      com.depromeet.checkout.worker
 - 카테고리는 테이블이 없다. `saved_item.category`에 코드 문자열을 넣고, 이름·분류 기준·카테고리별 속성 정의는 `core`의 enum에 둔다.
 - 저장물당 카테고리는 1개다. 여러 관점은 주제어(`saved_item_keyword`)가 맡는다.
 - 카테고리별 상세 정보(장소명, 유효기간 등)는 `saved_item.category_data` jsonb에 둔다. 키 정의와 검증은 코드가 한다.
-- 카테고리 8개의 구성과 이름은 PRD PROCESS-02에서 정한다(결정 필요). 바뀌어도 테이블은 그대로이고 enum과 키 정의만 바뀐다.
+- 카테고리 8개의 구성과 이름은 PRD PROCESS-02에서 정한다. 바뀌어도 테이블은 그대로이고 enum과 키 정의만 바뀐다.
 
 ### ERD
 
@@ -386,7 +386,7 @@ erDiagram
 | chat_message_reference.chat_message_id | chat_message | N : 1 | 같은 애그리거트 | 다시 묻기 때 지움 |
 | chat_message_reference.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 화면에 "삭제된 저장물" |
 | llm_usage.member_id / processing_job_id / chat_message_id | member / processing_job / chat_message | N : 1 | 다른 애그리거트 | 보관 |
-| analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관 |
+| analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관. 90일이 지난 행은 예약 작업이 지운다 |
 | analytics.excluded_member.member_id | (참조 아님) | | 분리 | 사람이 지울 때까지 보관 |
 
 ### 컬럼
@@ -543,7 +543,7 @@ erDiagram
 | --- | --- | --- | --- |
 | event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent`, `member_withdrawn` ([metrics.md](metrics.md) 3절) |
 | member_id | bigint | N | 단순 값. 앱 코드가 도메인 테이블과 조인하지 않음 |
-| properties | jsonb | Y | `entryPath`(item_viewed · item_original_opened), `resultCount`(chat_question_sent). `reasons`가 있는 member_withdrawn 은 탈퇴 사유를 나누기 전의 행 |
+| properties | jsonb | Y | `entryPath`(item_viewed · item_original_opened), `messageId`(채팅에서 연 item_original_opened. 내 답변인지 확인하지 않은 값), `resultCount`(chat_question_sent). `reasons`가 있는 member_withdrawn 은 탈퇴 사유를 나누기 전의 행 |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
 
 #### analytics.withdrawal_reason
@@ -736,7 +736,7 @@ stateDiagram-v2
   - `ProcessingJobService`: 발행 · 실행 잡기 · 실패 기록 · 재발행. 워커와 스케줄러가 부르고, 발행은 저장물 서비스(`ItemService`)도 커밋 뒤에 부른다.
   - `JobCompletionService`: 작업 완료와 결과 저장을 한 트랜잭션으로 묶는다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않아 나눴다.
 - 지표 서비스는 셋이다.
-  - `BehaviorEventService`: 행동 이벤트를 남긴다. 기록 실패는 경고 로그만 남기고 삼킨다.
+  - `BehaviorEventService`: 행동 이벤트를 남기고, 90일이 지난 것을 지운다. 기록 실패는 경고 로그만 남기고 삼킨다.
   - `WithdrawalReasonService`: 탈퇴 사유를 회원과 연결하지 않고 남긴다. `auth`가 따로 부르고, 계정과 연결하지 않는다는 PRD COMMON-04 로만 바뀌어 행동 이벤트와 나눴다. 회원 번호를 받지 않는다. 기록 실패는 원인 종류만 경고 로그로 남기고 삼킨다.
   - `UserActiveService`: 방문 이벤트(`user_active`)를 남긴다. api 의 인증 필터가 요청마다 부르므로, 오늘 남긴 회원을 메모리에 기억해 요청마다 DB 를 읽지 않는다. 하루 한 번은 저장소 조건(`BehaviorEventRepository.saveIfAbsentSince`)이 지킨다. 요청마다 부르는 쪽과 이벤트를 남기는 쪽의 책임이 달라 나눴다.
 
@@ -806,7 +806,7 @@ stateDiagram-v2
 | `EmbeddingClient` | 문장 → 검색 벡터. 저장물(`DOCUMENT`)과 질문(`QUERY`)을 나눠 모델에 맞는 형식으로 보낸다. `LlmService.embed`를 거쳐 상한 검사와 사용량 기록(EMBED)을 한다 | `external/llm/gemini`의 `GeminiEmbeddingClient`(`gemini-embedding-2`, 768차원). 받은 벡터 차원이 다르면 실패다. 응답에 토큰 수가 없으면 0으로 기록한다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제·재시도 대기 뒤 다시 받기(`retryLater`) | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다. 결과 저장이 만든 다음 작업은 서비스가 커밋 뒤 발행한다. 시작(`onStart`) · 최종 실패(`onFailed`) 때 저장물 화면 상태를 바꾼다. 최종 실패 후처리(`onFailed`)가 만든 작업은 그 ID 를 돌려받아 서비스가 바로 발행한다 | `core/item/processing`의 `AnalyzeJobHandler`(ANALYZE), `EmbedJobHandler`(EMBED). 외부 연동은 경계 인터페이스로만 하므로 core에 둔다. 서비스가 아니라 Spring 애너테이션을 붙이지 않고, 빈은 `worker/job/JobHandlerConfig`가 만든다 |
-| `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
+| `LinkContentFetcher` | 링크 → 제목·유튜브 채널 이름·설명·본문·대표 이미지와 플랫폼·수집 수준. 유튜브가 아닌 링크의 글쓴이 이름(페이지의 작성자, 블로그 주소의 아이디)은 외부 AI로 보내지 않으려고 뽑지 않는다. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
 | `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/link`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
 | `ChatAnswerer` | 질문 + 찾은 저장물 → 답변 글 + 답변에 쓴 저장물 번호. 후보 밖의 번호는 버린다. 검색 · 찾지 못함 · 최대 5개는 `ChatAnswerService`가 정한다 | `external/llm`의 `LlmChatAnswerer`. `LlmService`를 거치고 응답 타임아웃은 `llm.chat-timeout` |
 | `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/chat/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
@@ -892,6 +892,7 @@ sequenceDiagram
 | 처음 정리 · 다시 정리를 요청하고 5분이 지나도 정리 완료가 아닌 저장물을 정리 실패로 끝냄 (`ProcessingDeadlineScheduler`, 위 정리 5분 마감) | 5초 간격 (`item.processing-deadline-check-interval`) |
 | 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
+| 일어난 지 90일이 지난 행동 이벤트 삭제 (`BehaviorEventCleanupScheduler`). 90일은 `BehaviorEventService.RETENTION` 하나에 둔다. 이벤트 이름을 가리지 않고 `occurred_at`만 보고 DELETE 한 문장으로 지운다. 이름별로 지우면 코드에서 뺀 이름의 행이 남는다 | 하루 한 번 (`metric.expired-behavior-event-cleanup-interval`) |
 
 집계는 설계 기준 규모(회원 100명, 회원당 저장물 수백 건)라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
 

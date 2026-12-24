@@ -5,7 +5,7 @@ package com.depromeet.checkout.core.item
  *
  * - enum 이름은 배포 후 바꾸지 않는다. 바꾸거나 빼려면 데이터 마이그레이션이 먼저다.
  * - [displayName], [criteria], [attributes] 는 자유롭게 바꿔도 된다.
- * - 8개의 구성과 이름은 PRD PROCESS-02 에서 정한다(결정 필요).
+ * - 8개의 구성과 이름은 기획에서 정한다.
  */
 enum class Category(
     val displayName: String,

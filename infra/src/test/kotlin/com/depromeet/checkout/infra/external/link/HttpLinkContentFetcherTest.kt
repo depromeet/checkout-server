@@ -422,14 +422,13 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
-    fun `og 태그가 없으면 title·meta description·meta author를 쓴다`() {
+    fun `og 태그가 없으면 title·meta description을 쓴다`() {
         web.enqueue(html(200, PLAIN_HTML))
 
         val result = fetcher.fetch(web.url("/post/2").toString())
 
         assertEquals("문서 제목", result.title)
         assertEquals("메타 설명", result.description)
-        assertEquals("작성자 이름", result.author)
         assertNull(result.ogImageUrl)
     }
 
@@ -949,31 +948,25 @@ class HttpLinkContentFetcherTest {
         assertEquals("cause=InterruptedException", error.detail)
     }
 
+    /** 글쓴이 이름은 외부 AI 로 보내는 정보로 알리지 않았다. 작성자로 돌려주면 정리 요청에 실린다. */
     @Test
-    fun `meta author가 없으면 네이버 블로그·벨로그·티스토리 주소의 계정을 작성자로 쓴다`() {
-        val authorsByUrl = mapOf(
-            "http://blog.naver.com:${web.port}/someone/223000000000" to "someone",
-            "http://velog.io:${web.port}/@writer/my-post" to "writer",
-            "http://myblog.tistory.com:${web.port}/12" to "myblog",
-            // 주소에서 뽑는 곳은 위 세 곳뿐이다.
-            "http://brunch.co.kr:${web.port}/@writer/1" to null,
+    fun `웹 페이지에서는 meta author도 블로그 주소의 계정도 작성자로 뽑지 않는다`() {
+        val urls = listOf(
+            "http://blog.naver.com:${web.port}/someone/223000000000",
+            "http://velog.io:${web.port}/@writer/my-post",
+            "http://myblog.tistory.com:${web.port}/12",
+            "http://news.example.com:${web.port}/article/1",
         )
-        val page = "<html><head><title>제목</title></head><body>본문</body></html>"
+        val page = """<html><head><title>제목</title><meta name="author" content="글쓴이"></head><body>본문</body></html>"""
 
-        for ((url, author) in authorsByUrl) {
+        for (url in urls) {
             web.enqueue(html(200, page))
 
-            assertEquals(author, fetcher.fetch(url).author, url)
+            val result = fetcher.fetch(url)
+
+            assertEquals("제목", result.title, url)
+            assertNull(result.author, url)
         }
-    }
-
-    @Test
-    fun `meta author가 있으면 주소의 계정보다 그것을 작성자로 쓴다`() {
-        web.enqueue(html(200, """<html><head><meta name="author" content="글쓴이"></head><body>본문</body></html>"""))
-
-        val result = fetcher.fetch("http://velog.io:${web.port}/@writer/my-post")
-
-        assertEquals("글쓴이", result.author)
     }
 
     @Test
@@ -2002,7 +1995,6 @@ class HttpLinkContentFetcherTest {
               <head>
                 <title>문서 제목</title>
                 <meta name="description" content="메타 설명">
-                <meta name="author" content="작성자 이름">
               </head>
               <body><p>본문</p></body>
             </html>
