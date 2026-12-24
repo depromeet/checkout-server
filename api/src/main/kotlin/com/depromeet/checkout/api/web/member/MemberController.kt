@@ -35,11 +35,11 @@ class MemberController(private val authService: AuthService, private val memberT
 
     @Operation(
         summary = "A-8 회원 탈퇴",
-        description = "탈퇴 사유를 하나 이상 받아 탈퇴한다. 카카오 연결을 끊고 모든 기기의 리프레시 토큰을 지운다. " +
-            "탈퇴한 뒤에는 남은 액세스 토큰도 401 AUTH_UNAUTHORIZED 이고, 같은 카카오 계정으로 로그인하면 새 회원으로 가입된다. " +
+        description = "탈퇴 사유를 하나 이상 받아 탈퇴한다. 로그인한 제공자(카카오 · 애플)와의 연결을 끊고 모든 기기의 리프레시 토큰을 지운다. " +
+            "탈퇴한 뒤에는 남은 액세스 토큰도 401 AUTH_UNAUTHORIZED 이고, 같은 카카오 · 애플 계정으로 로그인하면 새 회원으로 가입된다. " +
             "데이터는 30일 보관한 뒤 지운다. 사유가 비었거나 모르는 코드면 400 INVALID_INPUT. " +
             "카카오 연결 끊기에 실패하면 아무것도 바뀌지 않고 503 AUTH_OAUTH_UNAVAILABLE(카카오 호출 한도 초과는 503 AUTH_OAUTH_RATE_LIMITED)이며, " +
-            "그대로 다시 요청할 수 있다.",
+            "그대로 다시 요청할 수 있다. 애플 연결 끊기는 실패해도 탈퇴하고 204 다.",
     )
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)

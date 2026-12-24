@@ -6,7 +6,6 @@ paths:
   - "infra/src/testFixtures/**"
   - "api/src/test/**"
   - "worker/src/test/**"
-  - "worker/src/testFixtures/**"
 ---
 
 # 테스트 규칙
@@ -27,7 +26,7 @@ paths:
 
 ## 가짜 구현과 공용 도구
 
-- 가짜 구현은 테스트 파일마다 만들지 않고 test-fixtures에 둔다. `core/src/testFixtures`에는 가짜 구현과 도메인 객체를 만드는 함수, `infra/src/testFixtures`에는 PostgreSQL 컨테이너 설정, 저장소 테스트 도우미, 외부 연동 테스트 도우미(가짜 DNS 해석기, robots.txt 요청을 페이지 요청과 나눠 답하는 가짜 HTTP 서버 Dispatcher)를 둔다.
+- 가짜 구현은 테스트 파일마다 만들지 않고 test-fixtures에 둔다. `core/src/testFixtures`에는 가짜 구현, 도메인 객체를 만드는 함수, 서비스를 조립하는 함수(`itemService` 등), 고정 시계(`FixedClock`), 다른 스레드를 기다리는 함수(`awaitUntil`), `infra/src/testFixtures`에는 PostgreSQL 컨테이너 설정, 저장소 테스트 도우미, 외부 연동 테스트 도우미(가짜 DNS 해석기, robots.txt 요청을 페이지 요청과 나눠 답하는 가짜 HTTP 서버 Dispatcher)를 둔다.
 - 가짜 구현은 실제 구현의 계약(번호 발급, 유니크 제약 위반, 없는 대상 조회)을 따른다. 테스트 전용 조회 메서드는 둬도 된다.
 - 시각은 `Clock`을 주입받아 고정한다.
   - 예외: DB 시각(`now()`)으로 판정하는 흐름(30초 지난 답변 등)을 실제 DB 테스트에서 부를 때는 넘기는 시각을 DB 에서 읽는다(`select now()`). 고정 시각은 DB 의 판정과 어긋난다.

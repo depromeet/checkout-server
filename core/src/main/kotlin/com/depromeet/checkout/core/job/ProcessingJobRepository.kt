@@ -39,7 +39,7 @@ interface ProcessingJobRepository {
     /** 전이 6(RUNNING → FAILED). 재시도할 수 없는 실패이거나 시도 횟수 상한에 닿았다. */
     fun fail(id: Long, attempt: Int, errorCode: String, errorDetail: String?, now: Instant): Int
 
-    /** 전이 7(끝나지 않은 작업 → FAILED). DLQ 로 온 메시지를 처리한다. */
+    /** 전이 7(끝나지 않은 작업 → FAILED). API 요청이나 정리 5분 마감이 남은 작업을 끝낼 때 쓴다. */
     fun failUnfinished(id: Long, errorCode: String, errorDetail: String?, now: Instant): Int
 
     /**

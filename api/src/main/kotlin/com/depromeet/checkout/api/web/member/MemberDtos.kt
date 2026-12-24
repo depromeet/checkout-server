@@ -17,11 +17,14 @@ data class TermsAgreementRequest(
 
 data class MyInfoResponse(
     val memberId: Long,
-    @Schema(description = "카카오 닉네임")
+    @Schema(description = "카카오 닉네임이나 애플이 준 이름. 없으면 기본 닉네임")
     val nickname: String,
-    @Schema(description = "로그인 방식. 지금은 KAKAO 만 나온다(애플 로그인은 준비 중)")
+    @Schema(description = "로그인 방식. KAKAO 또는 APPLE")
     val loginProvider: AuthProvider,
-    @Schema(description = "가린 카카오 이메일(@ 앞 두 글자만 남김). 카카오 이메일이 없으면 null", example = "hy****@kakao.com")
+    @Schema(
+        description = "가린 이메일(@ 앞 두 글자만 남김). 로그인 제공자가 주지 않았으면 null. 애플은 가린(릴레이) 주소일 수 있다",
+        example = "hy****@kakao.com",
+    )
     val email: String?,
     @Schema(description = "가입 시각")
     val joinedAt: Instant,
