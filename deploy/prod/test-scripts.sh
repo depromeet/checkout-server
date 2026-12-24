@@ -132,12 +132,16 @@ contains "$work/out" "KAKAO_CLIENT_ID" "write-env: 없는 선택 값은 이름�
 contains "$work/out" "앱이 뜨지 않음" "write-env: 기동에 필요한 값이 없으면 앱이 뜨지 않는다고 알림"
 grep "앱이 뜨지 않음" "$work/out" | grep -qF "KAKAO_ALLOWED_REDIRECT_URIS" || fail "write-env: 카카오 앱 정보가 없으면 기동을 막는 값으로 알림"
 grep "앱이 뜨지 않음" "$work/out" | grep -qF "KAKAO_ADMIN_KEY" && fail "write-env: 어드민 키는 기동을 막지 않음"
+for name in APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY; do
+  grep "아직 SSM 에 없는 값" "$work/out" | grep -qF "$name" || fail "write-env: 없는 애플 값($name)의 이름을 알림"
+  grep "앱이 뜨지 않음" "$work/out" | grep -qF "$name" || fail "write-env: 애플 값($name)이 없으면 기동을 막는 값으로 알림"
+done
 contains "$work/aws-args" "--with-decryption" "write-env: SecureString 을 복호화해 받음"
 [[ -z $(find "$work/srv" -name '.env*.*') ]] || fail "write-env: 임시 파일을 남기지 않음"
 
 # 기동에 필요한 값이 모두 있으면 경고하지 않는다.
 cp "$work/params" "$work/params-base"
-for name in KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS GEMINI_API_KEY; do
+for name in KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY GEMINI_API_KEY; do
   echo "/checkout/prod/env/$name${tab}value-of-$name" >>"$work/params"
 done
 run write-env.sh
@@ -493,6 +497,12 @@ done < <(grep -h -A2 '"datasource": {' "$here"/observability/grafana/dashboards*
 logs_dash=("$here/observability/grafana/dashboards/prod-logs.json" "$here/observability/grafana/dashboards-dev/dev-logs.json")
 [[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | wc -l) -eq 4 ]] || fail "grafana: 로그 대시보드 질의 네 곳에 도메인 규칙이 있음"
 [[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | sort -u | wc -l) -eq 1 ]] || fail "grafana: 도메인 규칙 네 곳이 모두 같음"
+# 로그인 연동(카카오·애플)의 로그는 member 로 묶는다. 빠지면 common 으로 가서 member 를 골라도 안 보인다.
+[[ $(grep -ohF 'external[.](kakao|apple)|security)[.]' "${logs_dash[@]}" | wc -l) -eq 4 ]] || fail "grafana: 도메인 규칙이 카카오·애플 연동 로그를 member 로 묶음"
+# 애플 연결 끊기가 실패해도 탈퇴는 성공이라 API 실패 로그가 없다. 앱이 따로 남기는 문구를 외부 API 실패 대시보드 두 개의 질의 여섯 곳이 찾는다.
+apple_unlink_log='애플 연결을 끊지 못했지만 탈퇴는 계속한다: '
+[[ $(grep -ohF '(API 요청이 실패했다|애플 연결을 끊지 못했지만 탈퇴는 계속한다): .*detail=' "$here"/observability/grafana/dashboards*/*-external-retry.json | wc -l) -eq 6 ]] || fail "grafana: 외부 API 실패 대시보드가 애플 연결 끊기 실패 로그를 셈"
+grep -qF "$apple_unlink_log" "$here/../../core/src/main/kotlin/com/depromeet/checkout/core/auth/AuthService.kt" || fail "grafana: 대시보드가 찾는 애플 연결 끊기 실패 문구가 앱에 있음"
 # 도메인 칸 목록(common·기타 뺀 값)과 규칙 안 기능 목록이 같아야 한다. 칸에만 있으면 골라도 비고, 규칙에만 있으면 그 줄이 common 으로 간다.
 rule_features=$(grep -ohE 'printf \\" %s \\" \$c\) \\"[a-z ]+\\"' "${logs_dash[0]}" | head -1 | sed -E 's/.*\$c\) \\"(.*)\\"$/\1/' | xargs || true)
 for f in "${logs_dash[@]}"; do

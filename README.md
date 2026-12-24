@@ -17,7 +17,7 @@
 - **자동 정리**: 원문을 수집해 LLM으로 요약 · 카테고리 · 주제어를 만든다
 - **컬렉션**: 현황 카드, 미확인 · 전체 · 북마크 목록, 저장물 상세
 - **채팅**: 내 저장물에서 찾아 그 안에서만 답한다
-- **계정**: 카카오 로그인, 외부 AI 전송 동의 · 철회
+- **계정**: 카카오 · 애플 로그인, 외부 AI 전송 동의 · 철회
 
 기능 정의는 [PRD](https://github.com/depromeet/checkout-spec/blob/main/PRD.md), API 스펙은 [be/](https://github.com/depromeet/checkout-spec/tree/main/be)에 있다.
 
@@ -48,7 +48,7 @@ docker compose up -d --wait          # PostgreSQL · ElasticMQ
 curl localhost:8080/actuator/health  # {"status":"UP"}
 ```
 
-- 로컬은 DB 값만 있으면 뜬다. 카카오 · LLM 키가 비면 로그인 · 정리 · 채팅만 실패한다
+- 로컬은 DB 값만 있으면 뜬다. 카카오 · 애플 · LLM 키가 비면 로그인 · 정리 · 채팅만 실패한다
 - 실제 키는 서버 파트에 묻는다. 변수 전체와 서버 설정은 [deployment.md](docs/deployment.md) 5절
 
 ```bash
@@ -76,7 +76,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 2. **작업 발행**: 오래 걸리는 일(링크 수집 · 정리 · 임베딩)은 api가 SQS에 올린다
 3. **작업 소비**: worker가 받아 처리한다. 실패하면 DB 기준으로 재시도한다
 4. **DB**: api와 worker가 같은 PostgreSQL을 쓴다
-5. **외부 호출**: LLM, 카카오 로그인, 링크 원문 수집
+5. **외부 호출**: LLM, 카카오 · 애플 로그인, 링크 원문 수집
 6. **관측**: 로그 · 지표 · 트레이스를 모으고 경보를 Discord로 보낸다
 7. **백업**: 운영 서버만 S3에 백업한다
 8. **배포**: Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다

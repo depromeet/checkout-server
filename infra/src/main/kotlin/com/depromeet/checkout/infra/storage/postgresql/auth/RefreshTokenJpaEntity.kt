@@ -22,4 +22,6 @@ class RefreshTokenJpaEntity(
     val familyId: UUID,
     val expiresAt: Instant,
     val revokedAt: Instant?,
+    /** 공유 시트 토큰이 나온 웹 로그인의 [familyId]. 웹 토큰은 null 이다. */
+    val webFamilyId: UUID?,
 )

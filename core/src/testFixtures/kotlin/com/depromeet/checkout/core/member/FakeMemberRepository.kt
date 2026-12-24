@@ -45,6 +45,14 @@ class FakeMemberRepository : MemberRepository {
     override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
         credentials.find { it.provider == provider && it.providerUserId == providerUserId && it.revokedAt == null }
 
+    override fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken): Boolean {
+        val credential = credentials.find {
+            it.memberId == memberId && it.provider == provider && it.revokedAt == null
+        } ?: return false
+        credentials[credentials.indexOf(credential)] = credential.copy(oauthToken = token)
+        return true
+    }
+
     override fun findSameAccountMemberIds(memberId: Long): Set<Long> {
         val accounts = findCredentials(memberId).map { it.provider to it.providerUserId }.toSet()
         return credentials.filter { (it.provider to it.providerUserId) in accounts }.map { it.memberId }.toSet()
@@ -57,12 +65,18 @@ class FakeMemberRepository : MemberRepository {
         return SignUpResult.SignedUp(saved)
     }
 
-    override fun withdraw(member: Member): Boolean {
+    override fun withdraw(member: Member, keepOAuthToken: Boolean): Boolean {
         val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다" }
         if (members[member.id]?.status != MemberStatus.ACTIVE) return false
         save(member)
         credentials.replaceAll {
-            if (it.memberId == member.id && it.revokedAt == null) it.copy(revokedAt = withdrawnAt) else it
+            if (it.memberId == member.id &&
+                it.revokedAt == null
+            ) {
+                it.copy(revokedAt = withdrawnAt, oauthToken = it.oauthToken.takeIf { keepOAuthToken })
+            } else {
+                it
+            }
         }
         return true
     }

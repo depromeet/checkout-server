@@ -19,15 +19,18 @@ class JpaRefreshTokenRepository(private val jpaRepository: RefreshTokenJpaReposi
     override fun revoke(id: Long, now: Instant): Boolean = jpaRepository.revoke(id, now) == 1
 
     @Transactional
-    override fun delete(id: Long) {
-        jpaRepository.deleteById(id)
+    override fun replaceShareSession(token: RefreshToken): Int {
+        val webFamilyId = checkNotNull(token.webFamilyId) { "공유 시트 토큰이 아니다" }
+        val deleted = jpaRepository.deleteAllByWebFamilyId(webFamilyId)
+        jpaRepository.saveAndFlush(token.toEntity())
+        return deleted
     }
 
     @Transactional
     override fun deleteAllByMemberId(memberId: Long): Int = jpaRepository.deleteAllByMemberId(memberId)
 
     @Transactional
-    override fun deleteAllByFamilyId(familyId: UUID): Int = jpaRepository.deleteAllByFamilyId(familyId)
+    override fun deleteLogin(familyId: UUID): Int = jpaRepository.deleteLogin(familyId)
 
     @Transactional
     override fun deleteExpired(now: Instant): Int = jpaRepository.deleteExpired(now)

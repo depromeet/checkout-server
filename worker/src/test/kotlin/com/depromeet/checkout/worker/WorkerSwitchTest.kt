@@ -32,11 +32,13 @@ import com.depromeet.checkout.core.job.processingJobService
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
+import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import com.depromeet.checkout.worker.chat.ChatAnswerRunnerConfig
 import com.depromeet.checkout.worker.job.JobReceiveLoop
 import com.depromeet.checkout.worker.job.JobWorkerConfig
+import com.depromeet.checkout.worker.schedule.BehaviorEventCleanupScheduler
 import com.depromeet.checkout.worker.schedule.ChatStaleAnswerScheduler
 import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
 import com.depromeet.checkout.worker.schedule.ProcessingDeadlineScheduler
@@ -74,13 +76,15 @@ class WorkerSwitchTest {
     private val deadlineItemService = itemService(savedItems, deadlineMembers, deadlineJobs, clock = clock)
     private val chatRepository = FakeChatRepository()
     private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
+    private val behaviorEvents = FakeBehaviorEventRepository()
+    private val behaviorEventService = BehaviorEventService(behaviorEvents, clock)
     private val chatAnswerService = ChatAnswerService(
         chatRepository,
         chatMessageRepository,
         itemSearchService(clock = clock),
         FakeChatAnswerer(),
         MemberConsentService(FakeMemberRepository()),
-        BehaviorEventService(FakeBehaviorEventRepository(), clock),
+        behaviorEventService,
         clock,
     )
 
@@ -186,6 +190,24 @@ class WorkerSwitchTest {
         assertNotNull(refreshTokenRepository.findByTokenHash(live.tokenHash))
     }
 
+    @Test
+    fun `SCHEDULER_ENABLED 가 false 면 행동 이벤트 정리 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(BehaviorEventCleanupScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 90일이 지난 행동 이벤트를 주기적으로 지운다`() {
+        behaviorEventService.record(BehaviorEventName.ITEM_VIEWED, 1, emptyMap())
+        clock.advance(Duration.ofDays(90).plusSeconds(1))
+        behaviorEventService.record(BehaviorEventName.ITEM_VIEWED, 2, emptyMap())
+
+        context("scheduler.enabled" to "true", "metric.expired-behavior-event-cleanup-interval" to "PT0.05S").use {
+            awaitUntil { behaviorEvents.all().map { it.memberId } == listOf(2L) }
+        }
+    }
+
     private fun context(vararg properties: Pair<String, String>): AnnotationConfigApplicationContext =
         AnnotationConfigApplicationContext().apply {
             val defaults = mapOf(
@@ -193,6 +215,7 @@ class WorkerSwitchTest {
                 "scheduler.enabled" to "false",
                 "job.republish-interval" to "PT1H",
                 "auth.expired-refresh-token-cleanup-interval" to "PT1H",
+                "metric.expired-behavior-event-cleanup-interval" to "PT1H",
                 "chat.answer-concurrency" to "2",
                 "chat.stale-answer-check-interval" to "PT1H",
                 "item.processing-deadline-check-interval" to "PT1H",
@@ -202,6 +225,7 @@ class WorkerSwitchTest {
             registerBean(FakeJobQueue::class.java, Supplier { jobQueue })
             registerBean(TokenService::class.java, Supplier { tokenService })
             registerBean(ChatAnswerService::class.java, Supplier { chatAnswerService })
+            registerBean(BehaviorEventService::class.java, Supplier { behaviorEventService })
             registerBean(ItemService::class.java, Supplier { deadlineItemService })
             register(
                 ChatAnswerRunnerConfig::class.java,
@@ -210,6 +234,7 @@ class WorkerSwitchTest {
                 SchedulingConfig::class.java,
                 JobRepublishScheduler::class.java,
                 RefreshTokenCleanupScheduler::class.java,
+                BehaviorEventCleanupScheduler::class.java,
                 ProcessingDeadlineScheduler::class.java,
             )
             refresh()

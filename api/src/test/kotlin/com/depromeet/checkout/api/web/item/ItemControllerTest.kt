@@ -94,6 +94,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.recent[0].thumbnailUrl").value("https://img.example.com/55.png"))
             .andExpect(jsonPath("$.data.recent[0].platform").value("NOTION"))
             .andExpect(jsonPath("$.data.recent[0].platformName").value("노션"))
+            .andExpect(jsonPath("$.data.recent[0].originalUrl").value("https://www.notion.so/55"))
             .andExpect(jsonPath("$.data.recent[0].savedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.recent[0].memo").value("주말"))
             .andExpect(jsonPath("$.data.recent[0].confirmed").value(false))
@@ -127,6 +128,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.count").value(null as Any?))
             .andExpect(jsonPath("$.data.items[0].itemId").value(55))
             .andExpect(jsonPath("$.data.items[0].cardType").value("C"))
+            .andExpect(jsonPath("$.data.items[0].originalUrl").value("https://www.notion.so/55"))
             .andExpect(jsonPath("$.data.nextCursor").value(next.encode()))
     }
 
@@ -511,6 +513,29 @@ class ItemControllerTest {
             .andExpect(status().isNoContent)
 
         verify(itemService).open(42, 55, EntryPath.CHAT)
+    }
+
+    @Test
+    fun `S-4 원문 열기는 채팅 답변 번호를 함께 넘긴다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":7}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT, 7)
+    }
+
+    @Test
+    fun `S-4 답변 번호가 null 이면 없는 것과 같다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":null}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT, null)
+    }
+
+    @Test
+    fun `S-4 답변 번호가 숫자가 아니면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":"abc"}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
     }
 
     @Test
