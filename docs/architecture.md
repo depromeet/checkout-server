@@ -245,7 +245,7 @@ worker      com.depromeet.checkout.worker
 - 카테고리는 테이블이 없다. `saved_item.category`에 코드 문자열을 넣고, 이름·분류 기준·카테고리별 속성 정의는 `core`의 enum에 둔다.
 - 저장물당 카테고리는 1개다. 여러 관점은 주제어(`saved_item_keyword`)가 맡는다.
 - 카테고리별 상세 정보(장소명, 유효기간 등)는 `saved_item.category_data` jsonb에 둔다. 키 정의와 검증은 코드가 한다.
-- 카테고리 8개의 구성과 이름은 PRD PROCESS-02에서 정한다(결정 필요). 바뀌어도 테이블은 그대로이고 enum과 키 정의만 바뀐다.
+- 카테고리 8개의 구성과 이름은 PRD PROCESS-02에서 정한다. 바뀌어도 테이블은 그대로이고 enum과 키 정의만 바뀐다.
 
 ### ERD
 
