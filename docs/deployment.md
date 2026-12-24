@@ -85,7 +85,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. ISO-8601. 기본 5분 |
 | `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true`. 서버에서는 `compose.yaml`이 정한다(`app`은 `false`, `worker`는 `true`). `.env`에 있어도 `compose.yaml` 값이 쓰인다 |
 | `WORKER_CONCURRENCY` | 앱(선택) | 동시에 처리하는 작업 수. 링크 수집의 웹 페이지 연결 풀 크기도 이 값을 쓴다. 기본 4 |
-| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
+| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 정리)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
 | `ANTHROPIC_API_KEY` | 앱, 서버 | 기본 LLM(Claude) API 키. `GEMINI_API_KEY`와 둘 다 있으면 Claude를 쓰고 Claude 크레딧이 소진되면 Gemini로 넘어간다. 하나만 있으면 그 벤더만 쓰고 기동 때 비어 있는 키 이름을 경고로 남긴다. 둘 다 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 LLM 호출만 실패한다 |
 | `ANTHROPIC_MODEL` | 앱(선택) | Claude 모델 이름. 기본 `claude-haiku-5-5` |
 | `GEMINI_API_KEY` | 앱, 서버 | 대체 LLM(Gemini) API 키. 어느 키가 있을 때 어떤 벤더를 쓰는지는 `ANTHROPIC_API_KEY` 행과 같다 |
