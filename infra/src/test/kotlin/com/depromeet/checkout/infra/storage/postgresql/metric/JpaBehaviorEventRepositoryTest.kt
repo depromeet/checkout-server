@@ -33,6 +33,25 @@ class JpaBehaviorEventRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `답변 번호를 jsonb 숫자로 저장한다`() {
+        behaviorEventRepository.save(
+            BehaviorEvent(
+                BehaviorEventName.ITEM_ORIGINAL_OPENED,
+                1,
+                mapOf("entryPath" to "CHAT", "messageId" to 7L),
+                NOW,
+            ),
+        )
+
+        val row = jdbcTemplate.queryForMap(
+            "select jsonb_typeof(properties -> 'messageId') as type, " +
+                "(properties ->> 'messageId')::bigint as message_id from analytics.behavior_event",
+        )
+        assertEquals("number", row["type"])
+        assertEquals(7L, row["message_id"])
+    }
+
+    @Test
     fun `그 시각 이후에 같은 회원의 같은 이벤트가 없으면 저장한다`() {
         val saved = behaviorEventRepository.saveIfAbsentSince(userActive(1, NOW), DAY_START)
 
