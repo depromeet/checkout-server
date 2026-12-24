@@ -48,6 +48,46 @@ class ItemReclassifyResultTest {
     }
 
     @Test
+    fun `대기 중이든 실행 중이든 끝나지 않은 재분류는 재분류 중이고 5분이 지나면 분류 중 오류다`() {
+        val itemId = reclassified()
+        val item = items.findById(itemId)!!
+        val member = members.findById(memberId)
+        val job = jobs.findById(reclassifyJobId(itemId))!!
+
+        listOf(JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING).forEach { status ->
+            val unfinished = job.copy(status = status)
+            assertEquals(
+                ReclassifyProgress(inProgress = true, result = null),
+                ReclassifyProgress.of(item, unfinished, member, NOW),
+                "$status",
+            )
+            assertEquals(
+                ReclassifyProgress(inProgress = false, result = LastReclassifyResult.ERROR),
+                ReclassifyProgress.of(item, unfinished, member, NOW.plus(ReclassifyTimeLimit.LIMIT)),
+                "$status",
+            )
+            assertEquals(
+                NOW.plus(ReclassifyTimeLimit.LIMIT),
+                ReclassifyTimeLimit.lastClassifiedAt(unfinished, member, NOW),
+                "$status",
+            )
+        }
+    }
+
+    @Test
+    fun `실행 중인 재분류도 철회하면 결과 없이 끝날 작업으로 본다`() {
+        val itemId = reclassified()
+        val jobId = reclassifyJobId(itemId)
+        jobs.start(jobId, NOW, NOW)
+        withdraw()
+
+        val job = jobs.findById(jobId)!!
+        assertEquals(JobStatus.RUNNING, job.status)
+        assertEquals(true, ReclassifyTimeLimit.endedByWithdrawal(job, members.findById(memberId), NOW))
+        assertNull(service.detail(memberId, itemId).reclassifyResult)
+    }
+
+    @Test
     fun `재분류가 끝났는데 미분류면 못 찾음이고 메모를 고치기 전에는 다시 요청할 수 없다`() {
         val itemId = reclassified()
         finish(itemId)
@@ -124,7 +164,7 @@ class ItemReclassifyResultTest {
     @Test
     fun `동의 철회로 결과 없이 끝난 재분류는 결과가 없다`() {
         val itemId = reclassified()
-        jobs.failUnfinished(reclassifyJobId(itemId), AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, null, NOW)
+        jobs.failUnfinished(reclassifyJobId(itemId), ItemJobError.RECLASSIFY_WITHDRAWN.name, null, NOW)
 
         assertNull(service.detail(memberId, itemId).reclassifyResult)
     }
@@ -233,7 +273,7 @@ class ItemReclassifyResultTest {
 
         val old = jobs.findById(oldJobId)!!
         assertEquals(JobStatus.FAILED, old.status)
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT, old.lastErrorCode)
+        assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT.name, old.lastErrorCode)
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
         assertNull(service.detail(memberId, itemId).reclassifyResult)
     }
@@ -273,7 +313,7 @@ class ItemReclassifyResultTest {
 
         val old = jobs.findById(oldJobId)!!
         assertEquals(JobStatus.FAILED, old.status)
-        assertEquals(AnalyzeJobHandler.ERROR_RECLASSIFY_WITHDRAWN, old.lastErrorCode)
+        assertEquals(ItemJobError.RECLASSIFY_WITHDRAWN.name, old.lastErrorCode)
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
     }
 
@@ -334,7 +374,7 @@ class ItemReclassifyResultTest {
         clock.advance(Duration.ofSeconds(30))
         jobs.failUnfinished(
             reclassifyJobId(itemId),
-            AnalyzeJobHandler.ERROR_RECLASSIFY_TIME_LIMIT,
+            ItemJobError.RECLASSIFY_TIME_LIMIT.name,
             null,
             clock.instant(),
         )

@@ -94,14 +94,14 @@ class MemberTest {
     fun `필수 약관에 모두 동의한 회원은 외부 AI 로 보낼 수 있다`() {
         val member = Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW))
 
-        assertTrue(member.canSendToExternalAi())
+        assertTrue(member.isAiTransferAllowed())
     }
 
     @Test
     fun `필수 약관 동의가 남은 회원은 외부 AI 로 보낼 수 없다`() {
         val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW)))
 
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -110,7 +110,7 @@ class MemberTest {
             termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER),
         )
 
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -119,7 +119,7 @@ class MemberTest {
 
         assertEquals(setOf(TermsType.AI_TRANSFER), member.missingRequiredTerms())
         assertFalse(member.aiTransferAgreed())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -127,16 +127,16 @@ class MemberTest {
         val base = Member.create("나현", null, NOW)
         val cases = mapOf(
             base.copy(termsAgreements = requiredAgreed(NOW)) to null,
-            base.copy(termsAgreements = otherRequiredAgreed(NOW)) to ExternalAiRefusalReason.REQUIRED_TERMS_MISSING,
+            base.copy(termsAgreements = otherRequiredAgreed(NOW)) to AiTransferRefusalReason.REQUIRED_TERMS_MISSING,
             base.copy(termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER)) to
-                ExternalAiRefusalReason.AI_TRANSFER_WITHDRAWN,
+                AiTransferRefusalReason.AI_TRANSFER_WITHDRAWN,
             base.copy(termsAgreements = requiredAgreed(NOW)).withdraw(LATER) to
-                ExternalAiRefusalReason.MEMBER_NOT_ACTIVE,
+                AiTransferRefusalReason.MEMBER_NOT_ACTIVE,
         )
 
         for ((member, reason) in cases) {
-            assertEquals(reason, member.externalAiRefusalReason(), member.termsAgreements.toString())
-            assertEquals(reason == null, member.canSendToExternalAi())
+            assertEquals(reason, member.aiTransferRefusalReason(), member.termsAgreements.toString())
+            assertEquals(reason == null, member.isAiTransferAllowed())
         }
     }
 
@@ -147,24 +147,39 @@ class MemberTest {
             termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER),
         )
 
-        val error = assertFailsWith<AppException> { member.requireExternalAiAllowed() }
+        val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=AI_TRANSFER_WITHDRAWN missing=[]", error.detail)
+        assertEquals("외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=AI_TRANSFER_WITHDRAWN, missing=", error.detail)
     }
 
     @Test
     fun `필수 약관 동의가 남은 회원의 거절 상세는 이유와 남은 약관을 남긴다`() {
         val member = Member.create("나현", null, NOW).copy(id = 7, termsAgreements = otherRequiredAgreed(NOW))
 
-        val error = assertFailsWith<AppException> { member.requireExternalAiAllowed() }
+        val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=REQUIRED_TERMS_MISSING missing=[AI_TRANSFER]", error.detail)
+        assertEquals(
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=REQUIRED_TERMS_MISSING, missing=AI_TRANSFER",
+            error.detail,
+        )
+    }
+
+    @Test
+    fun `거절 상세는 남은 약관이 여럿이면 공백 없는 쉼표로 이어 키 사이 구분과 겹치지 않는다`() {
+        val member = Member.create("나현", null, NOW).copy(id = 7)
+
+        val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
+
+        assertEquals(
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=REQUIRED_TERMS_MISSING, missing=SERVICE,PRIVACY,AI_TRANSFER",
+            error.detail,
+        )
     }
 
     @Test
     fun `외부 AI 로 보낼 수 있는 회원은 거절하지 않는다`() {
-        Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW)).requireExternalAiAllowed()
+        Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW)).requireAiTransferAllowed()
     }
 
     @Test
@@ -184,7 +199,7 @@ class MemberTest {
         )
 
         assertEquals(setOf(TermsType.AI_TRANSFER), member.missingRequiredTerms())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -198,9 +213,9 @@ class MemberTest {
         val added = member.newTermsAgreements(setOf(TermsType.AI_TRANSFER), LATER.plusSeconds(60))
 
         assertEquals(emptySet(), member.missingRequiredTerms())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
         assertEquals(listOf(agreed(TermsType.AI_TRANSFER, LATER.plusSeconds(60))), added)
-        assertTrue(member.copy(termsAgreements = member.termsAgreements + added).canSendToExternalAi())
+        assertTrue(member.copy(termsAgreements = member.termsAgreements + added).isAiTransferAllowed())
     }
 
     @Test
@@ -212,7 +227,7 @@ class MemberTest {
 
         assertEquals(setOf(TermsType.AI_TRANSFER), member.missingRequiredTerms())
         assertFalse(member.aiTransferAgreed())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -232,7 +247,7 @@ class MemberTest {
                 agreed(TermsType.AI_TRANSFER, LATER.plusSeconds(60)),
         )
 
-        assertTrue(member.canSendToExternalAi())
+        assertTrue(member.isAiTransferAllowed())
     }
 
     @Test
@@ -258,7 +273,7 @@ class MemberTest {
         val member = Member.create("나현", null, NOW)
             .copy(termsAgreements = requiredAgreed(NOW), status = MemberStatus.WITHDRAWN, withdrawnAt = LATER)
 
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test

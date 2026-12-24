@@ -125,7 +125,7 @@ class ItemRetryKeepCollectionTest {
         service.retry(memberId, itemId)
 
         assertEquals(JobStatus.FAILED, jobs.findById(first.id!!)!!.status)
-        assertEquals(AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, jobs.findById(first.id!!)!!.lastErrorCode)
+        assertEquals(ItemJobError.RETRY_WITHDRAWN.name, jobs.findById(first.id!!)!!.lastErrorCode)
         assertEquals(2, service.limits(memberId).retry.used)
         assertEquals(ItemRetryState.IN_PROGRESS, service.detail(memberId, itemId).retry)
     }
@@ -289,7 +289,7 @@ class ItemRetryKeepCollectionTest {
 
     /**
      * 다시 정리의 정리 작업이 진행 중이고 메모 벡터 작업이 대기 중인 상태를 만든다. 가장 최근 정리 작업을 처음 읽은 직후에 정리 작업이
-     * 끝나(DONE) 다시 정리가 대기 중인 메모 벡터 작업으로 넘어간다([embedFinishesProcessing]). 처음부터 끝까지 다시 정리하는 중이다.
+     * 끝나(DONE) 다시 정리가 대기 중인 메모 벡터 작업으로 넘어간다(`embedFinishesProcessing`). 처음부터 끝까지 다시 정리하는 중이다.
      */
     private fun handOverToMemoEmbedRightAfterReadingLatestAnalyze(itemId: Long) {
         val retry = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.RETRY, NOW))!!
@@ -314,7 +314,7 @@ class ItemRetryKeepCollectionTest {
     /** 워커가 작업을 먼저 끝낸다. 철회한 다시 정리를 결과 없이 끝내는 것을 흉내 낸다. */
     private fun endByWorker(jobId: Long, now: Instant) {
         val attempt = jobs.start(jobId, now, now) ?: return
-        jobs.fail(jobId, attempt, AnalyzeJobHandler.ERROR_RETRY_WITHDRAWN, null, now)
+        jobs.fail(jobId, attempt, ItemJobError.RETRY_WITHDRAWN.name, null, now)
     }
 
     private fun withdraw() = appendAiTransfer(TermsAction.WITHDRAWN)

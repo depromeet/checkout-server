@@ -33,6 +33,25 @@ class JpaBehaviorEventRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `답변 번호를 jsonb 숫자로 저장한다`() {
+        behaviorEventRepository.save(
+            BehaviorEvent(
+                BehaviorEventName.ITEM_ORIGINAL_OPENED,
+                1,
+                mapOf("entryPath" to "CHAT", "messageId" to 7L),
+                NOW,
+            ),
+        )
+
+        val row = jdbcTemplate.queryForMap(
+            "select jsonb_typeof(properties -> 'messageId') as type, " +
+                "(properties ->> 'messageId')::bigint as message_id from analytics.behavior_event",
+        )
+        assertEquals("number", row["type"])
+        assertEquals(7L, row["message_id"])
+    }
+
+    @Test
     fun `그 시각 이후에 같은 회원의 같은 이벤트가 없으면 저장한다`() {
         val saved = behaviorEventRepository.saveIfAbsentSince(userActive(1, NOW), DAY_START)
 
@@ -93,6 +112,42 @@ class JpaBehaviorEventRepositoryTest : StorageTest() {
         assertEquals(1, saved.count { it })
         assertEquals(1, count("user_active", 1))
     }
+
+    @Test
+    fun `기준 시각보다 먼저 일어난 이벤트만 이름과 상관없이 지운다`() {
+        val before = NOW.minusSeconds(60)
+        BehaviorEventName.entries.forEach {
+            behaviorEventRepository.save(BehaviorEvent(it, 1, emptyMap(), before.minusMillis(1)))
+        }
+        behaviorEventRepository.save(userActive(2, before))
+        behaviorEventRepository.save(userActive(3, NOW))
+
+        val deleted = behaviorEventRepository.deleteOccurredBefore(before)
+
+        assertEquals(BehaviorEventName.entries.size, deleted)
+        assertEquals(listOf(2L, 3L), remainingMemberIds())
+    }
+
+    /** 코드에서 뺀 이벤트 이름의 행이 보관 기간을 넘겨 남지 않는다. */
+    @Test
+    fun `코드에 없는 이름의 이벤트도 지운다`() {
+        jdbcTemplate.update(
+            "insert into analytics.behavior_event (event_name, member_id, occurred_at) values (?, ?, ?::timestamptz)",
+            "removed_event",
+            1,
+            NOW.minusSeconds(1).toString(),
+        )
+
+        val deleted = behaviorEventRepository.deleteOccurredBefore(NOW)
+
+        assertEquals(1, deleted)
+        assertEquals(emptyList(), remainingMemberIds())
+    }
+
+    private fun remainingMemberIds(): List<Long> =
+        jdbcTemplate.query("select member_id from analytics.behavior_event order by member_id") { rs, _ ->
+            rs.getLong("member_id")
+        }
 
     private fun userActive(memberId: Long, occurredAt: Instant) =
         BehaviorEvent(BehaviorEventName.USER_ACTIVE, memberId, emptyMap(), occurredAt)

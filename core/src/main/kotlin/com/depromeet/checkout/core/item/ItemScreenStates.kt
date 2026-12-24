@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.KoreanDay
+import com.depromeet.checkout.core.link.CollectLevel
 import java.time.Instant
 
 // 컬렉션 · 가져오기 화면이 그리는 저장물 상태(spec `be/api-collection.md`, `be/api-import.md`). 값을 정하는 규칙은 core 에 둔다.

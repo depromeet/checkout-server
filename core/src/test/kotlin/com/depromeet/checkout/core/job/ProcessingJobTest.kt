@@ -21,6 +21,26 @@ class ProcessingJobTest {
         }
     }
 
+    @Test
+    fun `끝나지 않은 상태는 대기 · 발행 · 실행 중이다`() {
+        val active = setOf(JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING)
+
+        assertEquals(active, JobStatus.entries.filter { it.isActive }.toSet())
+        assertEquals(active, JobStatus.ACTIVE)
+    }
+
+    @Test
+    fun `정리 사유는 처음 정리 · 다시 정리이고 자동 분류 사유는 재분류 · 메모 자동 분류다`() {
+        assertEquals(
+            setOf(JobReason.INITIAL, JobReason.RETRY),
+            JobReason.entries.filter { it.isProcessing }.toSet(),
+        )
+        assertEquals(
+            setOf(JobReason.CATEGORY_CHANGED, JobReason.MEMO_CLASSIFY),
+            JobReason.entries.filter { it.isAutoClassify }.toSet(),
+        )
+    }
+
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")
     }

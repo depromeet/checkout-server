@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import java.time.Instant
 
 /**
@@ -55,8 +57,14 @@ data class SavedItem(
         require(version >= 0) { "version 은 0 이상이다" }
     }
 
+    /** [memberId] 회원의 저장물인지. 지웠는지는 보지 않는다. */
+    fun isOwnedBy(memberId: Long): Boolean = this.memberId == memberId
+
+    /** 지우지 않은 저장물인지. */
+    fun isAlive(): Boolean = deletedAt == null
+
     /** 사용자가 카테고리를 직접 고를 수 있는지. 정리 완료 · 정리 실패만 된다(PRD PROCESS-02). */
-    fun canChooseCategory(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
+    fun canChooseCategory(): Boolean = processStatus in CATEGORY_CHANGEABLE
 
     /**
      * 재분류 대상인지. 정리가 끝났고 미분류('링크만' 포함)이거나 AI 가 기타로 분류한 저장물이다(PRD PROCESS-02).
@@ -118,14 +126,14 @@ data class SavedItem(
     fun keepsCollectionOnRetry(): Boolean = processStatus == ProcessStatus.FAILED && category != null
 
     /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 저장물은 상세에 들어가지 않는다. */
-    fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
+    fun canEditMemo(): Boolean = processStatus in MEMO_EDITABLE
 
     /**
      * 컬렉션(S-1 · S-2)에 들어가는지. 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이다(spec `be/api-collection.md` 2절, INSIGHT-01).
      * 정리 실패 저장물은 메모 자동 분류나 직접 고르기로 카테고리가 생기면 정리 실패인 채로 들어간다. 지웠는지 · 누구 것인지는 보지 않는다.
      */
     fun isInCollection(): Boolean =
-        processStatus == ProcessStatus.DONE || (processStatus == ProcessStatus.FAILED && category != null)
+        processStatus == ProcessStatus.DONE || (category != null && processStatus in COLLECTED_WITH_CATEGORY)
 
     /**
      * 가져오기 정리 상태 목록(I-2)의 [filter] 에 들어가는지. 지웠는지 · 누구 것인지는 보지 않는다.
@@ -143,6 +151,23 @@ data class SavedItem(
         const val OG_IMAGE_URL_MAX = 2048
         const val CODE_MAX = 30
         private val HASH_PATTERN = Regex("^[0-9a-f]{64}$")
+
+        // 아래 셋은 지금 값이 같지만 서로 다른 규칙이라 합치지 않는다. 저장소 구현도 이 값을 쓴다.
+
+        /** 메모를 쓸 수 있는 처리 상태([canEditMemo]). 정리 전 · 정리 중에는 쓸 수 없다(S-6 409). */
+        val MEMO_EDITABLE: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
+
+        /** 카테고리를 직접 고를 수 있는 처리 상태([canChooseCategory]). 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */
+        val CATEGORY_CHANGEABLE: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
+
+        /**
+         * 카테고리가 있으면 컬렉션에 들어가는 처리 상태([isInCollection]). 가져오기 목록은 이 상태의 카테고리 있는 저장물을 뺀다.
+         * 정리 완료는 카테고리가 없어도 컬렉션에 들어가므로, 이 값만으로 컬렉션을 정하지 않는다.
+         */
+        val COLLECTED_WITH_CATEGORY: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
+
+        /** 정리가 끝나지 않은(정리 전 · 정리 중) 처리 상태. 채팅의 "정리 중인 저장물이 있는지"([MemberItemState])가 쓴다. */
+        val BEING_PROCESSED: Set<ProcessStatus> = setOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING)
 
         /** 저장 요청에서 만든다. 처리 상태는 PENDING, 분석 결과는 비어 있다. 제목은 지원하지 않는 링크의 사이트 이름만 미리 넣는다. */
         fun create(
@@ -185,11 +210,6 @@ data class SavedItem(
         )
     }
 }
-
-enum class Platform { YOUTUBE, BLOG, NOTION, OTHER }
-
-/** 링크에서 얼마나 받는지(scope.md "플랫폼별 수집 수준"). 플랫폼이 아니라 수집 경로로 정해서, 같은 플랫폼도 주소에 따라 다르다. */
-enum class CollectLevel { AUTO, PARTIAL, LINK_MEMO }
 
 /** 화면에 보이는 처리 상태. 최초 처리와 재시도만 반영한다. */
 enum class ProcessStatus { PENDING, PROCESSING, DONE, FAILED }

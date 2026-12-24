@@ -3,9 +3,6 @@ package com.depromeet.checkout.infra.storage.postgresql.chat
 import com.depromeet.checkout.core.chat.ChatMessageFailCode
 import com.depromeet.checkout.core.chat.ChatMessageRole
 import com.depromeet.checkout.core.chat.ChatMessageStatus
-import com.depromeet.checkout.core.item.CollectLevel
-import com.depromeet.checkout.core.item.Platform
-import com.depromeet.checkout.core.item.ProcessStatus
 import jakarta.persistence.LockModeType
 import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
@@ -36,20 +33,6 @@ interface ChatJpaRepository : JpaRepository<ChatJpaEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update ChatJpaEntity c set c.deletedAt = :now where c.id = :id and c.deletedAt is null")
     fun markDeleted(@Param("id") id: Long, @Param("now") now: Instant): Int
-
-    @Query("select count(s) > 0 from SavedItemJpaEntity s where s.memberId = :memberId and s.deletedAt is null")
-    fun existsSavedItem(@Param("memberId") memberId: Long): Boolean
-
-    @Query(
-        """
-        select count(s) > 0 from SavedItemJpaEntity s
-        where s.memberId = :memberId and s.deletedAt is null and s.processStatus in :statuses
-        """,
-    )
-    fun existsSavedItemIn(
-        @Param("memberId") memberId: Long,
-        @Param("statuses") statuses: Collection<ProcessStatus>,
-    ): Boolean
 }
 
 interface ChatMessageJpaRepository : JpaRepository<ChatMessageJpaEntity, Long> {
@@ -139,31 +122,7 @@ interface ChatMessageReferenceJpaRepository : JpaRepository<ChatMessageReference
     @Query("delete from ChatMessageReferenceJpaEntity r where r.chatMessageId = :chatMessageId")
     fun deleteByChatMessage(@Param("chatMessageId") chatMessageId: Long): Int
 
-    @Query(
-        """
-        select new com.depromeet.checkout.infra.storage.postgresql.chat.ChatAnswerReferenceRow(
-            r.chatMessageId, r.savedItemId, r.cited, s.createdAt, s.title, s.memo, s.originalUrl,
-            s.platform, s.collectLevel, s.videoStartSeconds, s.deletedAt
-        )
-        from ChatMessageReferenceJpaEntity r join SavedItemJpaEntity s on s.id = r.savedItemId
-        where r.chatMessageId in :chatMessageIds
-        order by r.chatMessageId, r.sortOrder
-        """,
-    )
-    fun findAnswerReferences(@Param("chatMessageIds") chatMessageIds: Collection<Long>): List<ChatAnswerReferenceRow>
+    fun findByChatMessageIdInOrderByChatMessageIdAscSortOrderAsc(
+        chatMessageIds: Collection<Long>,
+    ): List<ChatMessageReferenceJpaEntity>
 }
-
-/** 관련 저장물과 지금 저장물 값을 조인한 한 줄. */
-data class ChatAnswerReferenceRow(
-    val chatMessageId: Long,
-    val savedItemId: Long,
-    val cited: Boolean,
-    val savedAt: Instant,
-    val title: String?,
-    val memo: String?,
-    val originalUrl: String,
-    val platform: Platform,
-    val collectLevel: CollectLevel,
-    val videoStartSeconds: Int?,
-    val deletedAt: Instant?,
-)

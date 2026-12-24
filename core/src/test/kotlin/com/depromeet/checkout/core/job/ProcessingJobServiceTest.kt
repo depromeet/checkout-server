@@ -2,7 +2,7 @@ package com.depromeet.checkout.core.job
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.LinkError
+import com.depromeet.checkout.core.link.LinkError
 import com.depromeet.checkout.core.llm.LlmError
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -60,7 +60,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `재시도할 수 있는 실패면 QUEUED 로 돌리고 메시지를 지우지 않는다`() {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.failure = jobFailure("LINK_TIMEOUT", retryable = true)
 
         service.process(jobQueue.receive(1).single())
 
@@ -73,7 +73,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `재시도할 수 있는 실패면 재시도 대기 뒤에 다시 받도록 큐에 알린다`() {
         publishedJob()
-        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.failure = jobFailure("LINK_TIMEOUT", retryable = true)
         val message = jobQueue.receive(1).single()
 
         service.process(message)
@@ -84,7 +84,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `다시 받을 시점을 바꾸지 못해도 작업은 다시 시도할 차례로 남는다`() {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.failure = jobFailure("LINK_TIMEOUT", retryable = true)
         jobQueue.retryLaterFailure = JobQueueException("작업 큐 재시도 예약 실패", IllegalStateException())
 
         service.process(jobQueue.receive(1).single())
@@ -96,7 +96,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `시도 횟수 상한에 닿은 실패는 다시 받도록 알리지 않는다`() {
         publishedJob()
-        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.failure = jobFailure("LINK_TIMEOUT", retryable = true)
 
         repeat(settings.maxAttempts) {
             service.process(jobQueue.receive(1).single())
@@ -109,7 +109,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `재시도할 수 없는 실패면 FAILED 로 끝내고 메시지를 지운다`() {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+        handler.failure = jobFailure("LINK_NOT_FOUND", retryable = false)
 
         service.process(jobQueue.receive(1).single())
 
@@ -120,7 +120,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `시도 횟수 상한에 닿으면 재시도할 수 있는 실패라도 FAILED 로 끝낸다`() {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.failure = jobFailure("LINK_TIMEOUT", retryable = true)
 
         repeat(settings.maxAttempts) {
             service.process(jobQueue.receive(1).single())
@@ -141,7 +141,7 @@ class ProcessingJobServiceTest {
 
         val saved = jobRepository.findById(job.id!!)!!
         assertEquals(JobStatus.QUEUED, saved.status)
-        assertEquals(ProcessingJobService.ERROR_UNEXPECTED, saved.lastErrorCode)
+        assertEquals(JobServiceError.JOB_UNEXPECTED_ERROR.name, saved.lastErrorCode)
     }
 
     @Test
@@ -185,7 +185,7 @@ class ProcessingJobServiceTest {
 
         val saved = jobRepository.findById(job.id)!!
         assertEquals(JobStatus.FAILED, saved.status)
-        assertEquals(ProcessingJobService.ERROR_HANDLER_MISSING, saved.lastErrorCode)
+        assertEquals(JobServiceError.JOB_HANDLER_MISSING.name, saved.lastErrorCode)
     }
 
     @Test
@@ -377,7 +377,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `FAILED 로 끝나면 실패를 알린다`() {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+        handler.failure = jobFailure("LINK_NOT_FOUND", retryable = false)
 
         service.process(jobQueue.receive(1).single())
 
@@ -387,7 +387,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `실패 후처리가 이어지는 작업을 만들면 바로 발행한다`() {
         publishedJob()
-        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+        handler.failure = jobFailure("LINK_NOT_FOUND", retryable = false)
         handler.nextJobsOnFailed = { listOf(newJob().id!!, newJob().id!!) }
         jobQueue.published.clear()
 
@@ -401,7 +401,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `다시 시도할 실패면 실패를 알리지 않는다`() {
         publishedJob()
-        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.failure = jobFailure("LINK_TIMEOUT", retryable = true)
 
         service.process(jobQueue.receive(1).single())
 
@@ -411,7 +411,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `재시도 로그는 WARN 으로 저장물 번호 · 원인 · 상세를 함께 남긴다`(output: CapturedOutput) {
         val job = publishedJob()
-        handler.failure = JobFailure(
+        handler.failure = jobFailure(
             "LLM_UNAVAILABLE",
             retryable = true,
             detail = "status=503",
@@ -434,7 +434,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `실패로 끝낸 로그는 경보 job-failed 가 찾는 문구와 code 형식을 지킨다`(output: CapturedOutput) {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_UNAVAILABLE", retryable = false, detail = "status=503")
+        handler.failure = jobFailure("LINK_UNAVAILABLE", retryable = false, detail = "status=503")
 
         service.process(jobQueue.receive(1).single())
 
@@ -454,7 +454,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `사용자 쪽에서 끝난 코드의 실패 로그는 경보 job-failed 의 제외 조건에 걸린다`(output: CapturedOutput) {
         publishedJob()
-        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+        handler.failure = jobFailure("LINK_NOT_FOUND", retryable = false)
 
         service.process(jobQueue.receive(1).single())
 
@@ -475,7 +475,7 @@ class ProcessingJobServiceTest {
         assertTrue(
             line.endsWith(
                 "예상하지 못한 예외로 작업이 실패했다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=1, " +
-                    "code=${ProcessingJobService.ERROR_UNEXPECTED}",
+                    "code=${JobServiceError.JOB_UNEXPECTED_ERROR.name}",
             ),
             line,
         )
@@ -488,7 +488,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `재시도 기록이 0건이면 다시 시도한다 대신 차례가 지난 실행으로 남긴다`(output: CapturedOutput) {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+        handler.failure = jobFailure("LINK_TIMEOUT", retryable = true)
         handler.duringHandle = { overtakenByAnotherWorker(job) }
 
         service.process(jobQueue.receive(1).single())
@@ -504,7 +504,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `실패 기록이 0건이면 작업 실패로 끝낸다 대신 차례가 지난 실행으로 남긴다`(output: CapturedOutput) {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_UNAVAILABLE", retryable = false)
+        handler.failure = jobFailure("LINK_UNAVAILABLE", retryable = false)
         handler.duringHandle = { overtakenByAnotherWorker(job) }
 
         service.process(jobQueue.receive(1).single())
@@ -584,7 +584,7 @@ class ProcessingJobServiceTest {
     @Test
     fun `실패 후처리 실패 로그는 WARN 으로 저장물 번호와 원인 코드를 남긴다`(output: CapturedOutput) {
         val job = publishedJob()
-        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+        handler.failure = jobFailure("LINK_NOT_FOUND", retryable = false)
         handler.onFailedFailure = AppException(LlmError.LLM_UNAVAILABLE, "status=503")
 
         service.process(jobQueue.receive(1).single())
@@ -599,7 +599,7 @@ class ProcessingJobServiceTest {
         val job = publishedJob()
         // 링크 수집기의 AppException detail 을 JobFailure 에 넘긴 실패 모양.
         val cause = AppException(LinkError.LINK_UNAVAILABLE, "status=503")
-        handler.failure = JobFailure(cause.errorCode.name, retryable = false, detail = cause.detail, cause = cause)
+        handler.failure = jobFailure(cause.errorCode.name, retryable = false, detail = cause.detail, cause = cause)
 
         service.process(jobQueue.receive(1).single())
 
@@ -630,7 +630,7 @@ class ProcessingJobServiceTest {
         assertTrue(
             line.endsWith(
                 "작업 실패로 끝낸다: jobId=${job.id}, savedItemId=${job.savedItemId}, attempt=${settings.maxAttempts}, " +
-                    "code=${ProcessingJobService.ERROR_UNEXPECTED}, cause=IllegalStateException, detail=IllegalStateException",
+                    "code=${JobServiceError.JOB_UNEXPECTED_ERROR.name}, cause=IllegalStateException, detail=IllegalStateException",
             ),
             line,
         )

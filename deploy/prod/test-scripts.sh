@@ -43,7 +43,8 @@ FAKE
 # 가짜 docker. compose exec 로 오는 pg_dump 는 $FAKE/dump 를 출력, pg_restore 는 $FAKE/restore-fail 이 있으면 실패.
 #   compose pull app: 받은 태그(셸의 APP_IMAGE_TAG)를 $FAKE/pulled-tag 에 남김. $FAKE/pull-fail 이 있으면 실패
 #   compose up: 그때 .env 의 APP_IMAGE_TAG 줄을 $FAKE/up-env 에 남김
-#   caddy 안의 wget(앱 상태 확인): $FAKE/health-down 이 있으면 DOWN
+#   caddy 안의 wget(app · worker 상태 확인): $FAKE/health-down 이 있으면 둘 다, $FAKE/worker-down 이 있으면 worker 만 DOWN,
+#     $FAKE/worker-flap 이 있으면 app 은 첫 확인만 DOWN, worker 는 첫 확인만 UP
 #   postgres 안의 psql(스키마 확인, SQL 은 표준 입력): $FAKE/db-empty 면 t, $FAKE/db-check-fail 이면 실패, 아니면 f
 cat >"$work/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -57,8 +58,14 @@ case "$*" in
     if [[ -f $FAKE/db-empty ]]; then echo t; else echo f; fi ;;
   *pg_restore*) cat >/dev/null; [[ ! -f $FAKE/restore-fail ]] ;;
   "compose pull app") [[ ! -f $FAKE/pull-fail ]] && echo "$APP_IMAGE_TAG" >"$FAKE/pulled-tag" ;;
-  "compose up -d --no-deps app") grep '^APP_IMAGE_TAG=' .env >"$FAKE/up-env" ;;
-  *"exec -T caddy wget"*) if [[ -f $FAKE/health-down ]]; then echo '{"status":"DOWN"}'; else echo '{"status":"UP"}'; fi ;;
+  "compose up -d --no-deps app worker") grep '^APP_IMAGE_TAG=' .env >"$FAKE/up-env" ;;
+  *"exec -T caddy wget"*)
+    svc=app; [[ $* == *worker:8080* ]] && svc=worker
+    seen=0; [[ -f $FAKE/seen-$svc ]] && seen=1; touch "$FAKE/seen-$svc"
+    down=0
+    [[ -f $FAKE/health-down || ( -f $FAKE/worker-down && $svc == worker ) ]] && down=1
+    [[ -f $FAKE/worker-flap && ( ( $svc == app && $seen == 0 ) || ( $svc == worker && $seen == 1 ) ) ]] && down=1
+    if ((down)); then echo '{"status":"DOWN"}'; else echo '{"status":"UP"}'; fi ;;
   *) echo "fake docker: 모르는 명령 $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -125,12 +132,16 @@ contains "$work/out" "KAKAO_CLIENT_ID" "write-env: 없는 선택 값은 이름�
 contains "$work/out" "앱이 뜨지 않음" "write-env: 기동에 필요한 값이 없으면 앱이 뜨지 않는다고 알림"
 grep "앱이 뜨지 않음" "$work/out" | grep -qF "KAKAO_ALLOWED_REDIRECT_URIS" || fail "write-env: 카카오 앱 정보가 없으면 기동을 막는 값으로 알림"
 grep "앱이 뜨지 않음" "$work/out" | grep -qF "KAKAO_ADMIN_KEY" && fail "write-env: 어드민 키는 기동을 막지 않음"
+for name in APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY; do
+  grep "아직 SSM 에 없는 값" "$work/out" | grep -qF "$name" || fail "write-env: 없는 애플 값($name)의 이름을 알림"
+  grep "앱이 뜨지 않음" "$work/out" | grep -qF "$name" || fail "write-env: 애플 값($name)이 없으면 기동을 막는 값으로 알림"
+done
 contains "$work/aws-args" "--with-decryption" "write-env: SecureString 을 복호화해 받음"
 [[ -z $(find "$work/srv" -name '.env*.*') ]] || fail "write-env: 임시 파일을 남기지 않음"
 
 # 기동에 필요한 값이 모두 있으면 경고하지 않는다.
 cp "$work/params" "$work/params-base"
-for name in KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS GEMINI_API_KEY; do
+for name in KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY GEMINI_API_KEY; do
   echo "/checkout/prod/env/$name${tab}value-of-$name" >>"$work/params"
 done
 run write-env.sh
@@ -318,7 +329,7 @@ cmp -s "$work/srv/.env" "$work/env-deploy-before" || fail "deploy: 이미지를 
 lacks "$work/docker-args" "compose up" "deploy: 이미지를 받지 못하면 앱을 다시 띄우지 않음"
 rm -f "$work/pull-fail"
 
-# 성공: 덤프 → 새 값으로 받기 → .env 의 APP_IMAGE_TAG 만 바꿈 → 앱만 다시 띄움 → 상태 확인.
+# 성공: 덤프 → 새 값으로 받기 → .env 의 APP_IMAGE_TAG 만 바꿈 → app · worker 만 다시 띄움 → 둘 다 상태 확인.
 rm -f "$work/backup-called"
 run deploy.sh "$new_ref"
 [[ $status -eq 0 ]] || fail "deploy: 성공 ($(cat "$work/out"))"
@@ -329,8 +340,9 @@ contains "$work/srv/.env" "APP_IMAGE_TAG='$new_ref'" "deploy: .env 의 APP_IMAGE
 [[ $(grep -c '^APP_IMAGE_TAG=' "$work/srv/.env") -eq 1 ]] || fail "deploy: APP_IMAGE_TAG 는 한 줄"
 [[ $(grep -v '^APP_IMAGE_TAG=' "$work/srv/.env") == "$(grep -v '^APP_IMAGE_TAG=' "$work/env-deploy-before")" ]] || fail "deploy: 다른 값은 그대로 둠"
 [[ $(file_mode "$work/srv/.env") == 600 ]] || fail "deploy: .env 권한은 600"
-contains "$work/docker-args" "compose up -d --no-deps app" "deploy: 앱만 다시 띄움"
-contains "$work/docker-args" "http://app:8080/actuator/health" "deploy: 서버 안에서 앱 상태를 봄"
+contains "$work/docker-args" "compose up -d --no-deps app worker" "deploy: app · worker 를 같은 이미지로 함께 다시 띄움(DB·Caddy 는 그대로)"
+contains "$work/docker-args" "http://app:8080/actuator/health" "deploy: 서버 안에서 app 상태를 봄"
+contains "$work/docker-args" "http://worker:8080/actuator/health" "deploy: 서버 안에서 worker 상태를 봄"
 contains "$work/out" "deploy.sh $old_ref" "deploy: 되돌릴 때 쓸 이전 값을 알림"
 lacks "$work/out" "JWT_SECRET" "deploy: .env 내용을 출력하지 않음"
 [[ -z $(find "$work/srv" -maxdepth 1 -name '.env.*') ]] || fail "deploy: 임시 파일을 남기지 않음"
@@ -368,6 +380,24 @@ run deploy.sh "production-20261213-000000-bbbbbbb@$digest_c"
 contains "$work/srv/.env" "APP_IMAGE_TAG='production-20261213-000000-bbbbbbb@$digest_c'" "deploy: 상태 확인이 실패해도 자동으로 되돌리지 않음"
 contains "$work/out" "deploy.sh $new_ref" "deploy: 실패하면 되돌릴 값을 알림"
 rm -f "$work/health-down"
+
+# app 만 UP 이고 worker 가 UP 이 아니어도 실패한다. 어느 쪽이 안 떴는지 알린다.
+cp "$work/env-deploy-before" "$work/srv/.env"
+touch "$work/worker-down"
+run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: worker 상태가 UP 이 아니면 실패"
+contains "$work/out" "UP 이 되지 않음 (worker," "deploy: UP 이 되지 않은 쪽(worker)을 알림"
+rm -f "$work/worker-down"
+
+# 먼저 UP 이던 worker 가 다음 확인에서 DOWN 이면, 뒤늦게 app 이 UP 이 돼도 성공으로 치지 않는다.
+cp "$work/env-deploy-before" "$work/srv/.env"
+rm -f "$work"/seen-app "$work"/seen-worker
+touch "$work/worker-flap"
+# deploy.sh 는 시간을 초 단위로 센다. 1초면 첫 확인 중에 초가 넘어가 두 번째 확인 없이 끝날 수 있다. 확인 간격(5초)보다는 짧아 두 번만 확인한다.
+CHECKOUT_HEALTH_TIMEOUT=3 run deploy.sh "$new_ref"
+[[ $status -ne 0 ]] || fail "deploy: 먼저 UP 이던 worker 가 다시 DOWN 이면 실패"
+contains "$work/out" "UP 이 되지 않음 (worker," "deploy: 다시 DOWN 이 된 쪽(worker)을 알림"
+rm -f "$work/worker-flap" "$work"/seen-app "$work"/seen-worker
 
 # 이전 값이 배포 형식이 아니면(자동 배포 전 형식인 main·production) 되돌리기 명령을 알리지 않는다. deploy.sh 가 받지 않는 값이다.
 printf "DB_NAME='checkout'\nAPP_IMAGE_TAG='main'\n" >"$work/srv/.env"
@@ -408,8 +438,9 @@ unset CHECKOUT_HEALTH_TIMEOUT
 
 ### compose.yaml·Caddyfile: Grafana 로그인 경로(Caddy → oauth2-proxy → Grafana)
 # compose.yaml 에서 서비스 하나의 블록을 꺼낸다(다음 서비스나 최상위 키 앞까지).
+# 두 번째 인자로 다른 compose 파일(개발)을 줄 수 있다. 없으면 운영 compose.
 service_block() {
-  awk -v s="  $1:" '$0 == s {f = 1; print; next} f && (/^  [a-z0-9-]+:$/ || /^[^ #]/) {f = 0} f' "$here/compose.yaml"
+  awk -v s="  $1:" '$0 == s {f = 1; print; next} f && (/^  [a-z0-9-]+:$/ || /^[^ #]/) {f = 0} f' "${2:-$here/compose.yaml}"
 }
 # 앞 공백을 뗀 줄 하나가 그대로 있는지 본다.
 has_line() { sed -E 's/^[[:space:]]+//' "$1" | grep -qxF -- "$2" || fail "$3"; }
@@ -466,6 +497,12 @@ done < <(grep -h -A2 '"datasource": {' "$here"/observability/grafana/dashboards*
 logs_dash=("$here/observability/grafana/dashboards/prod-logs.json" "$here/observability/grafana/dashboards-dev/dev-logs.json")
 [[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | wc -l) -eq 4 ]] || fail "grafana: 로그 대시보드 질의 네 곳에 도메인 규칙이 있음"
 [[ $(grep -ohE 'label_format domain=`[^`]+`' "${logs_dash[@]}" | sort -u | wc -l) -eq 1 ]] || fail "grafana: 도메인 규칙 네 곳이 모두 같음"
+# 로그인 연동(카카오·애플)의 로그는 member 로 묶는다. 빠지면 common 으로 가서 member 를 골라도 안 보인다.
+[[ $(grep -ohF 'external[.](kakao|apple)|security)[.]' "${logs_dash[@]}" | wc -l) -eq 4 ]] || fail "grafana: 도메인 규칙이 카카오·애플 연동 로그를 member 로 묶음"
+# 애플 연결 끊기가 실패해도 탈퇴는 성공이라 API 실패 로그가 없다. 앱이 따로 남기는 문구를 외부 API 실패 대시보드 두 개의 질의 여섯 곳이 찾는다.
+apple_unlink_log='애플 연결을 끊지 못했지만 탈퇴는 계속한다: '
+[[ $(grep -ohF '(API 요청이 실패했다|애플 연결을 끊지 못했지만 탈퇴는 계속한다): .*detail=' "$here"/observability/grafana/dashboards*/*-external-retry.json | wc -l) -eq 6 ]] || fail "grafana: 외부 API 실패 대시보드가 애플 연결 끊기 실패 로그를 셈"
+grep -qF "$apple_unlink_log" "$here/../../core/src/main/kotlin/com/depromeet/checkout/core/auth/AuthService.kt" || fail "grafana: 대시보드가 찾는 애플 연결 끊기 실패 문구가 앱에 있음"
 # 도메인 칸 목록(common·기타 뺀 값)과 규칙 안 기능 목록이 같아야 한다. 칸에만 있으면 골라도 비고, 규칙에만 있으면 그 줄이 common 으로 간다.
 rule_features=$(grep -ohE 'printf \\" %s \\" \$c\) \\"[a-z ]+\\"' "${logs_dash[0]}" | head -1 | sed -E 's/.*\$c\) \\"(.*)\\"$/\1/' | xargs || true)
 for f in "${logs_dash[@]}"; do
@@ -480,8 +517,8 @@ grep -q '^class MessageRemovedException ' "$here/../../core/src/main/kotlin/com/
 ### 트레이스: 앱 → Alloy(OTLP) → Tempo, 보관은 로그와 같게
 service_block tempo >"$work/svc-tempo"
 # 상한 없이 두거나 memswap_limit 이 다르면, 넘칠 때 Tempo 만 죽지 않고 서버 전체가 swap 으로 느려진다.
-has_line "$work/svc-tempo" "mem_limit: 256m" "compose: Tempo 메모리 상한"
-has_line "$work/svc-tempo" "memswap_limit: 256m" "compose: Tempo 는 swap 을 쓰지 않음(memswap_limit = mem_limit)"
+has_line "$work/svc-tempo" "mem_limit: 192m" "compose: Tempo 메모리 상한"
+has_line "$work/svc-tempo" "memswap_limit: 192m" "compose: Tempo 는 swap 을 쓰지 않음(memswap_limit = mem_limit)"
 lacks "$work/svc-tempo" "ports:" "compose: Tempo 는 서버 포트를 열지 않음"
 grep -qE '^    image: grafana/tempo:[0-9]+\.[0-9]+\.[0-9]+$' "$work/svc-tempo" || fail "compose: Tempo 이미지는 버전을 고정"
 contains "$here/../../api/src/main/resources/application-prod.yml" "endpoint: http://alloy:4318/v1/traces" "app: 운영 앱은 트레이스를 Alloy 로 보냄"
@@ -517,7 +554,50 @@ n_extract=$({ grep -oF 'blocked=\"blocked\"' "$dash" || true; } | wc -l | tr -d 
 has_line "$work/caddy-api" "log_skip @health" "Caddyfile: 접속 로그에서 빼는 건 상태 확인"
 has_line "$work/caddy-api" "@health path /actuator/health" "Caddyfile: 상태 확인은 /actuator/health 하나"
 
-contains "$here/observability/alloy/config.alloy" 'targets         = [{"__address__" = "app:8080", "job" = "app"}]' "alloy: 앱 지표는 서버 안 app:8080 에서 읽음"
+contains "$here/observability/alloy/config.alloy" '{"__address__" = "app:8080", "job" = "app"},' "alloy: app 지표는 서버 안 app:8080 에서 읽음"
+contains "$here/observability/alloy/config.alloy" '{"__address__" = "worker:8080", "job" = "worker"},' "alloy: worker 지표는 서버 안 worker:8080 에서 job=worker 로 읽음"
+
+### app · worker: 같은 이미지를 역할 플래그로 나눠 띄운다
+# app 에서 받기 루프 · 예약 작업이 돌면 예약 작업이 두 곳에서 겹쳐 돈다. worker 에서 꺼지면 작업이 처리되지 않는다.
+# 플래그 기본값이 켜짐이라 빠뜨려도 오류 없이 뜬다. 운영 · 개발 compose 를 함께 본다.
+for env in prod dev; do
+  if [[ $env == prod ]]; then file="$here/compose.yaml"; else file="$here/../compose.yaml"; fi
+  service_block app "$file" >"$work/svc-$env-app"
+  service_block worker "$file" >"$work/svc-$env-worker"
+  [[ -s $work/svc-$env-worker ]] || fail "compose($env): worker 서비스가 있음"
+  has_line "$work/svc-$env-app" 'WORKER_ENABLED: "false"' "compose($env): app 에서는 작업 큐 받기를 끔"
+  has_line "$work/svc-$env-app" 'SCHEDULER_ENABLED: "false"' "compose($env): app 에서는 예약 작업을 끔"
+  has_line "$work/svc-$env-worker" 'WORKER_ENABLED: "true"' "compose($env): worker 에서 작업 큐 받기를 켬"
+  has_line "$work/svc-$env-worker" 'SCHEDULER_ENABLED: "true"' "compose($env): worker 에서 예약 작업을 켬"
+  has_line "$work/svc-$env-worker" "SPRING_APPLICATION_NAME: checkout-worker" "compose($env): worker 트레이스 이름은 checkout-worker"
+  [[ $(grep '^    image:' "$work/svc-$env-app") == "$(grep '^    image:' "$work/svc-$env-worker")" ]] || fail "compose($env): app 과 worker 는 같은 이미지·태그"
+  lacks "$work/svc-$env-worker" "ports:" "compose($env): worker 는 서버 포트를 열지 않음"
+done
+cp "$work/svc-prod-app" "$work/svc-app"
+cp "$work/svc-prod-worker" "$work/svc-worker"
+lacks "$here/Caddyfile" "worker:" "Caddyfile: worker 로는 넘기지 않음"
+for svc in app worker; do
+  mem=$(sed -nE 's/^    mem_limit: ([0-9]+m)$/\1/p' "$work/svc-$svc")
+  [[ -n $mem ]] || fail "compose: $svc 메모리 상한을 둠"
+  has_line "$work/svc-$svc" "memswap_limit: ${mem:-없음}" "compose: $svc 는 swap 을 쓰지 않음(memswap_limit = mem_limit)"
+done
+# 작업 실패 · 예약 작업 로그는 worker 에서, 발행 · API 로그는 app 에서 나온다. app 만 보는 질의가 남으면 경보가 오류 없이 조용해진다.
+contains "$here/observability/alloy/config.alloy" 'selector = "{container=~\"checkout-(app|worker)-1\"}"' "alloy: worker 로그도 수준(level) 라벨을 꺼냄"
+contains "$here/observability/alloy/config.alloy" 'address = "http://worker:8080/actuator/health"' "alloy: worker 상태를 서버 안에서 봄"
+contains "$here/observability/grafana/provisioning/alerting/rules.yaml" "uid: worker-health" "grafana: worker 상태 검사가 실패하면 경보"
+for f in "$here"/observability/grafana/provisioning/alerting/*.yaml "$here"/observability/grafana/provisioning/datasources/datasources.yaml \
+  "$here"/observability/grafana/dashboards/*.json "$here"/observability/grafana/dashboards-dev/*.json "$here"/observability/alloy/config.alloy \
+  "$here"/../observability/alloy/config.alloy; do
+  ! grep -qE 'container=\\?"checkout-app-1\\?"|name=\\?"checkout-app-1\\?"' "$f" || fail "관측: $(basename "$f") 에 app 컨테이너만 보는 질의가 없음(worker 도 봄)"
+done
+
+### 컨테이너 지표: cAdvisor 가 containerd 가 다시 시작한 뒤에도 새 컨테이너를 잡는다
+# containerd 는 다시 시작할 때 소켓 파일을 새로 만든다. 소켓 파일 하나를 연결하면 Alloy 는 지워진 옛 소켓을 계속 봐서
+# 그 뒤에 뜬 컨테이너를 등록하지 못한다(#251). 폴더를 연결해야 새 소켓이 보인다.
+service_block alloy >"$work/svc-alloy"
+has_line "$work/svc-alloy" "- /run/containerd:/run/containerd:ro" "compose: alloy 는 containerd 소켓 폴더를 연결함"
+lacks "$work/svc-alloy" "/run/containerd/containerd.sock:" "compose: alloy 는 containerd 소켓 파일 하나를 연결하지 않음"
+contains "$here/observability/grafana/provisioning/alerting/rules.yaml" "uid: app-container-metrics-missing" "grafana: app · worker 컨테이너 지표가 없으면 경보"
 
 ### 개발 Caddyfile: 운영 Grafana 가 개발 Loki 를 읽는 길
 # 개발 Loki 를 바깥에서 지키는 유일한 관문이다. 운영 서버 IP → GET 만 → Basic 인증 → Loki 순서여야 한다.

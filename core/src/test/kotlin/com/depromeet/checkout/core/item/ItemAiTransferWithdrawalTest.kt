@@ -49,6 +49,45 @@ class ItemAiTransferWithdrawalTest {
     }
 
     @Test
+    fun `철회한 회원의 메모 · 카테고리 고르기 · 다시 정리는 저장물이 없어도 404 가 아니라 403 이다`() {
+        val calls = listOf<() -> Unit>(
+            { service.writeMemo(memberId, 999, "메모") },
+            { service.chooseCategory(memberId, 999, Category.WORK_STUDY) },
+            { service.retry(memberId, 999) },
+        )
+
+        calls.forEach { call ->
+            val error = assertFailsWith<AppException> { call() }
+
+            assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
+        }
+    }
+
+    @Test
+    fun `철회한 회원의 재분류는 저장물이 없어도 404 가 아니라 403 이다`() {
+        val error = assertFailsWith<AppException> { service.reclassify(memberId, 999) }
+
+        assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
+    }
+
+    @Test
+    fun `회원 행이 없으면 외부 AI 로 보내는 저장물 API 는 저장물을 찾기 전에 401 로 거절한다`() {
+        val calls = mapOf<String, () -> Unit>(
+            "저장" to { service.save(NO_MEMBER, "https://example.com/a", null) },
+            "메모" to { service.writeMemo(NO_MEMBER, 999, "메모") },
+            "카테고리 고르기" to { service.chooseCategory(NO_MEMBER, 999, Category.WORK_STUDY) },
+            "재분류" to { service.reclassify(NO_MEMBER, 999) },
+            "다시 정리" to { service.retry(NO_MEMBER, 999) },
+        )
+
+        calls.forEach { (name, call) ->
+            val error = assertFailsWith<AppException>(name) { call() }
+
+            assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode, name)
+        }
+    }
+
+    @Test
     fun `철회한 회원을 막은 로그에는 저장 · 메모 어느 경로든 철회가 이유라고 남는다`() {
         val blocked = listOf(
             assertFailsWith<AppException> { service.save(memberId, "https://example.com/a", null) },
@@ -56,7 +95,10 @@ class ItemAiTransferWithdrawalTest {
         )
 
         for (error in blocked) {
-            assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=$memberId reason=AI_TRANSFER_WITHDRAWN missing=[]", error.detail)
+            assertEquals(
+                "외부 AI 로 보낼 수 없는 회원이다: memberId=$memberId, reason=AI_TRANSFER_WITHDRAWN, missing=",
+                error.detail,
+            )
         }
     }
 
@@ -124,6 +166,7 @@ class ItemAiTransferWithdrawalTest {
     )
 
     companion object {
+        private const val NO_MEMBER = 9_999L
         private val NOW = Instant.parse("2026-12-12T03:00:00Z")
     }
 }

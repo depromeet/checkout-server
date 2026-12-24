@@ -1,13 +1,17 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
+import com.depromeet.checkout.core.item.processing.EmbedJobHandler
+import com.depromeet.checkout.core.item.processing.FakeItemAnalyzer
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
-import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.jobFailure
+import com.depromeet.checkout.core.link.FakeLinkContentFetcher
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
@@ -80,7 +84,7 @@ class ItemProcessingDeadlineTest {
         assertFailedTemporary(itemId)
         val job = jobs.findById(analyze.id!!)!!
         assertEquals(JobStatus.FAILED, job.status)
-        assertEquals(AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, job.lastErrorCode)
+        assertEquals(ItemJobError.PROCESSING_TIME_LIMIT.name, job.lastErrorCode)
         // 메모가 없어 메모 자동 분류를 만들지 않는다.
         assertTrue(jobs.findActive(itemId).isEmpty())
         assertTrue(queue.published.isEmpty())
@@ -217,6 +221,31 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
+    fun `재분류 벡터 작업은 끝내지 않는다`() {
+        val itemId = item(ProcessStatus.PROCESSING)
+        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        val reclassified = job(itemId, JobType.EMBED, JobReason.CATEGORY_CHANGED)
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        assertFailedTemporary(itemId)
+        assertEquals(JobStatus.PENDING, jobs.findById(reclassified.id!!)!!.status)
+    }
+
+    @Test
+    fun `다시 정리로 차례를 기다리던 정리 전 저장물도 5분이 지나면 정리 실패가 된다`() {
+        val itemId = item(ProcessStatus.PENDING)
+        val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        assertFailedTemporary(itemId)
+        assertEquals(JobStatus.FAILED, jobs.findById(retry.id!!)!!.status)
+    }
+
+    @Test
     fun `카테고리가 있는 정리 실패 저장물의 다시 정리도 5분이 지나면 남은 작업을 끝내고 일시적 오류로 둔다`() {
         val itemId = failedWithCategory(ItemFailReason.DAILY_LIMIT)
         clock.advance(Duration.ofDays(1))
@@ -302,7 +331,7 @@ class ItemProcessingDeadlineTest {
 
         assertEquals(1, ended)
         assertFailedTemporary(itemId)
-        assertEquals(AnalyzeJobHandler.ERROR_PROCESSING_TIME_LIMIT, jobs.findById(retryEmbed.id!!)!!.lastErrorCode)
+        assertEquals(ItemJobError.PROCESSING_TIME_LIMIT.name, jobs.findById(retryEmbed.id!!)!!.lastErrorCode)
     }
 
     @Test
@@ -326,7 +355,7 @@ class ItemProcessingDeadlineTest {
         val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
         clock.advance(LIMIT)
 
-        embedHandler.onFailed(retryEmbed, JobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
+        embedHandler.onFailed(retryEmbed, jobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
 
         assertFailedTemporary(itemId)
     }

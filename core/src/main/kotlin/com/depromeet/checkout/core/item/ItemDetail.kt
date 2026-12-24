@@ -1,5 +1,8 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.LinkSites
+import com.depromeet.checkout.core.link.Platform
+import com.depromeet.checkout.core.link.RegistrableDomains
 import java.time.Instant
 
 /** 저장물 상세(S-3, 조회 모델). 정리 상태와 관계없이 만든다. */

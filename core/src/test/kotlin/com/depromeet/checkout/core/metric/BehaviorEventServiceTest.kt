@@ -2,12 +2,16 @@ package com.depromeet.checkout.core.metric
 
 import com.depromeet.checkout.core.common.FixedClock
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class BehaviorEventServiceTest {
     private val repository = FakeBehaviorEventRepository()
     private val clock = FixedClock(NOW)
@@ -30,6 +34,17 @@ class BehaviorEventServiceTest {
         service.record(BehaviorEventName.ITEM_VIEWED, MEMBER, mapOf("entryPath" to "COLLECTION"))
 
         assertTrue(repository.all().isEmpty())
+    }
+
+    @Test
+    fun `저장에 실패하면 이벤트 이름과 회원 번호와 원인 종류를 스택 없이 한 줄로 남긴다`(output: CapturedOutput) {
+        repository.failing = true
+
+        service.record(BehaviorEventName.ITEM_VIEWED, MEMBER, emptyMap())
+
+        val expected = "행동 이벤트를 남기지 못했다: event=item_viewed, memberId=$MEMBER, cause=IllegalStateException"
+        assertTrue(expected in output.all, output.all)
+        assertFalse("\tat " in output.all, output.all)
     }
 
     @Test
@@ -79,6 +94,20 @@ class BehaviorEventServiceTest {
 
         assertFalse(settled)
         assertTrue(repository.all().isEmpty())
+    }
+
+    @Test
+    fun `90일이 지난 이벤트만 지우고 딱 90일이 된 이벤트는 남긴다`() {
+        val expired = NOW.minus(Duration.ofDays(90)).minusMillis(1)
+        val boundary = NOW.minus(Duration.ofDays(90))
+        listOf(expired, boundary, NOW).forEach {
+            repository.save(BehaviorEvent(BehaviorEventName.ITEM_VIEWED, MEMBER, emptyMap(), it))
+        }
+
+        val deleted = service.deleteExpired()
+
+        assertEquals(1, deleted)
+        assertEquals(listOf(boundary, NOW), repository.all().map { it.occurredAt })
     }
 
     companion object {

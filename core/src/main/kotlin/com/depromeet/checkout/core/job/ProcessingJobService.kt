@@ -50,7 +50,7 @@ class ProcessingJobService(
 
         val failure = try {
             val handler = handlers[job.jobType]
-                ?: throw JobFailure(ERROR_HANDLER_MISSING, retryable = false, detail = "jobType=${job.jobType}")
+                ?: throw JobFailure(JobServiceError.JOB_HANDLER_MISSING, detail = "jobType=${job.jobType}")
             handler.onStart(job)
             val result = handler.handle(job)
             val outcome = completion.complete(job.id!!, attempt, result)
@@ -73,10 +73,10 @@ class ProcessingJobService(
                 job.id,
                 job.savedItemId,
                 attempt,
-                ERROR_UNEXPECTED,
+                JobServiceError.JOB_UNEXPECTED_ERROR.name,
                 e.withoutForeignMessages(),
             )
-            JobFailure(ERROR_UNEXPECTED, retryable = true, detail = e.javaClass.simpleName, cause = e)
+            JobFailure(JobServiceError.JOB_UNEXPECTED_ERROR, detail = e.javaClass.simpleName, cause = e)
         }
 
         if (failure == null) {
@@ -228,9 +228,6 @@ class ProcessingJobService(
     }
 
     companion object {
-        const val ERROR_HANDLER_MISSING = "JOB_HANDLER_MISSING"
-        const val ERROR_UNEXPECTED = "JOB_UNEXPECTED_ERROR"
-
         /** 재발행 로그에 남기는 작업 번호 수의 상한. */
         private const val LOGGED_JOB_IDS_MAX = 100
 

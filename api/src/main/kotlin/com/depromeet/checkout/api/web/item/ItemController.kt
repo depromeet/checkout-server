@@ -70,7 +70,8 @@ class ItemController(private val itemService: ItemService) {
     @Operation(
         summary = "S-4 원문 열기 (확인)",
         description = "처음 열면 확인으로 바뀐다. 이미 확인이면 그대로 두고 204 다. 열 때마다 원문 열기 기록을 남긴다. " +
-            "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(entryPath 없음), 404 ITEM_NOT_FOUND.",
+            "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. " +
+            "400 INVALID_INPUT(entryPath 없음, messageId 가 숫자가 아님), 404 ITEM_NOT_FOUND.",
     )
     @PostMapping("/items/{itemId}/open")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -78,7 +79,7 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemOpenRequest,
-    ) = itemService.open(memberId, itemId, EntryPath.from(request.entryPath))
+    ) = itemService.open(memberId, itemId, EntryPath.from(request.entryPath), request.messageId)
 
     @Operation(
         summary = "S-5 북마크 켜기",

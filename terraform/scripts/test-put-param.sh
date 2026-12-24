@@ -71,7 +71,23 @@ run DEV_LOKI_PASSWORD "test-value"
 [[ $status -eq 0 ]] || fail "DEV_LOKI_PASSWORD 저장이 성공해야 함"
 [[ "$(json_field Type)" == "SecureString" ]] || fail "DEV_LOKI_PASSWORD 는 SecureString 이어야 함"
 
+# 애플 .p8 키와 애플 토큰 암호화 키도 비밀값이다.
+for name in APPLE_PRIVATE_KEY CREDENTIAL_ENCRYPTION_KEY; do
+  run "$name" "test-value"
+  [[ $status -eq 0 ]] || fail "$name 저장이 성공해야 함"
+  [[ "$(json_field Type)" == "SecureString" ]] || fail "$name 은 SecureString 이어야 함"
+done
+# .p8 파일을 그대로 넣으면 첫 줄만 읽힌다. SSM 에 넣기 전에 막는다.
+run APPLE_PRIVATE_KEY "-----BEGIN"
+[[ $status -ne 0 ]] || fail "APPLE_PRIVATE_KEY 에 .p8 원본은 거절해야 함"
+[[ -e "$work/args" ]] && fail "APPLE_PRIVATE_KEY 에 .p8 원본일 때 aws 를 부르면 안 됨"
+
 # 2. 비밀이 아닌 설정은 String.
+for name in APPLE_TEAM_ID APPLE_KEY_ID APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS; do
+  run "$name" "test-value"
+  [[ $status -eq 0 ]] || fail "$name 저장이 성공해야 함"
+  [[ "$(json_field Type)" == "String" ]] || fail "$name 은 String 이어야 함"
+done
 run KAKAO_ALLOWED_REDIRECT_URIS "https://example.com/callback"
 [[ $status -eq 0 ]] || fail "설정 저장이 성공해야 함"
 [[ "$(json_field Type)" == "String" ]] || fail "KAKAO_ALLOWED_REDIRECT_URIS 는 String 이어야 함"

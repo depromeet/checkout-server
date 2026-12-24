@@ -1,7 +1,11 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.LinkSites.isUnder
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.LinkSites
+import com.depromeet.checkout.core.link.LinkSites.isUnder
+import com.depromeet.checkout.core.link.LinkUrl
+import com.depromeet.checkout.core.link.Platform
 import java.security.MessageDigest
 
 /**
@@ -26,7 +30,7 @@ data class SavedLink(
     companion object {
         /** 호스트를 읽을 수 없는 주소는 `ITEM_INVALID_URL` 이다. */
         fun of(url: String): SavedLink {
-            val link = LinkUrl.parse(url) ?: throw AppException(ItemError.ITEM_INVALID_URL, "호스트를 읽을 수 없음")
+            val link = LinkUrl.parse(url) ?: throw AppException(ItemError.ITEM_INVALID_URL, "호스트를 읽을 수 없다")
             val notRequested = link.host.isUnder(LinkSites.NOT_REQUESTED_DOMAINS)
             val platform = if (notRequested) Platform.OTHER else LinkSites.platformOf(link.host)
             val videoId = if (platform == Platform.YOUTUBE) LinkSites.youtubeVideoId(url) else null

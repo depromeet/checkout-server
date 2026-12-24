@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import java.time.Instant
 
 /** 테스트용 저장물. 기본은 정리가 끝나고 제목 · 썸네일 · AI 카테고리가 있는 미확인 저장물이다. */

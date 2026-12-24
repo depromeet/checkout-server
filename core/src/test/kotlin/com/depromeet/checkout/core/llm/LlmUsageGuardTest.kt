@@ -43,7 +43,7 @@ class LlmUsageGuardTest {
         val e = assertFailsWith<AppException> { guard.check(1) }
 
         assertEquals(LlmError.LLM_LIMIT_EXCEEDED, e.errorCode)
-        assertEquals("scope=MEMBER memberId=1", e.detail)
+        assertEquals("scope=MEMBER, memberId=1", e.detail)
     }
 
     @Test

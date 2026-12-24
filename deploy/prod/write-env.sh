@@ -4,7 +4,7 @@
 #   sudo /srv/checkout/write-env.sh
 # 값은 화면·로그에 남기지 않고 이름만 출력한다. .env 는 root 600 이고, 다 쓴 뒤 한 번에 바꿔 넣는다.
 # APP_IMAGE_TAG 는 SSM 에 없고 배포(deploy.sh)가 정한다(이력 태그@digest). 이전 .env 의 값을 그대로 두고, 없으면 production 이다.
-# 바뀐 값은 그 값을 쓰는 컨테이너를 다시 만들어야 반영된다(앱 값은 docker compose up -d --force-recreate app,
+# 바뀐 값은 그 값을 쓰는 컨테이너를 다시 만들어야 반영된다(앱 값은 docker compose up -d --force-recreate --no-deps app worker,
 # DISCORD_WEBHOOK_URL 은 grafana, Grafana 로그인 값은 caddy·oauth2-proxy·grafana).
 set -euo pipefail
 umask 077
@@ -19,10 +19,11 @@ env_file="$dir/.env"
 # compose.yaml 이 ${이름:?} 로 필수로 읽는 값은 모두 여기 둔다. 없는 채로 .env 를 만들면 배포의 docker compose pull·up 이 멈춘다.
 required=(SPRING_PROFILES_ACTIVE SITE_ADDRESS DB_NAME DB_USERNAME DB_PASSWORD JWT_SECRET SQS_REGION SQS_QUEUE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY GRAFANA_ADMIN_PASSWORD DISCORD_WEBHOOK_URL GRAFANA_SITE_ADDRESS COGNITO_DOMAIN OAUTH2_PROXY_OIDC_ISSUER_URL OAUTH2_PROXY_CLIENT_ID OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET)
 # 사람이 put-param.sh 로 넣는 값. 없어도 .env 는 만들고 이름만 알린다.
-# 이 중 카카오 앱 정보 셋이 없거나 LLM 키가 하나도 없으면 운영 프로필 앱은 뜨지 않는다(KakaoConfiguration, LlmClientConfiguration).
+# 이 중 카카오 앱 정보 셋이나 애플 값(APPLE_* · CREDENTIAL_ENCRYPTION_KEY)이 없거나 LLM 키가 하나도 없으면 운영 프로필 앱은 뜨지 않는다
+# (KakaoConfiguration, AppleConfiguration, LlmClientConfiguration).
 # compose.yaml 이 ${이름:-} 로 없어도 되게 읽는 값(DEV_LOKI_PASSWORD: 개발 로그를 읽는 비밀번호)도 여기 둔다.
 # TRACING_ENABLED · TRACING_DB_ENABLED 는 운영 트레이싱을 끄는 스위치다. 없으면 켜진 채다(application-prod.yml).
-startup=(KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS)
+startup=(KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ALLOWED_REDIRECT_URIS APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS CREDENTIAL_ENCRYPTION_KEY)
 optional=(KAKAO_ADMIN_KEY ANTHROPIC_API_KEY GEMINI_API_KEY DEV_LOKI_PASSWORD TRACING_ENABLED TRACING_DB_ENABLED)
 
 if [[ $EUID -ne 0 && -z ${CHECKOUT_ALLOW_NONROOT:-} ]]; then

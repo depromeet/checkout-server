@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.Member
 import java.time.Duration
 import java.time.Instant
@@ -13,7 +14,7 @@ import java.time.Instant
  *
  * 요청 시각은 정리 상태 카드의 `requestedAt` 과 같다(저장 · 다시 정리 · 다시 동의 이어 가기). 차례를 기다린 시간과 벡터 단계도 센다.
  * 동의 철회로 멈춘 동안은 세지 않는다. 외부 AI 로 보낼 수 없는 회원이면 넘기지 않고, 요청한 뒤 다시 동의했으면 그때부터 센다
- * ([Member.sendableSince]).
+ * ([Member.aiTransferAllowedSince]).
  */
 data class ProcessingDeadline(val limit: Duration) {
     init {
@@ -22,8 +23,8 @@ data class ProcessingDeadline(val limit: Duration) {
 
     /** [requestedAt] 에 요청한 정리가 [now] 에 마감을 넘겼는가. [member] 는 저장물 주인이고, 없으면 넘기지 않는다. */
     fun isOver(requestedAt: Instant, member: Member?, now: Instant): Boolean {
-        val sendableSince = member?.sendableSince() ?: return false
-        return isOver(maxOf(requestedAt, sendableSince), now)
+        val aiTransferAllowedSince = member?.aiTransferAllowedSince() ?: return false
+        return isOver(maxOf(requestedAt, aiTransferAllowedSince), now)
     }
 
     /** [requestedAt] 부터 동의를 줄곧 유지한 것을 이미 확인했을 때. 멈춘 동안이 없어 요청 시각부터 잰다. */

@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberStatus
+import com.depromeet.checkout.core.member.OAuthToken
 import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
@@ -65,6 +66,71 @@ class JpaMemberRepositoryTest : StorageTest() {
         assertEquals(LATER, found.withdrawnAt)
         assertEquals(listOf(LATER), memberRepository.findCredentials(member.id!!).map { it.revokedAt })
         assertNull(memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-withdraw"))
+    }
+
+    @Test
+    fun `애플 로그인 수단에 토큰을 저장하고 다시 저장하면 덮어쓴다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.APPLE,
+            "apple-token",
+        ).signedUpMember()
+
+        val first = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("old", "ios"))
+        val second = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("new", "ios-2"))
+
+        assertTrue(first)
+        assertTrue(second)
+        assertEquals(OAuthToken("new", "ios-2"), memberRepository.findCredentials(member.id!!).single().oauthToken)
+    }
+
+    @Test
+    fun `탈퇴하면 애플 토큰을 지우고 그 뒤에는 다시 가입한 회원의 것도 바꾸지 않는다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.APPLE,
+            "apple-withdraw",
+        ).signedUpMember()
+        memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("token", "ios"))
+
+        memberRepository.withdraw(member.withdraw(LATER))
+        val rejoined = memberRepository.signUp(
+            Member.create("나현", null, LATER),
+            AuthProvider.APPLE,
+            "apple-withdraw",
+        ).signedUpMember()
+        val savedAfter = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("late", "ios"))
+
+        assertFalse(savedAfter)
+        assertNull(memberRepository.findCredentials(member.id!!).single().oauthToken)
+        assertNull(memberRepository.findCredentials(rejoined.id!!).single().oauthToken)
+    }
+
+    @Test
+    fun `애플 연결을 끊지 못한 채 탈퇴하면 로그인 수단은 끊고 토큰은 남긴다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.APPLE,
+            "apple-withdraw-keep",
+        ).signedUpMember()
+        memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("token", "ios"))
+
+        memberRepository.withdraw(member.withdraw(LATER), keepOAuthToken = true)
+
+        val credential = memberRepository.findCredentials(member.id!!).single()
+        assertEquals(LATER, credential.revokedAt)
+        assertEquals(OAuthToken("token", "ios"), credential.oauthToken)
+    }
+
+    @Test
+    fun `카카오 로그인 수단에는 토큰이 없다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-no-token",
+        ).signedUpMember()
+
+        assertNull(memberRepository.findCredentials(member.id!!).single().oauthToken)
     }
 
     @Test

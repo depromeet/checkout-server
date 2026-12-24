@@ -7,11 +7,10 @@ import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
-import com.depromeet.checkout.core.llm.EmbeddingRequest
-import com.depromeet.checkout.core.llm.EmbeddingTask
-import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.link.RegistrableDomains
+import com.depromeet.checkout.core.member.AiTransferConsentListener
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
@@ -35,13 +34,12 @@ class ItemService(
     private val limitSettings: ItemLimitSettings,
     private val domains: RegistrableDomains,
     private val memberRepository: MemberRepository,
+    private val consentService: MemberConsentService,
     private val behaviorEventService: BehaviorEventService,
-    private val llmService: LlmService,
-    private val searchSettings: ItemSearchSettings,
     private val deadline: ProcessingDeadline,
     private val memberAccountService: MemberAccountService,
     private val clock: Clock,
-) {
+) : AiTransferConsentListener {
     /**
      * I-1 링크 저장. 저장물과 첫 정리 작업을 커밋한 뒤 작업을 발행한다.
      * 발행이 실패해도 저장은 성공이다. 발행하지 못한 작업은 재발행 예약 작업(`republishStale`)이 다시 보낸다.
@@ -73,7 +71,7 @@ class ItemService(
     /**
      * 저장물을 정리(ANALYZE) 작업에 넣고, 작업이 커밋된 뒤 발행한다. 만든 작업 ID 를 돌려준다.
      * 같은 저장물에 진행 중인 정리 작업이 있으면 만들지도 발행하지도 않고 null 이다.
-     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY)는 작업이 시작될 때 정리 중이 된다([AnalyzeJobHandler]).
+     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY)는 작업이 시작될 때 정리 중이 된다(`AnalyzeJobHandler`).
      *
      * 검사(약관 동의, 한도, 저장물 상태)는 부르는 쪽이 먼저 한다. 발행이 있어 트랜잭션 밖에서 부른다.
      * 트랜잭션 안에서 부르면 커밋 전에 발행돼 워커가 작업을 찾지 못하고, 재발행 예약 작업이 보낼 때까지 늦어진다.
@@ -83,10 +81,15 @@ class ItemService(
 
     /**
      * 외부 AI 전송에 다시 동의한 회원의, 정리 전(PENDING)에 멈춘 저장물을 이어서 정리한다(PRD COMMON-03). 넣은 작업 수를 돌려준다.
-     * 철회 동안 정리 작업은 저장물을 정리 전에 둔 채 끝나므로([AnalyzeJobHandler]), 정리 전 저장물마다 처음 정리 작업을 다시 넣는다.
+     * 철회 동안 정리 작업은 저장물을 정리 전에 둔 채 끝나므로(`AnalyzeJobHandler`), 정리 전 저장물마다 처음 정리 작업을 다시 넣는다.
      */
     fun resumePendingItems(memberId: Long): Int =
         savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
+
+    /** 약관 동의로 외부 AI 로 보낼 수 있게 된 회원의 멈춘 정리를 이어 간다. */
+    override fun onAiTransferAgreed(memberId: Long) {
+        resumePendingItems(memberId)
+    }
 
     private fun reclassifiedToday(memberId: Long, now: Instant): Int =
         jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
@@ -180,15 +183,15 @@ class ItemService(
 
     /**
      * S-7 카테고리 직접 고르기. 처리 작업을 만들지 않고, 재분류 중에도 받는다(PRD PROCESS-02).
-     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 나중에 끝난 분석 · 재분류는 고른 값을 덮지 않는다([AnalyzeJobHandler]).
+     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 나중에 끝난 분석 · 재분류는 고른 값을 덮지 않는다(`AnalyzeJobHandler`).
      */
     fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
-        requireTermsAgreed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         if (!item.canChooseCategory()) {
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
-                "itemId=$itemId processStatus=${item.processStatus}",
+                "savedItemId=$itemId, processStatus=${item.processStatus}",
             )
         }
         if (item.category == category) return category
@@ -197,7 +200,7 @@ class ItemService(
             val current = savedItemRepository.getMine(memberId, itemId)
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
-                "itemId=$itemId processStatus=${current.processStatus}",
+                "savedItemId=$itemId, processStatus=${current.processStatus}",
             )
         }
         return category
@@ -205,7 +208,7 @@ class ItemService(
 
     /**
      * S-9 재분류 요청. 재분류 작업을 커밋한 뒤 발행한다. 발행이 실패해도 요청은 받아들인 것이고 재발행에 맡긴다.
-     * 처리 상태는 정리 완료 그대로다. 재분류 작업은 화면 상태를 바꾸지 않는다([AnalyzeJobHandler]).
+     * 처리 상태는 정리 완료 그대로다. 재분류 작업은 화면 상태를 바꾸지 않는다(`AnalyzeJobHandler`).
      */
     fun reclassify(memberId: Long, itemId: Long): ItemReclassifyResult {
         val now = clock.instant()
@@ -222,10 +225,8 @@ class ItemService(
      * 이미 지운 내 저장물이면 아무것도 하지 않는다. 진행 중인 처리 작업을 끝내는 일은 워커(E4-6)가 한다.
      */
     fun delete(memberId: Long, itemId: Long) {
-        val item = savedItemRepository.findById(itemId)
-            ?.takeIf { it.memberId == memberId }
-            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
-        if (item.deletedAt != null) return
+        val item = savedItemRepository.getMineIncludingDeleted(memberId, itemId)
+        if (!item.isAlive()) return
         // 0 이면 그 사이 다른 요청이 먼저 지웠다. 결과는 같다.
         savedItemRepository.delete(itemId, clock.instant())
     }
@@ -236,60 +237,33 @@ class ItemService(
      * 바뀌면 메모와 임베딩 작업(정리 실패 저장물이면 메모 자동 분류 작업도, [ItemWriteService.changeMemo])을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
      */
     fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
-        requireTermsAgreed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         val newMemo = SaveInput.memo(memo)
         if (!item.canEditMemo()) {
-            throw AppException(ItemError.ITEM_MEMO_NOT_EDITABLE, "itemId=$itemId processStatus=${item.processStatus}")
+            throw AppException(
+                ItemError.ITEM_MEMO_NOT_EDITABLE,
+                "savedItemId=$itemId, processStatus=${item.processStatus}",
+            )
         }
         if (item.memo == newMemo) return newMemo
         writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it) }
         return newMemo
     }
 
-    /**
-     * 채팅 검색. 질문 벡터를 만들어(외부 호출, 트랜잭션 없음) [memberId] 의 지우지 않은 저장물 중 기준값을 넘는 것을
-     * 관련도순으로 [limit] 개까지 돌려준다. 질문 벡터의 사용량은 [chatMessageId] 로 기록한다.
-     * 외부 AI 전송 동의 확인은 부르는 쪽(채팅 답변)이 한다.
-     */
-    fun searchRelated(memberId: Long, question: String, chatMessageId: Long, limit: Int): List<ItemSearchHit> {
-        val query = llmService.embed(
-            memberId = memberId,
-            request = EmbeddingRequest(EmbeddingTask.QUERY, question),
-            chatMessageId = chatMessageId,
-        ).vector
-        return savedItemRepository.findEmbeddings(memberId)
-            .mapNotNull { embedding ->
-                cosineSimilarity(query, embedding.vector)
-                    ?.takeIf { it > searchSettings.minSimilarity }
-                    ?.let { embedding.savedItemId to it }
-            }
-            .sortedByDescending { it.second }
-            .take(limit)
-            .mapNotNull { (itemId, similarity) ->
-                // 벡터를 읽은 뒤 지워졌을 수 있어 다시 거른다.
-                savedItemRepository.findMine(memberId, itemId)
-                    ?.let {
-                        ItemSearchHit(it, savedItemRepository.findKeywords(itemId).map { k -> k.keyword }, similarity)
-                    }
-            }
-    }
-
-    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.canSendToExternalAi`). */
-    private fun requireTermsAgreed(memberId: Long) {
-        val member =
-            memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        member.requireExternalAiAllowed()
-    }
-
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
     // 트랜잭션을 걸지 않는다. 확인 · 북마크는 저장소 UPDATE 한 번이고, 기록이 실패해도 확인을 되돌리지 않는다.
 
-    /** S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다. */
-    fun open(memberId: Long, itemId: Long, entryPath: EntryPath?) {
+    /**
+     * S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다.
+     * [messageId] 는 누른 채팅 답변의 번호다. 채팅에서 열었을 때만 기록에 넣는다. 저장물은 채팅을 참조하지 않아 내 답변인지 확인하지 않는다.
+     */
+    fun open(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
         savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.confirm(itemId, clock.instant())
-        recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS)
+        val answerId = messageId.takeIf { entryPath == EntryPath.CHAT }
+        val answer = if (answerId == null) emptyMap() else mapOf(MESSAGE_ID to answerId)
+        recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS, answer)
     }
 
     /** S-5 북마크 켜기. 이미 켜져 있어도 성공이다. */
@@ -316,9 +290,10 @@ class ItemService(
         memberId: Long,
         entryPath: EntryPath?,
         accepted: Set<EntryPath>,
+        extra: Map<String, Any> = emptyMap(),
     ) {
         if (entryPath == null || entryPath !in accepted) return
-        behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to entryPath.name))
+        behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to entryPath.name) + extra)
     }
 
     // 정리 상태 목록 · 확인(I-2 · I-5)은 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙).
@@ -341,13 +316,11 @@ class ItemService(
      * 지운 · 다른 회원의 · 없는 저장물은 어디에도 넣지 않는다. 같은 ID 는 한 번만 본다.
      */
     fun importStatus(memberId: Long, ids: List<Long>): ImportStatus {
-        if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "ids.size=${ids.size}")
+        if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "size=${ids.size}")
         // 쿼리 `ids=1,,2`의 빈 원소는 Spring 변환이 null 로 넣는다. 타입은 null 이 아니라고 하지만 실제로 들어와, 아래에서 NPE 가 난다.
         val nullable: List<Long?> = ids
         if (nullable.contains(null)) throw AppException(CommonError.INVALID_INPUT, "ids 에 빈 원소가 있다")
-        val requested = ids.distinct()
-        val found = savedItemRepository.findMineByIds(memberId, requested).associateBy { it.id!! }
-        val mine = requested.mapNotNull { found[it] }
+        val mine = savedItemRepository.findAllMine(memberId, ids.distinct())
         val (listed, completed) = mine.partition { it.isInImportList(ImportFilter.ALL) }
         return ImportStatus(
             counts = savedItemRepository.countImportItems(memberId),
@@ -376,7 +349,7 @@ class ItemService(
         val retryLimitReached = items.firstOrNull { it.failReason() != null }
             ?.let { retriedToday(it.memberId, now) >= limitSettings.retryDaily }
             ?: false
-        val canSendToExternalAi = member?.canSendToExternalAi() ?: false
+        val isAiTransferAllowed = member?.isAiTransferAllowed() ?: false
         // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
         val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
             item.id?.takeIf { jobRepository.isRetryInProgress(item, deadline, now) { member } }
@@ -389,7 +362,7 @@ class ItemService(
                 lastRequestedAt = lastRequestedAt[it.id],
                 retryFailedToday = it.id in failedToday,
                 retryLimitReached = retryLimitReached,
-                canSendToExternalAi = canSendToExternalAi,
+                isAiTransferAllowed = isAiTransferAllowed,
                 retryInProgress = it.id in retrying,
             )
         }
@@ -438,6 +411,18 @@ class ItemService(
         }
     }
 
+    // 아래 둘은 채팅이 저장물을 물을 때 부른다.
+
+    /** 회원의 저장물 상태(저장물 유무, 정리 중 여부). */
+    fun memberState(memberId: Long): MemberItemState = savedItemRepository.findMemberState(memberId)
+
+    /**
+     * [ids] 저장물의 지금 값. 내 저장물 찾기가 아니다. 지운 저장물도 빼지 않고 삭제 여부와 함께 준다.
+     * 누구 것인지는 보지 않으므로 부르는 쪽이 자기 회원의 기록에서 얻은 ID 만 넘긴다. 행이 없는 ID 는 결과에 없다.
+     */
+    fun summaries(ids: Collection<Long>): Map<Long, ItemSummary> =
+        savedItemRepository.findByIds(ids).map { ItemSummary.of(it) }.associateBy { it.savedItemId }
+
     companion object {
         const val RECENT_SIZE = 4
         const val PAGE_MAX = 50
@@ -446,6 +431,7 @@ class ItemService(
         /** 정리 5분 마감 예약 작업이 한 번에 보는 후보 수(후보 종류마다). */
         private const val DEADLINE_BATCH_SIZE = 100
         private const val ENTRY_PATH = "entryPath"
+        private const val MESSAGE_ID = "messageId"
         private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
         private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)
 

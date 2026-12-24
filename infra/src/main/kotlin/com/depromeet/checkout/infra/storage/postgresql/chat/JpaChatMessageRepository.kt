@@ -1,6 +1,5 @@
 package com.depromeet.checkout.infra.storage.postgresql.chat
 
-import com.depromeet.checkout.core.chat.ChatAnswerReference
 import com.depromeet.checkout.core.chat.ChatAnswerService
 import com.depromeet.checkout.core.chat.ChatMessage
 import com.depromeet.checkout.core.chat.ChatMessageFailCode
@@ -52,10 +51,10 @@ class JpaChatMessageRepository(
     override fun findReferences(chatMessageId: Long): List<ChatMessageReference> =
         referenceJpaRepository.findByChatMessageIdOrderBySortOrder(chatMessageId).map { it.toDomain() }
 
-    override fun findAnswerReferences(chatMessageIds: Collection<Long>): Map<Long, List<ChatAnswerReference>> {
-        if (chatMessageIds.isEmpty()) return emptyMap()
-        return referenceJpaRepository.findAnswerReferences(chatMessageIds)
-            .groupBy({ it.chatMessageId }) { it.toAnswerReference() }
+    override fun findReferences(chatMessageIds: Collection<Long>): List<ChatMessageReference> {
+        if (chatMessageIds.isEmpty()) return emptyList()
+        return referenceJpaRepository.findByChatMessageIdInOrderByChatMessageIdAscSortOrderAsc(chatMessageIds)
+            .map { it.toDomain() }
     }
 
     @Transactional

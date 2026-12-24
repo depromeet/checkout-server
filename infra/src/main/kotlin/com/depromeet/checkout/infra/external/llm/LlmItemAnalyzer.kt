@@ -1,10 +1,10 @@
 package com.depromeet.checkout.infra.external.llm
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.AnalysisRequest
 import com.depromeet.checkout.core.item.Category
-import com.depromeet.checkout.core.item.ItemAnalysis
-import com.depromeet.checkout.core.item.ItemAnalyzer
+import com.depromeet.checkout.core.item.processing.AnalysisRequest
+import com.depromeet.checkout.core.item.processing.ItemAnalysis
+import com.depromeet.checkout.core.item.processing.ItemAnalyzer
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmRequest
@@ -52,11 +52,11 @@ class LlmItemAnalyzer(private val llmService: LlmService) : ItemAnalyzer {
         val root = try {
             JSON.readTree(text.withoutCodeFence())
         } catch (e: JacksonException) {
-            throw invalid("JSON 아님 ${e.javaClass.simpleName}")
+            throw invalid("JSON 이 아니다: cause=${e.javaClass.simpleName}")
         }
-        if (!root.isObject) throw invalid("객체 아님")
+        if (!root.isObject) throw invalid("객체가 아니다")
         val categoryName = root.path("category").asString("")
-        val category = Category.entries.firstOrNull { it.displayName == categoryName } ?: throw invalid("모르는 카테고리")
+        val category = Category.entries.firstOrNull { it.displayName == categoryName } ?: throw invalid("모르는 카테고리다")
         return ItemAnalysis(
             category = category,
             summary = root.path("summary").asString("").trim().ifBlank { null },
@@ -83,7 +83,7 @@ class LlmItemAnalyzer(private val llmService: LlmService) : ItemAnalyzer {
     private fun String.withoutCodeFence(): String =
         trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
 
-    private fun invalid(reason: String) = AppException(LlmError.LLM_UNAVAILABLE, "analysis format $reason")
+    private fun invalid(reason: String) = AppException(LlmError.LLM_UNAVAILABLE, "분석 결과 형식이 맞지 않는다. $reason")
 
     companion object {
         /** 프롬프트나 카테고리 정의를 바꾸면 올린다. 저장물의 `prompt_version` 에 남는다. */

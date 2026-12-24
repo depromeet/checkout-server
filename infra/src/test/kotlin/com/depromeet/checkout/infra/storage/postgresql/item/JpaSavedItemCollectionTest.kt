@@ -2,14 +2,15 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
-import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFilter
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -329,10 +330,46 @@ class JpaSavedItemCollectionTest : StorageTest() {
         }
     }
 
+    @Test
+    fun `첫 페이지와 이어 받기와 개수는 필터마다 SavedItem 의 컬렉션 기준과 같은 저장물을 본다`() {
+        for (status in ProcessStatus.entries) {
+            for (category in listOf(null, Category.PLACE)) {
+                item(status = status, category = category)
+                item(status = status, category = category, confirmed = true)
+                item(status = status, category = category, bookmarkedAt = NOW)
+                item(status = status, category = category, bookmarkedAt = NOW, deleted = true)
+                item(status = status, category = category, bookmarkedAt = NOW, memberId = OTHER_MEMBER)
+            }
+        }
+        val beforeAll = ItemCursor(NOW, Long.MAX_VALUE)
+
+        for (filter in ItemFilter.entries) {
+            val expected = collectedIds(filter)
+            assertEquals(expected, savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50).ids())
+            assertEquals(expected, savedItemRepository.findCards(MEMBER, filter, beforeAll, limit = 50).ids())
+            assertEquals(expected.size.toLong(), savedItemRepository.countCards(MEMBER, filter))
+        }
+    }
+
+    /** 지우지 않은 내 저장물 중 도메인 판정([SavedItem.isInCollection])과 [filter] 에 맞는 것. 저장한 시각이 모두 같아 ID 내림차순이다. */
+    private fun collectedIds(filter: ItemFilter): List<Long> =
+        jdbcTemplate.queryForList("select id from saved_item order by id desc", Long::class.java)
+            .mapNotNull { savedItemRepository.findById(it!!) }
+            .filter { it.isOwnedBy(MEMBER) && it.isAlive() && it.isInCollection() }
+            .filter {
+                when (filter) {
+                    ItemFilter.ALL -> true
+                    ItemFilter.UNCONFIRMED -> it.confirmedAt == null
+                    ItemFilter.BOOKMARKED -> it.bookmarkedAt != null
+                }
+            }
+            .map { it.id!! }
+
     private fun item(
         memberId: Long = MEMBER,
         savedAt: Instant = NOW,
         status: ProcessStatus = ProcessStatus.DONE,
+        category: Category? = null,
         title: String? = "제목",
         ogImageUrl: String? = null,
         platform: Platform = Platform.BLOG,
@@ -356,10 +393,13 @@ class JpaSavedItemCollectionTest : StorageTest() {
         ).id
         jdbcTemplate.update(
             """
-            update saved_item set process_status = ?, title = ?, og_image_url = ?, confirmed_at = ?, bookmarked_at = ?
+            update saved_item set process_status = ?, category = ?, category_source = ?, title = ?, og_image_url = ?,
+                confirmed_at = ?, bookmarked_at = ?
             where id = ?
             """,
             status.name,
+            category?.name,
+            category?.let { CategorySource.AI.name },
             title,
             ogImageUrl,
             if (confirmed) Timestamp.from(savedAt) else null,

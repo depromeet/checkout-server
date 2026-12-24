@@ -1,7 +1,7 @@
 package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.item.ItemSearchHit
-import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.link.Platform
 import java.time.Instant
 
 /**

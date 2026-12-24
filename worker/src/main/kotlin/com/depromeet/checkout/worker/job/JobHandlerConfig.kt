@@ -1,12 +1,12 @@
 package com.depromeet.checkout.worker.job
 
-import com.depromeet.checkout.core.item.AnalyzeJobHandler
-import com.depromeet.checkout.core.item.EmbedJobHandler
-import com.depromeet.checkout.core.item.ItemAnalyzer
-import com.depromeet.checkout.core.item.LinkContentFetcher
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
+import com.depromeet.checkout.core.item.processing.EmbedJobHandler
+import com.depromeet.checkout.core.item.processing.ItemAnalyzer
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.LinkContentFetcher
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.member.MemberConsentService
 import org.springframework.context.annotation.Bean

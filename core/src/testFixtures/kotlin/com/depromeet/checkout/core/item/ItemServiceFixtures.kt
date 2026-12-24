@@ -6,6 +6,8 @@ import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobCompletionService
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.job.ProcessingJobSettings
+import com.depromeet.checkout.core.link.FakeRegistrableDomains
+import com.depromeet.checkout.core.link.RegistrableDomains
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
@@ -13,6 +15,7 @@ import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import java.time.Clock
@@ -21,16 +24,13 @@ import java.time.Instant
 
 /** 가짜 구현으로 조립한 [ItemService]. 작업 수행 구현은 없어서 발행까지만 한다. */
 fun itemService(
-    items: FakeSavedItemRepository = FakeSavedItemRepository(),
+    items: SavedItemRepository = FakeSavedItemRepository(),
     members: FakeMemberRepository = FakeMemberRepository(),
     jobs: FakeProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
     queue: FakeJobQueue = FakeJobQueue(),
     settings: ItemLimitSettings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
     domains: RegistrableDomains = FakeRegistrableDomains(),
     behaviorEvents: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
-    embeddingClient: FakeEmbeddingClient = FakeEmbeddingClient(),
-    usages: FakeLlmUsageRepository = FakeLlmUsageRepository(),
-    searchSettings: ItemSearchSettings = ItemSearchSettings(minSimilarity = 0.62),
     deadline: ProcessingDeadline = ProcessingDeadline(Duration.ofMinutes(5)),
     clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
 ): ItemService {
@@ -49,26 +49,40 @@ fun itemService(
         clock,
     )
     val memberAccountService = MemberAccountService(members)
+    val consentService = MemberConsentService(members)
     return ItemService(
         items,
-        ItemWriteService(members, items, jobs, settings, deadline, memberAccountService),
+        ItemWriteService(members, consentService, items, jobs, settings, deadline, memberAccountService),
         jobService,
         jobs,
         settings,
         domains,
         members,
+        consentService,
         BehaviorEventService(behaviorEvents, clock),
-        LlmService(
-            FakeLlmClient(),
-            embeddingClient,
-            usages,
-            memberAccountService,
-            LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
-            clock,
-        ),
-        searchSettings,
         deadline,
         memberAccountService,
         clock,
     )
 }
+
+/** 가짜 구현으로 조립한 채팅 검색 [ItemSearchService]. */
+fun itemSearchService(
+    items: FakeSavedItemRepository = FakeSavedItemRepository(),
+    members: FakeMemberRepository = FakeMemberRepository(),
+    embeddingClient: FakeEmbeddingClient = FakeEmbeddingClient(),
+    usages: FakeLlmUsageRepository = FakeLlmUsageRepository(),
+    settings: ItemSearchSettings = ItemSearchSettings(minSimilarity = 0.62),
+    clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
+): ItemSearchService = ItemSearchService(
+    items,
+    LlmService(
+        FakeLlmClient(),
+        embeddingClient,
+        usages,
+        MemberAccountService(members),
+        LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
+        clock,
+    ),
+    settings,
+)

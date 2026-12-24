@@ -2,10 +2,10 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
-import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemFailReason
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import jakarta.persistence.LockModeType
 import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
@@ -17,6 +17,20 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
+    @Query("select count(e) > 0 from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null")
+    fun existsAlive(@Param("memberId") memberId: Long): Boolean
+
+    @Query(
+        """
+        select count(e) > 0 from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus in :statuses
+        """,
+    )
+    fun existsAliveIn(
+        @Param("memberId") memberId: Long,
+        @Param("statuses") statuses: Collection<ProcessStatus>,
+    ): Boolean
+
     /** 저장물 행을 `for update` 로 잠근다. 호출한 쪽의 트랜잭션이 끝날 때까지 이 행을 바꾸는 요청은 기다린다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from SavedItemJpaEntity s where s.id = :id")
@@ -255,8 +269,27 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
 }
 
 /**
+ * 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물.
+ * 파라미터는 memberId, done, collected 다. `or` 가 있어 바깥 괄호까지 상수에 둔다.
+ */
+private const val IN_COLLECTION =
+    "e.memberId = :memberId and e.deletedAt is null " +
+        "and (e.processStatus = :done or (e.processStatus in :collected and e.category is not null))"
+
+/**
+ * 가져오기 전체 목록에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInImportList]) 지우지 않은 회원의 저장물.
+ * 파라미터는 memberId, collected 다. 정리가 끝난 미분류는 컬렉션과 이 목록에 모두 들어가므로 [IN_COLLECTION] 의 반대가 아니다.
+ */
+private const val IN_IMPORT_LIST =
+    "e.memberId = :memberId and e.deletedAt is null and (e.category is null or e.processStatus not in :collected)"
+
+/** 저장한 시각, ID 내림차순에서 커서(afterSavedAt, afterId) 뒤의 저장물. */
+private const val AFTER_CURSOR =
+    "(e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))"
+
+/**
  * 컬렉션 조회(S-1 · S-2). 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물만 본다.
- * 정리가 끝났거나([done]) 카테고리가 있는 정리 실패([failed])다.
+ * 정리가 끝났거나([done]) 카테고리가 있으면 컬렉션에 들어가는 처리 상태([collected])이고 카테고리가 있는 것이다.
  * [unconfirmedOnly] 는 원문을 연 적이 없는 것, [bookmarkedOnly] 는 북마크한 것만 남긴다.
  * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
  */
@@ -264,7 +297,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select e from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
+        where $IN_COLLECTION
           and (:unconfirmedOnly = false or e.confirmedAt is null)
           and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
         order by e.createdAt desc, e.id desc
@@ -273,7 +306,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun findFirstPage(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         limit: Limit,
@@ -282,17 +315,17 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select e from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
+        where $IN_COLLECTION
           and (:unconfirmedOnly = false or e.confirmedAt is null)
           and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
-          and (e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))
+          and $AFTER_CURSOR
         order by e.createdAt desc, e.id desc
         """,
     )
     fun findPageAfter(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         @Param("afterSavedAt") afterSavedAt: Instant,
@@ -303,7 +336,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select count(e) from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
+        where $IN_COLLECTION
           and (:unconfirmedOnly = false or e.confirmedAt is null)
           and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
         """,
@@ -311,7 +344,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun count(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
     ): Long
@@ -320,7 +353,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select e.createdAt from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
+        where $IN_COLLECTION
           and e.confirmedAt is null
         order by e.createdAt desc, e.id desc
         """,
@@ -328,7 +361,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun findUnconfirmedSavedAt(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         limit: Limit,
     ): List<Instant>
 
@@ -339,7 +372,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select e.ogImageUrl from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
+        where $IN_COLLECTION
           and e.confirmedAt is null
           and e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''
         order by e.createdAt desc, e.id desc
@@ -348,7 +381,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     fun findUnconfirmedThumbnailUrls(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
-        @Param("failed") failed: ProcessStatus,
+        @Param("collected") collected: Collection<ProcessStatus>,
         limit: Limit,
     ): List<String>
 }
@@ -433,8 +466,7 @@ interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
     @Query(
         """
         select e from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null
-          and (e.category is null or e.processStatus not in :collected)
+        where $IN_IMPORT_LIST
           and (:unclassifiedOnly = false or (e.processStatus = :done and e.category is null))
         order by e.createdAt desc, e.id desc
         """,
@@ -450,10 +482,9 @@ interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
     @Query(
         """
         select e from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null
-          and (e.category is null or e.processStatus not in :collected)
+        where $IN_IMPORT_LIST
           and (:unclassifiedOnly = false or (e.processStatus = :done and e.category is null))
-          and (e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))
+          and $AFTER_CURSOR
         order by e.createdAt desc, e.id desc
         """,
     )
@@ -470,8 +501,7 @@ interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
     @Query(
         """
         select count(e) from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null
-          and (e.category is null or e.processStatus not in :collected)
+        where $IN_IMPORT_LIST
           and (:unclassifiedOnly = false or (e.processStatus = :done and e.category is null))
         """,
     )

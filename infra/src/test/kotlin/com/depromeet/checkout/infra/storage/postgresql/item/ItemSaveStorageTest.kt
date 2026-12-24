@@ -1,7 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemLimitSettings
@@ -9,7 +8,6 @@ import com.depromeet.checkout.core.item.ItemReclassifyOutcome
 import com.depromeet.checkout.core.item.ItemRetryOutcome
 import com.depromeet.checkout.core.item.ItemSaveOutcome
 import com.depromeet.checkout.core.item.ItemWriteService
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
@@ -17,13 +15,18 @@ import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
+import com.depromeet.checkout.infra.storage.postgresql.transactionalProxy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -36,7 +39,7 @@ import kotlin.test.assertNotEquals
 
 /**
  * 링크 저장(I-1) · 메모(S-6) · 재분류(S-9) · 다시 정리(I-3)가 실제 DB 에서 동시 요청을 막는지. 저장소 테스트에는 core 서비스가 올라오지 않아
- * [ItemWriteService] 를 직접 만들고, 서비스의 `@Transactional` 대신 [TransactionTemplate] 으로 트랜잭션을 연다.
+ * [ItemWriteService] 를 직접 만들고, Spring 이 입힌 `@Transactional` 프록시([transactionalProxy])로 부른다.
  */
 class ItemSaveStorageTest : StorageTest() {
     @Autowired
@@ -51,14 +54,20 @@ class ItemSaveStorageTest : StorageTest() {
     @Autowired
     private lateinit var transactionTemplate: TransactionTemplate
 
+    @Autowired
+    private lateinit var beanFactory: AutowireCapableBeanFactory
+
     private val writeService by lazy {
-        ItemWriteService(
-            memberRepository,
-            savedItemRepository,
-            jobRepository,
-            ItemLimitSettings(saveDaily = LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT),
-            ProcessingDeadline(Duration.ofMinutes(5)),
-            MemberAccountService(memberRepository),
+        beanFactory.transactionalProxy(
+            ItemWriteService(
+                memberRepository,
+                MemberConsentService(memberRepository),
+                savedItemRepository,
+                jobRepository,
+                ItemLimitSettings(saveDaily = LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT),
+                ProcessingDeadline(Duration.ofMinutes(5)),
+                MemberAccountService(memberRepository),
+            ),
         )
     }
 
@@ -234,7 +243,7 @@ class ItemSaveStorageTest : StorageTest() {
 
     /** 다시 정리 결과나 에러 코드. */
     private fun retry(memberId: Long, itemId: Long): Any = try {
-        transactionTemplate.execute { writeService.retry(memberId, itemId, NOW) }!!
+        writeService.retry(memberId, itemId, NOW)
     } catch (e: AppException) {
         e.errorCode
     }
@@ -259,7 +268,7 @@ class ItemSaveStorageTest : StorageTest() {
 
     /** 재분류 결과나 에러 코드. */
     private fun reclassify(memberId: Long, itemId: Long): Any = try {
-        transactionTemplate.execute { writeService.reclassify(memberId, itemId, NOW) }!!
+        writeService.reclassify(memberId, itemId, NOW)
     } catch (e: AppException) {
         e.errorCode
     }
@@ -282,8 +291,7 @@ class ItemSaveStorageTest : StorageTest() {
         return id
     }
 
-    private fun changeMemo(itemId: Long, memo: String?): List<Long> =
-        transactionTemplate.execute { writeService.changeMemo(itemId, memo, NOW) }
+    private fun changeMemo(itemId: Long, memo: String?): List<Long> = writeService.changeMemo(itemId, memo, NOW)
 
     private fun newItem(memberId: Long) = SavedItem.create(
         memberId = memberId,
@@ -298,7 +306,7 @@ class ItemSaveStorageTest : StorageTest() {
 
     /** 저장 결과나 에러 코드. */
     private fun save(memberId: Long, url: String): Any = try {
-        transactionTemplate.execute { writeService.save(memberId, url, null, NOW) }!!
+        writeService.save(memberId, url, null, NOW)
     } catch (e: AppException) {
         e.errorCode
     }

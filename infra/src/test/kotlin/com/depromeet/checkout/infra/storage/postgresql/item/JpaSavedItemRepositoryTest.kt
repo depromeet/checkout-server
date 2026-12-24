@@ -3,14 +3,14 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
-import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemFailReason
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -127,6 +127,16 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         val updated = savedItemRepository.changeCategory(id, Category.SHOPPING, NOW)
 
         assertEquals(0, updated)
+    }
+
+    @Test
+    fun `정리 전 저장물은 카테고리를 고칠 수 없다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val updated = savedItemRepository.changeCategory(id, Category.SHOPPING, NOW)
+
+        assertEquals(0, updated)
+        assertNull(savedItemRepository.findById(id)?.category)
     }
 
     @Test
@@ -672,6 +682,30 @@ class JpaSavedItemRepositoryTest : StorageTest() {
 
             assertEquals(0, updated)
             assertNull(savedItemRepository.findById(id)?.memo)
+        }
+    }
+
+    @Test
+    fun `정리 실패 저장물은 메모를 지울 수 있다`() {
+        val id = savedItemRepository.insert(newItem(memo = "지울 메모")).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+
+        val updated = savedItemRepository.updateMemo(id, null, NOW)
+
+        assertEquals(1, updated)
+        assertNull(savedItemRepository.findById(id)?.memo)
+    }
+
+    @Test
+    fun `정리 전 · 정리 중 저장물은 메모를 지우지 않는다`() {
+        listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING).forEachIndexed { index, status ->
+            val id = savedItemRepository.insert(newItem(hash = index.toString().repeat(64), memo = "메모")).id
+            savedItemRepository.updateProcessStatus(id, status, null, NOW)
+
+            val updated = savedItemRepository.updateMemo(id, null, NOW)
+
+            assertEquals(0, updated)
+            assertEquals("메모", savedItemRepository.findById(id)?.memo)
         }
     }
 

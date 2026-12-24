@@ -250,6 +250,28 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `앞단 검사를 지난 뒤 지워져 카테고리를 바꾸지 못하면 ITEM_NOT_FOUND 다`() {
+        val id = put(category = Category.CONTENT)
+        repository.beforeChangeCategory = { repository.delete(it, NOW) }
+
+        val error = assertFailsWith<AppException> { service.chooseCategory(MEMBER, id, Category.PLACE) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+        assertEquals(Category.CONTENT, repository.findById(id)?.category)
+    }
+
+    @Test
+    fun `앞단 검사를 지난 뒤 정리 상태가 바뀌어 카테고리를 바꾸지 못하면 ITEM_CATEGORY_NOT_EDITABLE 이다`() {
+        val id = put(status = ProcessStatus.FAILED, category = null)
+        repository.beforeChangeCategory = { repository.resetForRetry(it, NOW) }
+
+        val error = assertFailsWith<AppException> { service.chooseCategory(MEMBER, id, Category.PLACE) }
+
+        assertEquals(ItemError.ITEM_CATEGORY_NOT_EDITABLE, error.errorCode)
+        assertNull(repository.findById(id)?.category)
+    }
+
+    @Test
     fun `지금 카테고리와 같은 값을 고르면 아무것도 바꾸지 않는다`() {
         val id = put(category = Category.CONTENT)
         val before = assertNotNull(repository.findById(id))
@@ -317,6 +339,15 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `다른 회원이 이미 지운 저장물을 지우면 ITEM_NOT_FOUND 다`() {
+        val id = put(memberId = OTHER_MEMBER, deletedAt = BASE)
+
+        val error = assertFailsWith<AppException> { service.delete(MEMBER, id) }
+
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
     fun `정리 중인 저장물도 지운다`() {
         val id = put(status = ProcessStatus.PROCESSING)
 
@@ -377,6 +408,27 @@ class ItemServiceTest {
             listOf(opened(EntryPath.CHAT), opened(EntryPath.DETAIL)),
             events.all(),
         )
+    }
+
+    @Test
+    fun `채팅에서 원문을 열면 답변 번호를 함께 기록한다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.CHAT, messageId = 7)
+
+        assertEquals(
+            listOf(mapOf("entryPath" to "CHAT", "messageId" to 7L)),
+            events.all().map { it.properties },
+        )
+    }
+
+    @Test
+    fun `상세에서 원문을 열면 답변 번호가 와도 기록하지 않는다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.DETAIL, messageId = 7)
+
+        assertEquals(listOf(opened(EntryPath.DETAIL)), events.all())
     }
 
     @Test

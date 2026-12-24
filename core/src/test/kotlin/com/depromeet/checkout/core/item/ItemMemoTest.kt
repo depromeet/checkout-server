@@ -11,6 +11,7 @@ import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.TermsType
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -31,6 +32,7 @@ class ItemMemoTest {
     private val writeService =
         ItemWriteService(
             members,
+            MemberConsentService(members),
             items,
             jobs,
             ItemLimitSettings(20, 5, 5),

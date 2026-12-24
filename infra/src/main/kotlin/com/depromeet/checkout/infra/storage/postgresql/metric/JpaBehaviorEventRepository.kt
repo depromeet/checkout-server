@@ -30,6 +30,9 @@ class JpaBehaviorEventRepository(private val behaviorEventJpaRepository: Behavio
         behaviorEventJpaRepository.save(event.toEntity())
         return true
     }
+
+    @Transactional
+    override fun deleteOccurredBefore(before: Instant): Int = behaviorEventJpaRepository.deleteOccurredBefore(before)
 }
 
 internal fun BehaviorEvent.toEntity() = BehaviorEventJpaEntity(

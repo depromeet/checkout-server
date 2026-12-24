@@ -1,7 +1,7 @@
 package com.depromeet.checkout.api.config
 
 import com.depromeet.checkout.core.item.ItemService
-import com.depromeet.checkout.infra.external.item.GuavaRegistrableDomains
+import com.depromeet.checkout.infra.external.link.GuavaRegistrableDomains
 import com.depromeet.checkout.infra.external.llm.LlmClientConfiguration
 import com.depromeet.checkout.infra.storage.postgresql.item.JpaSavedItemRepository
 import org.junit.jupiter.api.Test

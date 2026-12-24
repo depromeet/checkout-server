@@ -14,19 +14,48 @@ x-logging: &logging
 # 메모리 상한(MB). 4GB 서버에서 쓸 수 있는 메모리 3,832 를 상한 합으로 나눈다(docs/deployment.md 7절 "운영 서버").
 # memswap_limit 을 mem_limit 과 같게 둬 컨테이너가 swap 을 쓰지 못하게 한다. 상한을 넘으면 그 컨테이너만 OOM 으로 죽고 다시 뜬다.
 # 두지 않으면 Docker 가 상한만큼 swap 을 더 허용해(서버 swap 2GB), 넘쳐도 죽지 않고 서버 전체가 느려진다.
-# 호스트 572 + app 1,024 + postgres 640 + caddy 128 + 관측 도구 1,088(alloy 224, loki 192, prometheus 192, tempo 256, grafana 224)
-# + oauth2-proxy 64 + 여유 316 = 3,832.
+# 호스트 572 + app 896 + worker 512 + postgres 512 + caddy 128 + 관측 도구 1,024(alloy 224, loki 192, prometheus 192, tempo 192, grafana 224)
+# + oauth2-proxy 64 + 여유 124 = 3,832.
+#
+# app 과 worker 는 같은 이미지를 역할 플래그(WORKER_ENABLED, SCHEDULER_ENABLED)만 달리해 띄운다(docs/architecture.md 4장).
+# 이미지 태그는 둘이 같아야 하므로 deploy.sh 가 함께 바꾼다. 하나만 다시 만들지 않는다.
 services:
+  # API 와 채팅 답변 실행기. 작업 큐 받기와 예약 작업은 돌지 않는다. Caddy 가 넘기는 곳은 여기뿐이다.
   app:
     image: ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 가 없습니다. write-env.sh 를 실행하세요}
     env_file: .env
     environment:
       # DB 는 같은 Compose 의 postgres 서비스다.
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:?.env 에 DB_NAME 이 없습니다}
-      # 컨테이너 메모리 상한(1,024MB)의 55%, 약 560MB 를 힙 상한으로 둔다. 나머지는 메타스페이스·스레드·버퍼 몫이다.
+      # 컨테이너 메모리 상한(896MB)의 55%, 약 490MB 를 힙 상한으로 둔다. 나머지는 메타스페이스·스레드·버퍼 몫이다.
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=55
-    mem_limit: 1024m
-    memswap_limit: 1024m
+      # .env 보다 여기가 먼저 쓰인다. 역할은 compose 에서만 정한다.
+      WORKER_ENABLED: "false"
+      SCHEDULER_ENABLED: "false"
+    mem_limit: 896m
+    memswap_limit: 896m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  # 작업 큐 받기와 예약 작업. 8080 은 서버 안 상태 확인(deploy.sh, Alloy)과 앱 지표용이고, Caddy 는 여기로 넘기지 않는다.
+  worker:
+    image: ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 가 없습니다. write-env.sh 를 실행하세요}
+    env_file: .env
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:?.env 에 DB_NAME 이 없습니다}
+      # 컨테이너 메모리 상한(512MB)의 55%, 약 280MB 를 힙 상한으로 둔다.
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=55
+      WORKER_ENABLED: "true"
+      SCHEDULER_ENABLED: "true"
+      # 트레이스의 서비스 이름. app(checkout-server)과 갈라 본다.
+      SPRING_APPLICATION_NAME: checkout-worker
+      # 동시 처리(WORKER_CONCURRENCY 기본 4) + 예약 작업. app 풀(기본 10)과 더해 postgres max_connections=30 안에 둔다.
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "6"
+    mem_limit: 512m
+    memswap_limit: 512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,10 +69,11 @@ services:
       POSTGRES_USER: ${DB_USERNAME:?.env 에 DB_USERNAME 이 없습니다}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?.env 에 DB_PASSWORD 가 없습니다}
       TZ: UTC
-    # 앱 풀(Hikari 기본 10) + 백업·수동 접속 여유.
+    # app 풀(Hikari 기본 10) + worker 풀 6 + 백업·수동 접속 여유.
     command: ["postgres", "-c", "max_connections=30"]
-    mem_limit: 640m
-    memswap_limit: 640m
+    # 운영 실측 최대 77MB(백업 중 포함, DB 9.5MB).
+    mem_limit: 512m
+    memswap_limit: 512m
     # 서버 안(127.0.0.1)에서만 연다. 바깥에서는 SSM 포트 포워딩으로만 닿는다(docs/deployment.md 7절 "DB 조회").
     ports:
       - "127.0.0.1:5432:5432"
@@ -86,7 +116,7 @@ services:
   # Grafana 는 공개 주소(GRAFANA_SITE_ADDRESS)에서 Cognito 로그인(oauth2-proxy)을 거쳐서만 닿는다.
   # 서버의 127.0.0.1:3000 은 비상 접속(SSM 포트 포워딩 + 관리자 비밀번호)용이다.
 
-  # 수집: journald 로그, 서버·컨테이너 지표, 앱 상태 검사, 스크립트가 남긴 성공 시각(metrics/), 앱이 보낸 트레이스(→ Tempo).
+  # 수집: journald 로그, 서버·컨테이너 지표, app·worker 상태 검사, 스크립트가 남긴 성공 시각(metrics/), 앱이 보낸 트레이스(→ Tempo).
   alloy:
     image: grafana/alloy:v1.22.0
     # 서버 지표의 instance 라벨. 컨테이너를 다시 만들어도 같은 이름이라 지표가 이어진다.
@@ -111,9 +141,13 @@ services:
       - /sys:/host/sys:ro
       - /:/host/root:ro,rslave
       # cAdvisor 는 Docker·containerd 소켓과 서버 cgroup(/sys/fs/cgroup)을 그 경로 그대로 읽는다.
-      # 소켓은 :ro 여도 접속은 되므로 /var/run 전체가 아니라 필요한 두 개만 연결한다.
+      # Docker 가 이미지를 containerd 에 두므로(저장 드라이버 overlayfs) cAdvisor 는 Docker 컨테이너를 등록할 때도 containerd 소켓을 쓴다.
+      # 소켓은 :ro 여도 접속은 되므로 /var/run 전체가 아니라 필요한 것만 연결한다.
+      # containerd 는 소켓 파일 하나가 아니라 폴더로 연결한다. containerd 가 다시 시작하면(자동 업데이트의 needrestart 등) 소켓 파일을
+      # 새로 만드는데, 파일 하나를 연결하면 Alloy 는 지워진 옛 소켓을 계속 봐서 그 뒤에 뜬 컨테이너의 지표가 빠진다(#251).
+      # Docker 데몬이 다시 시작하면 Alloy 컨테이너도 함께 다시 시작하므로 docker.sock 은 파일로 둔다.
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /run/containerd:/run/containerd:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
     depends_on:
@@ -156,9 +190,10 @@ services:
     command: ["-config.file=/etc/tempo/config.yaml"]
     environment:
       # Go 는 메모리 목표가 없으면 쓴 메모리를 늦게 돌려준다(로컬 실측: 힙 82MB 일 때 RSS 169MB). 상한의 약 80% 에서 GC 를 서두르게 한다.
-      GOMEMLIMIT: 200MiB
-    mem_limit: 256m
-    memswap_limit: 256m
+      GOMEMLIMIT: 150MiB
+    # 운영 실측 최대 55MB.
+    mem_limit: 192m
+    memswap_limit: 192m
     volumes:
       - ./observability/tempo/config.yaml:/etc/tempo/config.yaml:ro
       - tempo-data:/var/tempo

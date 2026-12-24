@@ -56,6 +56,28 @@ interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntit
     )
     fun revokeActiveByMemberId(@Param("memberId") memberId: Long, @Param("revokedAt") revokedAt: Instant): Int
 
+    /** 회원의 활성 로그인 수단에서 제공자 토큰을 지우고 바꾼 수를 돌려준다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update MemberCredentialJpaEntity c set c.encryptedRefreshToken = null, c.clientId = null " +
+            "where c.memberId = :memberId and c.revokedAt is null",
+    )
+    fun clearActiveTokens(@Param("memberId") memberId: Long): Int
+
+    /** 회원의 활성 로그인 수단에 제공자 토큰을 덮어쓰고 바꾼 수를 돌려준다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update MemberCredentialJpaEntity c " +
+            "set c.encryptedRefreshToken = :encryptedRefreshToken, c.clientId = :clientId " +
+            "where c.memberId = :memberId and c.provider = :provider and c.revokedAt is null",
+    )
+    fun updateActiveToken(
+        @Param("memberId") memberId: Long,
+        @Param("provider") provider: AuthProvider,
+        @Param("encryptedRefreshToken") encryptedRefreshToken: String,
+        @Param("clientId") clientId: String,
+    ): Int
+
     /**
      * [memberId] 의 로그인 수단과 같은 제공자 계정인 로그인 수단의 회원 ID. 끊은 로그인 수단도 본다.
      * 인덱스 없이 표를 훑는다. `member_id` 인덱스는 V8 에서 지웠고, 끊은 행은 부분 유일 인덱스에 없다. 회원 수만큼만 행이 있어 두지 않는다(docs/architecture.md 결정 32).

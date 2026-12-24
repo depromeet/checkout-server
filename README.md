@@ -17,14 +17,14 @@
 - **자동 정리**: 원문을 수집해 LLM으로 요약 · 카테고리 · 주제어를 만든다
 - **컬렉션**: 현황 카드, 미확인 · 전체 · 북마크 목록, 저장물 상세
 - **채팅**: 내 저장물에서 찾아 그 안에서만 답한다
-- **계정**: 카카오 로그인, 외부 AI 전송 동의 · 철회
+- **계정**: 카카오 · 애플 로그인, 외부 AI 전송 동의 · 철회
 
 기능 정의는 [PRD](https://github.com/depromeet/checkout-spec/blob/main/PRD.md), API 스펙은 [be/](https://github.com/depromeet/checkout-spec/tree/main/be)에 있다.
 
 ## Project Status
 
-- **Current**: 프리런칭(12/12) 출시 뒤 운영 중. 범위는 [scope.md](docs/plan/scope.md). api · worker · 스케줄러가 컨테이너 하나에서 돈다
-- **Planned**: worker 컨테이너 분리, 이미지 처리 · 저장소 추가
+- **Current**: 프리런칭(12/12) 출시 뒤 운영 중. 범위는 [scope.md](docs/plan/scope.md). 같은 이미지를 app(api) · worker(작업 큐 · 스케줄러) 컨테이너 둘로 띄운다
+- **Planned**: 이미지 처리 · 저장소 추가
 
 ## Tech Stack
 
@@ -48,7 +48,7 @@ docker compose up -d --wait          # PostgreSQL · ElasticMQ
 curl localhost:8080/actuator/health  # {"status":"UP"}
 ```
 
-- 로컬은 DB 값만 있으면 뜬다. 카카오 · LLM 키가 비면 로그인 · 정리 · 채팅만 실패한다
+- 로컬은 DB 값만 있으면 뜬다. 카카오 · 애플 · LLM 키가 비면 로그인 · 정리 · 채팅만 실패한다
 - 실제 키는 서버 파트에 묻는다. 변수 전체와 서버 설정은 [deployment.md](docs/deployment.md) 5절
 
 ```bash
@@ -66,6 +66,7 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 
 ## System Architecture
 
+<!-- 그림 원본은 .github/assets/system-architecture.drawio 다. draw.io(app.diagrams.net)에서 열어 고치고, SVG 로 내보낼 때 투명 배경을 끄고 화면 모드(Appearance)를 Light · Dark 로 한 번씩 골라 아래 두 파일을 바꾼다. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/system-architecture-dark.svg">
   <img src=".github/assets/system-architecture-light.svg" width="100%" alt="시스템 구성. 웹 요청이 Caddy를 거쳐 app 컨테이너로 들어오고, 그 안에서 api 모듈과 worker 모듈이 한 JVM 프로세스로 돈다. api가 SQS에 작업을 발행하고 worker가 소비한다. api와 worker 모두 PostgreSQL을 쓰고 LLM · 카카오 · 링크 원문을 호출한다. 관측 도구가 Discord로 경보를 보내고, 운영 서버만 S3에 백업한다. GitHub Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다. 예정: worker 컨테이너 증설, 이미지 처리 · 저장소 추가.">
@@ -75,13 +76,13 @@ curl localhost:8080/actuator/health  # {"status":"UP"}
 2. **작업 발행**: 오래 걸리는 일(링크 수집 · 정리 · 임베딩)은 api가 SQS에 올린다
 3. **작업 소비**: worker가 받아 처리한다. 실패하면 DB 기준으로 재시도한다
 4. **DB**: api와 worker가 같은 PostgreSQL을 쓴다
-5. **외부 호출**: LLM, 카카오 로그인, 링크 원문 수집
+5. **외부 호출**: LLM, 카카오 · 애플 로그인, 링크 원문 수집
 6. **관측**: 로그 · 지표 · 트레이스를 모으고 경보를 Discord로 보낸다
 7. **백업**: 운영 서버만 S3에 백업한다
 8. **배포**: Actions가 이미지를 GHCR에 올리고 서버가 받아 띄운다
 
 > [!NOTE]
-> api와 worker는 모듈만 나뉘어 있고, 지금은 한 컨테이너로 배포한다. `WORKER_ENABLED` · `SCHEDULER_ENABLED`로 역할을 켜고 끈다. worker 분리 방법은 [architecture.md](docs/architecture.md) 5절에 있다.
+> 이미지는 하나이고, 서버에서는 같은 이미지를 `WORKER_ENABLED` · `SCHEDULER_ENABLED`만 달리해 app · worker 컨테이너 둘로 띄운다. 이유는 [architecture.md](docs/architecture.md) 4절에 있다.
 
 세부 설정은 [deployment.md](docs/deployment.md) 6 · 7절, 배포 구성의 이유는 [architecture.md](docs/architecture.md) 4절.
 

@@ -1,8 +1,7 @@
 package com.depromeet.checkout.core.chat
 
+import com.depromeet.checkout.core.common.KoreanDay
 import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 
 /**
  * 회원의 하루 질문 한도. 하루는 한국 시간 자정에 시작한다.
@@ -17,14 +16,10 @@ data class ChatDailyLimit(val used: Int, val limit: Int, val resetAt: Instant) {
 
     companion object {
         const val LIMIT = 30
-        private val ZONE: ZoneId = ZoneId.of("Asia/Seoul")
 
         /** [now] 가 속한 날의 시작 시각. 질문 수를 셀 때 이 시각 이후를 센다. */
-        fun dayStart(now: Instant): Instant = today(now).atStartOfDay(ZONE).toInstant()
+        fun dayStart(now: Instant): Instant = KoreanDay.start(now)
 
-        fun of(used: Int, now: Instant): ChatDailyLimit =
-            ChatDailyLimit(used, LIMIT, today(now).plusDays(1).atStartOfDay(ZONE).toInstant())
-
-        private fun today(now: Instant): LocalDate = now.atZone(ZONE).toLocalDate()
+        fun of(used: Int, now: Instant): ChatDailyLimit = ChatDailyLimit(used, LIMIT, KoreanDay.nextStart(now))
     }
 }

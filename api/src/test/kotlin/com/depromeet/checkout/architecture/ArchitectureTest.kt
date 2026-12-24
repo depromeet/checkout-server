@@ -1,5 +1,6 @@
 package com.depromeet.checkout.architecture
 
+import com.tngtech.archunit.core.domain.JavaClass
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.Test
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.web.bind.annotation.RestController
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * 모듈 안의 구조 규칙을 검사한다. 모듈 사이의 의존 방향은 Gradle 설정이 컴파일 단계에서 막으므로 여기서 다루지 않는다.
@@ -59,14 +62,104 @@ class ArchitectureTest {
             .check(productionClasses)
     }
 
+    @Test
+    fun `core 의 기능은 허용한 방향으로만 서로를 참조한다`() {
+        val references = productionClasses.flatMap { from ->
+            from.directDependenciesFromSelf.mapNotNull { dependency ->
+                val feature = featureOf(from) ?: return@mapNotNull null
+                val target = featureOf(dependency.targetClass)?.takeIf { it != feature } ?: return@mapNotNull null
+                FeatureReference(feature, simpleNameOf(from), target, simpleNameOf(dependency.targetClass))
+            }
+        }.toSet()
+
+        assertEquals(
+            ALLOWED_FEATURES.keys,
+            productionClasses.mapNotNull(::featureOf).toSet(),
+            "core 에 기능 패키지를 더하거나 빼면 ALLOWED_FEATURES 도 고친다",
+        )
+        assertEquals(
+            emptySet(),
+            references.filter { it.target !in ALLOWED_FEATURES.getValue(it.feature) }.toSet(),
+            "허용하지 않은 참조는 없앤다",
+        )
+    }
+
+    @Test
+    fun `core 의 기능 사이에 허용한 방향은 서로 돌지 않는다`() {
+        var left = ALLOWED_FEATURES
+        while (left.isNotEmpty()) {
+            val free = left.filterValues { targets -> targets.none { it in left } }.keys
+            assertTrue(free.isNotEmpty(), "서로 도는 기능: ${left.keys}")
+            left = left - free
+        }
+    }
+
+    @Test
+    fun `정리 작업을 수행하는 패키지는 core 의 다른 곳에서 참조하지 않는다`() {
+        assertTrue(
+            productionClasses.any { it.packageName == ITEM_PROCESSING.removeSuffix("..") },
+            "패키지를 옮기면 ITEM_PROCESSING 도 고친다. 맞는 클래스가 없으면 아래 검사가 아무것도 막지 않는다",
+        )
+        noClasses().that().resideInAPackage(CORE)
+            .and().resideOutsideOfPackage(ITEM_PROCESSING)
+            .should().dependOnClassesThat().resideInAPackage(ITEM_PROCESSING)
+            .because("저장물 서비스와 화면 상태 계산이 작업 수행 클래스에 묶이지 않게 참조를 한 방향으로 둔다")
+            .check(productionClasses)
+    }
+
+    @Test
+    fun `infra 의 저장소 구현과 외부 연동 구현은 서로를 부르지 않는다`() {
+        noClasses().that().resideInAPackage(STORAGE)
+            .should().dependOnClassesThat().resideInAPackage(EXTERNAL)
+            .check(productionClasses)
+        noClasses().that().resideInAPackage(EXTERNAL)
+            .should().dependOnClassesThat().resideInAPackage(STORAGE)
+            .check(productionClasses)
+    }
+
+    /** [feature] 의 [className] 이 다른 기능 [target] 의 [targetClassName] 을 참조한다. */
+    private data class FeatureReference(
+        val feature: String,
+        val className: String,
+        val target: String,
+        val targetClassName: String,
+    )
+
     companion object {
+        /** 기능마다 참조해도 되는 다른 기능. 규칙은 .claude/rules/architecture.md "기능 사이의 참조 방향"에 있다. */
+        private val ALLOWED_FEATURES: Map<String, Set<String>> = mapOf(
+            "common" to emptySet(),
+            "link" to setOf("common"),
+            "job" to setOf("common"),
+            "member" to setOf("common"),
+            "auth" to setOf("common", "member", "metric"),
+            "llm" to setOf("common", "member"),
+            "metric" to setOf("common", "member"),
+            "item" to setOf("common", "link", "job", "member", "llm", "metric"),
+            "chat" to setOf("common", "link", "member", "llm", "metric", "item"),
+        )
+
+        private fun simpleNameOf(type: JavaClass): String = type.name.substringAfterLast('.').substringBefore('$')
+
+        /** `core` 바로 아래에 둔 클래스는 빈 이름의 기능이 되어 기능 목록 검사에 걸린다. */
+        private fun featureOf(type: JavaClass): String? = type.packageName
+            .takeIf { it == CORE_ROOT || it.startsWith("$CORE_ROOT.") }
+            ?.removePrefix(CORE_ROOT)
+            ?.removePrefix(".")
+            ?.substringBefore('.')
+
+        private const val CORE_ROOT = "com.depromeet.checkout.core"
         private const val CORE = "com.depromeet.checkout.core.."
+        private const val ITEM_PROCESSING = "com.depromeet.checkout.core.item.processing.."
         private const val STORAGE = "com.depromeet.checkout.infra.storage.."
+        private const val EXTERNAL = "com.depromeet.checkout.infra.external.."
         private const val API_WEB = "com.depromeet.checkout.api.web.."
         private const val WORKER = "com.depromeet.checkout.worker.."
 
         private val productionClasses: JavaClasses = ClassFileImporter()
             .withImportOption(ImportOption.DoNotIncludeTests())
+            // DoNotIncludeTests 는 testFixtures 를 빼지 않는다. 가짜 구현은 방향 검사 대상이 아니다.
+            .withImportOption { !it.contains("testFixtures") && !it.contains("test-fixtures") }
             .importPackages("com.depromeet.checkout")
     }
 }

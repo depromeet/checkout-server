@@ -1,9 +1,11 @@
 package com.depromeet.checkout.infra.external.kakao
 
+import com.depromeet.checkout.core.auth.OAuthAuthorization
+import com.depromeet.checkout.core.auth.OAuthUser
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
-import com.depromeet.checkout.core.member.OAuthUser
+import com.depromeet.checkout.core.member.MemberCredential
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -63,7 +66,7 @@ class KakaoOAuthClientTest {
             ),
         )
 
-        val user = client.fetchUser("auth-code", REDIRECT_URI)
+        val user = client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI))
 
         assertEquals(OAuthUser(AuthProvider.KAKAO, "4012345678", "나현", "user@example.com"), user)
     }
@@ -73,7 +76,7 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(200, """{"id":1}"""))
 
-        client.fetchUser("auth-code", REDIRECT_URI)
+        client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI))
 
         val tokenRequest = server.takeRequest()
         assertEquals("POST", tokenRequest.method)
@@ -99,7 +102,7 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(200, """{"id":4012345678,"kakao_account":{}}"""))
 
-        val user = client.fetchUser("auth-code", REDIRECT_URI)
+        val user = client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI))
 
         assertNull(user.nickname)
         assertNull(user.email)
@@ -114,7 +117,8 @@ class KakaoOAuthClientTest {
             ),
         )
 
-        val error = assertFailsWith<AppException> { client.fetchUser("used-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("used-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_INVALID_OAUTH_CODE, error.errorCode)
         assertEquals(
@@ -127,7 +131,8 @@ class KakaoOAuthClientTest {
     fun `토큰 발급 호출 한도를 넘으면 인가 코드 탓으로 돌리지 않고 호출 한도 초과로 바꾼다`() {
         server.enqueue(json(429, """{"error":"rate_limit_exceeded","error_code":"KOE009"}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
         assertEquals(
@@ -142,7 +147,8 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access-marker"}"""))
         server.enqueue(json(429, """{"msg":"API limit has been exceeded.","code":-10}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
         assertEquals(
@@ -157,7 +163,8 @@ class KakaoOAuthClientTest {
     fun `토큰 발급 중 카카오 서버 오류는 연동 실패로 바꾼다`() {
         server.enqueue(json(503, """{"error":"server_error"}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
         assertEquals(1, server.requestCount)
@@ -172,7 +179,8 @@ class KakaoOAuthClientTest {
             ),
         )
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
         assertEquals(
@@ -188,8 +196,12 @@ class KakaoOAuthClientTest {
         server.enqueue(json(429, """{"error":"rate_limit_exceeded","error_code":"KOE009"}"""))
         server.enqueue(json(500, """{"error":"server_error"}"""))
 
-        repeat(4) { assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) } }
-        assertFailsWith<AppException> { client.fetchUser("auth-code", "https://evil.example.com/callback") }
+        repeat(4) {
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
+        }
+        assertFailsWith<AppException> {
+            client.fetchUser(OAuthAuthorization.Web("auth-code", "https://evil.example.com/callback"))
+        }
 
         val clientLines = output.out.lines().filter { "KakaoOAuthClient" in it || "카카오" in it }
         assertTrue(clientLines.isEmpty(), "받는 쪽(GlobalExceptionHandler)이 한 줄로 남겨야 한다: $clientLines")
@@ -206,7 +218,10 @@ class KakaoOAuthClientTest {
         )
         val impatientClient = clientWithReadTimeout(Duration.ofMillis(300))
 
-        val error = assertFailsWith<AppException> { impatientClient.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> {
+                impatientClient.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI))
+            }
 
         assertEquals("카카오 호출이 실패했다: step=토큰 발급, cause=ResourceAccessException", error.detail)
     }
@@ -215,7 +230,8 @@ class KakaoOAuthClientTest {
     fun `토큰 발급 응답에 토큰이 없으면 연동 실패로 바꾸고 상세에 단계와 상태를 담는다`() {
         server.enqueue(json(200, "{}"))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
         assertEquals("카카오 응답에 값이 없다: step=토큰 발급, status=200", error.detail)
@@ -226,7 +242,8 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access"}"""))
         server.enqueue(MockResponse.Builder().code(204).build())
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
         assertEquals("카카오 응답에 값이 없다: step=사용자 조회, status=204", error.detail)
@@ -236,7 +253,8 @@ class KakaoOAuthClientTest {
     fun `토큰 발급 오류 본문이 JSON 이 아니어도 상태 코드로 판단한다`() {
         server.enqueue(json(400, "not json"))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_INVALID_OAUTH_CODE, error.errorCode)
     }
@@ -251,12 +269,16 @@ class KakaoOAuthClientTest {
                     """{"error":"has space marker","error_description":"description-marker","error_code":"KOE320"}""",
                 ),
             )
-            assertFailsWith<AppException> { client.fetchUser(code, REDIRECT_URI) }.also(::assertNoSecretIn)
+            assertFailsWith<AppException> {
+                client.fetchUser(OAuthAuthorization.Web(code, REDIRECT_URI))
+            }.also(::assertNoSecretIn)
         }
         // 토큰은 받았는데 사용자 조회가 실패한 경우: 받은 카카오 토큰이 남지 않아야 한다.
         server.enqueue(json(200, """{"access_token":"kakao-access-marker"}"""))
         server.enqueue(json(401, """{"msg":"description-marker","code":-401}"""))
-        assertFailsWith<AppException> { client.fetchUser(code, REDIRECT_URI) }.also(::assertNoSecretIn)
+        assertFailsWith<AppException> {
+            client.fetchUser(OAuthAuthorization.Web(code, REDIRECT_URI))
+        }.also(::assertNoSecretIn)
 
         for (secret in listOf(
             code,
@@ -281,7 +303,8 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(500, """{"msg":"internal error","code":-1}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
     }
@@ -291,7 +314,8 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(500, """{"msg":"kakao-body-marker","code":-1}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { client.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
         val messages = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.toList()
@@ -309,7 +333,10 @@ class KakaoOAuthClientTest {
         )
         val impatientClient = clientWithReadTimeout(Duration.ofMillis(300))
 
-        val error = assertFailsWith<AppException> { impatientClient.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> {
+                impatientClient.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI))
+            }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
     }
@@ -325,7 +352,8 @@ class KakaoOAuthClientTest {
             ),
         )
 
-        val error = assertFailsWith<AppException> { unconfigured.fetchUser("auth-code", REDIRECT_URI) }
+        val error =
+            assertFailsWith<AppException> { unconfigured.fetchUser(OAuthAuthorization.Web("auth-code", REDIRECT_URI)) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
         assertEquals(0, server.requestCount)
@@ -336,7 +364,7 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access"}"""))
         server.enqueue(json(200, """{"id":1}"""))
 
-        client.fetchUser("auth-code", LOCAL_REDIRECT_URI)
+        client.fetchUser(OAuthAuthorization.Web("auth-code", LOCAL_REDIRECT_URI))
 
         assertEquals(LOCAL_REDIRECT_URI, formOf(server.takeRequest().body!!.utf8())["redirect_uri"])
     }
@@ -353,7 +381,10 @@ class KakaoOAuthClientTest {
         )
 
         for (redirectUri in notAllowed) {
-            val error = assertFailsWith<AppException>(redirectUri) { client.fetchUser("auth-code", redirectUri) }
+            val error =
+                assertFailsWith<AppException>(redirectUri) {
+                    client.fetchUser(OAuthAuthorization.Web("auth-code", redirectUri))
+                }
 
             assertEquals(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, error.errorCode, redirectUri)
         }
@@ -364,7 +395,7 @@ class KakaoOAuthClientTest {
     fun `어드민 키로 카카오 회원번호의 연결을 끊는다`() {
         server.enqueue(json(200, """{"id":4012345678}"""))
 
-        client.unlink("4012345678")
+        client.unlink(kakaoCredential("4012345678"))
 
         val request = server.takeRequest()
         assertEquals("POST", request.method)
@@ -380,7 +411,7 @@ class KakaoOAuthClientTest {
     fun `앱과 연결되지 않은 계정(-101)이면 이미 끊긴 것으로 보고 성공한다`() {
         server.enqueue(json(400, """{"msg":"user not linked","code":-101}"""))
 
-        client.unlink("4012345678")
+        client.unlink(kakaoCredential("4012345678"))
 
         assertEquals(1, server.requestCount)
     }
@@ -389,7 +420,7 @@ class KakaoOAuthClientTest {
     fun `연결 끊기를 카카오가 다른 이유로 거절하면 연동 실패로 바꾼다`() {
         server.enqueue(json(401, """{"msg":"this access token does not exist","code":-401}"""))
 
-        val error = assertFailsWith<AppException> { client.unlink("4012345678") }
+        val error = assertFailsWith<AppException> { client.unlink(kakaoCredential("4012345678")) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
     }
@@ -398,7 +429,7 @@ class KakaoOAuthClientTest {
     fun `연결 끊기 호출 한도를 넘으면 다른 실패와 구분해 호출 한도 초과로 바꾼다`() {
         server.enqueue(json(429, """{"msg":"rate limit","code":-10}"""))
 
-        val error = assertFailsWith<AppException> { client.unlink("4012345678") }
+        val error = assertFailsWith<AppException> { client.unlink(kakaoCredential("4012345678")) }
 
         assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
     }
@@ -407,7 +438,7 @@ class KakaoOAuthClientTest {
     fun `연결 끊기 중 카카오 서버 오류는 연동 실패로 바꾼다`() {
         server.enqueue(json(500, """{"msg":"internal","code":-1}"""))
 
-        val error = assertFailsWith<AppException> { client.unlink("4012345678") }
+        val error = assertFailsWith<AppException> { client.unlink(kakaoCredential("4012345678")) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
     }
@@ -424,7 +455,7 @@ class KakaoOAuthClientTest {
                 .build(),
         )
 
-        val error = assertFailsWith<AppException> { slowClient.unlink("1") }
+        val error = assertFailsWith<AppException> { slowClient.unlink(kakaoCredential("1")) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
     }
@@ -433,7 +464,7 @@ class KakaoOAuthClientTest {
     fun `어드민 키가 없으면 카카오를 부르지 않고 연결 끊기를 건너뛴다`() {
         val noKeyClient = clientWithReadTimeout(Duration.ofSeconds(5), adminKey = "")
 
-        noKeyClient.unlink("4012345678")
+        noKeyClient.unlink(kakaoCredential("4012345678"))
 
         assertEquals(0, server.requestCount)
     }
@@ -443,6 +474,9 @@ class KakaoOAuthClientTest {
         .addHeader("Content-Type", "application/json;charset=UTF-8")
         .body(body)
         .build()
+
+    private fun kakaoCredential(userId: String) =
+        MemberCredential.create(memberId = 1, AuthProvider.KAKAO, userId, Instant.parse("2026-12-23T03:00:00Z"))
 
     companion object {
         private const val ADMIN_KEY = "test-admin-key"
