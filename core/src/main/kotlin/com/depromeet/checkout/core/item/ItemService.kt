@@ -47,7 +47,7 @@ class ItemService(
     fun save(memberId: Long, url: String?, memo: String?): ItemSaveResult {
         val now = clock.instant()
         val outcome = writeService.save(memberId, url, memo, now)
-        if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId)
+        if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId, savedItemId = checkNotNull(outcome.item.id))
         return ItemSaveResult(
             alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
             // 이미 저장한 링크면 기존 저장물이 재분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
@@ -77,7 +77,7 @@ class ItemService(
      * 트랜잭션 안에서 부르면 커밋 전에 발행돼 워커가 작업을 찾지 못하고, 재발행 예약 작업이 보낼 때까지 늦어진다.
      */
     fun enqueueAnalyze(itemId: Long, reason: JobReason): Long? =
-        writeService.createAnalyzeJob(itemId, reason, clock.instant())?.also { publish(it) }
+        writeService.createAnalyzeJob(itemId, reason, clock.instant())?.also { publish(it, savedItemId = itemId) }
 
     /**
      * 외부 AI 전송에 다시 동의한 회원의, 정리 전(PENDING)에 멈춘 저장물을 이어서 정리한다(PRD COMMON-03). 넣은 작업 수를 돌려준다.
@@ -110,18 +110,23 @@ class ItemService(
         // 발행하면 워커가 바로 정리를 시작할 수 있어, 응답 카드(정리 전, 카테고리가 있으면 정리 실패)를 먼저 만든다.
         val item = checkNotNull(savedItemRepository.findById(itemId)) { "다시 정리한 저장물이 없다 itemId=$itemId" }
         val card = importCards(listOf(item)).single()
-        publish(outcome.jobId)
+        publish(outcome.jobId, savedItemId = itemId)
         return ItemRetryResult(
             card = card,
             retryLimit = ItemDailyLimit(outcome.used, limitSettings.retryDaily, KoreanDay.nextStart(now)),
         )
     }
 
-    private fun publish(jobId: Long) {
+    private fun publish(jobId: Long, savedItemId: Long) {
         try {
             jobService.publish(jobId)
         } catch (e: Exception) {
-            log.warn("작업 발행 실패, 재발행에 맡긴다: jobId={}, cause={}", jobId, e.javaClass.simpleName)
+            log.warn(
+                "작업 발행 실패, 재발행에 맡긴다: jobId={}, savedItemId={}, cause={}",
+                jobId,
+                savedItemId,
+                causeName(e),
+            )
         }
     }
 
@@ -213,7 +218,7 @@ class ItemService(
     fun reclassify(memberId: Long, itemId: Long): ItemReclassifyResult {
         val now = clock.instant()
         val outcome = writeService.reclassify(memberId, itemId, now)
-        publish(outcome.jobId)
+        publish(outcome.jobId, savedItemId = itemId)
         return ItemReclassifyResult(
             reclassify = ItemReclassifyState.IN_PROGRESS,
             limit = ItemDailyLimit(outcome.used, limitSettings.reclassifyDaily, KoreanDay.nextStart(now)),
@@ -247,7 +252,7 @@ class ItemService(
             )
         }
         if (item.memo == newMemo) return newMemo
-        writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it) }
+        writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it, savedItemId = itemId) }
         return newMemo
     }
 
@@ -399,7 +404,7 @@ class ItemService(
                     it.platform,
                     it.stage,
                 )
-                it.nextJobIds.forEach(::publish)
+                it.nextJobIds.forEach { jobId -> publish(jobId, savedItemId = itemId) }
             }
             ended != null
         }
