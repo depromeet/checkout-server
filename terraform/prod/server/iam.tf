@@ -17,8 +17,8 @@ resource "aws_iam_role_policy" "node" {
   policy = data.aws_iam_policy_document.node.json
 }
 
-# 앱이 SQS 에 쓰는 IAM 사용자. Lightsail 에는 IAM 역할을 붙일 수 없어 액세스 키로 준다.
-# 액세스 키는 state 에 남지 않게 CLI 로 발급해 바로 SSM 에 넣는다. 서버 고정 IP 에서 온 요청만 허용한다.
+# 앱이 SQS 와 이미지 버킷에 쓰는 IAM 사용자. Lightsail 에는 IAM 역할을 붙일 수 없어 액세스 키로 준다.
+# 액세스 키는 state 에 남지 않게 CLI 로 발급해 바로 SSM 에 넣는다. 이미지 읽기 말고는 서버 고정 IP 에서 온 요청만 허용한다.
 resource "aws_iam_user" "app" {
   name = "${local.name_prefix}-app"
   path = "/app/"
