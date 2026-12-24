@@ -44,7 +44,7 @@ class BehaviorEventService(private val repository: BehaviorEventRepository, priv
     }
 
     companion object {
-        /** 행동 이벤트 보관 기간(PRD COMMON-07). 개인정보 처리방침에 알린 기간과 같아야 한다. */
+        /** 행동 이벤트 보관 기간. 개인정보 처리방침에 알린 기간과 같아야 한다. */
         val RETENTION: Duration = Duration.ofDays(90)
 
         private val log = LoggerFactory.getLogger(BehaviorEventService::class.java)
