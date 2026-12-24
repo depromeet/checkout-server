@@ -385,7 +385,7 @@ erDiagram
 | chat_message_reference.chat_message_id | chat_message | N : 1 | 같은 애그리거트 | 다시 묻기 때 지움 |
 | chat_message_reference.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 화면에 "삭제된 저장물" |
 | llm_usage.member_id / processing_job_id / chat_message_id | member / processing_job / chat_message | N : 1 | 다른 애그리거트 | 보관 |
-| analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관 |
+| analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관. 90일이 지난 행은 예약 작업이 지운다 |
 | analytics.excluded_member.member_id | (참조 아님) | | 분리 | 사람이 지울 때까지 보관 |
 
 ### 컬럼
