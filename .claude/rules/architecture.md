@@ -9,13 +9,13 @@
 | 모듈 | 두는 것 | 코드에서 의존할 수 있는 것 |
 | --- | --- | --- |
 | `core` | 도메인 모델, 서비스, 경계 인터페이스, 에러 코드, 조회 모델 | 없음. Spring은 `@Service`, `@Transactional`까지 |
-| `infra` | 경계 인터페이스의 구현. `storage/postgresql`(DB), `external`(LLM·작업 큐·소셜 로그인·링크 수집), `security`(토큰 서명·검증) | `core` |
+| `infra` | 경계 인터페이스의 구현. `storage/postgresql`(DB), `external`(LLM·작업 큐·이미지 저장소·소셜 로그인·링크 수집), `security`(토큰 서명·검증) | `core` |
 | `api` | 컨트롤러, 요청·응답 DTO, 예외 변환, 설정, 실행 클래스 | `core` (`infra`·`worker`는 실행 시에만 포함) |
 | `worker` | 작업 큐 수신(`job/`), 예약 작업(`schedule/`), 채팅 답변 실행기(`chat/`) | `core` |
 
 ## 위치와 이름
 
-- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `chat/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`, `apple/`). 연동 대상이 없는 경계 구현은 `core`의 기능 이름을 쓴다(`link/`의 `GuavaRegistrableDomains`).
+- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `chat/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `image/`, `kakao/`, `apple/`). 연동 대상이 없는 경계 구현은 `core`의 기능 이름을 쓴다(`link/`의 `GuavaRegistrableDomains`).
 - 기능 패키지에서 묶음을 떼어 낼 때는 떼어 낸 쪽과 남은 쪽의 참조가 한 방향이어야 한다(저장물 → 링크). 서로 참조하면 참조를 먼저 끊고 옮긴다. 파일 수만으로는 나누지 않는다. 옮기는 PR 에 로직 변경을 섞지 않는다.
   - 위 조건대로 한 방향으로 떼어지지만 그 기능 없이는 설 수 없고 `core`의 다른 기능이 쓰지 않는 묶음은, 기능 패키지가 아니라 그 기능의 하위 패키지로 둔다. 지금은 정리 작업을 수행하는 `core/item/processing` 하나다. `core`의 다른 곳은 이 패키지를 참조하지 않는다(아키텍처 테스트가 막는다). 서비스 · 화면 상태 계산도 쓰는 것(`ProcessingDeadline`, `RetryProgress`, `ReclassifyProgress`, `ItemJobFailures`)은 `core/item`에 둔다.
 - 경계 인터페이스는 `core`에, 구현은 `infra`에 둔다. 구현 이름은 기술 이름 + 인터페이스 이름이다. (`SavedItemRepository` → `JpaSavedItemRepository`) 기능 사이 반대 방향 호출에 쓰는 인터페이스는 예외로 `core`의 서비스가 구현한다(아래 "호출").
@@ -29,6 +29,7 @@
   - Claude: 크레딧 소진(402, 지출 한도 429 등) → Gemini
   - 링크 수집: 404 · 410 → 없음, 429 를 뺀 그 밖의 4xx → 접근 거절(`LINK_BLOCKED`), 노션 404 → 비공개
   - 링크 수집의 DNS 실패: 링크 · robots.txt 호스트 → 없음, oEmbed 호스트 → 받을 수 없음
+  - S3(이미지): 호출 한도 초과를 429가 아니라 503 `SlowDown`으로 알려, AWS SDK의 판정(`isThrottlingException`)으로 가른다
   - 카카오: 토큰 발급의 4xx(401 · 429 제외) → 인가 코드 오류(400), 연결 끊기 -101 → 성공
   - 애플: 토큰 발급의 `invalid_grant` → 인가 코드 오류(400). 앱 정보 오류도 400 으로 와서 상태가 아니라 오류 종류로 가른다
 
@@ -53,10 +54,10 @@
 | 기능 | 참조해도 되는 기능 |
 | --- | --- |
 | `common` | 없음 |
-| `link` · `job` · `member` | `common` |
+| `link` · `job` · `image` · `member` | `common` |
 | `llm` · `metric` | `common`, `member` |
 | `auth` | `common`, `member`, `metric` |
-| `item` | `common`, `link`, `job`, `member`, `llm`, `metric` |
+| `item` | `common`, `link`, `job`, `image`, `member`, `llm`, `metric` |
 | `chat` | `common`, `link`, `member`, `llm`, `metric`, `item` |
 
 - 외부 AI 전송 동의 확인과 거절은 `MemberConsentService`로 한다(채팅 답변 포함). 회원이 없으면 401, 보낼 수 없으면 403이고, 거절 상세는 `Member.requireAiTransferAllowed`가 남긴다. 다른 기능의 서비스가 회원 저장소를 읽어 동의를 다시 판정하거나 거절을 직접 만들지 않는다.

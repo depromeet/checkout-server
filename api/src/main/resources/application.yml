@@ -87,6 +87,14 @@ job:
   republish-interval: PT5M
   republish-batch-size: 100
 
+image:
+  storage:
+    # 이미지를 두는 비공개 버킷. 읽기는 서명한 주소로만 한다.
+    bucket: ${S3_IMAGE_BUCKET}
+    region: ${S3_REGION}
+    # 로컬에서 S3Mock 주소를 넣는다. 비우면 AWS S3 에 붙는다.
+    endpoint: ${S3_ENDPOINT:}
+
 worker:
   # 작업 큐 받기 루프를 켠다.
   enabled: ${WORKER_ENABLED:true}

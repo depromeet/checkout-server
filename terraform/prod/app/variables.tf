@@ -49,6 +49,9 @@ locals {
 
   backup_bucket_name = "${local.name_prefix}-backup-${var.account_id}"
 
+  # 사용자 사진과 썸네일을 두는 버킷.
+  images_bucket_name = "${local.name_prefix}-images-${var.account_id}"
+
   # 비밀이 아닌 설정. 값이 레포에 있어도 되는 것만 둔다.
   plain_env = {
     SPRING_PROFILES_ACTIVE = "prod"
@@ -56,5 +59,6 @@ locals {
     DB_NAME                = "checkout"
     DB_USERNAME            = "checkout"
     SQS_REGION             = var.aws_region
+    S3_REGION              = var.aws_region
   }
 }

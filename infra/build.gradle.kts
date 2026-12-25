@@ -37,9 +37,10 @@ dependencies {
     // 고정 시계 등 core 의 테스트 도구
     testImplementation(testFixtures(project(":core")))
 
-    // 작업 큐(SQS). 버전은 AWS SDK BOM 이 정한다.
+    // 작업 큐(SQS)와 이미지 저장소(S3). 버전은 AWS SDK BOM 이 정한다.
     implementation(platform(libs.aws.sdk.bom))
     implementation("software.amazon.awssdk:sqs")
+    implementation("software.amazon.awssdk:s3")
     implementation("software.amazon.awssdk:apache5-client")
 
     testFixturesImplementation(platform(SpringBootPlugin.BOM_COORDINATES))

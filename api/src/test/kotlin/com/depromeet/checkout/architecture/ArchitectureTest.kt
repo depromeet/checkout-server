@@ -131,11 +131,12 @@ class ArchitectureTest {
             "common" to emptySet(),
             "link" to setOf("common"),
             "job" to setOf("common"),
+            "image" to setOf("common"),
             "member" to setOf("common"),
             "auth" to setOf("common", "member", "metric"),
             "llm" to setOf("common", "member"),
             "metric" to setOf("common", "member"),
-            "item" to setOf("common", "link", "job", "member", "llm", "metric"),
+            "item" to setOf("common", "link", "job", "image", "member", "llm", "metric"),
             "chat" to setOf("common", "link", "member", "llm", "metric", "item"),
         )
 
