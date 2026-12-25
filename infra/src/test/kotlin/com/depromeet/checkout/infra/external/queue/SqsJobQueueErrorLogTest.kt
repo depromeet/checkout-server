@@ -143,7 +143,7 @@ class SqsJobQueueErrorLogTest {
     }
 
     @Test
-    fun `자격 증명을 찾지 못한 실패도 WARN 으로 남긴다`(output: CapturedOutput) {
+    fun `자격 증명을 찾지 못한 실패는 응답이 없어도 ERROR 로 남긴다`(output: CapturedOutput) {
         SqsClient.builder()
             .region(Region.AP_SOUTHEAST_2)
             .endpointOverride(server.url("/").toUri())
@@ -155,7 +155,7 @@ class SqsJobQueueErrorLogTest {
             }
 
         val line = output.failureLine()
-        assertTrue(" WARN " in line, line)
+        assertTrue(" ERROR " in line, line)
         assertTrue(line.endsWith("step=발행, cause=SdkClientException"), line)
         assertFalse(MESSAGE in output.out, output.out)
     }

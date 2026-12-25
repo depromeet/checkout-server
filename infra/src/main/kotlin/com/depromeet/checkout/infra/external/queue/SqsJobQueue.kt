@@ -10,6 +10,7 @@ import software.amazon.awssdk.awscore.exception.AwsServiceException
 import software.amazon.awssdk.core.exception.SdkException
 import software.amazon.awssdk.services.sqs.SqsClient
 import java.time.Duration
+import java.util.concurrent.CompletionException
 
 /**
  * SQS 작업 큐. 메시지 본문은 작업 ID 하나다.
@@ -76,11 +77,24 @@ class SqsJobQueue(
         log.atLevel(level).log("SQS 호출이 실패했다: step={}, status={}, vendorCode={}", operation, e.statusCode(), code)
     }
 
-    /** 응답을 받지 못한 실패(네트워크, 자격 증명 없음)는 오류 코드가 없고 SDK 가 같은 예외로 감싸, 안쪽 예외 종류를 남긴다. */
+    /**
+     * 응답을 받지 못한 실패는 오류 코드가 없어 안쪽 예외 종류를 남긴다. 네트워크 실패는 다시 시도하면 회복돼 WARN, 자격 증명이 없는 것은
+     * 사람이 고쳐야 해 ERROR 다. SDK 가 둘을 같은 예외로 던져, 자격 증명만 따로 찾아 보고 가른다.
+     */
     private fun logNoResponse(operation: String, e: SdkException) {
         // 앱이 멈추면서 끊은 호출은 실패가 아니다. 받기 루프도 같은 기준으로 남기지 않는다.
         if (Thread.currentThread().isInterrupted) return
-        log.warn("SQS 호출이 실패했다: step={}, cause={}", operation, causeName(e.cause ?: e))
+        val level = if (hasCredentials()) Level.WARN else Level.ERROR
+        log.atLevel(level).log("SQS 호출이 실패했다: step={}, cause={}", operation, causeName(e.cause ?: e))
+    }
+
+    private fun hasCredentials(): Boolean = try {
+        sqsClient.serviceClientConfiguration().credentialsProvider().resolveIdentity().join()
+        true
+    } catch (_: SdkException) {
+        false
+    } catch (_: CompletionException) {
+        false
     }
 
     companion object {
