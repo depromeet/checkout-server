@@ -112,6 +112,7 @@ paths:
 | `model` | LLM 모델 이름 |
 | `scope` | 걸린 LLM 사용량 상한이 회원별(`MEMBER`)인지 전체(`GLOBAL`)인지 |
 | `sinceRevokedSeconds`, `graceSeconds` | 폐기된 리프레시 토큰이 폐기 뒤 몇 초 지나 다시 왔는지, 재사용 유예 초 |
+| `withdrawnDays` | 보관 기간이 지났는데 지우지 못한 회원이 탈퇴한 뒤 지난 날 수 |
 
 필수 키:
 
@@ -165,6 +166,8 @@ paths:
 | 탈퇴 사유 | 기록 실패 | WARN(스택 없음) | `cause`만. 사유와 `memberId`를 남기지 않는다 |
 | 기동 | 설정이 비어 기능이 꺼지거나 실패함 | WARN | 환경변수 이름(괄호) |
 | 예약 작업 | 바꾼 · 지운 건수(0건이면 남기지 않음) | INFO | `count` |
+| | 보관 기간이 지난 탈퇴 회원의 데이터를 지우지 못함(회원마다). 다음 날 다시 지운다. 탈퇴한 지 33일이 지나면 경보가 읽는 문구로 바꿔 남긴다 | ERROR + 메시지를 뺀 스택 | `memberId`, 33일이 지났으면 `withdrawnDays` |
+| | 지울 탈퇴 회원 목록을 읽지 못함. 그날 아무도 지우지 못해 바로 경보가 울린다 | ERROR + 메시지를 뺀 스택 | — |
 
 ## 남기면 안 되는 것
 
@@ -188,11 +191,12 @@ paths:
 | 문구 `작업 실패로 끝낸다`와 `code=<코드>,` 형식(키 이름 `code`, 값 뒤 쉼표, `code`는 `detail`보다 앞), 제외하는 코드 이름. detail 안에는 `code=`를 쓰지 않는다(제외 정규식이 장애 줄까지 뺀다). 문구 `정리 5분 마감으로 끝낸다`(코드 없이 함께 센다) | 경보 `job-failed`(`user-features.yaml`) | `ProcessingJobService`, `ItemService` |
 | 문구 `Claude 크레딧·지출 한도 소진`(가운뎃점 U+00B7) | 경보 `llm-credit-exhausted` | `ClaudeLlmClient` |
 | 문구 `하루 전체 토큰 상한에 걸렸다` | 경보 `llm-global-limit` | `LlmUsageGuard` |
+| 문구 `보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다` · `탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다` | 경보 `withdrawn-member-overdue` | `WithdrawnMemberCleanupService` |
 | 수준 ERROR 건수 | 경보 `app-error-spike`(`rules.yaml`) | 모든 `log.error`(트레이스 전송 로거 `io.opentelemetry.exporter.*` 제외) |
 | `[<에러 코드>] ` 머리말의 앞 단어, 없으면 스택(`error.stack_trace`)의 첫 우리 코드 프레임, 그것도 없으면 로거 패키지 이름 | 로그 대시보드의 도메인 분류(`prod-logs.json`, `dev-logs.json`). 스택을 빼면 분류가 로거 기준으로 바뀐다 | `GlobalExceptionHandler`, `AuthenticationErrorEntryPoint`, 모든 로거 |
 | 문구 `작업 실패, 다시 시도한다` · `작업 실패로 끝낸다`와 `jobId=<n>, … code=<코드>` 형식(줄 안 첫 `code=`가 원인 코드)과 외부 원인 코드 이름(`LLM_UNAVAILABLE` · `LLM_RATE_LIMITED` · `LINK_UNAVAILABLE` · `LINK_RATE_LIMITED`), `기본 LLM 크레딧 소진, 대체 LLM 으로 넘긴다`, 외부 호출 실패 문구의 앞부분(`Claude 호출 실패:` · `Claude 호출 한도 초과:` · `Claude 크레딧·지출 한도 소진:` · `Gemini 호출 실패:` · `Gemini 호출 한도 초과:` · `Gemini 임베딩 호출 실패:` · `Gemini 임베딩 호출 한도 초과:`), 카카오 실패는 API 실패 로그의 머리말 `[AUTH_OAUTH_UNAVAILABLE]` · `[AUTH_OAUTH_RATE_LIMITED]`와 `detail=` 뒤 `카카오 호출이 실패했다:` · `카카오 호출 한도를 넘었다:` · `카카오 응답에 값이 없다:`(애플도 `애플`로 시작하는 같은 문구다. 두 클라이언트는 실패를 따로 로그로 남기지 않는다. 탈퇴 때 애플 연결 끊기 실패는 머리말과 `detail=`은 같고 문구만 `애플 연결을 끊지 못했지만 탈퇴는 계속한다`다), 단계 `연결 끊기`(탈퇴로 가른다) | 대시보드 `운영 · 개발 외부 API 실패 · 재호출`(`prod-external-retry.json`, `dev-external-retry.json`) | `ProcessingJobService`, `FallbackLlmClient`, `ClaudeLlmClient`, `GeminiLlmClient`, `GeminiEmbeddingClient`, `KakaoOAuthClient`, `AppleOAuthClient`, `AppleTokenVerifier`, `ExternalErrors`(카카오 · 애플 상세 문장), `GlobalExceptionHandler`, `AuthService` |
 | 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
-| 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 네 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
+| 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 다섯 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
 
 - `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
 - 채팅 답변 실패와 행동 이벤트 · 탈퇴 사유 기록 실패에는 경보를 두지 않는다. 사용자가 다시 묻거나 요청이 그대로 성공해, 받아도 할 일이 없기 때문이다.

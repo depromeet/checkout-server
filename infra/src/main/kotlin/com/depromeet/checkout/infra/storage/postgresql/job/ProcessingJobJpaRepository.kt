@@ -266,6 +266,11 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         @Param("savedItemIds") savedItemIds: Collection<Long>,
         @Param("errorCode") errorCode: String,
     ): List<LatestJobCompletedAt>
+
+    /** 저장물들의 작업을 상태와 상관없이 지운다. idx_processing_job_saved_item 을 탄다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from ProcessingJobJpaEntity j where j.savedItemId in :savedItemIds")
+    fun deleteBySavedItemIds(@Param("savedItemIds") savedItemIds: Collection<Long>): Int
 }
 
 /** 저장물별 가장 최근 작업 생성 시각(조회 결과 모양). */

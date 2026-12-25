@@ -86,4 +86,19 @@ class FakeMemberRepository : MemberRepository {
         members[memberId] = member.copy(termsAgreements = member.termsAgreements + agreements, updatedAt = now)
         return 1
     }
+
+    override fun findWithdrawnBefore(before: Instant): List<WithdrawnMember> =
+        members.values.filter { it.isWithdrawnBefore(before) }
+            .map { WithdrawnMember(it.id!!, it.withdrawnAt!!) }
+            .sortedWith(compareBy({ it.withdrawnAt }, { it.id }))
+
+    override fun purgeWithdrawn(memberId: Long, before: Instant): Boolean {
+        if (members[memberId]?.isWithdrawnBefore(before) != true) return false
+        members.remove(memberId)
+        credentials.removeIf { it.memberId == memberId }
+        return true
+    }
+
+    private fun Member.isWithdrawnBefore(before: Instant) =
+        status == MemberStatus.WITHDRAWN && withdrawnAt!!.isBefore(before)
 }

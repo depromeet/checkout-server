@@ -53,4 +53,13 @@ interface MemberRepository {
      * 동시에 와도 한쪽 기록이 사라지지 않는다. 갱신한 행 수(회원이 없으면 0)를 돌려준다.
      */
     fun appendTermsAgreements(memberId: Long, agreements: List<TermsAgreement>, now: Instant): Int
+
+    /** 탈퇴 시각이 [before] 보다 이른 탈퇴 회원. 먼저 탈퇴한 회원부터다. */
+    fun findWithdrawnBefore(before: Instant): List<WithdrawnMember>
+
+    /**
+     * 탈퇴 시각이 [before] 보다 이른 탈퇴 회원의 행과 로그인 수단을 모두 없애고 참을 돌려준다. 되돌릴 수 없다.
+     * 그런 회원이 아니면(활성, 아직 [before] 전에 탈퇴하지 않음, 없음) 아무것도 없애지 않고 거짓이다.
+     */
+    fun purgeWithdrawn(memberId: Long, before: Instant): Boolean
 }

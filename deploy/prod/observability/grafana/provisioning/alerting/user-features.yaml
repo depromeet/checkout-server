@@ -3,7 +3,7 @@
 # 경보 라벨·설명에는 로그 줄 내용이나 회원·작업·저장물 번호를 넣지 않는다. 받을 곳(디스코드)이 국외라 개인정보를 보내지 않기 위해서다.
 # 로그 문구를 바꾸면 여기도 고친다: ProcessingJobService "작업 실패로 끝낸다", ItemService "정리 5분 마감으로 끝낸다",
 # ClaudeLlmClient "Claude 크레딧·지출 한도 소진",
-# LlmUsageGuard "하루 전체 토큰 상한에 걸렸다".
+# LlmUsageGuard "하루 전체 토큰 상한에 걸렸다", WithdrawnMemberCleanupService "보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다" · "탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다".
 # runbook_url 은 docs/deployment.md 의 "운영 서버 관측" 제목 앵커다. 그 제목을 바꾸면 여기도 고친다.
 apiVersion: 1
 groups:
@@ -115,4 +115,38 @@ groups:
       severity: critical
     annotations:
       summary: 오늘 전체 LLM 토큰 상한에 걸려 모든 사용자의 새 정리·채팅이 한국 시간 자정까지 막힌다.
+      runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
+  - uid: withdrawn-member-overdue
+    title: 탈퇴 회원 삭제가 밀림
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: loki
+      model:
+        refId: A
+        expr: sum(count_over_time({container=~"checkout-(app|worker)-1"} |~ "보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다|탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다" [5m]))
+        queryType: instant
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    noDataState: OK
+    execErrState: Error
+    for: 0s
+    labels:
+      severity: warning
+    annotations:
+      summary: 탈퇴한 지 33일이 지난 회원의 데이터를 지우지 못했거나, 지울 회원 목록을 읽지 못해 오늘 아무도 지우지 못했다. 처리방침에 알린 보관 기간은 30일이고, 다음 02:30(KST)에 다시 시도한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측

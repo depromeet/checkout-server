@@ -49,4 +49,7 @@ interface ChatMessageRepository {
 
     /** [failStale] 을 한 대화에만 한다. 대화를 읽을 때 쓴다. */
     fun failStale(chatId: Long): Int
+
+    /** 대화들의 메시지와 관련 저장물 행을 모두 없앤다. 탈퇴한 회원의 데이터를 지울 때만 부른다. 없앤 메시지 수를 돌려준다. */
+    fun purge(chatIds: Collection<Long>): Int
 }
