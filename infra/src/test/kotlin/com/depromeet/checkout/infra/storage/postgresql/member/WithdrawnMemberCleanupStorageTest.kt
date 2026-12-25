@@ -94,22 +94,22 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
         assertEquals(rowsOfOne, tables.associateWith { countRows(it) })
     }
 
+    /** 사용량 행이 가리키는 처리 작업과 답변은 지워진다. 그래도 삭제가 막히지 않고 행이 그대로 남아야 한다. */
     @Test
-    fun `LLM 사용량은 지우지 않는다`() {
+    fun `LLM 사용량은 지운 처리 작업과 답변의 번호를 가진 채로 남긴다`() {
         val memberId = memberWithData("kakao-1")
-        jdbcTemplate.update(
-            """
-            insert into llm_usage (member_id, purpose, model, input_tokens, output_tokens, created_at)
-            values (?, 'CHAT', 'model', 1, 1, ?)
-            """.trimIndent(),
-            memberId,
-            Timestamp.from(NOW),
-        )
+        val jobId = maxId("select max(id) from processing_job where $JOB_OF_MEMBER", memberId)
+        val answerId = maxId("select max(id) from chat_message where $MESSAGE_OF_MEMBER", memberId)
+        saveLlmUsage(memberId, "ANALYZE", jobId, null)
+        saveLlmUsage(memberId, "CHAT", null, answerId)
         withdraw(memberId)
 
         cleanup()
 
-        assertEquals(1, countRows("public.llm_usage"))
+        assertEquals(0, countRows("processing_job where id = ?", jobId))
+        assertEquals(0, countRows("chat_message where id = ?", answerId))
+        assertEquals(1, countRows("llm_usage where member_id = ? and processing_job_id = ?", memberId, jobId))
+        assertEquals(1, countRows("llm_usage where member_id = ? and chat_message_id = ?", memberId, answerId))
     }
 
     @Test
@@ -121,7 +121,7 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
 
         assertFailsWith<IllegalStateException> { itemWriteService(failing).purge(memberId) }
 
-        assertEquals(2, countRows("public.processing_job"))
+        assertEquals(2, countRows("processing_job where $JOB_OF_MEMBER", memberId))
     }
 
     @Test
@@ -133,8 +133,14 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
 
         assertFailsWith<IllegalStateException> { chatWriteService(failing).purge(memberId) }
 
-        assertEquals(4, countRows("public.chat_message"))
-        assertEquals(2, countRows("public.chat_message_reference"))
+        assertEquals(4, countRows("chat_message where $MESSAGE_OF_MEMBER", memberId))
+        assertEquals(
+            2,
+            countRows(
+                "chat_message_reference where chat_message_id in (select id from chat_message where $MESSAGE_OF_MEMBER)",
+                memberId,
+            ),
+        )
     }
 
     private fun cleanup(): Int {
@@ -234,10 +240,33 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
         String::class.java,
     ).filterNotNull()
 
-    private fun countRows(table: String): Int =
-        jdbcTemplate.queryForObject("select count(*) from $table", Int::class.java)!!
+    private fun saveLlmUsage(memberId: Long, purpose: String, jobId: Long?, answerId: Long?) {
+        jdbcTemplate.update(
+            """
+            insert into llm_usage
+                (member_id, purpose, model, input_tokens, output_tokens, processing_job_id, chat_message_id, created_at)
+            values (?, ?, 'model', 1, 1, ?, ?, ?)
+            """.trimIndent(),
+            memberId,
+            purpose,
+            jobId,
+            answerId,
+            Timestamp.from(NOW),
+        )
+    }
+
+    private fun maxId(sql: String, memberId: Long): Long =
+        jdbcTemplate.queryForObject(sql, Long::class.java, memberId)!!
+
+    /** [from] 은 표 이름이나 `표 where 조건`. */
+    private fun countRows(from: String, vararg args: Any): Int =
+        jdbcTemplate.queryForObject("select count(*) from $from", Int::class.java, *args)!!
 
     companion object {
+        /** 처리 작업과 메시지에는 회원 번호가 없어 저장물 · 대화로 찾는다. */
+        private const val JOB_OF_MEMBER = "saved_item_id in (select id from saved_item where member_id = ?)"
+        private const val MESSAGE_OF_MEMBER = "chat_id in (select id from chat where member_id = ?)"
+
         /** 회원을 지워도 남기는 표와 이유. 회원 데이터를 담는 표를 여기에 더하려면 PRD COMMON-04 와 맞는지 먼저 확인한다. */
         private val KEPT_TABLES = mapOf(
             "public.llm_usage" to "토큰 사용량 통계. 질문 · 저장물 내용은 없다",
