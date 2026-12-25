@@ -93,7 +93,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. ISO-8601. 기본 5분 |
 | `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true`. 서버에서는 `compose.yaml`이 정한다(`app`은 `false`, `worker`는 `true`). `.env`에 있어도 `compose.yaml` 값이 쓰인다 |
 | `WORKER_CONCURRENCY` | 앱(선택) | 동시에 처리하는 작업 수. 링크 수집의 웹 페이지 연결 풀 크기도 이 값을 쓴다. 기본 4 |
-| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 정리)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
+| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
 | `ANTHROPIC_API_KEY` | 앱, 서버 | 기본 LLM(Claude) API 키. `GEMINI_API_KEY`와 둘 다 있으면 Claude를 쓰고 Claude 크레딧이 소진되면 Gemini로 넘어간다. 하나만 있으면 그 벤더만 쓰고 기동 때 비어 있는 키 이름을 경고로 남긴다. 둘 다 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 LLM 호출만 실패한다 |
 | `ANTHROPIC_MODEL` | 앱(선택) | Claude 모델 이름. 기본 `claude-haiku-5-5` |
 | `GEMINI_API_KEY` | 앱, 서버 | 대체 LLM(Gemini) API 키. 어느 키가 있을 때 어떤 벤더를 쓰는지는 `ANTHROPIC_API_KEY` 행과 같다 |
@@ -567,7 +567,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 - 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
 - 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
 - 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.
-- 배포 직전 덤프는 DB가 깨졌을 때 복구하는 데만 쓴다. 그때도 복원하기 전에 지금 DB에서 덤프 뒤의 철회·탈퇴(회원의 `terms_agreements`·`status`·`withdrawn_at`, 로그인 수단의 `revoked_at`)와 저장물·대화 삭제(`deleted_at`)를 뽑아 두고, 복원한 뒤 다시 반영하고 탈퇴 회원의 리프레시 토큰을 지운다. 지금 DB를 읽을 수 없으면 덤프 뒤의 철회·탈퇴를 알 수 없어, 복원한 뒤 서비스를 열기 전에 사람에게 확인한다.
+- 배포 직전 덤프는 DB가 깨졌을 때 복구하는 데만 쓴다. 그때도 복원하기 전에 지금 DB에서 덤프 뒤의 철회·탈퇴(회원의 `terms_agreements`·`status`·`withdrawn_at`, 로그인 수단의 `revoked_at`)와 저장물·대화 삭제(`deleted_at`)를 뽑아 두고, 복원한 뒤 다시 반영하고 탈퇴 회원의 리프레시 토큰을 지운다. 지금 DB를 읽을 수 없으면 덤프 뒤의 철회·탈퇴를 알 수 없어, 복원한 뒤 서비스를 열기 전에 사람에게 확인한다. 덤프 뒤에 보관 기한이 지나 지운 탈퇴 회원도 되살아나지만, 탈퇴 상태와 시각이 그대로라 다음 02:30(KST) 예약 작업이 다시 지운다.
 - 다음 `production` 푸시는 다시 그 커밋을 빌드해 배포한다. 되돌린 원인을 고친 커밋을 `main`에 넣고 릴리스한다.
 
 ### 운영 서버 관측
@@ -645,6 +645,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
 | Claude 크레딧·지출 한도 소진 | 5분 안에 앱 로그 `Claude 크레딧·지출 한도 소진` 1건 이상 |
 | 하루 전체 토큰 상한 도달 | 5분 안에 앱 로그 `하루 전체 토큰 상한에 걸렸다` 1건 이상 |
+| 탈퇴 회원 삭제가 밀림 | 5분 안에 앱 로그 `보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다` 또는 `탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다` 1건 이상. 삭제는 하루 한 번(02:30 KST)이라 그때만 울리고, 못 지우면 다음 날 다시 울린다. 삭제 작업이 아예 돌지 않으면 울리지 않는다(워커가 죽은 것은 "워커 상태 검사 실패"가 알린다) |
 
 - 관측을 처음 띄운 뒤에는 `systemctl start checkout-backup checkout-log-archive`로 한 번씩 실행해 성공 기록을 남긴다. 기록이 없으면 백업·로그 보관 경보가 바로 울린다.
 - 경보는 디스코드 운영 경보 채널로 온다(`provisioning/alerting/contact-points.yaml`, 웹훅 URL은 `DISCORD_WEBHOOK_URL`). 처음 울리면 30초 모아 보내고, 계속 울리면 4시간마다 다시 보내고, 풀리면 풀렸다고 보낸다. 웹훅을 바꾸려면 디스코드 채널 설정 → 연동 → 웹후크에서 새로 만들고 `put-param.sh DISCORD_WEBHOOK_URL` → `write-env.sh` → `docker compose up -d --force-recreate grafana` → Grafana Alerting → Contact points → 디스코드 View → Test로 시험 메시지가 채널에 오는지 본다. 값이 틀려도 Grafana는 그대로 뜨고 보내기만 실패하므로 이 확인을 빼지 않는다. 보안·예산·스냅샷 알림은 메일(SNS)로 따로 온다.
@@ -668,6 +669,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 `jobId`·`attempt`의 ERROR 줄 `예상하지 못한 예외로 작업이 실패했다`를 펼쳐 스택을 본다. 예외 메시지는 빼고 남기지만 줄 끝 예외 종류에는 잡힌 예외의 원래 이름이 보이고(위 "개발 서버 로그"의 `MessageRemovedException` 설명), 스택은 가장 안쪽 원인부터 적힌다(`stacktrace.root: first`). `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. 사용자는 정리 실패 카드에서 다시 시도할 수 있다 |
 | Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
+| 탈퇴 회원 삭제가 밀림 | `운영 로그`에서 검색어 `보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다`, `탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다`로 줄을 찾아 펼치고, 스택으로 어느 데이터를 지우거나 읽다 실패했는지 본다. 목록을 읽지 못한 것이 그날만의 DB 오류였으면 다음 날 저절로 지워진다. 원인을 고쳐 배포하면 다음 02:30(KST)에 처음부터 다시 지운다. DB에서 손으로 지우지 않는다. 일부만 지우고 회원 행을 먼저 없애면 남은 데이터가 대상에서 빠진다 |
 | 앱 컨테이너 지표 없음 | 앱 · 워커 상태 검사 실패도 울렸으면 그 컨테이너부터 본다. 둘 다 떠 있는데 이것만 울리면 cAdvisor가 컨테이너를 등록하지 못한 것이다. 대시보드 "컨테이너 메모리"에서 빠진 쪽을 본다. `docker compose logs alloy`에서 `containerd.sock` 오류를 찾고, 서버의 `stat -c %i /run/containerd/containerd.sock`과 `docker compose exec -T alloy stat -c %i /run/containerd/containerd.sock`이 같은지 본다. 다르면 `docker compose up -d --force-recreate alloy`로 다시 만든다. Alloy는 containerd 소켓을 폴더(`/run/containerd`)로 연결해 containerd가 다시 시작해도 새 소켓을 보므로, 이 숫자가 다르면 compose 연결부터 확인한다 |
 | 워커 상태 검사 실패 | `docker compose ps`로 `worker`가 재시작을 반복하는지 보고, `journalctl CONTAINER_NAME=checkout-worker-1 -n 100`이나 `운영 로그`(컨테이너 worker)에서 기동 오류를 본다. 메모리 부족이면 "메모리 부족으로 프로세스가 죽음"도 함께 온다. 컨테이너만 멈췄으면 `docker compose up -d --no-deps worker`로 띄운다(이미지 태그는 `.env` 그대로라 app과 같다) |
 | `checkout-prod-jobs-oldest-age` | `worker`가 떠 있는지(`docker compose ps`), 워커 로그(컨테이너 `checkout-worker-1`)에 SQS 받기 오류가 있는지 본다. 앱 SQS 키 문제면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따른다 |
@@ -700,7 +702,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 - 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`), 메서드(`ItemService.summary`처럼 `클래스.메서드`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다. 작업 트레이스의 서비스 이름은 `checkout-worker`, API · 채팅 답변은 `checkout-server`다.
 - 메서드 구간: core 서비스와 infra 경계 구현(저장소 · LLM 등)의 public 메서드를 다른 빈에서 부를 때마다 생기고, 그 메서드의 쿼리 · 외부 호출이 아래에 붙는다(`api`의 `MethodTracingConfig`). 같은 클래스 안에서 부른 메서드, `@Bean`으로 만든 닫힌 클래스(링크 수집기 등)는 구간이 없다. 목록 항목마다 불리는 계산 빈(`GuavaRegistrableDomains`)은 요청 하나에 구간이 백 개 넘게 생겨 뺀다. 메서드가 예외를 던지면 응답이 4xx여도 그 메서드 구간은 에러로 표시된다.
 - 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 · 애플 로그인.
-- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업 전부(멈춘 답변 정리 · 작업 다시 발행 · 정리 5분 마감 · 만료된 리프레시 토큰 정리 · 90일 지난 행동 이벤트 정리), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
+- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업 전부(멈춘 답변 정리 · 작업 다시 발행 · 정리 5분 마감 · 만료된 리프레시 토큰 정리 · 90일 지난 행동 이벤트 정리 · 탈퇴 30일 지난 회원 삭제), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
 - 예외는 종류(`exception.type`)만 남는다. 예외 메시지 · 스택에는 외부 응답 본문이나 쿼리 값이 섞일 수 있어 Alloy가 Tempo로 넘기기 전에 지운다(`config.alloy`의 `scrub`). 스택은 같은 `traceId`의 앱 로그에서 본다.
 - 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너(app · worker)를 다시 만들므로 수 초 동안 API와 작업 처리가 멈춘다.
 

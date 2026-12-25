@@ -330,6 +330,14 @@ class ItemWriteService(
         return DeadlineEnded(itemId, item.platform, ProcessingStage.of(active), nextJobIds)
     }
 
+    /** 탈퇴한 회원의 저장물을 지운 것까지 처리 작업과 함께 모두 없앤다. 이미 없앴으면 아무것도 하지 않는다. */
+    @Transactional
+    fun purge(memberId: Long) {
+        // 처리 작업에는 회원 번호가 없어, 저장물을 없애기 전에 저장물 ID 로 먼저 없앤다.
+        jobRepository.purge(savedItemRepository.findIdsIncludingDeleted(memberId))
+        savedItemRepository.purge(memberId)
+    }
+
     /** 5분 마감을 재는 요청 시각. 마감 대상이 아니면 null 이다([failOverdueProcessing]). */
     private fun deadlineRequestedAt(item: SavedItem, active: List<ProcessingJob>, member: Member?): Instant? =
         when (item.processStatus) {

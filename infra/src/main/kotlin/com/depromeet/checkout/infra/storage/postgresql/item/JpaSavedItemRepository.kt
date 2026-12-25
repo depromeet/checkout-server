@@ -299,4 +299,14 @@ class JpaSavedItemRepository(
 
     @Transactional
     override fun failByDeadline(id: Long, now: Instant): Int = savedItemJpaRepository.failByDeadline(id, now)
+
+    override fun findIdsIncludingDeleted(memberId: Long): List<Long> =
+        savedItemJpaRepository.findIdsIncludingDeleted(memberId)
+
+    @Transactional
+    override fun purge(memberId: Long): Int {
+        keywordJpaRepository.deleteAllOfMember(memberId)
+        embeddingJpaRepository.deleteAllOfMember(memberId)
+        return savedItemJpaRepository.deleteAllOfMember(memberId)
+    }
 }

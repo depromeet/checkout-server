@@ -19,4 +19,12 @@ interface ChatRepository {
 
     /** 대화를 지운다(`deleted_at`). 이미 지웠으면 아무것도 하지 않는다. */
     fun delete(chatId: Long, now: Instant)
+
+    // 아래 둘은 탈퇴한 회원의 보관 기간이 끝나 데이터를 지울 때만 부른다.
+
+    /** [memberId] 의 모든 대화 ID. 지운 것도 들어 있다. */
+    fun findIdsIncludingDeleted(memberId: Long): List<Long>
+
+    /** [memberId] 의 대화 행을 지운 것까지 모두 없앤다. 메시지는 [ChatMessageRepository.purge] 로 먼저 없앤다. 없앤 수를 돌려준다. */
+    fun purge(memberId: Long): Int
 }

@@ -62,6 +62,14 @@ class ChatWriteService(
         chatRepository.delete(chat.id, now)
     }
 
+    /** 탈퇴한 회원의 대화를 지운 것까지 메시지 · 관련 저장물과 함께 모두 없앤다. 이미 없앴으면 아무것도 하지 않는다. */
+    @Transactional
+    fun purge(memberId: Long) {
+        // 메시지에는 회원 번호가 없어, 대화를 없애기 전에 대화 ID 로 먼저 없앤다.
+        messageRepository.purge(chatRepository.findIdsIncludingDeleted(memberId))
+        chatRepository.purge(memberId)
+    }
+
     /** 30초 넘게 멈춘 답변은 먼저 실패로 끝낸다. 예약 작업이 꺼져 있어도 막히지 않게 하기 위해서다. */
     private fun requireNotGenerating(chatId: Long) {
         messageRepository.failStaleInChat(chatId, log)

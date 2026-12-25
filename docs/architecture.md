@@ -38,9 +38,9 @@
 | 가져오기 | 링크 단건 저장 | 기존 저장물 일괄 가져오기, 이미지 · 동영상 파일 저장(PRD 5절) |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 수집 범위와 수준은 PRD 4-1 데이터 표를 따른다 |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
-| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 실패 처리 | — |
+| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 실패 처리 | — |
 | 인증 | 카카오 로그인, 애플 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | — |
-| 탈퇴 | 카카오 · 애플 연결 끊기, 로그인 수단 · 리프레시 토큰 정리. 회원 데이터는 남겨 둔다 | PRD COMMON-04의 30일 보관 뒤 삭제는 아직 없다(#190) |
+| 탈퇴 | 카카오 · 애플 연결 끊기, 로그인 수단 · 리프레시 토큰 정리. 회원 데이터는 30일 보관한 뒤 예약 작업이 지운다(PRD COMMON-04) | — |
 
 ## 4. 배포 구성
 
@@ -146,7 +146,7 @@ core        com.depromeet.checkout.core
 ├── image/              이미지 저장소 인터페이스(ImageStorage), 파일 이름(ImageKey), 저장할 이미지. 누구의 이미지인지 모른다
 ├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
 ├── auth/               로그인 · 가입 · 탈퇴, 토큰 발급 · 재발급, 리프레시 토큰, 소셜 로그인 인터페이스(OAuthClient), 탈퇴 사유
-├── member/             회원, 로그인 수단, 약관 동의, 약관 · 내 정보 서비스, 회원 확인 서비스(활성 · 외부 AI 전송 동의 · 같은 계정), 가입 · 탈퇴 저장, 보낼 수 있게 됐을 때 이어서 할 일 인터페이스. 로그인(auth)을 모른다
+├── member/             회원, 로그인 수단, 약관 동의, 약관 · 내 정보 서비스, 회원 확인 서비스(활성 · 외부 AI 전송 동의 · 같은 계정), 가입 · 탈퇴 저장, 탈퇴 30일 뒤 삭제, 보낼 수 있게 됐을 때 · 보관 기간이 끝났을 때 할 일 인터페이스. 로그인(auth)을 모른다
 ├── llm/                LLM · 임베딩 호출 인터페이스, 사용량 상한
 ├── metric/             지표용 행동 이벤트, 방문 기록(UserActiveService), 회원과 연결하지 않는 탈퇴 사유(WithdrawalReasonService), 열람 경로(EntryPath)
 └── common/             공통 에러 타입과 로그용 예외 값(error/: cause 이름, 메시지를 뺀 스택 사본), 한국 시간 하루 경계(KoreanDay)
@@ -222,7 +222,7 @@ worker      com.depromeet.checkout.worker
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
 - PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`, 순번이 탈퇴 순서를 드러내지 않게 무작위 `uuid`를 쓰는 `analytics.withdrawal_reason`은 예외.
-- 삭제는 소프트 딜리트(`deleted_at`). 탈퇴한 회원의 데이터도 지우지 않고 남아 있다. PRD COMMON-04의 30일 보관 뒤 삭제는 아직 없다(#190).
+- 삭제는 소프트 딜리트(`deleted_at`). 탈퇴한 회원의 데이터는 30일 보관한 뒤 예약 작업이 행을 지운다(소프트 딜리트한 것 포함, PRD COMMON-04, 8장 "예약 작업").
 
 ### 애그리거트와 테이블
 
@@ -377,18 +377,18 @@ erDiagram
 
 | 참조하는 쪽 | 대상 | 관계 | 애그리거트 | 대상이 삭제·탈퇴되면 |
 | --- | --- | --- | --- | --- |
-| member_credential.member_id | member | N : 1 | 같은 애그리거트 | 탈퇴 시 `revoked_at` 기록, 행은 보관 |
+| member_credential.member_id | member | N : 1 | 같은 애그리거트 | 탈퇴 시 `revoked_at` 기록. 30일 뒤 회원 행과 함께 지움 |
 | refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 로그아웃하거나 탈취를 감지하면 같은 묶음(`family_id`)의 행과 거기서 나온 공유 시트 행(`web_family_id`), 탈퇴한 회원의 토큰이 오면 회원의 행을 모두 지운다. 만료된 행은 예약 작업이 지운다. 탈퇴하면 회원의 행을 모두 지운다 |
-| saved_item.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴해도 보관 |
+| saved_item.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴 30일 뒤 키워드 · 벡터 · 처리 작업과 함께 지움 |
 | saved_item_keyword.saved_item_id | saved_item | N : 1 | 같은 애그리거트 | 재분석 때 교체 |
 | saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | 저장물을 삭제하면 지움. EMBED가 다시 만들고, 요약도 메모도 없는 저장물이면 지움 |
 | saved_item_embedding.member_id | member | N : 1 | 검색 범위용 중복 값 | |
 | processing_job.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 진행 중 작업은 `ITEM_DELETED`로 FAILED |
-| chat.member_id | member | N : 1 | 다른 애그리거트 | 보관 |
+| chat.member_id | member | N : 1 | 다른 애그리거트 | 탈퇴 30일 뒤 메시지 · 관련 저장물과 함께 지움 |
 | chat_message.chat_id | chat | N : 1 | 다른 애그리거트(메시지는 별도 루트) | 대화를 지워도 메시지는 보관(하루 질문 수에 셈) |
 | chat_message_reference.chat_message_id | chat_message | N : 1 | 같은 애그리거트 | 다시 묻기 때 지움 |
 | chat_message_reference.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 화면에 "삭제된 저장물" |
-| llm_usage.member_id / processing_job_id / chat_message_id | member / processing_job / chat_message | N : 1 | 다른 애그리거트 | 보관 |
+| llm_usage.member_id / processing_job_id / chat_message_id | member / processing_job / chat_message | N : 1 | 다른 애그리거트 | 보관. 탈퇴 30일 뒤 회원을 지워도 통계로 쓰려고 남겨, 가리키는 행이 없을 수 있다 |
 | analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관. 90일이 지난 행은 예약 작업이 지운다 |
 | analytics.excluded_member.member_id | (참조 아님) | | 분리 | 사람이 지울 때까지 보관 |
 
@@ -418,7 +418,7 @@ erDiagram
 | provider_user_id | varchar(100) | N | 제공자 쪽 사용자 ID |
 | created_at | timestamptz | N | 연결 시각 |
 | revoked_at | timestamptz | Y | 탈퇴로 연결을 끊은 시각. 값이 있으면 로그인에 쓰지 않음 |
-| encrypted_refresh_token | text | Y | 암호화한 애플 리프레시 토큰. 탈퇴 때 연결을 끊는 데만 쓴다. 로그인할 때마다 덮어쓰고 탈퇴하면 비운다. 탈퇴 때 애플 연결을 끊지 못했으면 나중에 끊을 수 있게 남긴다. 카카오는 비움 |
+| encrypted_refresh_token | text | Y | 암호화한 애플 리프레시 토큰. 탈퇴 때 연결을 끊는 데만 쓴다. 로그인할 때마다 덮어쓰고 탈퇴하면 비운다. 탈퇴 때 애플 연결을 끊지 못했으면 나중에 끊을 수 있게 남기고, 탈퇴 30일 뒤 로그인 수단과 함께 지운다. 카카오는 비움 |
 | client_id | varchar(255) | Y | 위 토큰을 받은 앱의 client_id. 애플은 같은 client_id 로만 취소할 수 있다. 토큰과 함께 채우고 비운다 |
 
 #### refresh_token
@@ -597,7 +597,7 @@ erDiagram
 - 저장물에는 카테고리별 인덱스를 두지 않는다. 컬렉션 목록에 카테고리 필터가 없다(PRD 5절).
 - 저장물 삽입은 `ON CONFLICT (member_id, normalized_url_hash) WHERE deleted_at IS NULL DO NOTHING`. 부분 인덱스 조건까지 적어야 동작한다. 삽입된 행이 없으면 처리 작업을 만들지 않고 기존 저장물을 "이미 저장됨"으로 돌려준다.
 - 목록 페이지네이션은 (created_at, id) 커서.
-- 탈퇴 처리(`member_credential.member_id`, `refresh_token.member_id`)와 로그아웃 · 탈취 감지 · 공유 시트 세션 교체(`refresh_token.family_id`, `web_family_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32). 같은 계정 회원 찾기(`member_credential`의 `member_id`와, 끊은 행까지 보는 `provider` · `provider_user_id`)는 하루 한도를 셀 때마다 쓰지만, 같은 규모라 인덱스 없이 둔다.
+- 탈퇴 처리(`member_credential.member_id`, `refresh_token.member_id`), 보관 기간이 지난 탈퇴 회원 찾기(`member.withdrawn_at`)와 로그아웃 · 탈취 감지 · 공유 시트 세션 교체(`refresh_token.family_id`, `web_family_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32). 같은 계정 회원 찾기(`member_credential`의 `member_id`와, 끊은 행까지 보는 `provider` · `provider_user_id`)는 하루 한도를 셀 때마다 쓰지만, 같은 규모라 인덱스 없이 둔다.
 
 ### 처리 작업 상태 전이
 
@@ -724,7 +724,7 @@ stateDiagram-v2
 
 ### 회원 구현 규칙
 
-- 서비스는 로그인(`core/auth`)에 셋(`AuthService`, `TokenService`, `MemberWithdrawalService`), 회원(`core/member`)에 넷이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다. 진입점이 부르는 `AuthService` · `TokenService` · `MemberTermsService`를 나눈 이유는 10장에 있다.
+- 서비스는 로그인(`core/auth`)에 셋(`AuthService`, `TokenService`, `MemberWithdrawalService`), 회원(`core/member`)에 다섯이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다. 진입점이 부르는 `AuthService` · `TokenService` · `MemberTermsService`를 나눈 이유는 10장에 있다.
   - `AuthService`: 로그인 · 가입 · 탈퇴 · 애플 서버 알림. 로그인 제공자(`OAuthClient`)를 아는 곳은 여기뿐이다. 토큰 발급은 `TokenService`에 맡긴다.
   - `TokenService`: 토큰 발급(앱 공유 시트용 포함) · 재발급 · 로그아웃 · 만료 정리. 만료 정리 예약 작업은 이 서비스만 의존한다.
   - `MemberTermsService`: 약관 동의 · 철회 · 동의 상태, 내 정보. `AiTransferConsentListener`를 부르는 곳은 여기뿐이다.
@@ -732,6 +732,7 @@ stateDiagram-v2
   - `MemberStatusService`: 활성 회원인지 확인하고, 가입을 마쳤는지(남은 필수 약관 동의가 없는지)를 함께 돌려준다(`ActiveMember`). api 의 인증 필터가 인증된 요청마다 부른다. `AuthService`나 `MemberTermsService`를 받으면 api 의 모든 요청 처리가 로그인 제공자나 저장물 서비스까지 의존하게 되므로, 회원 저장소만 의존하게 나눴다.
   - `MemberAccountService`: 가입(회원 + 첫 로그인 수단)과 탈퇴(회원 상태 + 로그인 수단 끊기), 연결을 끊을 때 쓸 제공자 토큰을 저장하고, 같은 제공자 계정으로 가입했던 회원 ID(탈퇴한 회원 포함, 자신 포함)를 찾는다. 모두 제공자 계정과 회원을 잇는 일이라 한 서비스에 둔다. 탈퇴하고 같은 카카오 계정으로 다시 가입하면 새 회원 ID 를 받으므로, 하루 한도(저장 · 다시 정리 · 재분류 · 질문 · LLM 사용자별 토큰)를 회원 ID 하나로 세면 다시 찬다. 그래서 한도를 세는 곳(`ItemWriteService` · `ItemService` · `ChatWriteService` · `ChatService` · `LlmUsageGuard`)은 이 서비스가 준 회원 ID 모두의 기록을 센다. 회원의 로그인 수단과 `provider` · `provider_user_id`가 같은 로그인 수단을, 연결을 끊은 행(`revoked_at`이 있는 행)까지 포함해 찾는다. 이 조회는 인덱스 없이 표를 훑는다(결정 32). 카카오 회원번호는 연결을 끊었다가 다시 연결해도 같은 앱에서 바뀌지 않는다는 카카오 FAQ 에 기댄다(2018-09-19 전에 만든 앱은 콘솔의 "사용자 아이디 고정"이 켜져 있어야 한다). 로그인 · 저장물 · 채팅 · LLM 이 부르므로 회원 저장소 말고는 의존하지 않는다.
   - `MemberWithdrawalService`: 탈퇴 저장(`MemberAccountService`의 회원 상태 · 로그인 수단 끊기)과 리프레시 토큰 삭제를 한 트랜잭션으로 커밋한다. `AuthService.withdraw`는 카카오 · 애플 연결 끊기(외부 호출)를 트랜잭션 밖에서 먼저 부르고 이 서비스를 부른다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않는다(`ItemWriteService`와 같은 이유).
+  - `WithdrawnMemberCleanupService`: 탈퇴한 지 30일이 지난 회원의 데이터를 지운다. 예약 작업만 부른다. `MemberRetentionExpiredListener`(구현 `ItemService`, `ChatService`)를 부르는데, 두 서비스가 회원 확인 서비스에 의존해 그쪽에 두면 서로를 의존한다. 지우는 순서와 실패했을 때의 동작은 8장 "예약 작업"에 있다.
 - 회원 확인 서비스 셋의 규칙은 `.claude/rules/architecture.md` "호출" · "서비스와 조회"에 있다.
 
 ### 처리 작업 · 지표 구현 규칙
@@ -804,6 +805,7 @@ stateDiagram-v2
 | `OAuthClient` | 제공자 로그인 화면에서 받아 온 값(`OAuthAuthorization`. 지금은 웹의 인가 코드 + 콜백 주소, 제공자가 콜백으로만 주면 이름) → 제공자 사용자 정보와 연결 끊기용 토큰(애플만, 암호화한 값), 탈퇴 때 로그인 수단으로 연결 끊기(`unlink`) | 제공자별 구현(`KakaoOAuthClient`, `AppleOAuthClient`) |
 | `AppleLoginClient` | `OAuthClient`에 애플 서버 알림 읽기(`readNotification`)를 더한 것 | `AppleOAuthClient` |
 | `AiTransferConsentListener` | 회원이 약관에 동의해 외부 AI 로 보낼 수 있을 때 이어서 할 일. 회원이 저장물을 참조하지 않게 하려는 것이라 구현도 `core`에 둔다 | `infra`가 아니라 `core/item`의 `ItemService`. 정리 전에 멈춘 저장물을 이어서 정리한다 |
+| `MemberRetentionExpiredListener` | 탈퇴한 회원의 보관 기간이 끝났을 때 각 기능이 자기 데이터를 지운다. 회원이 저장물 · 채팅을 참조하지 않게 하려는 것이라 구현도 `core`에 둔다 | `infra`가 아니라 `core/item`의 `ItemService`, `core/chat`의 `ChatService` |
 | `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
 | `ItemAnalyzer` | 수집한 내용 · 메모 → 카테고리 · 요약 · 주제어 · 상세 정보. 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 텍스트도 메모도 없으면 부르지 않고 카테고리를 정하지 않는다. 처음 정리면 미분류로 정리 완료가 되고, 재분류면 지금 카테고리를 그대로 둔다(`AnalyzeJobHandler`) | `external/llm`의 `LlmItemAnalyzer`. 프롬프트는 실험(`scripts/llm-eval/eval.py`)을 옮긴 것이고 JSON으로 받는다. `LlmService`를 거친다 |
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
@@ -898,6 +900,16 @@ sequenceDiagram
 | 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 | 일어난 지 90일이 지난 행동 이벤트 삭제 (`BehaviorEventCleanupScheduler`). 90일은 `BehaviorEventService.RETENTION` 하나에 둔다. 이벤트 이름을 가리지 않고 `occurred_at`만 보고 DELETE 한 문장으로 지운다. 이름별로 지우면 코드에서 뺀 이름의 행이 남는다 | 하루 한 번 (`metric.expired-behavior-event-cleanup-interval`) |
+| 탈퇴한 지 30일이 지난 회원의 데이터 삭제 (`WithdrawnMemberCleanupScheduler`, 아래 탈퇴 회원 삭제) | 매일 02:30 KST (`member.withdrawn-member-cleanup-cron`) |
+
+탈퇴 회원 삭제(`WithdrawnMemberCleanupService`)는 아래를 지킨다.
+
+- 30일은 날짜가 아니라 탈퇴 시각(`withdrawn_at`)부터 잰다. 30일이 지난 뒤 처음 오는 02:30에 지운다. 서버 스냅샷(03:00)과 DB 백업(03:30)보다 먼저 돌아 그날 백업부터 빠진다. 이미 만든 백업에는 백업 보관 기간만큼 남는다.
+- 회원마다 저장물(처리 작업 → 키워드 · 벡터 → 저장물)과 대화(관련 저장물 → 메시지 → 대화)를 지우고, **회원 행과 로그인 수단은 마지막에** 지운다. 저장물, 대화, 회원은 각각 한 트랜잭션이다.
+- 중간에 실패하면 회원 행이 남아 다음 날 다시 대상이 된다. 그래서 재시도할 일을 따로 저장하지 않는다. 한 회원이 실패해도 다음 회원을 이어서 지운다. 서버가 그 시각에 떠 있지 않았어도 다음 날 함께 지운다.
+- 탈퇴한 지 33일이 지나도 지우지 못하거나, 지울 회원 목록을 읽지 못하면 경보가 울린다([deployment.md](deployment.md) 7절 "운영 서버 관측").
+- 남기는 것: LLM 사용량(`llm_usage`, 통계), 행동 이벤트(90일 뒤 따로 지움), 탈퇴 사유(회원과 연결하지 않음), 집계 제외 회원(사람이 관리). 회원 데이터를 담는 테이블을 새로 만들면 여기에 넣어 지운다. 빠뜨리면 `WithdrawnMemberCleanupStorageTest`가 실패한다.
+- 이미지 파일처럼 DB 밖에 둔 데이터는 이 테스트가 잡지 못한다. 지금은 저장물에 연결된 파일이 없다. 저장물에 이미지를 붙일 때(#324, #337) `ItemService`의 구현에서 파일을 먼저 지우고 DB 행을 나중에 지운다. 파일 이름이 무작위라 행을 먼저 지우면 어떤 파일인지 찾을 수 없다. 파일 삭제는 외부 호출이라 트랜잭션 밖에서 한다.
 
 집계는 설계 기준 규모(회원 100명, 회원당 저장물 수백 건)라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
 
@@ -936,6 +948,7 @@ sequenceDiagram
 | 데이터를 바꾸는 것은 그 데이터를 가진 기능만 함. 인증(`auth`)은 `refresh_token`에, 회원(`member`)은 `member` · `member_credential`에 씀. 가입 · 탈퇴 저장은 `auth`가 `MemberAccountService`에 맡김 | 인증은 "누구인지 확인됐는지", 회원은 "우리 회원인지와 어떤 상태인지"에 답한다. 두 기능이 같은 행을 바꾸면 회원 상태 규칙을 고칠 때 양쪽을 확인해야 한다. 읽기는 상태를 바꾸지 않아 저장소를 직접 읽게 둔다. 처리 작업은 여러 기능이 함께 쓰는 기반이라 예외다 |
 | `core`의 기능 사이 참조 방향을 표로 정하고 아키텍처 테스트로 강제 | 한 모듈 안이라 컴파일러가 막지 못한다. 기능이 서로 돌아서 참조하면 하나를 고칠 때 나머지도 확인해야 하고 따로 떼어 낼 수 없다. 코드 대부분을 에이전트가 쓰므로 리뷰보다 빌드 실패가 확실하다. |
 | 회원이 다시 동의했을 때 저장물이 정리를 이어 가는 일은 회원 쪽 인터페이스(`AiTransferConsentListener`)를 `ItemService`가 구현 | 회원이 저장물 서비스를 직접 부르면 저장물 → 회원 참조와 맞물려 서로 돈다. Spring 이벤트로 알리면 누가 이어받는지 코드에서 잘 보이지 않고 `core`가 쓰는 Spring 범위도 넓어진다. 컨트롤러가 두 서비스를 차례로 부르면 진입점에 로직이 생기고, 다른 진입점이 생기면 빠뜨릴 수 있다. 인터페이스는 부르는 순서와 실패했을 때의 동작이 직접 부를 때와 같다 |
+| 탈퇴 30일 뒤 삭제는 회원 쪽 인터페이스(`MemberRetentionExpiredListener`)를 `ItemService` · `ChatService`가 구현 | 스케줄러가 기능별 서비스를 차례로 부르면 지우는 순서와 실패 처리가 진입점에 들어간다. DB의 연쇄 삭제(FK cascade)는 지금 없는 FK를 모두 더해야 하고, DB 밖에 둔 데이터(이미지 파일)를 지울 수 없다 |
 | 링크(주소 읽기, 사이트 표, 수집 경계)를 `core/item`에서 `core/link`로 뗌 | 링크가 저장물에서 쓰던 것은 플랫폼 · 수집 수준 값뿐이라, 그 값을 링크로 옮기면 저장물 → 링크 한 방향이 된다. 저장할 링크를 정규화하는 `SavedLink`와 원문 보기 주소 `OriginalUrl`은 저장물 규칙이라 `item`에 둔다. 앞으로 묶음을 뗄 때도 파일 수가 아니라 참조가 한 방향인지로 정한다. 서로 참조하는 채로 나누면 파일만 흩어지고 여전히 함께 고쳐야 한다. 옮기기와 로직 변경은 PR 을 나눈다. 섞이면 옮긴 줄 사이에서 바뀐 동작을 찾기 어렵다 |
 | 정리 작업을 수행하는 파일을 `core/item/processing`으로 묶고, 정리 5분 마감 · 진행 상태 계산 · 실패 코드는 `core/item`에 둠 | 작업 수행은 저장물의 모델 · 저장소를 쓰지만 저장물 쪽은 작업 수행을 부르지 않아 한 방향으로 떼어진다. 마감 · 진행 상태 · 실패 코드는 서비스와 화면 상태 계산도 써서, 함께 옮기면 두 패키지가 서로 참조한다. 링크와 달리 저장물 없이 설 수 없어 기능 패키지가 아니라 하위 패키지로 둔다 |
 | 헥사고날 구조를 전부 따르지 않음 | 의존 방향을 안쪽으로 모으는 것과 바깥 경계의 인터페이스는 가져온다. 서비스마다 두는 입력 인터페이스, 유스케이스별 클래스, 계층마다의 모델 변환은 가져오지 않는다. 구현이 하나뿐인 인터페이스와 변환 코드는 2명 규모에서 비용만 든다 |
@@ -945,7 +958,7 @@ sequenceDiagram
 | 상태 변경 규칙은 도메인 모델의 메서드에, 조회 전용 화면은 조회 모델로 | 전이 규칙이 서비스에 흩어지면 검사가 빠지기 쉽다. 반대로 보여 주기만 하는 조회까지 도메인 모델을 만들었다가 바꾸는 것은 비용만 든다 |
 | 서비스는 기능당 하나로 시작 | 조회용·변경용 분리의 이점(읽기 전용 DB 분리, 큰 파일 나누기)이 지금은 없다. 트랜잭션 경계 · 순환 호출, 다른 기능이 부르는 진입점이면서 바뀌는 이유가 다른 묶음, 요청마다 부르는 작은 회원 확인일 때만 나누고, 의존 수나 파일 길이만으로는 나누지 않는다(아래 두 행) |
 | 채팅 검색(`searchRelated`)만 `ItemSearchService`로 뗀다(의존: 저장물 저장소, `LlmService`, 검색 기준값). 가져오기 · 컬렉션은 `ItemService`에 함께 둠 | 채팅 검색은 채팅 답변이 부르는 진입점이고, 검색 기준값 · 벡터 방식(pgvector 등)처럼 가져오기 · 컬렉션과 다른 이유로 바뀐다. 검색만 쓰는 의존(`LlmService`, 검색 기준값)은 `ItemSearchService`만 갖는다. 가져오기와 컬렉션은 같은 저장물 상태(정리 상태, 카테고리, 컬렉션 기준)를 다뤄 함께 바뀌므로 나누지 않는다 |
-| 진입점이 부르는 로그인 · 회원 서비스는 셋으로 나눈다: `AuthService`(로그인 · 가입 · 탈퇴 · 애플 서버 알림), `TokenService`(토큰 발급 · 재발급 · 로그아웃 · 만료 정리), `MemberTermsService`(약관 · 내 정보. `agreeToTerms`, `termsAgreementStatuses`, `withdrawTerms`, `myInfo`) | 셋은 바뀌는 이유가 다르다. 로그인 · 탈퇴는 로그인 제공자(카카오 · 애플의 로그인과 연결 끊기, 애플 서버 알림)를 알아야 하고 제공자가 늘거나 바뀌면 바뀐다. 토큰은 발급 · 회전 · 재사용 판정 규칙으로 바뀌고, 만료 토큰 정리 예약 작업이 토큰만 의존한다. 약관 · 내 정보는 약관 버전과 동의 규칙으로 바뀌고, 다시 동의할 때 정리를 이어 가느라 `AiTransferConsentListener`에 의존하는 것은 이쪽뿐이다 |
+| 컨트롤러가 부르는 로그인 · 회원 서비스는 셋으로 나눈다(예약 작업만 부르는 `WithdrawnMemberCleanupService`는 7장): `AuthService`(로그인 · 가입 · 탈퇴 · 애플 서버 알림), `TokenService`(토큰 발급 · 재발급 · 로그아웃 · 만료 정리), `MemberTermsService`(약관 · 내 정보. `agreeToTerms`, `termsAgreementStatuses`, `withdrawTerms`, `myInfo`) | 셋은 바뀌는 이유가 다르다. 로그인 · 탈퇴는 로그인 제공자(카카오 · 애플의 로그인과 연결 끊기, 애플 서버 알림)를 알아야 하고 제공자가 늘거나 바뀌면 바뀐다. 토큰은 발급 · 회전 · 재사용 판정 규칙으로 바뀌고, 만료 토큰 정리 예약 작업이 토큰만 의존한다. 약관 · 내 정보는 약관 버전과 동의 규칙으로 바뀌고, 다시 동의할 때 정리를 이어 가느라 `AiTransferConsentListener`에 의존하는 것은 이쪽뿐이다 |
 | 소셜 로그인은 제공자(`AuthProvider`)와 로그인한 곳(`OAuthAuthorization`의 경우)을 나눠 받고, 연결 끊기는 로그인 수단을 통째로 받음 | 같은 제공자라도 웹과 앱 SDK 는 받는 값이 다르다. SDK 에는 리다이렉트 URI 가 없고 client_id 도 다를 수 있다. 제공자마다 클래스를 플랫폼 수만큼 두면 사용자 조회 · 연결 끊기가 겹친다. 경우를 `sealed`로 두면 로그인하는 곳을 더할 때 제공자마다 받을지를 정해야 컴파일된다. 어떤 client_id 를 쓸지와 그 설정값은 제공자 구현만 안다. 연결을 끊을 때 필요한 값은 제공자마다 다르다. 카카오는 회원번호로 끊고, 애플은 로그인할 때 받은 토큰과 그때의 client_id 가 필요하다. 그런 값은 제공자 구현이 돌려준 것을 로그인 수단에 보관만 한다. 앱은 웹뷰로 웹 로그인을 그대로 쓰므로 지금은 웹 경우만 둔다. 앱 SDK 로그인을 더할 때(적용 전)는 요청에 로그인한 곳을 받되 없으면 웹으로 보고, 그곳에 맞지 않는 값이 오거나 필요한 값이 빠지면 요청을 받는 곳에서 400 으로 거절한 뒤 해당 경우로 바꾼다 |
 | 링크 수집기(`HttpLinkContentFetcher`)는 같은 패키지 안에서 파일로 나눈다: 요청 흐름(진입점), 내부 주소 판정(`PublicAddressOnly`), robots.txt(`RobotsTxt`), HTML 추출(`HtmlExtractor`), 주소 다루기(`LinkUrls`). 패키지는 나누지 않음 | 내부 주소 판정 같은 보안 규칙을 수집기 전체를 거치지 않고 표 형태로 직접 검증하려는 것이다. 수집기 구현에만 쓰는 코드라 패키지를 나눌 이유는 없다. 나눈 파일의 판정 함수는 같은 모듈의 테스트가 직접 부르도록 `internal`로 둔다 |
 | ID 하나로 바꾸는 저장소 메서드는 회원을 받지 않음. 소유 확인은 서비스가 내 저장물 찾기로 먼저 함. 판정(누구 것인지, 살아 있는지)은 `SavedItem` 메서드, 찾기(살아 있는 것만, 지운 것 포함, 여러 개, 없으면 404)는 `core/item`의 한 파일(`FindMine.kt`) | 처리 상태 · 분석 결과를 바꾸는 메서드는 워커도 쓴다(회원 요청이 아니다). 사용자 요청 전용 메서드(메모 · 삭제 · 확인 · 북마크)에만 회원 조건을 넣으면 같은 저장소 안에서 규칙이 둘로 갈리고, 메서드 · 가짜 구현 시그니처가 모두 바뀐다. 대신 확인을 빠뜨리지 않게 찾기를 한 파일에 모은다. 다른 회원의 저장물을 없는 것과 같게 404 로 두어 남의 저장물 ID 가 있는지 드러내지 않는다. 지운 것 포함 찾기는 삭제가 이미 지운 저장물에 204 로 끝나게 하려는 것이다. 워커의 `findById`는 사용자 요청이 아니라 대상이 아니다 |
@@ -984,9 +997,9 @@ sequenceDiagram
 | 링크 수집기는 카테고리를 정하지 않음 | 수집기는 받은 값만 돌려주고, 주소로 정하는 카테고리는 분석(E4-6)이 정한다. 수집과 분류 규칙이 섞이지 않는다 |
 | 유튜브는 oEmbed만 쓰고 Data API는 쓰지 않음 | Data API 정책의 파생 데이터 조항(III.E.4.h)과 부딪힌다. oEmbed로 제목·채널·썸네일을 받는다 |
 | 링크 수집은 robots.txt를 지키고, 약관이나 봇 차단으로 막는 곳은 요청하지 않음 | 사용자가 저장한 링크를 한 번 받는 봇이어도 사이트가 정한 규칙을 따른다. 요청하지 않는 곳(SNS, 지도, 쇼핑·선물, 네이버 뉴스)은 도메인 단위로 막는다 |
-| 저장물 삭제는 소프트 딜리트 | 사용자에게서는 사라지고, 데이터는 남겨 분석에 쓴다 |
-| 탈퇴는 카카오 · 애플 연결을 끊고 로그인 수단 · 리프레시 토큰을 정리하며, 회원 데이터는 지우지 않고 보관 | PRD COMMON-04는 30일 보관 뒤 삭제이고 보관 목적은 문의 · 분쟁 대응과 서비스 개선 분석이다. 30일 뒤 삭제하는 예약 작업은 아직 없다(#190) |
-| 애플 리프레시 토큰은 AES-256-GCM으로 암호화해 `member_credential`에 두고, 탈퇴하면 비움. `core`는 암호화한 값만 다룸 | 애플은 탈퇴할 때 토큰으로 연결을 끊어야 해 원문을 되살릴 수 있게 저장해야 한다(우리 리프레시 토큰처럼 해시로 둘 수 없다). DB만 유출되면 쓸 수 없게 키는 환경변수(`CREDENTIAL_ENCRYPTION_KEY`)에 둔다. 연결을 끊은 뒤에는 쓸 데가 없어 비운다. 끊지 못했으면 나중에 끊을 수 있게 남긴다 |
+| 저장물 삭제는 소프트 딜리트 | 사용자에게서는 사라지고, 데이터는 남겨 분석에 쓴다. 회원이 탈퇴하면 30일 뒤 함께 지운다 |
+| 탈퇴는 카카오 · 애플 연결을 끊고 로그인 수단 · 리프레시 토큰을 정리하며, 회원 데이터는 30일 보관한 뒤 예약 작업이 지움 | PRD COMMON-04를 따른다. 보관 목적은 문의 · 분쟁 대응과 서비스 개선 분석이다. LLM 사용량(`llm_usage`)은 통계로 쓰려고 남긴다. 질문 · 저장물 내용은 없지만 회원 번호와 작업 · 답변 번호는 남는다 |
+| 애플 리프레시 토큰은 AES-256-GCM으로 암호화해 `member_credential`에 두고, 탈퇴하면 비움. `core`는 암호화한 값만 다룸 | 애플은 탈퇴할 때 토큰으로 연결을 끊어야 해 원문을 되살릴 수 있게 저장해야 한다(우리 리프레시 토큰처럼 해시로 둘 수 없다). DB만 유출되면 쓸 수 없게 키는 환경변수(`CREDENTIAL_ENCRYPTION_KEY`)에 둔다. 연결을 끊은 뒤에는 쓸 데가 없어 비운다. 끊지 못했으면 나중에 끊을 수 있게 남기고, 탈퇴 30일 뒤 로그인 수단과 함께 지운다 |
 | 애플 값이 비어 있거나 읽을 수 없으면 카카오처럼 `dev` · `prod`가 뜨지 않음 | 설정이 빠진 채 배포돼 애플 로그인만 계속 실패하는 일을 막는다. 값이 하나라도 없으면 카카오 로그인까지 멈추므로 배포하기 전에 값을 먼저 넣는다 |
 | 푸시는 만들지 않음 | PRD 5절 범위 밖(관심사 분석 · 정기 푸시). 웹팀은 웹 푸시를 구현하지 않고, 앱 푸시는 앱에서 다룬다 |
 | 인증은 JWT(Spring Security OAuth2 Resource Server). 토큰은 응답 본문으로 주고 리프레시는 해시로 저장해 로테이션 | 앱이 붙어도 웹과 같은 API를 쓴다(공유 시트 세션 발급만 앱 전용). 서명·검증은 Spring Security가 하고 라이브러리 버전은 BOM이 관리한다. 리프레시 원문을 저장하지 않아 DB가 유출돼도 토큰을 쓸 수 없고, 로테이션으로 탈취된 토큰의 재사용을 막는다. 토큰 세부(만료 시간, 전달 방식)는 관례대로 두고 웹 요청이 오면 바꾼다 |

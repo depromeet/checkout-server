@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.member.MemberRetentionExpiredListener
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -25,7 +26,7 @@ class ChatService(
     private val writer: ChatWriteService,
     private val runner: ChatAnswerRunner,
     private val clock: Clock,
-) {
+) : MemberRetentionExpiredListener {
     fun current(memberId: Long, beforeId: Long?, limit: Int): ChatScreen {
         if (limit !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$limit")
         val now = clock.instant()
@@ -94,6 +95,9 @@ class ChatService(
             hasProcessingItems = state.hasProcessingItems && consentService.isAiTransferAllowed(memberId),
         )
     }
+
+    /** 탈퇴한 회원의 보관 기간이 끝나면 대화를 모두 없앤다(PRD COMMON-04). */
+    override fun onMemberRetentionExpired(memberId: Long) = writer.purge(memberId)
 
     private fun detail(memberId: Long, message: ChatMessage, lastId: Long?) = ChatMessageDetail(
         message = views(listOf(message), lastId).single(),

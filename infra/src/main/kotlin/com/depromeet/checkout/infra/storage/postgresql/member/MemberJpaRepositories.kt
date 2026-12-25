@@ -2,6 +2,7 @@ package com.depromeet.checkout.infra.storage.postgresql.member
 
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.MemberStatus
+import com.depromeet.checkout.core.member.WithdrawnMember
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
@@ -43,6 +44,22 @@ interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
         @Param("agreements") agreementsJson: String,
         @Param("now") now: Instant,
     ): Int
+
+    /** 하루 한 번이고 회원 수만큼만 행이 있어 인덱스를 두지 않는다. */
+    @Query(
+        "select new com.depromeet.checkout.core.member.WithdrawnMember(m.id, m.withdrawnAt) from MemberJpaEntity m " +
+            "where m.status = com.depromeet.checkout.core.member.MemberStatus.WITHDRAWN and m.withdrawnAt < :before " +
+            "order by m.withdrawnAt, m.id",
+    )
+    fun findWithdrawnBefore(@Param("before") before: Instant): List<WithdrawnMember>
+
+    /** 되돌릴 수 없으므로 지울 때도 탈퇴 상태와 탈퇴 시각을 다시 본다. 지운 행 수를 돌려준다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "delete from MemberJpaEntity m where m.id = :id " +
+            "and m.status = com.depromeet.checkout.core.member.MemberStatus.WITHDRAWN and m.withdrawnAt < :before",
+    )
+    fun deleteWithdrawnBefore(@Param("id") id: Long, @Param("before") before: Instant): Int
 }
 
 interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntity, Long> {
@@ -55,6 +72,10 @@ interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntit
             "where c.memberId = :memberId and c.revokedAt is null",
     )
     fun revokeActiveByMemberId(@Param("memberId") memberId: Long, @Param("revokedAt") revokedAt: Instant): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from MemberCredentialJpaEntity c where c.memberId = :memberId")
+    fun deleteAllOfMember(@Param("memberId") memberId: Long): Int
 
     /** 회원의 활성 로그인 수단에서 제공자 토큰을 지우고 바꾼 수를 돌려준다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

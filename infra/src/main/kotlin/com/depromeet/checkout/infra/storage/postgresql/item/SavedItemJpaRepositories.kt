@@ -17,6 +17,14 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
+    @Query("select e.id from SavedItemJpaEntity e where e.memberId = :memberId")
+    fun findIdsIncludingDeleted(@Param("memberId") memberId: Long): List<Long>
+
+    /** 회원의 모든 저장물 행을 지운 것까지 없앤다. 탈퇴한 회원의 데이터를 지울 때만 쓴다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from SavedItemJpaEntity e where e.memberId = :memberId")
+    fun deleteAllOfMember(@Param("memberId") memberId: Long): Int
+
     @Query("select count(e) > 0 from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null")
     fun existsAlive(@Param("memberId") memberId: Long): Boolean
 
@@ -393,6 +401,16 @@ interface SavedItemKeywordJpaRepository : JpaRepository<SavedItemKeywordJpaEntit
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from SavedItemKeywordJpaEntity k where k.savedItemId = :savedItemId")
     fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int
+
+    /** 회원의 모든 저장물(지운 것 포함)의 키워드를 지운다. 저장물 행으로 찾으므로 저장물보다 먼저 지운다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        delete from SavedItemKeywordJpaEntity k
+        where k.savedItemId in (select s.id from SavedItemJpaEntity s where s.memberId = :memberId)
+        """,
+    )
+    fun deleteAllOfMember(@Param("memberId") memberId: Long): Int
 }
 
 interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaEntity, Long> {
@@ -442,6 +460,10 @@ interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaE
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from SavedItemEmbeddingJpaEntity e where e.savedItemId = :savedItemId")
     fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from SavedItemEmbeddingJpaEntity e where e.memberId = :memberId")
+    fun deleteAllOfMember(@Param("memberId") memberId: Long): Int
 
     /** 늦게 끝난 옛 버전 작업이 새 벡터를 지우지 않도록 버전 조건을 건다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

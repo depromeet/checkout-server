@@ -12,6 +12,7 @@ import com.depromeet.checkout.core.member.AiTransferConsentListener
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberRetentionExpiredListener
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.EntryPath
@@ -39,7 +40,8 @@ class ItemService(
     private val deadline: ProcessingDeadline,
     private val memberAccountService: MemberAccountService,
     private val clock: Clock,
-) : AiTransferConsentListener {
+) : AiTransferConsentListener,
+    MemberRetentionExpiredListener {
     /**
      * I-1 링크 저장. 저장물과 첫 정리 작업을 커밋한 뒤 작업을 발행한다.
      * 발행이 실패해도 저장은 성공이다. 발행하지 못한 작업은 재발행 예약 작업(`republishStale`)이 다시 보낸다.
@@ -410,6 +412,9 @@ class ItemService(
             ended != null
         }
     }
+
+    /** 탈퇴한 회원의 보관 기간이 끝나면 저장물과 처리 작업을 모두 없앤다(PRD COMMON-04). */
+    override fun onMemberRetentionExpired(memberId: Long) = writeService.purge(memberId)
 
     // 아래 둘은 채팅이 저장물을 물을 때 부른다.
 
