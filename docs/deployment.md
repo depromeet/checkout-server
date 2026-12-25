@@ -93,7 +93,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. ISO-8601. 기본 5분 |
 | `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true`. 서버에서는 `compose.yaml`이 정한다(`app`은 `false`, `worker`는 `true`). `.env`에 있어도 `compose.yaml` 값이 쓰인다 |
 | `WORKER_CONCURRENCY` | 앱(선택) | 동시에 처리하는 작업 수. 링크 수집의 웹 페이지 연결 풀 크기도 이 값을 쓴다. 기본 4 |
-| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 정리)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
+| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
 | `ANTHROPIC_API_KEY` | 앱, 서버 | 기본 LLM(Claude) API 키. `GEMINI_API_KEY`와 둘 다 있으면 Claude를 쓰고 Claude 크레딧이 소진되면 Gemini로 넘어간다. 하나만 있으면 그 벤더만 쓰고 기동 때 비어 있는 키 이름을 경고로 남긴다. 둘 다 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 LLM 호출만 실패한다 |
 | `ANTHROPIC_MODEL` | 앱(선택) | Claude 모델 이름. 기본 `claude-haiku-5-5` |
 | `GEMINI_API_KEY` | 앱, 서버 | 대체 LLM(Gemini) API 키. 어느 키가 있을 때 어떤 벤더를 쓰는지는 `ANTHROPIC_API_KEY` 행과 같다 |
@@ -102,6 +102,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `LLM_TIMEOUT` | 앱(선택) | LLM 응답 타임아웃(Claude·Gemini 공통). ISO-8601. 기본 60초. `JOB_VISIBILITY_TIMEOUT`이 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다 |
 | `LLM_CHAT_TIMEOUT` | 앱(선택) | 채팅 답변 LLM 응답 타임아웃. ISO-8601. 기본 12초. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로, `GEMINI_QUERY_EMBEDDING_TIMEOUT` + 이 값 × 2 를 만드는 중인 답변을 실패로 끝내는 기준(30초)보다 짧게 둔다. 기본값으로 3 + 12 × 2 = 27초다 |
 | `GEMINI_QUERY_EMBEDDING_TIMEOUT` | 앱(선택) | 채팅 질문 벡터의 Gemini 응답 타임아웃. ISO-8601. 기본 3초. 저장물 벡터는 `LLM_TIMEOUT`을 쓴다. 위 `LLM_CHAT_TIMEOUT`의 합 조건을 함께 지킨다 |
+| `ITEM_IMAGE_ENABLED` | 앱(선택) | 이미지 올리기 · 담기 API(I-10 · I-11)를 연다. 기본 `false`(로컬은 `true`). 끄면 컨트롤러가 뜨지 않는다. 운영은 명세(spec PR #83 · #86)와 이미지를 외부 AI로 보낸다는 동의 문구가 정해진 뒤에, 그리고 이미지 저장물을 읽을 수 있는 앱(V16 이후)이 이미 나간 다음 릴리스에서 켠다. 같은 릴리스에서 켜면 앱을 되돌렸을 때 옛 앱이 링크 주소가 빈 저장물을 읽지 못한다 |
 | `ITEM_SEARCH_MIN_SIMILARITY` | 앱(선택) | 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다. 기본 `0.62`(`docs/llm-evaluation.md` 9절) |
 | `LLM_MEMBER_DAILY_TOKEN_LIMIT` | 앱(선택) | 한 사용자가 하루(한국 시간 자정 기준)에 쓸 수 있는 LLM 입력·출력 토큰 합. 넘으면 호출하지 않는다. 기본 1,000,000 |
 | `LLM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 5,000,000 |
@@ -175,6 +176,12 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 3. 개발 서버 `.env`에 `S3_IMAGE_BUCKET`과 `S3_REGION=ap-southeast-2`를 넣는다. `S3_ENDPOINT`는 넣지 않는다.
 
 운영은 `prod/app` → `prod/server` 순서로 apply하고(`prod/server`가 버킷 ARN을 `prod/app`의 output에서 읽는다), 서버의 `write-env.sh`를 새 파일로 바꿔 `.env`를 다시 만든 뒤 앱을 배포한다. 거꾸로 하면 새 앱이 뜨지 않는다.
+
+이미지 API를 켜면(`ITEM_IMAGE_ENABLED=true`) 그 서버에서 사진 한 장으로 아래를 바로 확인한다. 사진은 사용자 기기가 S3에서 직접 받아, 읽기 권한이 틀려도 서버 로그에는 아무것도 남지 않는다. 주소는 가진 사람이면 누구나 열 수 있으므로 결과에는 상태 코드만 적는다.
+
+1. 사진을 올리고(I-10) 담은 뒤(I-11) 상세의 `originalUrl`이 200으로 열린다. 403이면 앱 IAM 사용자의 `s3:GetObject`를 본다.
+2. 그 주소에서 `?` 뒤를 떼면 403이다. 열리면 버킷이 공개된 것이니 바로 API를 끄고 퍼블릭 액세스 차단을 확인한다.
+3. 저장물을 지운 뒤 같은 주소가 열리지 않는다. 열리면 `이미지를 지우지 못해` 로그의 `detail`을 본다.
 
 로컬은 `docker compose`의 S3Mock(버킷 `team1-images`)을 쓰고, 테스트는 Testcontainers로 S3Mock을 띄운다.
 
@@ -700,7 +707,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 - 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`), 메서드(`ItemService.summary`처럼 `클래스.메서드`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다. 작업 트레이스의 서비스 이름은 `checkout-worker`, API · 채팅 답변은 `checkout-server`다.
 - 메서드 구간: core 서비스와 infra 경계 구현(저장소 · LLM 등)의 public 메서드를 다른 빈에서 부를 때마다 생기고, 그 메서드의 쿼리 · 외부 호출이 아래에 붙는다(`api`의 `MethodTracingConfig`). 같은 클래스 안에서 부른 메서드, `@Bean`으로 만든 닫힌 클래스(링크 수집기 등)는 구간이 없다. 목록 항목마다 불리는 계산 빈(`GuavaRegistrableDomains`)은 요청 하나에 구간이 백 개 넘게 생겨 뺀다. 메서드가 예외를 던지면 응답이 4xx여도 그 메서드 구간은 에러로 표시된다.
 - 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 · 애플 로그인.
-- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업 전부(멈춘 답변 정리 · 작업 다시 발행 · 정리 5분 마감 · 만료된 리프레시 토큰 정리 · 90일 지난 행동 이벤트 정리), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
+- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업 전부(멈춘 답변 정리 · 작업 다시 발행 · 정리 5분 마감 · 만료된 리프레시 토큰 정리 · 90일 지난 행동 이벤트 정리 · 쓰지 않는 이미지 삭제), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
 - 예외는 종류(`exception.type`)만 남는다. 예외 메시지 · 스택에는 외부 응답 본문이나 쿼리 값이 섞일 수 있어 Alloy가 Tempo로 넘기기 전에 지운다(`config.alloy`의 `scrub`). 스택은 같은 `traceId`의 앱 로그에서 본다.
 - 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너(app · worker)를 다시 만들므로 수 초 동안 API와 작업 처리가 멈춘다.
 

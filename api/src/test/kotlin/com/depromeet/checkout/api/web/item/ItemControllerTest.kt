@@ -19,6 +19,7 @@ import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.LastReclassifyResult
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.link.Platform
@@ -170,6 +171,7 @@ class ItemControllerTest {
         given(itemService.detail(42, 55)).willReturn(
             ItemDetail(
                 itemId = 55,
+                itemType = ItemType.LINK,
                 title = "주말 브런치 맛집 정리",
                 thumbnailUrl = null,
                 platform = Platform.YOUTUBE,
@@ -585,7 +587,15 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).view(42, 55, EntryPath.COLLECTION)
+        verify(itemService).view(42, 55, EntryPath.COLLECTION, null)
+    }
+
+    @Test
+    fun `S-11 조회 기록은 채팅 답변 번호를 함께 넘긴다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"CHAT","messageId":7}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).view(42, 55, EntryPath.CHAT, 7)
     }
 
     @Test
@@ -613,6 +623,7 @@ class ItemControllerTest {
 
     private fun detail(category: Category?) = ItemDetail(
         itemId = 55,
+        itemType = ItemType.LINK,
         title = "제목",
         thumbnailUrl = null,
         platform = Platform.BLOG,

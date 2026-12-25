@@ -21,7 +21,7 @@ PRD 1절 성공 지표 네 가지와는 이렇게 이어진다. 서비스 재방
 | --- | --- | --- |
 | 1. 방문 (핵심) | 일·주간 방문자 수. 주간 재방문율: 이번 주 방문자 중 지난주에도 방문한 사람 수 ÷ 이번 주 방문자 수. 회원마다 남는 날짜별 방문 기록으로 센다 | `user_active` |
 | 2. 저장물을 어디서 꺼내 보는지 | 경로별(대시보드, 컬렉션 목록, 채팅, 가져오기 상세) 저장물 열람 수와 비율, 원본 링크로 이동한 비율 | `item_viewed`, `item_original_opened` |
-| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율(`resultCount` = 0), 채팅 탐색 성공률: 원문을 한 번이라도 연 답변 수 ÷ 관련 저장물이 1개 이상인 답변 수(아래 "채팅 탐색 성공률"). 채팅에서 저장물을 누르면 상세를 거치지 않고 원문이 열린다 | `chat_question_sent`, `item_original_opened` |
+| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율(`resultCount` = 0), 채팅 탐색 성공률: 원문을 한 번이라도 연 답변 수 ÷ 관련 저장물이 1개 이상인 답변 수(아래 "채팅 탐색 성공률"). 채팅에서 링크를 누르면 상세를 거치지 않고 원문이, 이미지를 누르면 상세가 열린다 | `chat_question_sent`, `item_original_opened` |
 
 ### 채팅 탐색 성공률
 
@@ -44,6 +44,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 - `messageId`는 웹이 보낸 값 그대로다. 그 회원의 답변인지, 관련 저장물이 있는 답변인지 확인하지 않는다. 없는 번호를 보내면 분자가 실제보다 커진다. `chat_question_sent`에는 답변 번호가 없어 이벤트끼리는 맞춰 볼 수 없다. 거르려면 사람이 쓰는 집계 SQL에서 `chat_message`(`id` = `messageId`)와 `chat`(`member_id`)을 함께 읽어 그 회원의 답변만 남긴다. 앱 코드는 이 조인을 하지 않는다.
 - 원문 열기에는 답변한 시각이 없다. 기간을 자르면 그 전에 받은 답변에서 연 것도 분자에 들어가, 짧은 기간에서는 100%를 넘을 수 있다.
+- 채팅에서 연 이미지는 원문 열기가 아니라 `item_viewed`(`CHAT`)로 남아 분자에 들어가지 않는다. 이미지 API를 켜기 전에 넣을지 정한다.
 - `messageId`가 없는 채팅 원문 열기(웹이 번호를 보내기 전 기록)는 분자에서 빠진다. 웹이 번호를 보내기 시작한 뒤의 기간만 센다.
 
 ## 3. 이벤트
@@ -54,7 +55,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 | 이벤트 | 언제 기록 | 속성 (공통 속성 외) | 기록 위치 |
 | --- | --- | --- | --- |
 | `user_active` | 가입을 마친 사용자의 KST 날짜별 첫 인증 요청. 필수 약관 동의가 남은 사용자와 탈퇴한 사용자의 요청은 남기지 않는다 | 없음 | 서버 |
-| `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath` | 서버 |
+| `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath`, 채팅에서 이미지를 열면 `messageId` | 서버 |
 | `item_original_opened` | 원본 링크로 이동했을 때. 웹이 원문 열기 API(S-4)를 부른다 | `entryPath`, 채팅에서 열면 `messageId` | 서버 |
 | `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다. 실패한 답변을 다시 물어 완료되면 그때 한 번 남겨, 질문 하나에 한 번이다 | `resultCount` | 서버 |
 | `member_withdrawn` | 탈퇴가 끝났을 때(A-8, 애플 계정 삭제 알림). 카카오 연결 끊기에 실패한 요청은 탈퇴하지 않아 남기지 않는다 | 없음 | 서버 |
@@ -73,8 +74,8 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 | 속성 | 값 |
 | --- | --- |
-| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `IMPORT_DETAIL`(가져오기 상세). `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
-| `messageId` | 원문을 연 채팅 답변의 메시지 번호. `entryPath`가 `CHAT`이고 웹이 번호를 보냈을 때만 있다. 받은 값을 그대로 남긴다 |
+| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `IMPORT_DETAIL`(가져오기 상세), 이미지면 `CHAT`(채팅에서 연 이미지)도. `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
+| `messageId` | 원문이나 이미지를 연 채팅 답변의 메시지 번호. `entryPath`가 `CHAT`이고 웹이 번호를 보냈을 때만 있다. 받은 값을 그대로 남긴다 |
 | `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
 
 ### 탈퇴 사유

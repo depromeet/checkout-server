@@ -1,6 +1,11 @@
 spring:
   application:
     name: checkout-server
+  servlet:
+    multipart:
+      # 이미지 한 장의 상한(10MB, ImageUpload.MAX_BYTES)에 여유를 더한 값. 넘으면 413 이다. 기본값은 파일 1MB, 요청 10MB 다.
+      max-file-size: 11MB
+      max-request-size: 11MB
   threads:
     virtual:
       # 요청과 예약 작업을 가상 스레드로 처리한다. DB·외부 API 응답을 기다리는 동안 OS 스레드를 잡지 않는다.
@@ -111,6 +116,18 @@ item:
     save-daily: 20
     retry-daily: 5
     reclassify-daily: 5
+    # 이미지 담기 일주일 한도. 한국 시간 월요일 00:00 에 새로 센다. PRD 에서 정하기 전의 임시 값이다.
+    image-weekly: 50
+  image:
+    # 이미지 올리기 · 담기 API(I-10 · I-11)를 연다. 켜기 전에 확인할 것은 docs/deployment.md 5절에 있다.
+    enabled: ${ITEM_IMAGE_ENABLED:false}
+    # 업로드만 하고 24시간 안에 저장하지 않은 이미지와, 삭제할 때 파일을 지우지 못한 이미지를 지우는 시각.
+    # 매일 04:00(한국 시간)이다. 운영 DB 백업(03:30)과 겹치지 않게 한다.
+    cleanup-cron: "0 0 4 * * *"
+    # 동시에 올리는 이미지가 함께 쓰는 메모리. 한 장이 파일 크기의 두 배를 써서 10MB 는 8장, 2MB 는 40장까지 함께 올라간다.
+    # app 힙(약 420MB, deploy/compose.yaml)에서 로그인 · 채팅 등이 쓸 몫을 남긴다. 나머지는 upload-wait 까지 기다리고, 그래도 자리가 없으면 503 이다.
+    upload-memory: 160MB
+    upload-wait: PT10S
   search:
     # 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다.
     # 기본값은 임베딩 실험(docs/llm-evaluation.md 9절)에서 정했다.
@@ -123,7 +140,7 @@ chat:
   stale-answer-check-interval: PT10S
 
 scheduler:
-  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 정리)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
 
 auth:
@@ -138,6 +155,9 @@ server:
   # 서버에서는 Caddy 가 HTTPS 를 받아 http 로 넘긴다. 프록시가 붙인 X-Forwarded-* 로 원래 주소(https)를 알아야
   # Swagger 문서의 API 주소가 https 가 된다. native 는 Tomcat 이 사설망 · 루프백에서 온 요청의 헤더만 믿는다(docs/deployment.md 7절).
   forward-headers-strategy: native
+  tomcat:
+    # 상한을 넘은 업로드의 남은 본문을 이만큼까지 읽고 버린다. 기본값(2MB)이면 연결을 끊어 화면이 413 응답을 받지 못한다.
+    max-swallow-size: 30MB
 
 management:
   endpoints:

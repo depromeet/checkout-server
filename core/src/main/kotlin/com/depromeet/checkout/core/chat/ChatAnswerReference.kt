@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.item.ItemSummary
+import com.depromeet.checkout.core.item.ItemType
 import java.time.Instant
 
 /**
@@ -9,6 +10,7 @@ import java.time.Instant
  */
 data class ChatAnswerReference(
     val savedItemId: Long,
+    val itemType: ItemType,
     val title: String?,
     val savedAt: Instant,
     val originalUrl: String?,
@@ -22,6 +24,7 @@ data class ChatAnswerReference(
         /** 저장물의 지금 값으로 만든다. 메모만 있는 저장물의 제목은 메모다(PRD CHAT-02, be/api-chat.md 5절 1번). */
         fun of(item: ItemSummary, cited: Boolean) = ChatAnswerReference(
             savedItemId = item.savedItemId,
+            itemType = item.itemType,
             title = if (item.memoOnly) item.memo else item.title,
             savedAt = item.savedAt,
             originalUrl = item.originalUrl,

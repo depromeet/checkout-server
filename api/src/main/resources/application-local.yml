@@ -22,3 +22,8 @@ image:
     bucket: ${S3_IMAGE_BUCKET:team1-images}
     region: ${S3_REGION:ap-southeast-2}
     endpoint: ${S3_ENDPOINT:http://localhost:9090}
+
+# 로컬에서는 이미지 API 를 연다.
+item:
+  image:
+    enabled: ${ITEM_IMAGE_ENABLED:true}

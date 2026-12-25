@@ -11,6 +11,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
 import org.testcontainers.containers.GenericContainer
@@ -22,6 +23,7 @@ import software.amazon.awssdk.core.exception.SdkClientException
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
+import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -160,6 +162,20 @@ class S3ImageStorageTest {
 
         assertEquals(ImageError.IMAGE_UNAVAILABLE, error.errorCode)
         assertTrue(error.detail.orEmpty().startsWith("S3 호출이 실패했다: cause="), error.detail)
+    }
+
+    @Test
+    fun `지울 때 S3 가 답하지 않으면 오래 기다리지 않고 IMAGE_UNAVAILABLE 이다`() {
+        // 연결만 받고 답하지 않는 서버
+        ServerSocket(0).use { silent ->
+            val storage = storage(endpoint = URI("http://localhost:${silent.localPort}"))
+
+            val error = assertTimeoutPreemptively<AppException>(Duration.ofSeconds(6)) {
+                assertThrows<AppException> { storage.delete(key) }
+            }
+
+            assertEquals(ImageError.IMAGE_UNAVAILABLE, error.errorCode)
+        }
     }
 
     @Test

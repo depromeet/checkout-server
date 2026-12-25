@@ -15,12 +15,15 @@ import com.depromeet.checkout.core.chat.FakeChatMessageRepository
 import com.depromeet.checkout.core.chat.FakeChatRepository
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.awaitUntil
+import com.depromeet.checkout.core.image.FakeImageStorage
+import com.depromeet.checkout.core.image.pngBytes
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.itemSearchService
 import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.item.savedItem
+import com.depromeet.checkout.core.item.uploadImage
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobReason
@@ -32,6 +35,7 @@ import com.depromeet.checkout.core.job.processingJobService
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
+import com.depromeet.checkout.core.member.signUpAgreed
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
@@ -40,6 +44,7 @@ import com.depromeet.checkout.worker.job.JobReceiveLoop
 import com.depromeet.checkout.worker.job.JobWorkerConfig
 import com.depromeet.checkout.worker.schedule.BehaviorEventCleanupScheduler
 import com.depromeet.checkout.worker.schedule.ChatStaleAnswerScheduler
+import com.depromeet.checkout.worker.schedule.ItemImageCleanupScheduler
 import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
 import com.depromeet.checkout.worker.schedule.ProcessingDeadlineScheduler
 import com.depromeet.checkout.worker.schedule.RefreshTokenCleanupScheduler
@@ -73,7 +78,9 @@ class WorkerSwitchTest {
     private val savedItems = FakeSavedItemRepository()
     private val deadlineMembers = FakeMemberRepository()
     private val deadlineJobs = FakeProcessingJobRepository { savedItems.findById(it)?.memberId }
-    private val deadlineItemService = itemService(savedItems, deadlineMembers, deadlineJobs, clock = clock)
+    private val images = FakeImageStorage()
+    private val deadlineItemService =
+        itemService(savedItems, deadlineMembers, deadlineJobs, images = images, clock = clock)
     private val chatRepository = FakeChatRepository()
     private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
     private val behaviorEvents = FakeBehaviorEventRepository()
@@ -208,6 +215,23 @@ class WorkerSwitchTest {
         }
     }
 
+    @Test
+    fun `SCHEDULER_ENABLED 가 false 면 이미지 정리 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(ItemImageCleanupScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 업로드만 하고 저장하지 않은 이미지를 정한 시각에 지운다`() {
+        deadlineItemService.uploadImage(deadlineMembers.signUpAgreed("image"), pngBytes())
+        clock.advance(Duration.ofHours(26))
+
+        context("scheduler.enabled" to "true", "item.image.cleanup-cron" to "* * * * * *").use {
+            awaitUntil { images.files.isEmpty() }
+        }
+    }
+
     private fun context(vararg properties: Pair<String, String>): AnnotationConfigApplicationContext =
         AnnotationConfigApplicationContext().apply {
             val defaults = mapOf(
@@ -219,6 +243,7 @@ class WorkerSwitchTest {
                 "chat.answer-concurrency" to "2",
                 "chat.stale-answer-check-interval" to "PT1H",
                 "item.processing-deadline-check-interval" to "PT1H",
+                "item.image.cleanup-cron" to "-",
             )
             environment.propertySources.addFirst(MapPropertySource("test", defaults + properties.toMap()))
             registerBean(ProcessingJobService::class.java, Supplier { service })
@@ -236,6 +261,7 @@ class WorkerSwitchTest {
                 RefreshTokenCleanupScheduler::class.java,
                 BehaviorEventCleanupScheduler::class.java,
                 ProcessingDeadlineScheduler::class.java,
+                ItemImageCleanupScheduler::class.java,
             )
             refresh()
         }

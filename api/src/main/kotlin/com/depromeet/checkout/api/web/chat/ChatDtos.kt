@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.chat.ChatMessageRole
 import com.depromeet.checkout.core.chat.ChatMessageStatus
 import com.depromeet.checkout.core.chat.ChatMessageView
 import com.depromeet.checkout.core.chat.ChatScreen
+import com.depromeet.checkout.core.item.ItemType
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
@@ -104,10 +105,12 @@ data class ChatMessageResponse(
 
 data class ChatReferenceResponse(
     val savedItemId: Long,
+    @Schema(description = "LINK 링크, IMAGE 이미지. 지운 저장물도 준다")
+    val itemType: ItemType,
     @Schema(description = "지금 저장물의 제목. 메모만 있는 저장물은 메모. 지운 저장물은 null")
     val title: String?,
     val savedAt: Instant,
-    @Schema(description = "바로 열 수 있는 원문 주소. 지운 저장물은 null")
+    @Schema(description = "바로 열 수 있는 원문 주소. 이미지면 기한이 있는 이미지 주소다. 지운 저장물은 null")
     val originalUrl: String?,
     @Schema(description = "참이면 답변에 쓴 저장물, 거짓이면 관련 자료")
     val cited: Boolean,
@@ -119,6 +122,7 @@ data class ChatReferenceResponse(
     companion object {
         fun from(reference: ChatAnswerReference) = ChatReferenceResponse(
             savedItemId = reference.savedItemId,
+            itemType = reference.itemType,
             title = reference.title,
             savedAt = reference.savedAt,
             originalUrl = reference.originalUrl,

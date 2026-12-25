@@ -10,6 +10,7 @@ import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.LastReclassifyResult
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.link.Platform
@@ -22,6 +23,8 @@ import java.time.Instant
 @Schema(description = "저장물 카드 (ItemCard). 카테고리는 넣지 않는다")
 data class ItemCardResponse(
     val itemId: Long,
+    @Schema(description = "LINK 링크, IMAGE 이미지")
+    val itemType: ItemType,
     @Schema(
         description = "A 제목 + 썸네일, B 제목만, C 제목 없음(링크만). 서버가 정한다. S-3 linkOnly 와는 기준이 다르다. " +
             "사이트 이름이 제목인 지원하지 않는 링크는 linkOnly 가 참이어도 B 다",
@@ -37,7 +40,8 @@ data class ItemCardResponse(
     val platformName: String?,
     @Schema(
         description = "저장한 원문 주소. C 유형 카드에 메모도 platformName 도 없으면 이 값을 보여 준다. " +
-            "유튜브 시작 시점은 붙이지 않는다. 원문은 상세(S-3)의 originalUrl 로 연다",
+            "유튜브 시작 시점은 붙이지 않는다. 원문은 상세(S-3)의 originalUrl 로 연다. " +
+            IMAGE_URL_DESCRIPTION,
     )
     val originalUrl: String,
     @Schema(description = "저장한 시각")
@@ -51,12 +55,13 @@ data class ItemCardResponse(
     companion object {
         fun from(card: ItemCard) = ItemCardResponse(
             itemId = card.itemId,
+            itemType = card.itemType,
             cardType = card.cardType,
             title = card.title,
             thumbnailUrl = card.thumbnailUrl,
             platform = card.platform,
             platformName = card.platformName,
-            originalUrl = card.originalUrl,
+            originalUrl = checkNotNull(card.originalUrl) { "원문 주소를 채운 카드만 응답으로 바꾼다" },
             savedAt = card.savedAt,
             memo = card.memo,
             confirmed = card.confirmed,
@@ -92,7 +97,7 @@ data class ItemUnconfirmedSummaryResponse(
     @Schema(description = "미확인 저장물 중 가장 최근에 저장한 시각. 미확인이 없으면 null")
     val lastSavedAt: Instant?,
     @Schema(
-        description = "미확인 저장물 중 썸네일 주소가 있는 가장 최근 저장물의 썸네일. " +
+        description = "미확인 저장물 중 이미지이거나 썸네일 주소가 있는 가장 최근 저장물의 썸네일. " +
             "그런 저장물이 없으면(미확인 0개 포함) null(대체 그래픽)",
         types = ["string", "null"],
     )
@@ -133,6 +138,8 @@ data class CategoryResponse(
 
 data class ItemDetailResponse(
     val itemId: Long,
+    @Schema(description = "LINK 링크, IMAGE 이미지")
+    val itemType: ItemType,
     val title: String?,
     val thumbnailUrl: String?,
     val platform: Platform,
@@ -141,7 +148,7 @@ data class ItemDetailResponse(
     val savedAt: Instant,
     @Schema(
         description = "원문 보기로 여는 주소. 시작 시점이 있는 유튜브 영상이면 서버가 t=N(초)을 붙여서 준다. " +
-            "주소에 이미 t 가 있으면 그대로 둔다",
+            "주소에 이미 t 가 있으면 그대로 둔다. " + IMAGE_URL_DESCRIPTION,
     )
     val originalUrl: String,
     val confirmed: Boolean,
@@ -183,6 +190,7 @@ data class ItemDetailResponse(
     companion object {
         fun from(detail: ItemDetail) = ItemDetailResponse(
             itemId = detail.itemId,
+            itemType = detail.itemType,
             title = detail.title,
             thumbnailUrl = detail.thumbnailUrl,
             platform = detail.platform,
@@ -266,12 +274,14 @@ data class ItemReclassifyResponse(
 
 data class ItemViewRequest(
     @Schema(
-        description = "들어온 곳. DASHBOARD 현황의 최근 저장한 정보, COLLECTION 목록, IMPORT_DETAIL 가져오기 탭(제안). " +
-            "모르는 값이면 기록만 건너뛰고 204 다",
+        description = "들어온 곳. DASHBOARD 현황의 최근 저장한 정보, COLLECTION 목록, IMPORT_DETAIL 가져오기 탭(제안), " +
+            "CHAT 채팅에서 연 이미지. 모르는 값이면 기록만 건너뛰고 204 다",
         example = "COLLECTION",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val entryPath: String,
+    @Schema(description = "이미지를 연 답변의 메시지 id. entryPath 가 CHAT 일 때 보낸다. 없거나 null 이어도 된다")
+    val messageId: Long? = null,
 )
 
 /** 정리 상태 카드, 저장물 카드, 상세가 같이 쓰는 platformName 설명. */

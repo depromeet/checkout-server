@@ -1,6 +1,10 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.image.FakeImageStorage
+import com.depromeet.checkout.core.image.ImageStorage
+import com.depromeet.checkout.core.image.ImageUpload
+import com.depromeet.checkout.core.image.ImageUploadMemory
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobCompletionService
@@ -28,10 +32,13 @@ fun itemService(
     members: FakeMemberRepository = FakeMemberRepository(),
     jobs: FakeProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
     queue: FakeJobQueue = FakeJobQueue(),
-    settings: ItemLimitSettings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
+    settings: ItemLimitSettings =
+        ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
     domains: RegistrableDomains = FakeRegistrableDomains(),
     behaviorEvents: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
     deadline: ProcessingDeadline = ProcessingDeadline(Duration.ofMinutes(5)),
+    images: ImageStorage = FakeImageStorage(),
+    uploadMemory: ImageUploadMemory = ImageUploadMemory(ImageUpload.MAX_BYTES * 2, Duration.ZERO),
     clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
 ): ItemService {
     val jobService = ProcessingJobService(
@@ -62,9 +69,15 @@ fun itemService(
         BehaviorEventService(behaviorEvents, clock),
         deadline,
         memberAccountService,
+        images,
+        uploadMemory,
         clock,
     )
 }
+
+/** 이미 읽은 파일을 올린다. */
+fun ItemService.uploadImage(memberId: Long, content: ByteArray): ImageUploadResult =
+    uploadImage(memberId, content.size.toLong()) { content }
 
 /** 가짜 구현으로 조립한 채팅 검색 [ItemSearchService]. */
 fun itemSearchService(

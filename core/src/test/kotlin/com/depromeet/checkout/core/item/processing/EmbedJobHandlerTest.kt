@@ -11,6 +11,7 @@ import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
+import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobFailure
@@ -40,9 +41,11 @@ import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -85,6 +88,34 @@ class EmbedJobHandlerTest {
         assertEquals(EmbeddingTask.DOCUMENT, request.task)
         assertEquals("제목", request.title)
         assertEquals("성수동 카페 소개\n주제어: 성수동, 카페\n메모: 주말에 가 볼 곳", request.text)
+    }
+
+    @Test
+    fun `메모와 함께 담은 이미지는 메모로 벡터를 만들면 정리 완료가 된다`() {
+        val image = SavedItem.createImage(MEMBER, UUID.randomUUID(), "거실 인테리어 참고", clock.instant())
+        val id = assertIs<SavedItemInsertResult.Inserted>(items.insert(image)).id
+        items.startProcessing(id, clock.instant())
+        val job = jobs.create(ProcessingJob.create(id, JobType.EMBED, JobReason.INITIAL, clock.instant()))!!
+
+        handler.handle(job).save()
+
+        assertEquals("메모: 거실 인테리어 참고", embeddingClient.requests.single().text)
+        assertNotNull(items.findEmbedding(id))
+        val saved = items.findById(id)!!
+        assertEquals(ProcessStatus.DONE, saved.processStatus)
+    }
+
+    @Test
+    fun `메모와 함께 담은 이미지의 벡터를 끝내 만들지 못하면 다시 정리할 수 있게 정리 실패가 된다`() {
+        val image = SavedItem.createImage(MEMBER, UUID.randomUUID(), "거실 인테리어 참고", clock.instant())
+        val id = assertIs<SavedItemInsertResult.Inserted>(items.insert(image)).id
+        items.startProcessing(id, clock.instant())
+        val job = jobs.create(ProcessingJob.create(id, JobType.EMBED, JobReason.INITIAL, clock.instant()))!!
+
+        handler.onFailed(job, jobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true))
+
+        val saved = items.findById(id)!!
+        assertEquals(ProcessStatus.FAILED to ItemFailReason.TEMPORARY, saved.processStatus to saved.failReason())
     }
 
     @Test

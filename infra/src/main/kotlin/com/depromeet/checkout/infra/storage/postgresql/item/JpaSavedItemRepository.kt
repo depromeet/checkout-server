@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
@@ -10,6 +11,7 @@ import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.MemberItemState
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
@@ -22,6 +24,7 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
+import java.util.UUID
 
 @Repository
 class JpaSavedItemRepository(
@@ -30,6 +33,7 @@ class JpaSavedItemRepository(
     private val embeddingJpaRepository: SavedItemEmbeddingJpaRepository,
     private val collectionJpaRepository: SavedItemCollectionJpaRepository,
     private val importJpaRepository: SavedItemImportJpaRepository,
+    private val imageJpaRepository: ItemImageJpaRepository,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
     @Transactional
@@ -49,10 +53,12 @@ class JpaSavedItemRepository(
             videoStartSeconds = item.videoStartSeconds,
             processStatus = item.processStatus.name,
             now = item.createdAt,
+            imageId = item.imageId,
         )
         if (insertedId != null) return SavedItemInsertResult.Inserted(insertedId)
 
-        val existingId = checkNotNull(savedItemJpaRepository.findActiveId(item.memberId, item.normalizedUrlHash)) {
+        val urlHash = checkNotNull(item.normalizedUrlHash) { "이미지 저장물은 같은 링크로 충돌하지 않는다" }
+        val existingId = checkNotNull(savedItemJpaRepository.findActiveId(item.memberId, urlHash)) {
             "삽입이 충돌했는데 기존 저장물이 없다. 그 사이 삭제됐다. memberId=${item.memberId}"
         }
         return SavedItemInsertResult.AlreadySaved(existingId)
@@ -150,18 +156,22 @@ class JpaSavedItemRepository(
 
     /** 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일을 REPEATABLE READ 한 트랜잭션에서 읽어 같은 스냅샷을 본다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary = ItemCollectionSummary(
-        totalCount = countCards(memberId, ItemFilter.ALL),
-        unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
-        bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
-        recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
-        unconfirmedLastSavedAt = collectionJpaRepository
-            .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
-            .firstOrNull(),
-        unconfirmedThumbnailUrl = collectionJpaRepository
-            .findUnconfirmedThumbnailUrls(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
-            .firstOrNull(),
-    )
+    override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary {
+        val thumbnail = collectionJpaRepository
+            .findUnconfirmedWithThumbnail(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
+            .firstOrNull()
+        return ItemCollectionSummary(
+            totalCount = countCards(memberId, ItemFilter.ALL),
+            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
+            unconfirmedLastSavedAt = collectionJpaRepository
+                .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
+                .firstOrNull(),
+            unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
+            unconfirmedThumbnailImageId = thumbnail?.imageId,
+        )
+    }
 
     override fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard> {
         val entities = if (after == null) {
@@ -185,7 +195,7 @@ class JpaSavedItemRepository(
                 Limit.of(limit),
             )
         }
-        return entities.map { it.toCard() }
+        return entities.map { ItemCard.of(it.toDomain()) }
     }
 
     override fun countCards(memberId: Long, filter: ItemFilter): Long = collectionJpaRepository.count(
@@ -299,4 +309,32 @@ class JpaSavedItemRepository(
 
     @Transactional
     override fun failByDeadline(id: Long, now: Instant): Int = savedItemJpaRepository.failByDeadline(id, now)
+
+    @Transactional
+    override fun insertImage(image: ItemImage) {
+        imageJpaRepository.save(image.toEntity())
+    }
+
+    override fun findImage(id: UUID): ItemImage? = imageJpaRepository.findById(id).orElse(null)?.toDomain()
+
+    override fun findImageKeys(ids: Collection<UUID>): Map<UUID, ImageKey> {
+        if (ids.isEmpty()) return emptyMap()
+        return imageJpaRepository.findAllById(ids).associate { it.id to ImageKey(it.imageKey) }
+    }
+
+    override fun findByImageId(imageId: UUID): SavedItem? = savedItemJpaRepository.findByImageId(imageId)?.toDomain()
+
+    override fun findActiveByImageHash(memberId: Long, contentHash: String): SavedItem? =
+        savedItemJpaRepository.findActiveByImageHash(memberId, contentHash, Limit.of(1)).firstOrNull()?.toDomain()
+
+    override fun countImagesCreatedSince(memberIds: Collection<Long>, since: Instant): Long =
+        savedItemJpaRepository.countImagesCreatedSince(memberIds, since)
+
+    override fun findRemovableImages(uploadedBefore: Instant, limit: Int): List<ItemImage> =
+        savedItemJpaRepository.findRemovableImages(uploadedBefore, Limit.of(limit)).map { it.toDomain() }
+
+    @Transactional
+    override fun deleteImage(id: UUID) {
+        imageJpaRepository.deleteRow(id)
+    }
 }

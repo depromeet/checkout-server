@@ -17,6 +17,8 @@ data class MemberItemState(
  */
 data class ItemSummary(
     val savedItemId: Long,
+    /** 지운 저장물도 준다. */
+    val itemType: ItemType,
     val title: String?,
     val memo: String?,
     /** 내용 없이 메모만 있는 저장물. */
@@ -27,19 +29,32 @@ data class ItemSummary(
     val deleted: Boolean,
 ) {
     companion object {
-        /** 링크만 저장된 저장물도 메모를 지웠으면 메모만 있는 저장물이 아니다. */
-        fun of(item: SavedItem): ItemSummary {
+        /**
+         * 링크만 저장된 저장물도 메모를 지웠으면 메모만 있는 저장물이 아니다.
+         * [imageUrl] 은 이미지 저장물의 이미지를 여는 주소다. 링크거나 지웠으면 null 이다.
+         */
+        fun of(item: SavedItem, imageUrl: String? = null): ItemSummary {
             val id = checkNotNull(item.id) { "저장한 저장물만 요약할 수 있다" }
             if (!item.isAlive()) {
-                return ItemSummary(id, null, null, memoOnly = false, item.createdAt, null, deleted = true)
+                return ItemSummary(
+                    savedItemId = id,
+                    itemType = item.itemType,
+                    title = null,
+                    memo = null,
+                    memoOnly = false,
+                    savedAt = item.createdAt,
+                    originalUrl = null,
+                    deleted = true,
+                )
             }
             return ItemSummary(
                 savedItemId = id,
+                itemType = item.itemType,
                 title = item.title,
                 memo = item.memo,
                 memoOnly = item.collectLevel == CollectLevel.LINK_MEMO && item.memo != null,
                 savedAt = item.createdAt,
-                originalUrl = OriginalUrl.withStart(item.originalUrl, item.platform, item.videoStartSeconds),
+                originalUrl = OriginalUrl.of(item, imageUrl),
                 deleted = false,
             )
         }

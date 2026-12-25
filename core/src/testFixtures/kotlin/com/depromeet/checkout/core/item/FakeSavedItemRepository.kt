@@ -1,6 +1,8 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import java.time.Instant
+import java.util.UUID
 
 /**
  * 메모리에 저장하는 [SavedItemRepository]. 실제 구현(JpaSavedItemRepository)의 번호 발급, 부분 유일 제약(회원 · URL 해시,
@@ -27,8 +29,12 @@ class FakeSavedItemRepository : SavedItemRepository {
     override fun insert(item: SavedItem): SavedItemInsertResult {
         require(item.id == null && item.category == null && item.categoryData == null) { "새 저장물만 삽입한다" }
         items.values.firstOrNull {
-            it.memberId == item.memberId && it.normalizedUrlHash == item.normalizedUrlHash && it.deletedAt == null
+            item.imageId == null &&
+                it.memberId == item.memberId &&
+                it.normalizedUrlHash == item.normalizedUrlHash &&
+                it.deletedAt == null
         }?.let { return SavedItemInsertResult.AlreadySaved(it.id!!) }
+        check(item.imageId == null || items.values.none { it.imageId == item.imageId }) { "이미지 하나는 저장물 하나에만 쓴다" }
         val saved = item.copy(id = nextId++, version = 0, updatedAt = item.createdAt)
         items[saved.id!!] = saved
         return SavedItemInsertResult.Inserted(saved.id)
@@ -55,8 +61,9 @@ class FakeSavedItemRepository : SavedItemRepository {
         it.memberId == memberId && it.normalizedUrlHash == normalizedUrlHash && it.deletedAt == null
     }
 
-    override fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long =
-        items.values.count { it.memberId in memberIds && !it.createdAt.isBefore(since) }.toLong()
+    override fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long = items.values.count {
+        it.imageId == null && it.memberId in memberIds && !it.createdAt.isBefore(since)
+    }.toLong()
 
     override fun saveAnalysisResult(id: Long, expectedVersion: Long, result: AnalysisResult, now: Instant): Int =
         update(id, { it.version == expectedVersion && it.deletedAt == null }) {
@@ -128,15 +135,15 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary {
         val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED)
+        val thumbnail = unconfirmed.firstOrNull { it.imageId != null || !it.ogImageUrl?.trim(' ').isNullOrEmpty() }
         return ItemCollectionSummary(
             totalCount = countCards(memberId, ItemFilter.ALL),
             unconfirmedCount = unconfirmed.size.toLong(),
             bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
             recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
             unconfirmedLastSavedAt = unconfirmed.firstOrNull()?.createdAt,
-            unconfirmedThumbnailUrl = unconfirmed.firstNotNullOfOrNull {
-                it.ogImageUrl?.takeIf { url -> url.trim(' ').isNotEmpty() }
-            },
+            unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
+            unconfirmedThumbnailImageId = thumbnail?.imageId,
         )
     }
 
@@ -148,7 +155,7 @@ class FakeSavedItemRepository : SavedItemRepository {
                     (it.createdAt == after.savedAt && it.id!! < after.id)
             }
             .take(limit)
-            .map { it.toCard() }
+            .map { ItemCard.of(it) }
 
     override fun countCards(memberId: Long, filter: ItemFilter): Long = collection(memberId, filter).size.toLong()
 
@@ -163,19 +170,6 @@ class FakeSavedItemRepository : SavedItemRepository {
             }
         }
         .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
-
-    private fun SavedItem.toCard() = ItemCard(
-        itemId = id!!,
-        title = title,
-        thumbnailUrl = ogImageUrl,
-        platform = platform,
-        savedAt = createdAt,
-        memo = memo,
-        confirmed = confirmedAt != null,
-        bookmarked = bookmarkedAt != null,
-        originalUrl = originalUrl,
-        platformName = null,
-    )
 
     override fun startProcessing(id: Long, now: Instant): Int =
         update(id, { it.deletedAt == null && it.processStatus == ProcessStatus.PENDING }) {
@@ -192,6 +186,36 @@ class FakeSavedItemRepository : SavedItemRepository {
         update(id, { it.deletedAt == null && it.processStatus != ProcessStatus.DONE }) {
             it.copy(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, updatedAt = now)
         }
+
+    private val images = linkedMapOf<UUID, ItemImage>()
+
+    override fun insertImage(image: ItemImage) {
+        check(images.putIfAbsent(image.id, image) == null) { "이미 있는 이미지다" }
+    }
+
+    override fun findImage(id: UUID): ItemImage? = images[id]
+
+    override fun findImageKeys(ids: Collection<UUID>): Map<UUID, ImageKey> =
+        ids.toSet().mapNotNull { images[it] }.associate { it.id to it.key }
+
+    override fun findByImageId(imageId: UUID): SavedItem? = items.values.firstOrNull { it.imageId == imageId }
+
+    override fun findActiveByImageHash(memberId: Long, contentHash: String): SavedItem? = items.values.firstOrNull {
+        it.memberId == memberId && it.isAlive() && images[it.imageId]?.contentHash == contentHash
+    }
+
+    override fun countImagesCreatedSince(memberIds: Collection<Long>, since: Instant): Long = items.values.count {
+        it.imageId != null && it.memberId in memberIds && !it.createdAt.isBefore(since)
+    }.toLong()
+
+    override fun findRemovableImages(uploadedBefore: Instant, limit: Int): List<ItemImage> = images.values.filter {
+        val item = findByImageId(it.id)
+        if (item == null) it.createdAt < uploadedBefore else !item.isAlive()
+    }.sortedBy { it.createdAt }.take(limit)
+
+    override fun deleteImage(id: UUID) {
+        images.remove(id)
+    }
 
     /** 테스트 확인용. 지운 것을 포함한 모든 저장물. */
     fun all(): List<SavedItem> = items.values.toList()

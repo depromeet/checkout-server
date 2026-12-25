@@ -15,6 +15,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.Repository
 import org.springframework.data.repository.query.Param
 import java.time.Instant
+import java.util.UUID
 
 interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Query("select count(e) > 0 from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null")
@@ -45,10 +46,10 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
             insert into saved_item (
                 member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level, memo,
                 memo_written_at, title, og_image_url, video_start_seconds, process_status, version, created_at,
-                updated_at
+                updated_at, image_id
             ) values (
                 :memberId, :originalUrl, :normalizedUrl, :normalizedUrlHash, :platform, :collectLevel, :memo,
-                :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, 0, :now, :now
+                :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, 0, :now, :now, :imageId
             )
             on conflict (member_id, normalized_url_hash) where deleted_at is null do nothing
             returning id
@@ -57,9 +58,9 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     )
     fun insertIfAbsent(
         @Param("memberId") memberId: Long,
-        @Param("originalUrl") originalUrl: String,
-        @Param("normalizedUrl") normalizedUrl: String,
-        @Param("normalizedUrlHash") normalizedUrlHash: String,
+        @Param("originalUrl") originalUrl: String?,
+        @Param("normalizedUrl") normalizedUrl: String?,
+        @Param("normalizedUrlHash") normalizedUrlHash: String?,
         @Param("platform") platform: String,
         @Param("collectLevel") collectLevel: String,
         @Param("memo") memo: String?,
@@ -69,6 +70,7 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("videoStartSeconds") videoStartSeconds: Int?,
         @Param("processStatus") processStatus: String,
         @Param("now") now: Instant,
+        @Param("imageId") imageId: UUID?,
     ): Long?
 
     @Query(
@@ -84,9 +86,49 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         normalizedUrlHash: String,
     ): SavedItemJpaEntity?
 
-    /** 지운 저장물도 센다. `idx_saved_item_member_created_all` 을 쓴다. */
-    @Query("select count(e) from SavedItemJpaEntity e where e.memberId in :memberIds and e.createdAt >= :since")
+    /** 링크 저장물만, 지운 것도 센다. `idx_saved_item_member_created_all` 을 쓴다. */
+    @Query(
+        """
+        select count(e) from SavedItemJpaEntity e
+        where e.memberId in :memberIds and e.createdAt >= :since and e.imageId is null
+        """,
+    )
     fun countCreatedSince(@Param("memberIds") memberIds: Collection<Long>, @Param("since") since: Instant): Long
+
+    /** 이미지 저장물만, 지운 것도 센다. `idx_saved_item_member_created_all` 을 쓴다. */
+    @Query(
+        """
+        select count(e) from SavedItemJpaEntity e
+        where e.memberId in :memberIds and e.createdAt >= :since and e.imageId is not null
+        """,
+    )
+    fun countImagesCreatedSince(@Param("memberIds") memberIds: Collection<Long>, @Param("since") since: Instant): Long
+
+    fun findByImageId(imageId: UUID): SavedItemJpaEntity?
+
+    /** 회원이 담은 같은 이미지. 먼저 담은 것부터. */
+    @Query(
+        """
+        select e from SavedItemJpaEntity e join ItemImageJpaEntity i on i.id = e.imageId
+        where i.memberId = :memberId and i.contentHash = :hash and e.memberId = :memberId and e.deletedAt is null
+        order by e.id
+        """,
+    )
+    fun findActiveByImageHash(
+        @Param("memberId") memberId: Long,
+        @Param("hash") contentHash: String,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    /** 지운 저장물의 이미지와, [uploadedBefore] 전에 업로드만 하고 저장하지 않은 이미지. */
+    @Query(
+        """
+        select i from ItemImageJpaEntity i left join SavedItemJpaEntity e on e.imageId = i.id
+        where e.deletedAt is not null or (e.id is null and i.createdAt < :uploadedBefore)
+        order by i.createdAt, i.id
+        """,
+    )
+    fun findRemovableImages(@Param("uploadedBefore") uploadedBefore: Instant, limit: Limit): List<ItemImageJpaEntity>
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
@@ -366,24 +408,24 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     ): List<Instant>
 
     /**
-     * 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 미확인 저장물의 썸네일, 최근 것부터. 현황(S-1)은 첫 값만 쓴다.
+     * 썸네일이 있는 미확인 저장물, 최근 것부터. 이미지이거나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. 현황(S-1)은 첫 값만 쓴다.
      * 최근순으로 읽다가 조건에 맞는 첫 행에서 멈춘다.
      */
     @Query(
         """
-        select e.ogImageUrl from SavedItemJpaEntity e
+        select e from SavedItemJpaEntity e
         where $IN_COLLECTION
           and e.confirmedAt is null
-          and e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''
+          and (e.imageId is not null or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))
         order by e.createdAt desc, e.id desc
         """,
     )
-    fun findUnconfirmedThumbnailUrls(
+    fun findUnconfirmedWithThumbnail(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
         limit: Limit,
-    ): List<String>
+    ): List<SavedItemJpaEntity>
 }
 
 interface SavedItemKeywordJpaRepository : JpaRepository<SavedItemKeywordJpaEntity, Long> {
