@@ -56,8 +56,12 @@ class FakeJobQueue : JobQueue {
         return batch
     }
 
+    /** 있으면 [delete] 가 이 예외를 던진다. */
+    var deleteFailure: RuntimeException? = null
+
     @Synchronized
     override fun delete(message: JobMessage) {
+        deleteFailure?.let { throw it }
         received.remove(message.receipt)
         deletedMessages += message
     }

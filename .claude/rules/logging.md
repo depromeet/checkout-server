@@ -97,11 +97,11 @@ paths:
 | `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`, 문자열에 NUL 문자가 있으면 `NulCharacter`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
 | `status` | 외부 HTTP 응답 상태 코드 |
 | `answerStatus` | 채팅 답변의 상태(`ChatMessageStatus` 이름) |
-| `vendorType`, `vendorCode` | 외부 서비스가 준 오류 종류 · 오류 코드(카카오 `error` · `error_code`, 애플 `error` · 알림 종류, Claude `type` · `error_code`) |
+| `vendorType`, `vendorCode` | 외부 서비스가 준 오류 종류 · 오류 코드(카카오 `error` · `error_code`, 애플 `error` · 알림 종류, Claude `type` · `error_code`, SQS 오류 코드는 `vendorCode`) |
 | `claim` | 애플 토큰(신원 토큰 · 알림)에서 맞지 않은 칸 이름(`iss`, `aud`, `exp`, `sub`, `events`). 값은 남기지 않는다 |
 | `callFailReason` | 외부 호출이 상태 코드 · 예외 없이 실패한 사유 이름(LLM 클라이언트의 `NO_API_KEY`, `EMPTY_BODY`, `NO_TEXT_OR_USAGE`, 임베딩의 `NO_VECTOR`, `DIMENSION_MISMATCH`) |
 | `dimension` | 받은 임베딩 벡터의 차원(`DIMENSION_MISMATCH`일 때) |
-| `step` | 외부 호출 단계(`토큰 발급`, `사용자 조회`, `공개 키 조회`, `연결 끊기`) |
+| `step` | 외부 호출 단계(카카오 · 애플 `토큰 발급`, `사용자 조회`, `공개 키 조회`, `연결 끊기`, 작업 큐 `발행`, `받기`, `삭제`, `재시도 예약`) |
 | `method`, `path` | HTTP 메서드, 쿼리 문자열을 뺀 요청 경로(`requestURI`) |
 | `retryAfterSeconds` | 다시 시도하기까지 기다리는 초 |
 | `processStatus`, `category` | 저장물의 정리 상태 · 카테고리(enum 이름) |
@@ -138,6 +138,8 @@ paths:
 | 흐름 | 지점 | 수준 | 키 |
 | --- | --- | --- | --- |
 | 저장 → 분석 → 임베딩 | 커밋 뒤 작업 발행 실패 | WARN | `jobId`, `savedItemId`, `cause` |
+| | 작업 큐(SQS)가 오류 코드로 답한 호출 실패(발행 · 받기 · 재발행 등 모두 `SqsJobQueue`가 남긴다. 부른 쪽 WARN 은 따로 남는다. 삭제 실패는 예외가 `JobReceiver`까지 올라가 오류 코드와 상관없이 ERROR 로도 남는다) | 권한 · 인증 · 설정 오류(`MISCONFIGURED_CODES`)는 ERROR(스택 없음), 그 밖(5xx · 호출 한도)은 WARN. SQS 권한 오류면 앱 SQS 키 · IP 조건 확인 | `step`, `status`, `vendorCode` |
+| | 작업 큐(SQS)의 응답을 받지 못한 호출 실패. 앱이 멈추면서 끊은 호출은 남기지 않는다 | 네트워크 실패는 WARN, 자격 증명이 없으면 ERROR(스택 없음) | `step`, `cause` |
 | | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
 | | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림) | INFO | `jobId`, `savedItemId` |
 | | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss` |

@@ -160,9 +160,9 @@ class ProcessingJobService(
             return
         }
         val failed = jobRepository.fail(job.id!!, attempt, failure.errorCode, detail, now) == 1
-        jobQueue.delete(message)
         if (!failed) {
             logOvertaken(job, attempt)
+            jobQueue.delete(message)
             return
         }
         notifyFailed(job, failure)
@@ -177,6 +177,9 @@ class ProcessingJobService(
             cause,
             detail,
         )
+        // 삭제는 마지막에 한다. 먼저 하다 예외가 나면 후처리와 위 로그를 건너뛰고, 다시 받아도 이미 FAILED 라 메시지만 지운다.
+        // 처음 정리 · 다시 정리는 정리 5분 마감이 끝내 주지만, 원래 실패 사유 대신 일시적 오류로 남는다.
+        jobQueue.delete(message)
     }
 
     /** 실패를 기록하려 했지만 다른 워커가 이미 이 작업을 다시 잡았거나 다른 쪽이 끝냈다(갱신 0건). */
