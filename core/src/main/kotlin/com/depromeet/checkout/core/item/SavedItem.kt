@@ -3,19 +3,20 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import java.time.Instant
+import java.util.UUID
 
 /**
- * 사용자가 저장한 링크 한 건과 수집·분석 결과.
+ * 사용자가 저장한 링크나 이미지 한 건과 수집·분석 결과. [imageId] 가 있으면 이미지이고 링크 주소 셋이 없다. 없으면 링크이고 셋이 모두 있다.
  *
  * 분석 결과 저장과 카테고리 수정은 [SavedItemRepository] 의 조건부 UPDATE 로 한다. 이 모델을 다시 저장하지 않는다.
  */
 data class SavedItem(
     val id: Long?,
     val memberId: Long,
-    val originalUrl: String,
-    val normalizedUrl: String,
+    val originalUrl: String?,
+    val normalizedUrl: String?,
     /** [normalizedUrl] 의 SHA-256 (16진수 64자). */
-    val normalizedUrlHash: String,
+    val normalizedUrlHash: String?,
     val platform: Platform,
     val collectLevel: CollectLevel,
     val memo: String?,
@@ -31,7 +32,7 @@ data class SavedItem(
     val summary: String?,
     val categoryData: Map<String, String>?,
     val promptVersion: String?,
-    /** 원문을 처음 연 시각. 없으면 미확인이다. 채팅에서 열어도 찍는다. */
+    /** 처음 확인한 시각. 없으면 미확인이다. 링크는 원문을, 이미지는 상세를 처음 연 때다. 채팅에서 열어도 찍는다. */
     val confirmedAt: Instant?,
     /** 북마크한 시각. 없으면 북마크가 아니다. */
     val bookmarkedAt: Instant?,
@@ -41,11 +42,19 @@ data class SavedItem(
     val createdAt: Instant,
     val updatedAt: Instant,
     val deletedAt: Instant?,
+    /** 담은 이미지([ItemImage.id]). 링크 저장물이면 null 이다. */
+    val imageId: UUID? = null,
 ) {
     init {
-        require(originalUrl.isNotBlank()) { "원본 URL 은 비어 있을 수 없다" }
-        require(normalizedUrl.isNotBlank()) { "정규화 URL 은 비어 있을 수 없다" }
-        require(HASH_PATTERN.matches(normalizedUrlHash)) { "URL 해시는 16진수 64자다" }
+        if (imageId == null) {
+            require(!originalUrl.isNullOrBlank()) { "원본 URL 은 비어 있을 수 없다" }
+            require(!normalizedUrl.isNullOrBlank()) { "정규화 URL 은 비어 있을 수 없다" }
+            require(normalizedUrlHash != null && HASH_PATTERN.matches(normalizedUrlHash)) { "URL 해시는 16진수 64자다" }
+        } else {
+            require(originalUrl == null && normalizedUrl == null && normalizedUrlHash == null) {
+                "이미지 저장물에는 링크 주소가 없다"
+            }
+        }
         require(memo == null || memo.length <= MEMO_MAX) { "메모는 ${MEMO_MAX}자 이하다" }
         require(title == null || title.length <= TITLE_MAX) { "제목은 ${TITLE_MAX}자 이하다" }
         require(ogImageUrl == null || ogImageUrl.length <= OG_IMAGE_URL_MAX) {
@@ -56,6 +65,8 @@ data class SavedItem(
         require(videoStartSeconds == null || videoStartSeconds >= 0) { "영상 시작 시점은 0초 이상이다" }
         require(version >= 0) { "version 은 0 이상이다" }
     }
+
+    val itemType: ItemType get() = ItemType.of(imageId)
 
     /** [memberId] 회원의 저장물인지. 지웠는지는 보지 않는다. */
     fun isOwnedBy(memberId: Long): Boolean = this.memberId == memberId
@@ -150,6 +161,9 @@ data class SavedItem(
         const val TITLE_MAX = 500
         const val OG_IMAGE_URL_MAX = 2048
         const val CODE_MAX = 30
+
+        /** 이미지 저장물의 제목. */
+        const val IMAGE_TITLE = "이미지"
         private val HASH_PATTERN = Regex("^[0-9a-f]{64}$")
 
         // 아래 셋은 지금 값이 같지만 서로 다른 규칙이라 합치지 않는다. 저장소 구현도 이 값을 쓴다.
@@ -208,6 +222,52 @@ data class SavedItem(
             updatedAt = now,
             deletedAt = null,
         )
+
+        /**
+         * 올린 이미지를 담는다(I-11). 이미지 내용을 AI 로 정리하는 기능이 없어, 메모가 없으면 할 일이 없는 정리가 끝난 미분류로 만든다.
+         * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 메모 벡터를 못 만들었을 때 다시 정리하거나 이어 갈 길이 없어,
+         * 채팅에서 계속 찾지 못한다.
+         * 웹은 제목이 없으면 주소를 글자로 보여 주므로 제목을 비워 두지 않는다(spec `be/api-collection.md` 7절).
+         */
+        fun createImage(memberId: Long, imageId: UUID, memo: String?, now: Instant): SavedItem = SavedItem(
+            id = null,
+            memberId = memberId,
+            originalUrl = null,
+            normalizedUrl = null,
+            normalizedUrlHash = null,
+            platform = Platform.OTHER,
+            collectLevel = CollectLevel.AUTO,
+            memo = memo,
+            memoWrittenAt = memo?.let { now },
+            title = IMAGE_TITLE,
+            ogImageUrl = null,
+            processStatus = if (memo == null) ProcessStatus.DONE else ProcessStatus.PENDING,
+            failCode = null,
+            category = null,
+            categorySource = null,
+            summary = null,
+            categoryData = null,
+            promptVersion = null,
+            confirmedAt = null,
+            bookmarkedAt = null,
+            videoStartSeconds = null,
+            version = 0,
+            createdAt = now,
+            updatedAt = now,
+            deletedAt = null,
+            imageId = imageId,
+        )
+    }
+}
+
+/** 저장물의 종류. */
+enum class ItemType {
+    LINK,
+    IMAGE,
+    ;
+
+    companion object {
+        fun of(imageId: UUID?): ItemType = if (imageId == null) LINK else IMAGE
     }
 }
 

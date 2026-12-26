@@ -1,6 +1,7 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
-import com.depromeet.checkout.core.item.ItemCard
+import com.depromeet.checkout.core.image.ImageKey
+import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.SavedItemKeyword
@@ -33,20 +34,23 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     createdAt = createdAt,
     updatedAt = updatedAt,
     deletedAt = deletedAt,
+    imageId = imageId,
 )
 
-internal fun SavedItemJpaEntity.toCard() = ItemCard(
-    itemId = checkNotNull(id),
-    title = title,
-    thumbnailUrl = ogImageUrl,
-    platform = platform,
-    savedAt = createdAt,
-    memo = memo,
-    confirmed = confirmedAt != null,
-    bookmarked = bookmarkedAt != null,
-    originalUrl = originalUrl,
-    // 화면 이름은 서비스가 채운다(ItemCard.withPlatformName).
-    platformName = null,
+internal fun ItemImage.toEntity() = ItemImageJpaEntity(
+    id = id,
+    memberId = memberId,
+    imageKey = key.value,
+    contentHash = contentHash,
+    createdAt = createdAt,
+)
+
+internal fun ItemImageJpaEntity.toDomain() = ItemImage(
+    id = id,
+    memberId = memberId,
+    key = ImageKey(imageKey),
+    contentHash = contentHash,
+    createdAt = createdAt,
 )
 
 internal fun SavedItemKeywordJpaEntity.toDomain() = SavedItemKeyword(

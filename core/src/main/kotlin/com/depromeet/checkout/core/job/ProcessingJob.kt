@@ -70,7 +70,7 @@ enum class JobReason(
     CATEGORY_CHANGED(isProcessing = false, isAutoClassify = true),
     RETRY(isProcessing = true, isAutoClassify = false),
 
-    /** 사용자가 메모를 바꿨다(S-6). EMBED 작업만 이 사유로 만든다. */
+    /** 사용자가 메모를 바꿨거나(S-6) 이미지를 메모와 함께 담았다(I-11). EMBED 작업만 이 사유로 만든다. */
     MEMO_CHANGED(isProcessing = false, isAutoClassify = false),
 
     /**

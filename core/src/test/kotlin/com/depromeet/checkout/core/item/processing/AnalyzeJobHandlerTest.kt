@@ -38,6 +38,7 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -63,6 +64,70 @@ class AnalyzeJobHandlerTest {
         handler.onStart(jobFor(item))
 
         assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `이미지의 처음 정리는 원문을 받지 않고 메모로 카테고리를 고른 뒤 벡터 작업에 넘긴다`() {
+        val item = items.put(imageItem(memo = "맛집"))
+        val job = jobFor(item)
+        handler.onStart(job)
+
+        val next = handler.handle(job).save()
+
+        assertTrue(fetcher.requests.isEmpty())
+        val request = analyzer.requests.single()
+        assertEquals(null to "맛집", request.url to request.memo)
+        val saved = items.findById(item.id!!)!!
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertEquals(
+            Triple("이미지", null, ProcessStatus.PROCESSING),
+            Triple(saved.title, saved.summary, saved.processStatus),
+        )
+        val embed = jobs.findById(next!!)!!
+        assertEquals(JobType.EMBED to JobReason.INITIAL, embed.jobType to embed.reason)
+    }
+
+    @Test
+    fun `정리 실패한 이미지의 메모를 지우고 다시 정리해도 멈추지 않고 벡터 작업에 넘긴다`() {
+        val item = items.put(imageItem(memo = null))
+
+        val next = handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+        assertEquals(JobType.EMBED, jobs.findById(next!!)!!.jobType)
+    }
+
+    private fun imageItem(memo: String?) = savedItem(
+        imageId = UUID.randomUUID(),
+        title = "이미지",
+        category = null,
+        memo = memo,
+        processStatus = ProcessStatus.PENDING,
+    )
+
+    @Test
+    fun `이미지 재분류는 원문을 받지 않고 메모로만 카테고리를 고른다`() {
+        val item = items.put(savedItem(imageId = UUID.randomUUID(), title = "이미지", category = null, memo = "맛집"))
+
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        handler.handle(job).save()
+
+        assertTrue(fetcher.requests.isEmpty())
+        val request = analyzer.requests.single()
+        assertEquals(null to "맛집", request.url to request.memo)
+        val saved = items.findById(item.id!!)!!
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertEquals("이미지", saved.title)
+    }
+
+    @Test
+    fun `메모가 없는 이미지의 재분류는 분석하지 않고 미분류로 끝난다`() {
+        val item = items.put(savedItem(imageId = UUID.randomUUID(), category = null))
+
+        handler.handle(jobFor(item, JobReason.CATEGORY_CHANGED)).save()
+
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+        assertNull(items.findById(item.id!!)!!.category)
     }
 
     @Test
@@ -551,7 +616,7 @@ class AnalyzeJobHandlerTest {
             "링크 내용을 받지 못해 본문 없이 진행한다: jobId=${job.id}, savedItemId=${item.id}, miss=NOT_HTML" in line,
             line,
         )
-        assertFalse(item.originalUrl in line, line)
+        assertFalse(item.originalUrl!! in line, line)
     }
 
     @Test

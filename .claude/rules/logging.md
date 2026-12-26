@@ -76,6 +76,7 @@ paths:
 | --- | --- |
 | `memberId` | 회원 번호 |
 | `savedItemId` | 저장물 번호 |
+| `imageId` | 올린 이미지 번호(`item_image`). 파일 이름과 여는 주소는 남기지 않는다 |
 | `jobId`, `nextJobId` | 처리 작업 번호, 이어 발행한 작업 번호 |
 | `jobIds` | 작업 번호 목록(최대 100개) |
 | `jobType` | 처리 작업 종류(`JobType` 이름) |
@@ -93,6 +94,7 @@ paths:
 | `event` | 행동 이벤트 이름(`BehaviorEventName.code`) |
 | `count` | 바꾼 · 지운 건수 |
 | `used`, `limit` | 사용량과 상한 |
+| `bytes`, `width`, `height` | 올린 이미지의 파일 크기 · 가로 · 세로 |
 | `size`, `length` | 요청 값의 개수(한 번에 요청한 목록 개수 포함) · 길이 |
 | `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`, 문자열에 NUL 문자가 있으면 `NulCharacter`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
 | `status` | 외부 HTTP 응답 상태 코드 |
@@ -147,6 +149,9 @@ paths:
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
 | | 정리 5분 마감으로 정리 실패로 끝냄(예약 작업, 저장물마다) | WARN | `savedItemId`, `platform`, `stage` |
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
+| 이미지 | 저장물을 지울 때 파일을 지우지 못함. 예약 작업이 다시 지운다 | WARN | `imageId`, `cause`, `detail` |
+| | 저장물을 지울 때 예상하지 못한 예외(`AppException`이 아닌 것). 삭제가 성공이라 API 실패 로그가 없다 | ERROR + 메시지를 뺀 스택 | `imageId` |
+| | 예약 작업도 파일을 지우지 못함. 개인 사진이 남아 사람이 봐야 한다. 한 번 돌 때 한 줄 | ERROR + 메시지를 뺀 스택 | 실패한 `count`, `cause`, `detail` |
 | 채팅 답변 | 답변 실패 | WARN | `chatMessageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
 | | 30초 실패 처리(예약 작업 · 대화 단위 모두, 1건 이상일 때). 쓰기 트랜잭션 안에서는 커밋 전에 남겨, 롤백되면 다음 판정이 한 줄 더 남긴다 | INFO | `count`, 대화 단위면 `chatId` |
@@ -169,7 +174,7 @@ paths:
 ## 남기면 안 되는 것
 
 - LLM 에 보낸 내용과 받은 응답 원문, 외부 응답 본문
-- 사용자가 저장 · 입력한 내용: 링크 주소 · 호스트, 제목, 요약, 메모, 채팅 질문 · 답변
+- 사용자가 저장 · 입력한 내용: 링크 주소 · 호스트, 이미지를 여는 서명된 주소, 제목, 요약, 메모, 채팅 질문 · 답변
 - 비밀값: 토큰(액세스 · 리프레시 · 카카오 · 애플), 인가 코드, API 키, 비밀번호, 접속 문자열. 환경변수는 이름만 남긴다
 - 개인정보: 이메일, 닉네임, 카카오 · 애플 사용자 정보
 - 탈퇴 사유. PRD COMMON-04 가 탈퇴 사유를 계정과 연결하지 않고 따로 저장하라고 정하므로 `memberId`와 함께 남기지 않는다

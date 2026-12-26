@@ -18,6 +18,7 @@ import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import org.junit.jupiter.api.Test
@@ -277,6 +278,7 @@ class ImportControllerTest {
 
     private fun card(chip: ImportChip? = ImportChip.PENDING, inCollection: Boolean = false) = ImportCard(
         itemId = 41,
+        itemType = ItemType.LINK,
         originalUrl = "https://www.coupang.com/vp/1",
         title = "쿠팡",
         platform = Platform.OTHER,

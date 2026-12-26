@@ -32,6 +32,7 @@ enum class ImportChip {
 /** 정리 상태 카드 (`ImportCard`). */
 data class ImportCard(
     val itemId: Long,
+    val itemType: ItemType,
     val originalUrl: String,
     val title: String?,
     val platform: Platform,
@@ -60,6 +61,7 @@ data class ImportCard(
          * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다. [retryFailedToday] · [retryLimitReached] 는 [ItemRetryState.of] 에 넘긴다.
          * [isAiTransferAllowed] 는 저장물 주인이 외부 AI 로 보낼 수 있는지다. 보낼 수 없으면 정리 중을 정리 전으로 보인다.
          * [retryInProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다([RetryProgress]). 그동안은 다시 정리할 수 없다.
+         * [imageUrl] 은 이미지 저장물의 이미지를 여는 주소다. 링크면 null 이다.
          */
         fun of(
             item: SavedItem,
@@ -70,6 +72,7 @@ data class ImportCard(
             retryLimitReached: Boolean,
             isAiTransferAllowed: Boolean,
             retryInProgress: Boolean,
+            imageUrl: String? = null,
         ): ImportCard {
             // 재분류 중에 카테고리를 직접 고르면 작업이 남아 있어도 재분류 중이 아니다. S-3 `reclassify` 가 HIDDEN 인 것과 맞춘다.
             val reclassifying = reclassifyJobActive && item.isAutoClassifyTarget()
@@ -77,10 +80,12 @@ data class ImportCard(
             val failReason = item.failCode.takeIf { chip == ImportChip.FAILED }
             return ImportCard(
                 itemId = requireNotNull(item.id) { "저장한 저장물만 카드로 만든다" },
-                originalUrl = item.originalUrl,
+                itemType = item.itemType,
+                originalUrl = item.originalUrl
+                    ?: checkNotNull(imageUrl) { "이미지 저장물에는 이미지 주소가 있어야 한다" },
                 title = item.title,
                 platform = item.platform,
-                platformName = LinkSites.platformName(item.originalUrl, domains),
+                platformName = item.originalUrl?.let { LinkSites.platformName(it, domains) },
                 chip = chip,
                 failReason = failReason,
                 retryable = chip == ImportChip.FAILED &&
@@ -96,7 +101,7 @@ data class ImportCard(
     }
 }
 
-/** 하루 한도 (`DailyLimit`). */
+/** 하루 한도 (`DailyLimit`). 이미지 저장은 같은 모양의 일주일 한도다. */
 data class ItemDailyLimit(val used: Int, val limit: Int, val resetAt: Instant)
 
 /** 오늘 남은 한도(I-4). */

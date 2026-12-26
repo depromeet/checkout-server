@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.common.error.ErrorCategory
 import com.depromeet.checkout.core.common.error.ErrorCode
 import com.depromeet.checkout.core.common.error.withoutForeignMessages
+import com.depromeet.checkout.core.image.ImageError
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
@@ -15,6 +16,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartException
 import org.springframework.web.ErrorResponse as SpringErrorResponse
 
 /**
@@ -45,6 +48,18 @@ class GlobalExceptionHandler {
     )
     fun handleInvalidInput(e: Exception, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
         respond(CommonError.INVALID_INPUT, HttpStatus.BAD_REQUEST, e, request)
+
+    /** 파일을 받다가 난 실패. 보낸 쪽 탓이면 400, 임시 폴더에 쓰지 못하는 등 서버 탓이면 500 이다([isClientFault]). */
+    @ExceptionHandler(MultipartException::class)
+    fun handleMultipart(e: MultipartException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
+        if (e.isClientFault()) handleInvalidInput(e, request) else handleUnexpected(e, request)
+
+    /** 요청 본문 상한(`spring.servlet.multipart`)을 넘어 컨트롤러에 닿기 전에 거절된 요청. 파일을 받는 곳은 이미지 올리기(I-10)뿐이다. */
+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+    fun handleTooLargeUpload(
+        e: MaxUploadSizeExceededException,
+        request: HttpServletRequest,
+    ): ResponseEntity<ErrorResponse> = respond(ImageError.IMAGE_TOO_LARGE, HttpStatus.CONTENT_TOO_LARGE, e, request)
 
     /**
      * 위에서 다루지 않은 예외. Spring MVC 가 던지는 예외(없는 경로, 지원하지 않는 요청 방식 등)는 그 예외가 가진 상태 코드를 따르고,

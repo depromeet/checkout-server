@@ -1,9 +1,11 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import java.time.Instant
+import java.util.UUID
 
 interface SavedItemRepository {
-    /** 삭제되지 않은 같은 링크(회원, URL 해시)가 있으면 삽입하지 않고 기존 저장물 ID 를 돌려준다. */
+    /** 삭제되지 않은 같은 링크(회원, URL 해시)가 있으면 삽입하지 않고 기존 저장물 ID 를 돌려준다. 이미지는 늘 삽입한다. */
     fun insert(item: SavedItem): SavedItemInsertResult
 
     /**
@@ -27,7 +29,7 @@ interface SavedItemRepository {
     /** 회원이 저장한, 지우지 않은 같은 링크(URL 해시). 없으면 null. */
     fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem?
 
-    /** [memberIds] 회원들이 [since] 이후에 만든 저장물 수. 지운 저장물도 센다(하루 저장 한도). */
+    /** [memberIds] 회원들이 [since] 이후에 만든 링크 저장물 수. 지운 저장물도 센다(하루 저장 한도). 이미지는 세지 않는다. */
     fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long
 
     /**
@@ -109,7 +111,7 @@ interface SavedItemRepository {
     // 아래 확인 · 북마크는 그 컬럼만 바꾸고 version · 수정 시각은 그대로 둔다. 지운 저장물은 바꾸지 않는다.
     // 이미 그 상태면 아무것도 바꾸지 않고 0 을 돌려준다. 몇 번 불러도 결과가 같다.
 
-    /** 원문을 처음 열면 확인 시각을 채운다. 이미 확인이면 처음 시각을 그대로 둔다. */
+    /** 링크는 원문을, 이미지는 상세를 처음 열면 확인 시각을 채운다. 이미 확인이면 처음 시각을 그대로 둔다. */
     fun confirm(id: Long, now: Instant): Int
 
     /** 북마크를 켠다. 이미 켜져 있으면 처음 시각을 그대로 둔다. */
@@ -158,4 +160,28 @@ interface SavedItemRepository {
      * 그사이 정리 완료가 됐으면 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
      */
     fun failByDeadline(id: Long, now: Instant): Int
+
+    // 아래는 올린 이미지(I-10 · I-11)다. 담은 뒤에는 저장물이 [SavedItem.imageId] 로 가리킨다.
+
+    fun insertImage(image: ItemImage)
+
+    fun findImage(id: UUID): ItemImage?
+
+    /** [ids] 의 이미지 파일 이름. 없는 이미지는 빠진다. */
+    fun findImageKeys(ids: Collection<UUID>): Map<UUID, ImageKey>
+
+    /** 이 이미지를 담은 저장물. 지운 것도 준다. */
+    fun findByImageId(imageId: UUID): SavedItem?
+
+    /** 회원이 담은, 지우지 않은 같은 이미지(내용 해시). 여러 개면 먼저 담은 것이다. 없으면 null. */
+    fun findActiveByImageHash(memberId: Long, contentHash: String): SavedItem?
+
+    /** [memberIds] 회원들이 [since] 이후에 담은 이미지 수. 지운 저장물도 센다(일주일 한도). */
+    fun countImagesCreatedSince(memberIds: Collection<Long>, since: Instant): Long
+
+    /** 파일을 지울 이미지. 지운 저장물의 이미지와, [uploadedBefore] 전에 업로드만 하고 저장하지 않은 이미지다. 오래된 것부터 [limit] 개까지. */
+    fun findRemovableImages(uploadedBefore: Instant, limit: Int): List<ItemImage>
+
+    /** 이미지 기록을 지운다. 파일을 먼저 지우고 부른다. 없으면 아무것도 하지 않는다. */
+    fun deleteImage(id: UUID)
 }

@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.KoreanDay
+import com.depromeet.checkout.core.common.KoreanWeek
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
@@ -13,6 +14,7 @@ import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
+import java.util.UUID
 
 /**
  * 저장물 변경과 그에 따른 작업을 한 트랜잭션으로 만든다. 저장(I-1)의 저장물과 첫 정리 작업, 재분류(S-9)와 다시 정리(I-3)의 작업,
@@ -67,6 +69,42 @@ class ItemWriteService(
             }
         return ItemSaveOutcome.Saved(checkNotNull(savedItemRepository.findById(itemId)), job.id!!, used + 1)
     }
+
+    /**
+     * I-11 올린 이미지를 담는다. 판정 순서: 약관 동의(403) → 메모(400) → 이미지(400) → 이미 담은 이미지(200) → 일주일 한도(429) → 저장(201).
+     * 회원 행을 잠가, 같은 회원이 같은 이미지를 동시에 담아도 저장물이 둘 생기지 않고 한도를 넘지 않는다.
+     * 메모가 있으면 채팅에서 메모로 찾도록 링크처럼 처음 정리 작업을 함께 만든다. 발행은 커밋 뒤에 부르는 쪽이 한다.
+     */
+    @Transactional
+    fun saveImage(memberId: Long, imageId: UUID?, memo: String?, now: Instant): ImageSaveOutcome {
+        consentService.requireAiTransferAllowedLocked(memberId)
+        val itemMemo = SaveInput.memo(memo)
+        val image = imageId?.let { savedItemRepository.findImage(it) }?.takeIf { it.memberId == memberId }
+            ?: throw imageNotFound(memberId, imageId)
+
+        val used = savedItemRepository.countImagesCreatedSince(sameAccount(memberId), KoreanWeek.start(now)).toInt()
+        savedItemRepository.findActiveByImageHash(memberId, image.contentHash)
+            ?.let { return ImageSaveOutcome(it, alreadySaved = true, used) }
+        // 담은 뒤 지운 이미지는 파일을 곧 지우므로 다시 담지 않는다.
+        if (image.isExpired(now) || savedItemRepository.findByImageId(image.id) != null) {
+            throw imageNotFound(memberId, imageId)
+        }
+        if (used >= settings.imageWeekly) {
+            throw AppException(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, "memberId=$memberId, used=$used")
+        }
+
+        val inserted = savedItemRepository.insert(SavedItem.createImage(memberId, image.id, itemMemo, now))
+        val item = checkNotNull(savedItemRepository.findById(inserted.id))
+        val jobId = itemMemo?.let {
+            checkNotNull(createAnalyzeJob(inserted.id, JobReason.INITIAL, now)) {
+                "새 저장물에 진행 중인 작업이 있다 itemId=${inserted.id}"
+            }
+        }
+        return ImageSaveOutcome(item, alreadySaved = false, used + 1, jobId)
+    }
+
+    private fun imageNotFound(memberId: Long, imageId: UUID?) =
+        AppException(ItemError.ITEM_IMAGE_NOT_FOUND, "memberId=$memberId, imageId=$imageId")
 
     /**
      * S-9 재분류 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404) → 재분류 대상이고 마지막 분류 뒤에 메모를 고침(409,
