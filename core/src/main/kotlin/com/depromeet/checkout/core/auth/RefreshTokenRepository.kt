@@ -26,6 +26,12 @@ interface RefreshTokenRepository {
      */
     fun deleteLogin(familyId: UUID): Int
 
+    /**
+     * 회원의 로그인 중 [time] 전에 시작한 것을 지우고 지운 수를 돌려준다. 재발급한 토큰과, 그 로그인에서 나온 공유 시트 세션도 함께 지운다.
+     * 로그인의 토큰 중 하나라도 [time] 전에 발급했으면([RefreshToken.issuedAt]) 그 전에 시작한 로그인이다.
+     */
+    fun deleteLoginsStartedBefore(memberId: Long, time: Instant): Int
+
     /** 만료된([RefreshToken.expiresAt] 이 [now] 이하) 행을 폐기 여부와 무관하게 지우고 지운 수를 돌려준다. 만료 전인 폐기된 행은 탈취 감지에 쓰므로 남긴다. */
     fun deleteExpired(now: Instant): Int
 }

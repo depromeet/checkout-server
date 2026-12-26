@@ -126,6 +126,7 @@ class AppleOAuthClientTest {
         val wrong = mapOf(
             "iss" to claims { issuer("https://evil.example.com") },
             "aud" to claims { audience("other.app") },
+            "aud 가 App ID" to claims { audience(APP_ID) },
             "exp" to claims { expirationTime(Date.from(NOW)) },
             "exp 없음" to claims { expirationTime(null) },
             "sub 없음" to claims { subject(null) },
@@ -359,12 +360,33 @@ class AppleOAuthClientTest {
     }
 
     @Test
+    fun `알림에서 일이 생긴 시각을 읽고 없거나 숫자가 아니면 비운다`() {
+        val expected = mapOf(
+            // 12/26 개발 서버에서 받은 실제 알림의 모양(JSON 문자열, 밀리초).
+            """{"type":"consent-revoked","sub":"$USER_ID","event_time":1798273066247}""" to
+                Instant.parse("2026-12-26T08:17:46.247Z"),
+            // 애플 문서의 예시 모양(초).
+            """{"type":"consent-revoked","sub":"$USER_ID","event_time":1508184845}""" to
+                Instant.parse("2017-10-16T20:14:05Z"),
+            """{"type":"consent-revoked","sub":"$USER_ID"}""" to null,
+            """{"type":"consent-revoked","sub":"$USER_ID","event_time":"soon"}""" to null,
+            """{"type":"consent-revoked","sub":"$USER_ID","event_time":0}""" to null,
+        )
+
+        for ((events, occurredAt) in expected) {
+            val payload = AppleTestKeys.sign(notification(events))
+            assertEquals(occurredAt, client.readNotification(payload).occurredAt, events)
+        }
+    }
+
+    @Test
     fun `서명 · 발급자 · 받는 앱이 다르거나 사용자가 없는 알림은 거절한다`() {
         val events = mapOf("type" to "consent-revoked", "sub" to USER_ID)
         val payloads = listOf(
             AppleTestKeys.sign(notification(events), AppleTestKeys.otherKey),
             AppleTestKeys.sign(notification(events) { issuer("https://evil.example.com") }),
             AppleTestKeys.sign(notification(events) { audience("other.app") }),
+            AppleTestKeys.sign(notification(events) { audience(CLIENT_ID) }),
             AppleTestKeys.sign(notification(mapOf("type" to "consent-revoked"))),
             AppleTestKeys.sign(notification(null)),
             "not-a-jwt",
@@ -410,6 +432,7 @@ class AppleOAuthClientTest {
             keyId = "KEYID12345",
             privateKey = AppleTestKeys.privateKeyBase64,
             webClientId = CLIENT_ID,
+            appId = APP_ID,
             allowedRedirectUris = listOf(REDIRECT_URI),
             baseUrl = baseUrl(),
             connectTimeout = Duration.ofMillis(500),
@@ -438,7 +461,7 @@ class AppleOAuthClientTest {
     private fun notification(events: Any?, change: JWTClaimsSet.Builder.() -> Unit = {}): JWTClaimsSet =
         JWTClaimsSet.Builder()
             .issuer("https://appleid.apple.com")
-            .audience(CLIENT_ID)
+            .audience(APP_ID)
             .issueTime(Date.from(NOW))
             .claim("events", events)
             .apply(change)
@@ -475,6 +498,7 @@ class AppleOAuthClientTest {
 
     companion object {
         private const val CLIENT_ID = "com.example.web"
+        private const val APP_ID = "com.example.app"
         private const val REDIRECT_URI = "https://web.example.com/auth/apple/callback"
         private const val USER_ID = "001234.apple-user.0001"
         private val NOW = Instant.parse("2026-12-22T03:00:00Z")

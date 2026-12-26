@@ -44,14 +44,16 @@ internal class AppleTokenVerifier(
 
     /** 신원 토큰: 서명 · 발급자 · 받는 앱 · 만료 · 사용자. */
     fun verifyIdentityToken(token: String): JWTClaimsSet {
-        val claims = verifySigned(token)
+        val claims = verifySigned(token, properties.webClientId)
         if (claims.expirationTime?.toInstant()?.isAfter(clock.instant()) != true) throw rejected("exp")
         if (claims.subject.isNullOrBlank()) throw rejected("sub")
         return claims
     }
 
-    /** 서명 · 발급자 · 받는 앱만 본다. */
-    fun verifySigned(token: String): JWTClaimsSet {
+    /** 서버 알림: 서명 · 발급자 · 받는 앱. 받는 앱은 신원 토큰과 달리 Services ID 가 아니라 App ID 다. */
+    fun verifyNotification(token: String): JWTClaimsSet = verifySigned(token, properties.appId)
+
+    private fun verifySigned(token: String, audience: String): JWTClaimsSet {
         val claims = try {
             processor.process(token, null)
         } catch (e: ParseException) {
@@ -69,7 +71,7 @@ internal class AppleTokenVerifier(
             throw unreadable(e)
         }
         if (claims.issuer != APPLE_ISSUER) throw rejected("iss")
-        if (properties.webClientId !in claims.audience) throw rejected("aud")
+        if (audience !in claims.audience) throw rejected("aud")
         return claims
     }
 

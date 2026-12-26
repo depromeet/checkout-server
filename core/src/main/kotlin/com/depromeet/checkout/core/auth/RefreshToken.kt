@@ -23,6 +23,12 @@ data class RefreshToken(
     /** 앱 공유 시트가 쓰는 토큰인지. */
     val isShareSession: Boolean get() = webFamilyId != null
 
+    /** 발급한 시각. 유효 기간이 늘 [VALIDITY] 라 만료 시각에서 거꾸로 구한다. [VALIDITY] 를 바꾸면 전에 발급한 토큰의 값이 어긋난다. */
+    val issuedAt: Instant get() = expiresAt.minus(VALIDITY)
+
+    /** 이 토큰이 나온 로그인. 공유 시트 토큰이면 웹 로그인의 묶음이다. */
+    val loginFamilyId: UUID get() = webFamilyId ?: familyId
+
     init {
         require(tokenHash.length == HASH_LENGTH) { "토큰 해시는 ${HASH_LENGTH}자다" }
     }

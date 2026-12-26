@@ -33,5 +33,9 @@ class JpaRefreshTokenRepository(private val jpaRepository: RefreshTokenJpaReposi
     override fun deleteLogin(familyId: UUID): Int = jpaRepository.deleteLogin(familyId)
 
     @Transactional
+    override fun deleteLoginsStartedBefore(memberId: Long, time: Instant): Int =
+        jpaRepository.deleteLoginsWithTokenExpiringBefore(memberId, time.plus(RefreshToken.VALIDITY))
+
+    @Transactional
     override fun deleteExpired(now: Instant): Int = jpaRepository.deleteExpired(now)
 }
