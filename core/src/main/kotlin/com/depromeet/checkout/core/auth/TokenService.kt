@@ -106,6 +106,10 @@ class TokenService(
     /** 회원의 리프레시 토큰을 모두 지워 모든 기기에서 로그아웃시키고, 지운 수를 돌려준다. */
     fun logoutAll(memberId: Long): Int = refreshTokenRepository.deleteAllByMemberId(memberId)
 
+    /** 회원의 로그인 중 [time] 전에 시작한 것만 지우고 지운 토큰 수를 돌려준다. 그 뒤에 새로 한 로그인은 남긴다. */
+    fun logoutStartedBefore(memberId: Long, time: Instant): Int =
+        refreshTokenRepository.deleteLoginsStartedBefore(memberId, time)
+
     /** 만료된 리프레시 토큰 행을 지우고 지운 수를 돌려준다. 예약 작업이 하루 한 번 부른다. */
     fun deleteExpiredRefreshTokens(): Int = refreshTokenRepository.deleteExpired(clock.instant())
 

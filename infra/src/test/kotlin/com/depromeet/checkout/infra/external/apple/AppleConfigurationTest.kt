@@ -32,8 +32,8 @@ class AppleConfigurationTest {
                 .run { context ->
                     val message = rootMessage(context.startupFailure)
                     assertTrue(
-                        "(APPLE_KEY_ID, APPLE_PRIVATE_KEY, APPLE_WEB_CLIENT_ID, APPLE_ALLOWED_REDIRECT_URIS, " +
-                            "CREDENTIAL_ENCRYPTION_KEY)" in message,
+                        "(APPLE_KEY_ID, APPLE_PRIVATE_KEY, APPLE_WEB_CLIENT_ID, APPLE_APP_ID, " +
+                            "APPLE_ALLOWED_REDIRECT_URIS, CREDENTIAL_ENCRYPTION_KEY)" in message,
                         "$profile: $message",
                     )
                 }
@@ -101,6 +101,7 @@ class AppleConfigurationTest {
                         "APPLE_KEY_ID" to "key",
                         "APPLE_PRIVATE_KEY" to "p8",
                         "APPLE_WEB_CLIENT_ID" to "web",
+                        "APPLE_APP_ID" to "app",
                         "APPLE_ALLOWED_REDIRECT_URIS" to "https://a.example.com/cb,https://b.example.com/cb",
                         "CREDENTIAL_ENCRYPTION_KEY" to "encryption",
                     ),
@@ -112,8 +113,8 @@ class AppleConfigurationTest {
         val encryption = Binder.get(environment).bind("credential", CredentialEncryptionProperties::class.java).get()
 
         assertEquals(
-            listOf("team", "key", "p8", "web"),
-            listOf(apple.teamId, apple.keyId, apple.privateKey, apple.webClientId),
+            listOf("team", "key", "p8", "web", "app"),
+            listOf(apple.teamId, apple.keyId, apple.privateKey, apple.webClientId, apple.appId),
         )
         assertEquals(listOf("https://a.example.com/cb", "https://b.example.com/cb"), apple.allowedRedirectUris)
         assertEquals("encryption", encryption.encryptionKey)
@@ -128,6 +129,7 @@ class AppleConfigurationTest {
             "apple.key-id=key",
             "apple.private-key=${AppleTestKeys.privateKeyBase64}",
             "apple.web-client-id=web",
+            "apple.app-id=app",
             "apple.allowed-redirect-uris=https://web.example.com/auth/apple/callback",
             "credential.encryption-key=${AppleTestKeys.cipherKeyBase64}",
         )

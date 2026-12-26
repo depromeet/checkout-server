@@ -17,8 +17,6 @@ import com.nimbusds.jose.proc.JWSVerificationKeySelector
 import com.nimbusds.jose.proc.SecurityContext
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.proc.DefaultJWTProcessor
-import org.slf4j.LoggerFactory
-import tools.jackson.databind.json.JsonMapper
 import java.text.ParseException
 import java.time.Clock
 
@@ -46,14 +44,16 @@ internal class AppleTokenVerifier(
 
     /** 신원 토큰: 서명 · 발급자 · 받는 앱 · 만료 · 사용자. */
     fun verifyIdentityToken(token: String): JWTClaimsSet {
-        val claims = verifySigned(token)
+        val claims = verifySigned(token, properties.webClientId)
         if (claims.expirationTime?.toInstant()?.isAfter(clock.instant()) != true) throw rejected("exp")
         if (claims.subject.isNullOrBlank()) throw rejected("sub")
         return claims
     }
 
-    /** 서명 · 발급자 · 받는 앱만 본다. */
-    fun verifySigned(token: String): JWTClaimsSet {
+    /** 서버 알림: 서명 · 발급자 · 받는 앱. 받는 앱은 신원 토큰과 달리 Services ID 가 아니라 App ID 다. */
+    fun verifyNotification(token: String): JWTClaimsSet = verifySigned(token, properties.appId)
+
+    private fun verifySigned(token: String, audience: String): JWTClaimsSet {
         val claims = try {
             processor.process(token, null)
         } catch (e: ParseException) {
@@ -71,26 +71,8 @@ internal class AppleTokenVerifier(
             throw unreadable(e)
         }
         if (claims.issuer != APPLE_ISSUER) throw rejected("iss")
-        logNotificationShape(claims)
-        if (properties.webClientId !in claims.audience) throw rejected("aud")
+        if (audience !in claims.audience) throw rejected("aud")
         return claims
-    }
-
-    // TODO(#375): 실제 알림의 aud 와 event_time 을 확인하면 지운다. 사용자 번호와 이메일은 남기지 않는다.
-    private fun logNotificationShape(claims: JWTClaimsSet) {
-        val events = claims.getClaim("events") ?: return
-        val values = events as? Map<*, *>
-            ?: runCatching { JsonMapper.builder().build().readValue(events.toString(), Map::class.java) }.getOrNull()
-        val eventTime = values?.get("event_time")
-        log.info(
-            "애플 알림 모양 확인용: aud={}, iat={}, eventsType={}, vendorType={}, eventTime={}, eventTimeType={}",
-            claims.audience,
-            claims.issueTime?.toInstant(),
-            events.javaClass.simpleName,
-            values?.get("type"),
-            eventTime,
-            eventTime?.javaClass?.simpleName,
-        )
     }
 
     fun rejected(claim: String) = AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "애플 토큰의 값이 맞지 않아 거절했다: claim=$claim")
@@ -105,10 +87,6 @@ internal class AppleTokenVerifier(
     /** 원인 예외는 붙이지 않는다. 메시지에 토큰 내용이 섞일 수 있다. */
     private fun unreadable(e: Exception) =
         AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "애플 서명을 확인할 수 없는 토큰이라 거절했다: cause=${causeName(e)}")
-
-    companion object {
-        private val log = LoggerFactory.getLogger(AppleTokenVerifier::class.java)
-    }
 }
 
 /** [fetch] 로 공개 키를 받아 읽고, 마지막 조회가 실패했으면 그 이유를 기억한다. 받았지만 읽을 수 없는 응답도 실패다. */

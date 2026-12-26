@@ -49,6 +49,11 @@ class FakeRefreshTokenRepository : RefreshTokenRepository {
     override fun deleteLogin(familyId: UUID): Int =
         deleteWhere { it.familyId == familyId || it.webFamilyId == familyId }
 
+    override fun deleteLoginsStartedBefore(memberId: Long, time: Instant): Int {
+        val logins = findAll(memberId).filter { it.issuedAt.isBefore(time) }.map { it.loginFamilyId }.toSet()
+        return deleteWhere { it.memberId == memberId && it.loginFamilyId in logins }
+    }
+
     override fun deleteExpired(now: Instant): Int = deleteWhere { !it.expiresAt.isAfter(now) }
 
     private fun deleteWhere(condition: (RefreshToken) -> Boolean): Int {

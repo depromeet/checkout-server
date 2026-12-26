@@ -128,6 +128,24 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `그 시각 전에 시작한 로그인만 재발급한 토큰과 공유 시트 세션까지 지운다`() {
+        val time = NOW.plusSeconds(30)
+        val after = NOW.plusSeconds(60)
+        val old = UUID.randomUUID()
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_A, old, NOW))
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_B, old, after))
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_C, UUID.randomUUID(), after, webFamilyId = old))
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_D, UUID.randomUUID(), time))
+        refreshTokenRepository.save(RefreshToken.create(2, HASH_E, UUID.randomUUID(), NOW))
+
+        val deleted = refreshTokenRepository.deleteLoginsStartedBefore(1, time)
+
+        assertEquals(3, deleted)
+        for (hash in listOf(HASH_A, HASH_B, HASH_C)) assertNull(refreshTokenRepository.findByTokenHash(hash))
+        for (hash in listOf(HASH_D, HASH_E)) assertNotNull(refreshTokenRepository.findByTokenHash(hash))
+    }
+
+    @Test
     fun `만료된 토큰만 지우고 만료 전인 토큰은 폐기 여부와 상관없이 남긴다`() {
         val expiresAt = NOW.plus(RefreshToken.VALIDITY)
         refreshTokenRepository.save(token(memberId = 1, hash = HASH_A))
@@ -157,5 +175,6 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
         private val HASH_B = "b".repeat(64)
         private val HASH_C = "c".repeat(64)
         private val HASH_D = "d".repeat(64)
+        private val HASH_E = "e".repeat(64)
     }
 }
