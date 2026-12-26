@@ -1,0 +1,10 @@
+# 서버 이미지 취약점 검사(Grype)에서 빼는 취약점. 규칙과 이유: docs/ci.md 8장.
+# - 고칠 수 있으면 빼지 않고 고친다. 잘못 잡혔거나 우리 이미지에서 쓰지 않는 경로일 때만 뺀다.
+# - 항목마다 vulnerability(취약점 하나)와 reason("왜 빼는지. 다시 볼 날: YYYY-MM-DD")을 적는다. 패키지 전체를 빼지 않는다.
+# - 형식은 CI docs 잡이, 다시 볼 날이 지났는지는 하루 1회 이미지 검사가 본다(scripts/ci/check-grype-ignore.sh).
+# 예:
+#   - vulnerability: CVE-2026-00000
+#     package:
+#       name: libfoo
+#     reason: "libfoo 의 X 기능에만 있고 앱은 그 기능을 쓰지 않는다(근거 링크). 다시 볼 날: 2027-01-15"
+ignore: []

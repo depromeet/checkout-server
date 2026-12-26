@@ -1,0 +1,30 @@
+name: Dependency graph
+
+# Gradle 의존성 목록(간접 의존성 포함)을 GitHub 의존성 그래프에 보낸다(docs/ci.md 8장).
+# GitHub 은 Gradle 빌드 파일을 직접 읽지 못해, 보내지 않으면 Spring Boot BOM 이 정하는 Tomcat 같은 라이브러리의 취약점 알림(Dependabot alerts)이 오지 않는다.
+# main 기준이면 충분해서 main 푸시에서만 보낸다. 알림만 생기고, BOM 이 정하는 라이브러리를 고치는 PR 은 생기지 않는다(docs/ci.md 8장 "BOM 이 정하는 라이브러리").
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    permissions:
+      # 의존성 제출 API 가 contents: write 를 요구한다. 코드는 바꾸지 않는다.
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/dependency-submission@v6
