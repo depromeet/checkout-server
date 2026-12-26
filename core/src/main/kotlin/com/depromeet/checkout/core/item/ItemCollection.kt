@@ -33,9 +33,11 @@ data class ItemCard(
 
     val cardType: ItemCardType get() = ItemCardType.of(title, thumbnailUrl)
 
-    /** 원문 주소로 정한 화면 이름([LinkSites.platformName])을 채운 카드. */
-    fun withPlatformName(domains: RegistrableDomains): ItemCard =
-        copy(platformName = originalUrl?.let { LinkSites.platformName(it, domains) })
+    /** 원문 주소로 정한 화면 이름([LinkSites.platformName])을 채운 카드. 이미지는 원문 주소가 저장소 주소라 이름을 두지 않는다. */
+    fun withPlatformName(domains: RegistrableDomains): ItemCard {
+        val link = originalUrl?.takeIf { itemType == ItemType.LINK } ?: return this
+        return copy(platformName = LinkSites.platformName(link, domains))
+    }
 
     /** 담은 이미지를 여는 주소를 채운 카드. 썸네일과 원문 주소가 같은 이미지다(spec `be/api-collection.md` 7절). */
     fun withImageUrl(url: String): ItemCard = copy(thumbnailUrl = url, originalUrl = url)

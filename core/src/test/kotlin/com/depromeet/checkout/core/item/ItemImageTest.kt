@@ -366,6 +366,15 @@ class ItemImageTest {
     }
 
     @Test
+    fun `이미지는 플랫폼 이름이 없다`() {
+        val itemId = save(upload()).card.itemId
+
+        assertNull(service.list(memberId, ItemFilter.ALL, cursor = null, size = 10).items.single().platformName)
+        assertNull(service.summary(memberId).recent.single().platformName)
+        assertNull(service.detail(memberId, itemId).platformName)
+    }
+
+    @Test
     fun `목록을 읽는 사이 이미지가 지워진 카드는 뺀다`() {
         val gone = upload(seed = 1)
         save(gone)
