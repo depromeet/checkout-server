@@ -376,6 +376,25 @@ class AppleOAuthClientTest {
         }
     }
 
+    // TODO(#375): 확인용 로그와 함께 지운다.
+    @Test
+    fun `확인용 로그는 거절한 알림의 aud 와 시각을 남기고 사용자 번호와 이메일은 남기지 않는다`(output: CapturedOutput) {
+        val events = mapOf(
+            "type" to "consent-revoked",
+            "sub" to USER_ID,
+            "email" to "secret@example.com",
+            "event_time" to 1_508_184_845L,
+        )
+        val payload = AppleTestKeys.sign(notification(events) { audience("other.app") })
+
+        assertFailsWith<AppException> { client.readNotification(payload) }
+
+        assertTrue("aud=[other.app]" in output.out, output.out)
+        assertTrue("eventTime=1508184845, eventTimeType=Long" in output.out, output.out)
+        assertFalse(USER_ID in output.out)
+        assertFalse("secret@example.com" in output.out)
+    }
+
     @Test
     fun `실패해도 로그와 예외에 코드 · 토큰 · 이메일 · 오류 설명을 남기지 않는다`(output: CapturedOutput) {
         val identityToken = AppleTestKeys.sign(claims { audience("other.app") })

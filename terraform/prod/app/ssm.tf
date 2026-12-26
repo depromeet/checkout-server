@@ -19,6 +19,12 @@ resource "aws_ssm_parameter" "sqs_queue_url" {
   value = aws_sqs_queue.jobs.url
 }
 
+resource "aws_ssm_parameter" "s3_image_bucket" {
+  name  = "${local.env_path}/S3_IMAGE_BUCKET"
+  type  = "String"
+  value = aws_s3_bucket.images.bucket
+}
+
 # 액세스 토큰 서명 키. 앱은 Base64 로 32바이트 이상을 요구한다. 영숫자 64자는 Base64 로 48바이트다.
 # 바꾸면 발급한 액세스 토큰이 모두 무효가 된다.
 ephemeral "random_password" "jwt_secret" {
