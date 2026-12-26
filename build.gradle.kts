@@ -14,6 +14,9 @@ plugins {
 //   - pre-commit: 스테이지된 Kotlin 파일을 자동으로 포맷한다 (ktlint 플러그인 제공)
 //   - commit-msg: 커밋 메시지 규칙을 검사하고 브랜치의 이슈 번호를 붙인다 (scripts/git-hooks/commit-msg)
 //   - pre-push: 문서 검사(scripts/check-docs.sh)를 돌린다 (scripts/git-hooks/pre-push)
+// 루트에서 Spring Boot BOM 을 읽을 수 있게 JVM 속성 규칙만 등록한다(checkBomOverrides). 소스 · 빌드 태스크는 생기지 않는다.
+apply(plugin = "jvm-ecosystem")
+
 val installGitHook = rootProject.file(".git").isDirectory && System.getenv("CI") == null
 
 val installRepoGitHooks by tasks.registering(Copy::class) {
@@ -44,6 +47,59 @@ tasks.register("ciModules") {
     doLast { ciModuleLines.forEach(::println) }
 }
 
+// Spring Boot BOM 이 정한 버전을 덮어쓰는 라이브러리와 그 이유(docs/ci.md 8장 "BOM이 정하는 라이브러리"). 지금은 없다.
+// 예: libs.tomcat.embed.core to "CVE-...: Spring Boot BOM 의 Tomcat 11.0.27"
+// subprojects 안에서는 libs 를 읽을 수 없어 여기서 꺼낸다.
+val bomOverrides = emptyList<Pair<Provider<MinimalExternalModuleDependency>, String>>()
+
+// Spring Boot BOM 이 덮어쓴 버전 이상을 쓰게 되면 실패한다. 덮어쓴 줄을 지울 때를 사람이 기억하지 않아도 되게 한다.
+// Spring Boot 를 올리는 Dependabot PR 이 이 검사에서 실패하면, 그 PR 에서 toml 줄, bomOverrides 항목, dependabot.yml 의 ignore 를 지운다.
+val checkBomOverrides = tasks.register("checkBomOverrides") {
+    group = "verification"
+    description = "Spring Boot BOM 이 덮어쓴 라이브러리를 따라잡았으면 실패한다"
+    val overrides = bomOverrides.map { (dependency, _) ->
+        dependency.get().module.toString() to
+            dependency.get().version.orEmpty()
+    }
+    // 덮어쓴 라이브러리를 BOM 만으로 받았을 때의 버전을 구한다.
+    val bomOnly = configurations.detachedConfiguration(
+        dependencies.platform(SpringBootPlugin.BOM_COORDINATES),
+        *overrides.map { dependencies.create(it.first) }.toTypedArray(),
+    )
+    bomOnly.attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
+    doLast {
+        val bomVersions = bomOnly.resolvedConfiguration.resolvedArtifacts
+            .associate { "${it.moduleVersion.id.group}:${it.moduleVersion.id.name}" to it.moduleVersion.id.version }
+        val caughtUp = overrides.mapNotNull { (module, overridden) ->
+            val bom = bomVersions.getValue(module)
+            val line = "$module: Spring Boot BOM $bom, 덮어쓴 버전 $overridden"
+            logger.lifecycle(line)
+            line.takeIf { compareVersions(bom, overridden) >= 0 }
+        }
+        if (caughtUp.isNotEmpty()) {
+            throw GradleException(
+                (
+                    listOf(
+                        "Spring Boot BOM 이 덮어쓴 버전을 따라잡았다. gradle/libs.versions.toml 의 줄, build.gradle.kts 의 bomOverrides 항목, .github/dependabot.yml 의 ignore 를 지운다.",
+                    ) +
+                        caughtUp
+                    ).joinToString("\n"),
+            )
+        }
+    }
+}
+
+// "11.0.30" 같은 버전을 점으로 나눠 숫자로 비교한다. 숫자가 아닌 꼬리(-M1 등)는 무시한다.
+fun compareVersions(a: String, b: String): Int {
+    val left = a.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    val right = b.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    for (i in 0 until maxOf(left.size, right.size)) {
+        val diff = left.getOrElse(i) { 0 } - right.getOrElse(i) { 0 }
+        if (diff != 0) return diff
+    }
+    return 0
+}
+
 // 모든 모듈에 공통으로 적용하는 설정. 모듈별 의존성은 각 모듈의 build.gradle.kts 에 둔다.
 subprojects {
     group = "com.depromeet.checkout"
@@ -69,6 +125,14 @@ subprojects {
         "implementation"(platform(SpringBootPlugin.BOM_COORDINATES))
         "implementation"("org.jetbrains.kotlin:kotlin-reflect")
 
+        // BOM 이 정한 버전에 고친 버전이 있는 취약점이 있을 때, Spring Boot 가 따라잡을 때까지 그 라이브러리만 올린다.
+        // 따라잡으면 checkBomOverrides 가 실패해 지울 때를 알린다(docs/ci.md 8장 "BOM이 정하는 라이브러리").
+        constraints {
+            bomOverrides.forEach { (dependency, reason) ->
+                "implementation"(dependency) { because(reason) }
+            }
+        }
+
         "testImplementation"("org.springframework.boot:spring-boot-starter-test")
         "testImplementation"("org.jetbrains.kotlin:kotlin-test-junit5")
         "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
@@ -84,6 +148,8 @@ subprojects {
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
     }
+
+    tasks.named("check") { dependsOn(checkBomOverrides) }
 
     // jar 에 파일 수정 시각을 넣지 않고 항목 순서를 고정한다. 그래야 같은 코드로 다시 빌드한 jar 가 바이트 단위로 같다.
     // CI 는 실행 jar 와 Dockerfile, .dockerignore 의 sha256 이 이전과 같으면 서버 이미지를 새로 만들지 않는다(.github/workflows/ci.yml).

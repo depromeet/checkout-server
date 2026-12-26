@@ -1,6 +1,6 @@
 # CI
 
-GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이미지를 GHCR에 올린다. 변경을 문서·spec과 비교하는 검사(`.github/workflows/doc-review.yml`)는 5장, PR을 Claude가 리뷰하는 검사(`.github/workflows/claude-review.yml`)는 6장에 있다. PR 형식 검사(`convention.yml`)와 담당자 자동 지정(`auto-assign.yml`)은 [conventions.md](conventions.md)에 있다. 이 문서는 무엇을 언제 돌리는지와 그렇게 정한 이유를 담는다.
+GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이미지를 GHCR에 올린다. 변경을 문서·spec과 비교하는 검사(`.github/workflows/doc-review.yml`)는 5장, PR을 Claude가 리뷰하는 검사(`.github/workflows/claude-review.yml`)는 6장, 의존성 업데이트(Dependabot)와 이미지 취약점 검사(Grype)는 8장에 있다. PR 형식 검사(`convention.yml`)와 담당자 자동 지정(`auto-assign.yml`)은 [conventions.md](conventions.md)에 있다. 이 문서는 무엇을 언제 돌리는지와 그렇게 정한 이유를 담는다.
 
 ## 1. 실행 범위
 
@@ -16,7 +16,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 - 브랜치 보호의 필수 검사는 CI 워크플로의 `ci-result`와 Convention 워크플로의 `convention`이다. `ci-result`는 CI의 검사 잡(`test`, `docs`) 결과를 모은 잡이다. 검사 잡을 추가하면 이 잡과 `image` 잡의 `needs`에 더하고, `test`·`docs`처럼 `production` 푸시에서는 돌지 않게 한다(`if: github.event_name != 'push' || github.ref != 'refs/heads/production'`). `production`을 골라 수동 실행하면 돈다.
 - `develop`·`main` 이미지는 검사 잡이 모두 통과해야 올린다. CI가 실패한 커밋은 이미지도 개발 서버 반영도 나가지 않는다. `production` 이미지의 관문은 같은 트리의 `main` CI 결과다(아래).
 - `ci-result`라는 이름은 `main` 대상 PR 실행(전체 테스트)에만 붙는다. 브랜치 푸시 실행은 `ci-result (push)`로 남아 필수 검사가 아니다. 같은 커밋에 두 실행이 같은 이름을 남기면 GitHub이 어느 결과로 머지를 허락할지 문서에 정해져 있지 않기 때문이다.
-- `docs` 잡은 `production` 푸시가 아니면 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/test-check-convention.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`, `terraform/scripts/test-put-param.sh`, `terraform/prod/app/lambda/test-alarm-to-discord.sh`, `deploy/prod/test-scripts.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
+- `docs` 잡은 `production` 푸시가 아니면 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/test-check-convention.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-check-grype-ignore.sh`, `scripts/ci/test-grype-summary.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`, `terraform/scripts/test-put-param.sh`, `terraform/prod/app/lambda/test-alarm-to-discord.sh`, `deploy/prod/test-scripts.sh`)다. Grype 예외 목록(`.grype.yaml`) 형식도 본다(8장). PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
 - `develop` 이미지를 올리면 `deploy-dev` 잡이 개발 서버에 반영하고 상태 확인(`/actuator/health`)이 UP인지 본다. 접속 정보와 서버에서 실행하는 명령은 [deployment.md](deployment.md) 7절에 있다.
 - `production` 푸시는 테스트를 돌리지 않는다. `release-image` 잡이 머지 커밋의 트리가 `main` 커밋(두 번째 부모)과 같고, 그 커밋이 `main`에 있고, 그 커밋의 `main` CI가 성공했는지 확인한다. 같은 트리를 `main`에서 이미 전체 테스트했기 때문이다. 확인이 끝나면 이미지를 직접 빌드하고, `deploy-prod` 잡이 운영 서버에 반영한다.
 - `production` 이미지는 `main` 이미지나 `fp-` 이미지를 다시 쓰지 않는다. GHCR 태그는 어느 브랜치의 워크플로든 붙이거나 옮길 수 있어서, 태그로 찾은 이미지는 브랜치에서 미리 올린 것일 수 있다. 개발 서버는 이 위험을 받아들이고 지문 재사용을 유지한다. 흐름과 권한, 되돌리기는 [deployment.md](deployment.md) 7절 "운영 배포"에 있다.
@@ -78,6 +78,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 | 내용 | `api` 실행 jar 하나. `api`가 의존하는 `core`·`infra`·`worker` 모듈이 함께 들어간다 |
 | 태그 | `fp-<지문>`(jar, `Dockerfile`, `.dockerignore` 내용), `<브랜치>-<UTC 시각>-<커밋 7자리>`(브랜치 이력, 예: `develop-20261120-153000-abc1234`), `develop`·`main`·`production`(각 브랜치의 최신). `production` 이미지는 `production` 푸시에서 따로 빌드하고 `fp-` 태그를 붙이지 않는다 |
 | 권한 | `GITHUB_TOKEN` + `packages: write`. 따로 넣는 비밀값은 없다 |
+| 취약점 검사 | 새로 빌드한 이미지를 올리기 전에 Grype로 검사한다. 기준과 매일 검사는 8장 |
 
 **새 이미지를 만드는 조건**: `develop`·`main`은 지문이 처음 보는 값일 때만 만든다. `production`은 매번 만든다(1장).
 
@@ -263,7 +264,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 
 **AI 검사 건너뛰기**
 
-Claude 리뷰어나 CI 자체를 고치는 PR처럼 AI 검사가 의미 없는 PR에는 `skip-ai-review` 라벨을 붙인다. 붙어 있으면 Claude 자동 리뷰(6장)와 Doc review 자동 검사(5장)가 그 PR에서 돌지 않고, 실행 요약에 이유를 남긴다.
+Claude 리뷰어나 CI 자체를 고치는 PR처럼 AI 검사가 의미 없는 PR에는 `skip-ai-review` 라벨을 붙인다. Dependabot PR에는 Dependabot이 붙인다(8장). 붙어 있으면 Claude 자동 리뷰(6장)와 Doc review 자동 검사(5장)가 그 PR에서 돌지 않고, 실행 요약에 이유를 남긴다.
 
 - 라벨은 PR을 만들 때 붙인다. 둘 다 PR이 열릴 때 한 번 돌기 때문에, 열고 나서 붙이면 이미 시작한 검사를 막지 못한다.
 - 라벨을 떼도 자동으로 다시 돌지 않는다. `/claude-review`, `/doc-review` 댓글로 요청한다. 댓글로 요청한 검사는 라벨이 있어도 돈다.
@@ -275,3 +276,68 @@ Claude 리뷰어나 CI 자체를 고치는 PR처럼 AI 검사가 의미 없는 P
 머지를 막는 새 검사는 `ci.yml`에 잡으로 추가하고 `ci-result`와 `image`의 `needs`에 더한다. `production` 푸시에서는 돌지 않게 한다(1장). 브랜치 보호 설정은 바꾸지 않아도 된다.
 
 결과만 남기고 머지를 막지 않는 검사는 5장의 `Doc review`처럼 별도 워크플로로 두고 `needs`에 넣지 않는다. 검사가 실패하거나 느려도 이미지 빌드가 기다리지 않게 하기 위해서다.
+
+## 8. 의존성 · 이미지 보안
+
+라이브러리 · 이미지 버전은 Dependabot이 PR로 올리고, 서버 이미지는 Grype로 취약점을 검사한다. 무엇을 언제 보는지는 아래 표와 같다.
+
+| 무엇 | 언제 | 어디서 | 결과 |
+| --- | --- | --- | --- |
+| 버전 업데이트 PR | 매주 월요일 09:00(서울). 나온 지 7일이 지난 버전만 | `.github/dependabot.yml` | 생태계마다 마이너 · 패치를 묶은 PR 하나, 메이저는 따로 |
+| 보안 업데이트 PR | 취약점 알림이 생기면 바로 | 레포 설정 Dependabot security updates | 고친 버전으로 올리는 PR |
+| 취약점 알림 | 알림 데이터가 갱신될 때 | GitHub Dependabot alerts(Security 탭) | 알림 |
+| Gradle 의존성 제출 | `main` 푸시 | `.github/workflows/dependency-graph.yml` | 의존성 그래프에 간접 의존성까지 올라가 알림 대상이 된다 |
+| 이미지 검사(빌드) | `develop` · `main`에서 새로 빌드할 때, `production` 릴리스 | `ci.yml`의 `image` · `release-image` 잡 | 걸리면 이미지를 올리지 않고 배포하지 않는다 |
+| 이미지 검사(매일) | 매일 06:00(서울) | `.github/workflows/image-scan.yml` | 운영 이미지(`production` 태그)를 검사. 걸리면 실행만 실패한다 |
+| 예외 목록 형식 | PR · 푸시마다 | `ci.yml`의 `docs` 잡 | 형식이 틀리면 실패 |
+| 예외 목록 다시 볼 날 | 매일 06:00(서울) | `image-scan.yml` | 날짜가 지난 항목이 있으면 실행이 실패한다 |
+
+**Dependabot 대상**
+
+| 생태계 | 파일 | 빼는 것 |
+| --- | --- | --- |
+| Gradle | `gradle/libs.versions.toml` | — |
+| GitHub Actions | `.github/workflows/*.yml` | — |
+| Docker | `Dockerfile` 베이스 이미지 | `eclipse-temurin` 메이저(Java 버전은 LTS를 골라 사람이 올린다) |
+| Docker Compose | `compose.yaml`, `deploy/compose.yaml`, `deploy/prod/compose.yaml` | `postgres` 메이저(데이터 디렉터리를 덤프 · 복원으로 옮겨야 한다) |
+| Terraform | `terraform/bootstrap`, `terraform/prod/{account,server,app}`의 프로바이더와 `.terraform.lock.hcl` | — |
+| pip | `scripts/llm-eval/requirements.txt` | — |
+
+- 7일을 기다리는 이유: 배포 계정을 빼앗아 올린 악성 버전이나 바로 다음 패치가 나오는 고장 버전은 보통 며칠 안에 발견된다. 보안 업데이트 PR은 기다리지 않는다.
+- 모든 Dependabot PR에 `skip-ai-review` 라벨이 붙어 Claude 리뷰(6장)와 Doc review(5장) 자동 검사가 돌지 않는다. 팀원이 바뀐 버전의 릴리스 노트를 보고 확인한다. 테스트(`ci-result`)는 사람 PR과 같이 돈다.
+- Dependabot PR은 제목 · 브랜치 이름 형식을 바꿀 수 없어 `Convention` 검사에서 뺀다([conventions.md](conventions.md) 4절 "Dependabot PR").
+- Terraform PR을 머지해도 apply 하지 않는다. apply는 사람이 한다([deployment.md](deployment.md)).
+- Dependabot은 기본 브랜치(`main`)의 설정 파일만 읽는다. 설정을 바꾼 PR의 효과는 머지한 뒤에 나타난다.
+- `Dockerfile`의 `eclipse-temurin:25-jre`, compose의 `postgres:16` · `caddy:2`처럼 큰 버전만 적은 태그는 같은 줄 안에서 올릴 버전이 없다. 그 안의 패치는 이미지를 새로 빌드하거나 받을 때 들어온다.
+
+**BOM이 정하는 라이브러리**
+
+Tomcat처럼 Spring Boot BOM이 버전을 정하는 라이브러리는 `libs.versions.toml`에 없어서 Dependabot이 직접 올리지 않는다. Spring Boot를 올리는 PR로 함께 올라간다. 취약점 알림은 의존성 제출 덕분에 온다.
+
+Spring Boot 새 버전이 아직 고친 버전을 쓰지 않는데 Critical이 걸리면(이미지 검사 실패, 취약점 알림, 보안 업데이트 PR) 사람이 그 라이브러리만 덮어쓴다.
+
+1. `libs.versions.toml`에 고친 버전을 적고, 루트 `build.gradle.kts`의 `bomOverrides`에 라이브러리와 이유(CVE)를 넣는다. 그러면 Gradle 제약(`constraints`)으로 "이 버전 이상"이 걸리고 이유가 `because`로 남는다. 이 레포는 BOM을 `platform(...)`으로 가져와 `tomcat.version` 같은 속성으로는 바뀌지 않는다.
+2. 같은 줄(예: Tomcat 11.0.x) 안의 패치 버전만 올린다. 메이저 · 마이너를 넘으면 Spring Boot와 맞지 않을 수 있다.
+3. Spring Boot가 덮어쓴 버전 이상을 쓰게 되면 `checkBomOverrides`(모든 모듈의 `check`에 포함)가 실패한다. 보통 Spring Boot를 올리는 Dependabot PR에서 실패하고, 그 PR에서 toml 줄, `bomOverrides` 항목, `dependabot.yml`의 `ignore`를 지운다.
+
+덮어쓴 라이브러리는 `dependabot.yml`의 `ignore`에 `update-types` 세 가지로 넣어 Dependabot 버전 업데이트 PR을 열지 않게 한다(설정 파일 주석에 예가 있다). 열면 덮어쓴 버전이 Spring Boot보다 계속 앞서가 3번이 오지 않는다. `update-types`로 막으면 버전 업데이트만 꺼지고 보안 알림과 보안 업데이트 PR은 그대로 온다. 패키지를 통째로 막으면 보안 업데이트 PR까지 막힌다.
+
+지금 덮어쓰는 라이브러리는 없다.
+
+**이미지 검사 기준**
+
+- 도구는 Grype(`anchore/scan-action`, 커밋 SHA로 고정)다. OS 패키지와 실행 jar 안의 Java 라이브러리를 본다. Trivy는 2026년 3월 GitHub Action 태그가 덮어써져 CI 비밀값을 빼 가는 공격이 있어 고르지 않았다.
+- **고친 버전이 있는** 취약점만 본다(`only-fixed`). 고친 버전이 없는 취약점은 우리가 할 일이 없어 배포만 막는다.
+- **Critical**이면 실패한다. High 이하는 실행 요약과 Security 탭(Code scanning)에만 남긴다. High까지 막으면 베이스 이미지 패치를 기다리느라 자주 막혀 예외 목록이 늘어난다.
+- 빌드 검사는 새로 빌드하는 이미지만 본다. `develop` · `main`에서 지문이 같아 태그만 옮기는 이미지는 처음 빌드할 때 검사했다. 그 뒤 알려진 취약점은 매일 검사가 운영 이미지에서 찾는다.
+- `develop` · `main`은 지문이 같으면 이미지를 다시 쓰므로 베이스 이미지의 OS 패치가 jar가 바뀔 때까지 들어오지 않는다. `production`은 릴리스마다 새로 빌드해 그때의 베이스 이미지를 받는다(4장).
+- 매일 검사가 실패해도 배포 중인 서버는 그대로다. 실패 알림은 GitHub이 워크플로 실패 메일로 보낸다. 고치는 방법은 Critical을 고친 버전으로 올리는 PR(위 "BOM이 정하는 라이브러리" 포함)이나, 다음 릴리스로 베이스 이미지를 새로 받는 것이다.
+- public 레포는 60일 동안 활동(커밋 등)이 없으면 예약 실행이 꺼진다. 꺼지면 Actions의 `Image scan`에서 다시 켠다.
+
+**예외 목록(`.grype.yaml`)**
+
+잘못 잡혔거나 우리 이미지에서 쓰지 않는 경로라서 빼야 하는 취약점만 적는다. 고칠 수 있으면 빼지 않고 고친다.
+
+- 항목마다 `vulnerability`(취약점 하나)와 `reason`("왜 빼는지. 다시 볼 날: YYYY-MM-DD")을 적는다. 패키지 전체를 빼지 않는다.
+- 형식은 `docs` 잡이 PR마다 본다(`scripts/ci/check-grype-ignore.sh`). 다시 볼 날이 지났는지는 매일 검사가 본다. PR마다 보면 날짜가 지났을 때 관계없는 PR이 모두 막히기 때문이다.
+- 다시 볼 날이 지나면 고쳐졌는지 확인해 지우거나, 다시 확인한 뒤 날짜를 미룬다.

@@ -1,0 +1,132 @@
+# Dependabot 버전 업데이트 설정. 무엇을 언제 올리는지와 정한 이유는 docs/ci.md 8장에 있다.
+# - 매주 월요일 09:00(서울)에 확인한다. 새 버전은 나온 지 7일이 지나야 PR 을 연다(cooldown). 막 나온 악성 · 고장 버전을 피한다.
+# - 보안 업데이트 PR(취약점 알림에서 열림)은 이 일정 · cooldown 과 상관없이 바로 열린다. 레포 설정의 Dependabot security updates 가 켠다.
+# - 생태계마다 마이너 · 패치를 한 PR 로 묶는다. 메이저는 따로 연다.
+# - 모든 PR 에 skip-ai-review 라벨을 붙여 Claude 리뷰 · Doc review 자동 검사를 건너뛴다. 봇 PR 은 팀원이 직접 확인한다.
+# - Dependabot PR 은 제목 · 브랜치 이름 형식을 바꿀 수 없어 Convention 검사에서 뺀다(docs/conventions.md 4절 "Dependabot PR").
+# 생태계마다 같은 일정 · cooldown · 라벨 · 커밋 접두어를 쓴다. 하나를 바꾸면 모두 바꾼다.
+version: 2
+
+updates:
+  # gradle/libs.versions.toml. Spring Boot BOM 이 관리하는 라이브러리는 Spring Boot 버전을 올릴 때 함께 올라간다.
+  # BOM 을 덮어쓴 라이브러리(루트 build.gradle.kts 의 bomOverrides, 지금은 없음)는 ignore 에 넣어 버전 업데이트 PR 을 열지 않는다.
+  # 열면 덮어쓴 버전이 계속 앞서가 Spring Boot 가 따라잡지 못한다. update-types 로 막아야 보안 알림과 보안 업데이트 PR 은 그대로 온다.
+  #   ignore:
+  #     - dependency-name: "org.apache.tomcat.embed:*"
+  #       update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
+    labels:
+      - skip-ai-review
+    commit-message:
+      prefix: chore
+    groups:
+      gradle:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
+    labels:
+      - skip-ai-review
+    commit-message:
+      prefix: chore
+    groups:
+      github-actions:
+        update-types: [minor, patch]
+
+  # 서버 이미지의 베이스(Dockerfile). Java 메이저는 LTS 를 골라 사람이 올린다.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
+    labels:
+      - skip-ai-review
+    commit-message:
+      prefix: chore
+    ignore:
+      - dependency-name: eclipse-temurin
+        update-types: [version-update:semver-major]
+
+  # 로컬(compose.yaml), 개발 서버(deploy/), 운영 서버(deploy/prod/) compose 이미지.
+  # PostgreSQL 메이저는 데이터 디렉터리를 옮겨야 해서(덤프 · 복원) 사람이 올린다.
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /deploy
+      - /deploy/prod
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
+    labels:
+      - skip-ai-review
+    commit-message:
+      prefix: chore
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+    groups:
+      docker-compose:
+        update-types: [minor, patch]
+
+  # 프로바이더 버전과 .terraform.lock.hcl. 머지해도 apply 하지 않는다. apply 는 사람이 한다(docs/deployment.md).
+  - package-ecosystem: terraform
+    directories:
+      - /terraform/bootstrap
+      - /terraform/prod/account
+      - /terraform/prod/server
+      - /terraform/prod/app
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
+    labels:
+      - skip-ai-review
+    commit-message:
+      prefix: chore
+    groups:
+      terraform:
+        update-types: [minor, patch]
+
+  # 채팅 답변 평가 스크립트(scripts/llm-eval). 서버 이미지에 들어가지 않는다.
+  - package-ecosystem: pip
+    directory: /scripts/llm-eval
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
+    labels:
+      - skip-ai-review
+    commit-message:
+      prefix: chore
+    groups:
+      pip:
+        update-types: [minor, patch]

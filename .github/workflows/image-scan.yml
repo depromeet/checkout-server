@@ -1,0 +1,74 @@
+name: Image scan
+
+# 운영 이미지(production 태그)를 하루 한 번 Grype 로 검사한다(docs/ci.md 8장).
+# 코드가 그대로여도 새 취약점은 알려진다. 이미지는 릴리스 때 검사했으므로, 이 검사는 그 뒤에 알려진 것을 찾는다.
+# Critical 이면서 고친 버전이 있으면 실행이 실패한다. 배포는 건드리지 않는다. 결과는 실행 요약과 Security 탭에 남는다.
+# Grype 예외 목록(.grype.yaml)의 다시 볼 날이 지났는지도 여기서 본다.
+on:
+  schedule:
+    # 매일 06:00 KST(21:00 UTC). GitHub 이 몇 분에서 수십 분 늦게 시작할 수 있다.
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 이미지 이름
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: echo "ref=ghcr.io/${REPOSITORY,,}:production" >> "$GITHUB_OUTPUT"
+
+      - name: 이미지 취약점 검사
+        id: scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.image.outputs.ref }}
+          only-fixed: true
+          severity-cutoff: critical
+          fail-build: true
+          output-format: sarif
+          output-file: grype.sarif
+          config: .grype.yaml
+
+      - name: 취약점 검사 요약
+        if: ${{ !cancelled() && hashFiles('grype.sarif') != '' }}
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          {
+            echo "검사한 이미지: \`$IMAGE\`"
+            echo
+            scripts/ci/grype-summary.sh grype.sarif
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 취약점 검사 결과를 Security 탭에
+        if: ${{ !cancelled() && hashFiles('grype.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: grype.sarif
+          category: image-production
+
+      # 검사가 실패해도 돈다. 다시 볼 날은 서울 날짜로 비교한다.
+      - name: Grype 예외 목록 다시 볼 날
+        if: ${{ !cancelled() }}
+        run: scripts/ci/check-grype-ignore.sh .grype.yaml "$(TZ=Asia/Seoul date +%F)"

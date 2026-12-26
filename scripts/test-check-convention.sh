@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-convention.sh 의 release-head 검사(main → production 릴리스 PR)를 확인한다.
+# check-convention.sh 의 release-head 검사(main → production 릴리스 PR)와 bot-author 검사(Dependabot PR 예외)를 확인한다.
 # 실행: scripts/test-check-convention.sh
 set -euo pipefail
 
@@ -20,6 +20,15 @@ reject release-head someone/checkout-server main
 pass release-head Depromeet/Checkout-Server main
 reject release-head depromeet/checkout-server
 reject release-head depromeet/checkout-server main extra
+
+# Dependabot 이 연 PR · 만든 커밋만 규칙 검사에서 뺀다. 다른 봇과 사람은 빼지 않는다.
+pass bot-author "dependabot[bot]"
+reject bot-author dependabot
+reject bot-author "github-actions[bot]"
+reject bot-author "renovate[bot]"
+reject bot-author SH-Seol
+reject bot-author ""
+reject bot-author "dependabot[bot]" extra
 
 # 기존 검사는 그대로다.
 pass message "feat(core, api): 저장물 등록 API 추가 (#12)"
