@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Grype 예외 목록(.grype.yaml)의 항목마다 취약점 ID, 이유, 다시 볼 날(reason 안의 "다시 볼 날: YYYY-MM-DD")이 있는지 검사한다.
+# Grype 예외 목록(.grype.yaml)의 항목마다 취약점 ID, 빼는 이유, 다시 볼 날(reason 안의 "다시 볼 날: YYYY-MM-DD")이 있는지 검사한다.
 # 기준 날짜를 주면 다시 볼 날이 그 날짜보다 앞선 항목도 실패로 본다. 예외가 이유 없이 쌓이거나 잊히지 않게 한다(docs/ci.md 8장).
 # 사용법: check-grype-ignore.sh <예외 파일> [기준 날짜 YYYY-MM-DD]
 # yq 없이 돌도록 정해진 모양만 읽는다: ignore: 아래 "- " 로 시작하는 항목, 그 안의 vulnerability: 와 reason: 줄.
@@ -33,6 +33,10 @@ check_entry() {
     return
   fi
   date="${BASH_REMATCH[1]}"
+  # 날짜 부분을 빼고 따옴표 · 문장 부호 · 공백만 남으면 빼는 이유가 없는 것이다.
+  local why="${reason/다시 볼 날: $date/}"
+  why="${why//[\"\'[:space:][:punct:]]/}"
+  [[ -n "$why" ]] || report "$n${vuln:+ ($vuln)}" "reason 에 왜 빼는지가 없다. 다시 볼 날 앞에 이유를 적는다"
   if [[ ! "$date" =~ $DATE_PATTERN ]]; then
     report "$n${vuln:+ ($vuln)}" "다시 볼 날이 날짜가 아니다: $date"
   elif [[ -n "$today" && "$date" < "$today" ]]; then

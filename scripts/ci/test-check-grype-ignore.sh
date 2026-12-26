@@ -45,6 +45,13 @@ ignore:
 YAML
 reject "다시 볼 날 없음" "$work/no-date.yaml"
 
+cat >"$work/date-only.yaml" <<'YAML'
+ignore:
+  - vulnerability: CVE-2026-0001
+    reason: "다시 볼 날: 2027-01-15"
+YAML
+reject "빼는 이유 없이 날짜만" "$work/date-only.yaml"
+
 cat >"$work/bad-date.yaml" <<'YAML'
 ignore:
   - vulnerability: CVE-2026-0001

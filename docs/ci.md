@@ -77,7 +77,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 | 위치 | `ghcr.io/depromeet/checkout-server` |
 | 내용 | `api` 실행 jar 하나. `api`가 의존하는 `core`·`infra`·`worker` 모듈이 함께 들어간다 |
 | 태그 | `fp-<지문>`(jar, `Dockerfile`, `.dockerignore` 내용), `<브랜치>-<UTC 시각>-<커밋 7자리>`(브랜치 이력, 예: `develop-20261120-153000-abc1234`), `develop`·`main`·`production`(각 브랜치의 최신). `production` 이미지는 `production` 푸시에서 따로 빌드하고 `fp-` 태그를 붙이지 않는다 |
-| 권한 | `GITHUB_TOKEN` + `packages: write`. 따로 넣는 비밀값은 없다 |
+| 권한 | `GITHUB_TOKEN` + `packages: write`, 취약점 검사 결과를 Security 탭(Code scanning)에 올리는 `security-events: write`. 따로 넣는 비밀값은 없다 |
 | 취약점 검사 | 새로 빌드한 이미지를 올리기 전에 Grype로 검사한다. 기준과 매일 검사는 8장 |
 
 **새 이미지를 만드는 조건**: `develop`·`main`은 지문이 처음 보는 값일 때만 만든다. `production`은 매번 만든다(1장).
@@ -289,7 +289,7 @@ Claude 리뷰어나 CI 자체를 고치는 PR처럼 AI 검사가 의미 없는 P
 | Gradle 의존성 제출 | `main` 푸시 | `.github/workflows/dependency-graph.yml` | 의존성 그래프에 간접 의존성까지 올라가 알림 대상이 된다 |
 | 이미지 검사(빌드) | `develop` · `main`에서 새로 빌드할 때, `production` 릴리스 | `ci.yml`의 `image` · `release-image` 잡 | 걸리면 이미지를 올리지 않고 배포하지 않는다 |
 | 이미지 검사(매일) | 매일 06:00(서울) | `.github/workflows/image-scan.yml` | 운영 이미지(`production` 태그)를 검사. 걸리면 실행만 실패한다 |
-| 예외 목록 형식 | PR · 푸시마다 | `ci.yml`의 `docs` 잡 | 형식이 틀리면 실패 |
+| 예외 목록 형식 | `main` 대상 PR, `production`을 뺀 모든 브랜치 푸시 | `ci.yml`의 `docs` 잡 | 형식이 틀리면 실패. `production`은 `main`에서 검사한 트리라 다시 보지 않는다 |
 | 예외 목록 다시 볼 날 | 매일 06:00(서울) | `image-scan.yml` | 날짜가 지난 항목이 있으면 실행이 실패한다 |
 
 **Dependabot 대상**
