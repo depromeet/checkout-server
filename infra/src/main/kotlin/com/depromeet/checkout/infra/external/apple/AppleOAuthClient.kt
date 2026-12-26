@@ -22,6 +22,7 @@ import org.springframework.web.client.RestClient
 import tools.jackson.databind.json.JsonMapper
 import java.net.http.HttpClient
 import java.time.Clock
+import java.time.Instant
 
 /**
  * 애플 로그인(웹). 애플에는 사용자 정보 조회 API 가 없어, 인가 코드를 교환해 받은 신원 토큰을 검증해 사용자를 알아낸다.
@@ -94,7 +95,7 @@ class AppleOAuthClient(
 
     override fun readNotification(payload: String): AppleNotification {
         requireConfigured()
-        val events = eventsOf(verifier.verifySigned(payload).getClaim("events"))
+        val events = eventsOf(verifier.verifyNotification(payload).getClaim("events"))
         val userId = events["sub"] as? String
         if (userId.isNullOrBlank()) throw verifier.rejected("events")
         val type = when (events["type"]) {
@@ -103,10 +104,16 @@ class AppleOAuthClient(
             "email-disabled", "email-enabled" -> AppleNotificationType.EMAIL_CHANGED
             else -> AppleNotificationType.UNKNOWN
         }
-        return AppleNotification(type, userId)
+        return AppleNotification(type, userId, occurredAt(events["event_time"]))
     }
 
-    /** 애플 문서의 `events` 는 객체다. JSON 문자열로 와도 읽는다(실제 알림의 모양을 아직 확인하지 못했다). */
+    /** 실제 알림은 밀리초로 오는데 애플 문서의 예시는 초라 둘 다 읽는다. 없거나 숫자가 아니면 null 이다. */
+    private fun occurredAt(eventTime: Any?): Instant? {
+        val value = (eventTime as? Number)?.toLong()?.takeIf { it > 0 } ?: return null
+        return if (value < MIN_EPOCH_MILLIS) Instant.ofEpochSecond(value) else Instant.ofEpochMilli(value)
+    }
+
+    /** 실제 알림의 `events` 는 JSON 문자열이다. 애플 문서에는 객체로 적혀 있어 객체도 읽는다. */
     private fun eventsOf(claim: Any?): Map<*, *> = when (claim) {
         is Map<*, *> -> claim
         is String -> runCatching { JSON.readValue(claim, Map::class.java) }.getOrNull()
@@ -184,7 +191,8 @@ class AppleOAuthClient(
     )
 
     private fun requireConfigured() {
-        if (signingKey != null && cipher != null && properties.webClientId.isNotBlank()) return
+        val identified = properties.webClientId.isNotBlank() && properties.appId.isNotBlank()
+        if (signingKey != null && cipher != null && identified) return
         throw AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "애플 로그인 값이 비어 있어 처리할 수 없다(시작할 때 남긴 경고를 본다)")
     }
 
@@ -192,6 +200,9 @@ class AppleOAuthClient(
         private val errors =
             ExternalErrors(AuthError.AUTH_OAUTH_RATE_LIMITED, AuthError.AUTH_OAUTH_UNAVAILABLE, service = "애플")
         private val JSON: JsonMapper = JsonMapper.builder().build()
+
+        /** 이보다 작은 시각은 초로 본다. 초로는 5138년, 밀리초로는 1973년이라 실제 알림에서 겹치지 않는다. */
+        private const val MIN_EPOCH_MILLIS = 100_000_000_000L
 
         /** 애플 오류 종류로 받아들이는 모양. 이 모양이 아니면 로그에 남기지 않는다. */
         private val ERROR_VALUE = Regex("[A-Za-z0-9_.-]{1,64}")
