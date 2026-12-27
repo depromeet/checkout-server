@@ -182,7 +182,7 @@ class WorkerSwitchTest {
         val expired = refreshTokenRepository.save(
             RefreshToken.create(1, "a".repeat(64), UUID.randomUUID(), clock.instant()),
         )
-        clock.advance(RefreshToken.VALIDITY)
+        clock.advance(RefreshToken.VALIDITY.plus(TokenService.EXPIRED_RETENTION))
         val live = refreshTokenRepository.save(
             RefreshToken.create(1, "b".repeat(64), UUID.randomUUID(), clock.instant()),
         )

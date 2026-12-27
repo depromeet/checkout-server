@@ -65,7 +65,8 @@ class AuthService(
 
     /**
      * 애플 서버 알림을 처리한다. [payload] 는 애플이 서명한 JWT 다.
-     * 사용자가 애플에서 우리 앱 연결만 끊었으면 그 회원을 모든 기기에서 로그아웃시킨다. 다시 로그인해 이어 쓸 수 있어 탈퇴시키지 않는다.
+     * 사용자가 애플에서 우리 앱 연결만 끊었으면 끊기 전에 한 로그인을 모든 기기에서 지운다. 다시 로그인해 이어 쓸 수 있어 탈퇴시키지 않는다.
+     * 알림이 늦게 오거나 다시 와도 끊은 뒤에 새로 한 로그인은 남긴다. 끊은 시각을 알 수 없으면 모두 지운다.
      * 애플 계정을 지웠으면 다시 로그인할 방법이 없어 탈퇴시킨다([withdrawByAppleAccountDeletion]). 탈퇴했거나 모르는 사용자의 알림은 무시한다.
      * 우리가 탈퇴 때 연결을 끊어도 애플이 알림을 보내고, 같은 알림이 여러 번 올 수 있어 몇 번 와도 결과가 같다.
      */
@@ -73,7 +74,12 @@ class AuthService(
         val notification = appleClient().readNotification(payload)
         val memberId = memberRepository.findActiveCredential(AuthProvider.APPLE, notification.providerUserId)?.memberId
         if (memberId != null && notification.type == AppleNotificationType.CONSENT_REVOKED) {
-            val deleted = tokenService.logoutAll(memberId)
+            val occurredAt = notification.occurredAt
+            val deleted = if (occurredAt == null) {
+                tokenService.logoutAll(memberId)
+            } else {
+                tokenService.logoutStartedBefore(memberId, occurredAt)
+            }
             log.info("애플 알림으로 회원을 로그아웃시켰다: vendorType={}, memberId={}, count={}", notification.type, memberId, deleted)
             return
         }
