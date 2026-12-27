@@ -32,6 +32,6 @@ interface RefreshTokenRepository {
      */
     fun deleteLoginsStartedBefore(memberId: Long, time: Instant): Int
 
-    /** 만료된([RefreshToken.expiresAt] 이 [now] 이하) 행을 폐기 여부와 무관하게 지우고 지운 수를 돌려준다. 만료 전인 폐기된 행은 탈취 감지에 쓰므로 남긴다. */
-    fun deleteExpired(now: Instant): Int
+    /** [time] 까지 만료된([RefreshToken.expiresAt] 이 [time] 이하) 행을 폐기 여부와 무관하게 지우고 지운 수를 돌려준다. */
+    fun deleteExpired(time: Instant): Int
 }

@@ -207,15 +207,22 @@ class AppleLoginTest {
     fun `연결을 끊기 전에 한 로그인은 그 뒤에 재발급했어도 지운다`() {
         apple.register("signup", "apple-signup", TOKEN)
         val login = authService.login(AuthProvider.APPLE, web("signup"))
-        TokenService(
-            memberRepository,
-            refreshTokenRepository,
-            FakeAccessTokenIssuer(),
-            AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
-            clockAt(NOW.plusSeconds(60)),
-        ).reissue(login.tokens.refreshToken)
+        tokenServiceAt(NOW.plusSeconds(60)).reissue(login.tokens.refreshToken)
 
         notify(AppleNotificationType.CONSENT_REVOKED, occurredAt = NOW.plusSeconds(30))
+
+        assertEquals(emptyList(), refreshTokenRepository.findAll(login.memberId))
+    }
+
+    @Test
+    fun `끊기 전에 받은 토큰이 만료된 뒤에 알림이 와도 끊기 전에 한 로그인을 지운다`() {
+        apple.register("signup", "apple-signup", TOKEN)
+        val login = authService.login(AuthProvider.APPLE, web("signup"))
+        val revokedAt = NOW.plus(Duration.ofDays(13))
+        tokenServiceAt(revokedAt.plusSeconds(60)).reissue(login.tokens.refreshToken)
+        tokenServiceAt(NOW.plus(RefreshToken.VALIDITY)).deleteExpiredRefreshTokens()
+
+        notify(AppleNotificationType.CONSENT_REVOKED, occurredAt = revokedAt)
 
         assertEquals(emptyList(), refreshTokenRepository.findAll(login.memberId))
     }
@@ -314,6 +321,14 @@ class AppleLoginTest {
         events,
         withdrawalReasons,
     ).login(AuthProvider.APPLE, web("signup"))
+
+    private fun tokenServiceAt(time: Instant) = TokenService(
+        memberRepository,
+        refreshTokenRepository,
+        FakeAccessTokenIssuer(),
+        AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+        clockAt(time),
+    )
 
     private fun clockAt(time: Instant) = Clock.fixed(time, ZoneOffset.UTC)
 

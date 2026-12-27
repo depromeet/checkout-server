@@ -19,7 +19,7 @@ interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenJpaEntity, Long>
     fun revoke(@Param("id") id: Long, @Param("now") now: Instant): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("delete from RefreshTokenJpaEntity t where t.memberId = :memberId")
+    @Query("delete from RefreshTokenJpaEntity t where $OF_MEMBER")
     fun deleteAllByMemberId(@Param("memberId") memberId: Long): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
@@ -33,7 +33,7 @@ interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenJpaEntity, Long>
     /** 만료가 [expiresBefore] 전인 토큰이 하나라도 있는 로그인을 통째로 지운다. 공유 시트 토큰은 나온 웹 로그인과 한 로그인으로 본다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
-        "delete from RefreshTokenJpaEntity t where t.memberId = :memberId " +
+        "delete from RefreshTokenJpaEntity t where $OF_MEMBER " +
             "and coalesce(t.webFamilyId, t.familyId) in (" +
             "select coalesce(s.webFamilyId, s.familyId) from RefreshTokenJpaEntity s " +
             "where s.memberId = :memberId and s.expiresAt < :expiresBefore)",
@@ -45,6 +45,9 @@ interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenJpaEntity, Long>
 
     /** 조회 없이 DELETE 한 문장으로 지운다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("delete from RefreshTokenJpaEntity t where t.expiresAt <= :now")
-    fun deleteExpired(@Param("now") now: Instant): Int
+    @Query("delete from RefreshTokenJpaEntity t where t.expiresAt <= :time")
+    fun deleteExpired(@Param("time") time: Instant): Int
 }
+
+/** 회원의 토큰. 파라미터는 memberId 다. */
+private const val OF_MEMBER = "t.memberId = :memberId"
