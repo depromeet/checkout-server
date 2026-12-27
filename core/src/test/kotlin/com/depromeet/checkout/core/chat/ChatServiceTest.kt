@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
@@ -897,6 +898,7 @@ class ChatServiceTest {
 
     private fun reference(savedItemId: Long) = ChatAnswerReference(
         savedItemId,
+        ItemType.LINK,
         "제목",
         NOW,
         "https://example.com",

@@ -16,7 +16,12 @@ enum class ItemError(override val message: String, override val category: ErrorC
 
     /** 메모가 앞뒤 공백을 뺀 뒤 200자를 넘는다. */
     ITEM_MEMO_TOO_LONG("메모는 200자까지 쓸 수 있습니다.", ErrorCategory.BAD_REQUEST),
-    ITEM_SAVE_LIMIT_EXCEEDED("오늘 저장할 수 있는 개수를 모두 썼습니다.", ErrorCategory.TOO_MANY_REQUESTS),
+
+    /** 링크의 하루 한도나 이미지의 일주일 한도를 다 썼다. 다시 채워지는 때가 달라 문구에 기간을 적지 않는다. */
+    ITEM_SAVE_LIMIT_EXCEEDED("저장할 수 있는 개수를 모두 썼습니다.", ErrorCategory.TOO_MANY_REQUESTS),
+
+    /** 담을 이미지가 없다. 다른 회원이 올렸거나, 올리고 24시간이 지났거나, 담은 뒤 지운 이미지도 같다. */
+    ITEM_IMAGE_NOT_FOUND("이미지를 찾을 수 없습니다. 이미지를 다시 올려 주세요.", ErrorCategory.BAD_REQUEST),
 
     /** 정리 실패가 아니거나(정리 중 포함), 원문 접근 제한 실패, 정리 한도로 실패한 날과 같은 날. */
     ITEM_RETRY_NOT_ALLOWED("다시 정리할 수 없는 저장물입니다.", ErrorCategory.CONFLICT),

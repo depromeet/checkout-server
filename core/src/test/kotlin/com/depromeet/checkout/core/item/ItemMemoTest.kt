@@ -40,7 +40,7 @@ class ItemMemoTest {
             MemberConsentService(members),
             items,
             jobs,
-            ItemLimitSettings(20, 5, 5),
+            ItemLimitSettings(20, 5, 5, 50),
             ProcessingDeadline(Duration.ofMinutes(5)),
             MemberAccountService(members),
         )

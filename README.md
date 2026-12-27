@@ -24,7 +24,7 @@
 ## Project Status
 
 - **Current**: 프리런칭(12/12) 출시 뒤 운영 중. 범위는 [scope.md](docs/plan/scope.md). 같은 이미지를 app(api) · worker(작업 큐 · 스케줄러) 컨테이너 둘로 띄운다
-- **Planned**: 이미지 처리 · 저장소 추가
+- **Planned**: 이미지 AI 정리 · 여러 장 담기
 
 ## Tech Stack
 

@@ -6,7 +6,6 @@ import com.depromeet.checkout.core.link.LinkSites
 import com.depromeet.checkout.core.link.LinkSites.isUnder
 import com.depromeet.checkout.core.link.LinkUrl
 import com.depromeet.checkout.core.link.Platform
-import java.security.MessageDigest
 
 /**
  * 저장할 링크와 주소로 정하는 값. 원문에 접속하지 않는다.
@@ -38,7 +37,7 @@ data class SavedLink(
             return SavedLink(
                 originalUrl = url,
                 normalizedUrl = normalized,
-                normalizedUrlHash = sha256(normalized),
+                normalizedUrlHash = sha256(normalized.toByteArray()),
                 platform = platform,
                 collectLevel = when {
                     notRequested -> CollectLevel.LINK_MEMO
@@ -84,9 +83,6 @@ data class SavedLink(
         }
 
         private fun String.isTracking(): Boolean = lowercase().let { it.startsWith("utm_") || it in TRACKING_PARAMS }
-
-        private fun sha256(value: String): String =
-            MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
         private val DURATION = Regex("""(?:([0-9]{1,6})h)?(?:([0-9]{1,6})m)?(?:([0-9]{1,9})s)?""")
 

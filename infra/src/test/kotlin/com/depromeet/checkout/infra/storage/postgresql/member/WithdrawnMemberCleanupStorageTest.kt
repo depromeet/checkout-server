@@ -10,6 +10,9 @@ import com.depromeet.checkout.core.chat.ChatMessageRepository
 import com.depromeet.checkout.core.chat.ChatRepository
 import com.depromeet.checkout.core.chat.ChatWriteService
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.image.ImageFolder
+import com.depromeet.checkout.core.image.ImageKey
+import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.ItemLimitSettings
 import com.depromeet.checkout.core.item.ItemWriteService
 import com.depromeet.checkout.core.item.ProcessingDeadline
@@ -144,11 +147,15 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
     }
 
     private fun cleanup(): Int {
-        val items = itemWriteService(savedItemRepository)
+        val items = itemService(
+            savedItemRepository,
+            jobs = jobRepository,
+            writeService = itemWriteService(savedItemRepository),
+        )
         val chats = chatWriteService(chatRepository)
         return WithdrawnMemberCleanupService(
             memberRepository,
-            listOf(MemberRetentionExpiredListener(items::purge), MemberRetentionExpiredListener(chats::purge)),
+            listOf(items, MemberRetentionExpiredListener(chats::purge)),
             FixedClock(NOW.plus(Duration.ofDays(30)).plusSeconds(1)),
         ).deleteExpired()
     }
@@ -159,7 +166,7 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
             MemberConsentService(memberRepository),
             items,
             jobRepository,
-            ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
+            ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
             ProcessingDeadline(Duration.ofMinutes(5)),
             MemberAccountService(memberRepository),
         ),
@@ -183,7 +190,7 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
         )
     }
 
-    /** 저장물 둘(하나는 지움)과 대화 둘(하나는 지움)을 가진 회원. 남기는 표 말고는 모든 표에 행이 생긴다. */
+    /** 저장물 셋(링크 둘 중 하나는 지움, 이미지 하나)과 업로드만 한 이미지, 대화 둘(하나는 지움)을 가진 회원. 남기는 표 말고는 모든 표에 행이 생긴다. */
     private fun memberWithData(providerUserId: String): Long {
         val memberId = memberRepository.signUpAgreed(providerUserId, NOW)
         refreshTokenRepository.save(
@@ -194,6 +201,9 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
         savedItemRepository.delete(deletedItemId, NOW)
         val itemId = saveItem(memberId, "b")
         savedItemRepository.saveEmbedding(SavedItemEmbedding(itemId, memberId, floatArrayOf(1f), "model", 0, NOW))
+
+        savedItemRepository.insert(SavedItem.createImage(memberId, saveImage(memberId), memo = null, now = NOW))
+        saveImage(memberId)
 
         saveChat(memberId, deletedItemId).let { chatRepository.delete(it, NOW) }
         saveChat(memberId, itemId)
@@ -216,6 +226,12 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
         savedItemRepository.replaceKeywords(itemId, listOf("주제어"), NOW)
         checkNotNull(jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, NOW)))
         return itemId
+    }
+
+    private fun saveImage(memberId: Long): UUID {
+        val image = ItemImage(UUID.randomUUID(), memberId, ImageKey.create(ImageFolder.PHOTO), "c".repeat(64), NOW)
+        savedItemRepository.insertImage(image)
+        return image.id
     }
 
     private fun saveChat(memberId: Long, itemId: Long): Long {

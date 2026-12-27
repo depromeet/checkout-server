@@ -13,6 +13,7 @@ import com.depromeet.checkout.core.chat.ChatService
 import com.depromeet.checkout.core.chat.ChatWriteService
 import com.depromeet.checkout.core.chat.FakeChatAnswerRunner
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.item.itemService
@@ -91,6 +92,7 @@ class ChatScreenItemStorageTest : StorageTest() {
         val expected = listOf(
             ChatAnswerReference(
                 video,
+                ItemType.LINK,
                 "바뀐 제목",
                 NOW,
                 "https://youtu.be/abc?t=90",
@@ -100,6 +102,7 @@ class ChatScreenItemStorageTest : StorageTest() {
             ),
             ChatAnswerReference(
                 memo,
+                ItemType.LINK,
                 "릴스",
                 NOW,
                 "https://instagram.com/p/1",
@@ -107,7 +110,16 @@ class ChatScreenItemStorageTest : StorageTest() {
                 memoOnly = true,
                 deleted = false,
             ),
-            ChatAnswerReference(deleted, null, NOW, null, cited = false, memoOnly = false, deleted = true),
+            ChatAnswerReference(
+                deleted,
+                ItemType.LINK,
+                null,
+                NOW,
+                null,
+                cited = false,
+                memoOnly = false,
+                deleted = true,
+            ),
         )
         assertEquals(mapOf(answerId to expected), references())
     }
