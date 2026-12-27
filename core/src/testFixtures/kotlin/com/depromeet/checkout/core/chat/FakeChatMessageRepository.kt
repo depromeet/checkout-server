@@ -97,6 +97,13 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
 
     override fun failStale(chatId: Long): Int = failStaleWhere { it.chatId == chatId }
 
+    override fun purge(chatIds: Collection<Long>): Int {
+        val ids = messages.values.filter { it.chatId in chatIds }.map { it.id!! }
+        ids.forEach(messages::remove)
+        references.removeIf { it.chatMessageId in ids }
+        return ids.size
+    }
+
     private fun failStaleWhere(filter: (ChatMessage) -> Boolean): Int {
         val now = clock.instant()
         val stale = messages.values.filter {

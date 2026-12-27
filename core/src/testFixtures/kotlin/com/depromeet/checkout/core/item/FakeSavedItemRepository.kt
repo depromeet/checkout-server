@@ -281,4 +281,17 @@ class FakeSavedItemRepository : SavedItemRepository {
         update(id, { it.deletedAt == null && it.processStatus == ProcessStatus.FAILED }) {
             it.copy(processStatus = ProcessStatus.PENDING, failCode = null, updatedAt = now)
         }
+
+    override fun findIdsIncludingDeleted(memberId: Long): List<Long> =
+        items.values.filter { it.memberId == memberId }.map { it.id!! }
+
+    override fun purge(memberId: Long): Int {
+        val ids = findIdsIncludingDeleted(memberId)
+        ids.forEach {
+            items.remove(it)
+            keywords.remove(it)
+            embeddings.remove(it)
+        }
+        return ids.size
+    }
 }

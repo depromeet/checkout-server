@@ -33,6 +33,14 @@ interface ChatJpaRepository : JpaRepository<ChatJpaEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update ChatJpaEntity c set c.deletedAt = :now where c.id = :id and c.deletedAt is null")
     fun markDeleted(@Param("id") id: Long, @Param("now") now: Instant): Int
+
+    @Query("select c.id from ChatJpaEntity c where c.memberId = :memberId")
+    fun findIdsIncludingDeleted(@Param("memberId") memberId: Long): List<Long>
+
+    /** 회원의 모든 대화 행을 지운 것까지 없앤다. 탈퇴한 회원의 데이터를 지울 때만 쓴다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from ChatJpaEntity c where c.memberId = :memberId")
+    fun deleteAllOfMember(@Param("memberId") memberId: Long): Int
 }
 
 interface ChatMessageJpaRepository : JpaRepository<ChatMessageJpaEntity, Long> {
@@ -113,6 +121,10 @@ interface ChatMessageJpaRepository : JpaRepository<ChatMessageJpaEntity, Long> {
         nativeQuery = true,
     )
     fun failStaleInChat(@Param("chatId") chatId: Long, @Param("staleSeconds") staleSeconds: Long): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from ChatMessageJpaEntity m where m.chatId in :chatIds")
+    fun deleteByChatIds(@Param("chatIds") chatIds: Collection<Long>): Int
 }
 
 interface ChatMessageReferenceJpaRepository : JpaRepository<ChatMessageReferenceJpaEntity, ChatMessageReferenceId> {
@@ -121,6 +133,16 @@ interface ChatMessageReferenceJpaRepository : JpaRepository<ChatMessageReference
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from ChatMessageReferenceJpaEntity r where r.chatMessageId = :chatMessageId")
     fun deleteByChatMessage(@Param("chatMessageId") chatMessageId: Long): Int
+
+    /** 대화들의 모든 메시지의 관련 저장물을 지운다. 메시지 행으로 찾으므로 메시지보다 먼저 지운다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        delete from ChatMessageReferenceJpaEntity r
+        where r.chatMessageId in (select m.id from ChatMessageJpaEntity m where m.chatId in :chatIds)
+        """,
+    )
+    fun deleteByChatIds(@Param("chatIds") chatIds: Collection<Long>): Int
 
     fun findByChatMessageIdInOrderByChatMessageIdAscSortOrderAsc(
         chatMessageIds: Collection<Long>,

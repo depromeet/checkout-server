@@ -4,7 +4,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import java.time.Instant
 
 /**
- * 회원. 탈퇴해도 행을 지우지 않는다(30일 뒤 삭제는 #190).
+ * 회원. 탈퇴해도 행을 바로 지우지 않고, 30일이 지나면 지운다([WithdrawnMemberCleanupService]).
  * [termsAgreements] 는 약관 동의·철회 이력이고 쌓기만 한다. 더할 때는 [MemberRepository.appendTermsAgreements] 로 뒤에 붙인다.
  */
 data class Member(
@@ -137,7 +137,7 @@ data class Member(
      */
     fun aiTransferAgreed(): Boolean = TermsType.AI_TRANSFER in agreedCurrentTerms()
 
-    /** 탈퇴한 회원. 활성 회원만 탈퇴할 수 있다. 데이터는 지우지 않고 보관한다(PRD COMMON-04). */
+    /** 탈퇴한 회원. 활성 회원만 탈퇴할 수 있다. 데이터는 30일 보관한 뒤 지운다(PRD COMMON-04). */
     fun withdraw(now: Instant): Member {
         check(status == MemberStatus.ACTIVE) { "활성 회원만 탈퇴할 수 있다 id=$id status=$status" }
         return copy(status = MemberStatus.WITHDRAWN, withdrawnAt = now, updatedAt = now)
