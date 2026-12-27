@@ -84,8 +84,8 @@ fun itemService(
 }
 
 /** 이미 읽은 파일을 올린다. */
-fun ItemService.uploadImage(memberId: Long, content: ByteArray): ImageUploadResult =
-    uploadImage(memberId, content.size.toLong()) { content }
+fun ItemService.uploadImage(memberId: Long, content: ByteArray, originalHash: String? = null): ImageUploadResult =
+    uploadImage(memberId, content.size.toLong(), originalHash) { content }
 
 /** 가짜 구현으로 조립한 채팅 검색 [ItemSearchService]. */
 fun itemSearchService(

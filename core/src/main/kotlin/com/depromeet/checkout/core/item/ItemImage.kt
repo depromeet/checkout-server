@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.image.ImageKey
 import java.time.Duration
 import java.time.Instant
@@ -14,7 +16,7 @@ data class ItemImage(
     val id: UUID,
     val memberId: Long,
     val key: ImageKey,
-    /** 파일 내용의 SHA-256 (16진수 64자). 같으면 같은 이미지다. */
+    /** 줄이기 전 원본의 SHA-256 (16진수 소문자 64자). 화면이 보내지 않았으면 올린 파일의 것이다. 같으면 같은 이미지다. */
     val contentHash: String,
     val createdAt: Instant,
 ) {
@@ -27,6 +29,12 @@ data class ItemImage(
 
         /** 업로드만 하고 저장하지 않은 이미지의 파일을 지우기까지의 시간. 기한 직전에 저장하는 요청과 겹치지 않게 1시간 더 둔다. */
         val REMOVE_UNSAVED_AFTER: Duration = KEEP_UNSAVED.plusHours(1)
+
+        private val HASH_PATTERN = Regex("[0-9a-f]{64}")
+
+        /** 화면이 보낸 SHA-256 을 소문자로 맞춘다. 16진수 64자가 아니면 400 INVALID_INPUT. */
+        fun checkHash(value: String): String = value.lowercase().takeIf(HASH_PATTERN::matches)
+            ?: throw AppException(CommonError.INVALID_INPUT, "originalHash 형식이 아니다: length=${value.length}")
     }
 }
 

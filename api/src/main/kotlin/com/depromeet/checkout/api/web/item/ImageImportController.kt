@@ -36,8 +36,9 @@ class ImageImportController(private val itemService: ItemService) {
             "올림(가로/28) × 올림(세로/28)이 4,784 이하여야 한다. " +
             "세로가 가로의 3배를 넘으면 대신 가로 1,440px · 세로 8,000px 이하다. " +
             "서버는 줄이지 않으므로 줄여서 올린다. " +
+            "같은 이미지인지는 줄이기 전 원본의 SHA-256(originalHash)으로 비교하고, 없으면 올린 파일로 비교한다. " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, " +
-            "400 IMAGE_UNSUPPORTED_TYPE · IMAGE_TOO_LARGE · INVALID_INPUT(file 없음), " +
+            "400 IMAGE_UNSUPPORTED_TYPE · IMAGE_TOO_LARGE · INVALID_INPUT(file 없음, originalHash 형식이 틀림), " +
             "413 IMAGE_TOO_LARGE(요청 본문이 11MB 를 넘음), 503 IMAGE_RATE_LIMITED · IMAGE_UNAVAILABLE.",
     )
     @ApiResponses(
@@ -48,8 +49,12 @@ class ImageImportController(private val itemService: ItemService) {
     fun upload(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @RequestPart file: MultipartFile,
+        @Parameter(description = "줄이기 전 원본 파일의 SHA-256. 16진수 64자이고 대문자도 받는다")
+        @RequestPart(required = false) originalHash: String?,
     ): ResponseEntity<ApiResponse<ImageUploadResponse>> {
-        val response = ImageUploadResponse.from(itemService.uploadImage(memberId, file.size, file::getBytes))
+        val response = ImageUploadResponse.from(
+            itemService.uploadImage(memberId, file.size, originalHash, file::getBytes),
+        )
         return ResponseEntity.status(response.alreadySaved.toStatus()).body(ApiResponse(response))
     }
 

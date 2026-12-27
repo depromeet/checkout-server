@@ -117,6 +117,22 @@ class ImageImportTest {
     }
 
     @Test
+    fun `originalHash 가 같으면 파일이 달라도 이미 담은 이미지이고 형식이 틀리면 400 INVALID_INPUT 이다`() {
+        val hash = "a".repeat(64)
+        val uploaded = upload(pngBytes(seed = 1), originalHash = hash)
+        assertEquals(201, uploaded.statusCode(), uploaded.body())
+        save(Regex("\"imageId\":\"([^\"]+)\"").find(uploaded.body())!!.groupValues[1])
+
+        val again = upload(pngBytes(seed = 2), originalHash = hash)
+        assertEquals(200, again.statusCode(), again.body())
+        assertContains(again.body(), "\"alreadySaved\":true")
+
+        val invalid = upload(pngBytes(seed = 3), originalHash = "x")
+        assertEquals(400, invalid.statusCode(), invalid.body())
+        assertContains(invalid.body(), "\"code\":\"INVALID_INPUT\"")
+    }
+
+    @Test
     fun `없는 이미지를 담으면 400 ITEM_IMAGE_NOT_FOUND 다`() {
         val response = save(UUID.randomUUID().toString())
 
@@ -129,8 +145,12 @@ class ImageImportTest {
             .POST(BodyPublishers.ofString("""{"imageId":"$imageId","memo":"메모"}""")),
     )
 
-    private fun upload(content: ByteArray, name: String = "file"): HttpResponse<String> {
-        val head = "--$BOUNDARY\r\nContent-Disposition: form-data; name=\"$name\"; filename=\"a.png\"\r\n" +
+    /** 브라우저의 `FormData` 처럼 글자 칸에는 Content-Type 을 넣지 않는다. */
+    private fun upload(content: ByteArray, name: String = "file", originalHash: String? = null): HttpResponse<String> {
+        val hashPart = originalHash?.let {
+            "--$BOUNDARY\r\nContent-Disposition: form-data; name=\"originalHash\"\r\n\r\n$it\r\n"
+        }.orEmpty()
+        val head = "$hashPart--$BOUNDARY\r\nContent-Disposition: form-data; name=\"$name\"; filename=\"a.png\"\r\n" +
             "Content-Type: image/png\r\n\r\n"
         val body = head.toByteArray() + content + "\r\n--$BOUNDARY--\r\n".toByteArray()
         return send(

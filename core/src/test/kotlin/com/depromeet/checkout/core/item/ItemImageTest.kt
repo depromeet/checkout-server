@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.image.FakeImageStorage
 import com.depromeet.checkout.core.image.ImageError
 import com.depromeet.checkout.core.image.ImageUpload
@@ -201,6 +202,48 @@ class ItemImageTest {
         save(upload())
 
         assertIs<ImageUploadResult.Uploaded>(service.uploadImage(otherId, pngBytes()))
+    }
+
+    @Test
+    fun `줄인 파일이 달라도 원본 해시가 같으면 이미 담은 저장물을 준다`() {
+        val saved = save(upload(seed = 1, originalHash = HASH))
+
+        val result = service.uploadImage(memberId, pngBytes(seed = 2), HASH.uppercase())
+
+        assertEquals(ImageUploadResult.AlreadySaved(saved.card.itemId), result)
+        assertEquals(1, images.files.size)
+    }
+
+    @Test
+    fun `줄인 파일이 같아도 원본 해시가 다르면 다른 이미지로 올린다`() {
+        save(upload(originalHash = HASH))
+
+        assertIs<ImageUploadResult.Uploaded>(service.uploadImage(memberId, pngBytes(), "b".repeat(64)))
+    }
+
+    @Test
+    fun `원본 해시가 같아도 다른 회원이 담은 이미지는 새로 올린다`() {
+        save(upload(originalHash = HASH))
+
+        assertIs<ImageUploadResult.Uploaded>(service.uploadImage(otherId, pngBytes(), HASH))
+    }
+
+    @Test
+    fun `원본 해시가 이미 담은 이미지와 같아도 올린 파일의 형식을 검사한다`() {
+        save(upload(originalHash = HASH))
+
+        val error = rejected { service.uploadImage(memberId, "글".toByteArray(), HASH) }
+
+        assertEquals(ImageError.IMAGE_UNSUPPORTED_TYPE, error)
+    }
+
+    @Test
+    fun `원본 해시가 16진수 64자가 아니면 파일을 읽지 않고 거절한다`() {
+        listOf("", HASH.drop(1), HASH + "a", "g".repeat(64)).forEach { hash ->
+            val error = rejected { service.uploadImage(memberId, 1, hash) { error("읽지 않는다") } }
+
+            assertEquals(CommonError.INVALID_INPUT, error, hash)
+        }
     }
 
     @Test
@@ -445,14 +488,17 @@ class ItemImageTest {
         service.summaries(listOf(itemId)).getValue(itemId).title,
     )
 
-    private fun upload(seed: Int = 0): UUID =
-        assertIs<ImageUploadResult.Uploaded>(service.uploadImage(memberId, pngBytes(seed = seed))).imageId
+    private fun upload(seed: Int = 0, originalHash: String? = null): UUID = assertIs<ImageUploadResult.Uploaded>(
+        service.uploadImage(memberId, pngBytes(seed = seed), originalHash),
+    ).imageId
 
     private fun save(imageId: UUID, memo: String? = null) = service.saveImage(memberId, imageId.toString(), memo)
 
     private fun rejected(block: () -> Unit) = assertFailsWith<AppException> { block() }.errorCode
 
     companion object {
+        private val HASH = "a".repeat(64)
+
         /** 한국 시간 2026-12-23(수) 12:00. */
         private val NOW = Instant.parse("2026-12-23T03:00:00Z")
         private val NEXT_MONDAY = Instant.parse("2026-12-27T15:00:00Z")

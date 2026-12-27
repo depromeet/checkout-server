@@ -73,14 +73,22 @@ class ItemService(
      * 기록을 먼저 남기고 파일을 올린다. 올리다 실패해도 기록이 남아 정리 예약 작업([removeImages])이 치운다. 반대로 하면 아무도 모르는 파일이 남는다.
      *
      * 여러 장이 동시에 와도 메모리가 넘치지 않게, 자리를 얻은 뒤에 [read] 로 파일을 읽는다([ImageUploadMemory]). [bytes] 는 파일 크기다.
+     *
+     * 화면이 이미지를 줄여 올리면 같은 사진도 기기마다 파일이 달라진다. 그래서 줄이기 전 원본의 해시([originalHash])를 받으면 그 값으로 비교한다.
      */
-    fun uploadImage(memberId: Long, bytes: Long, read: () -> ByteArray): ImageUploadResult {
+    fun uploadImage(
+        memberId: Long,
+        bytes: Long,
+        originalHash: String? = null,
+        read: () -> ByteArray,
+    ): ImageUploadResult {
         consentService.requireAiTransferAllowed(memberId)
+        val checkedOriginalHash = originalHash?.let(ItemImage::checkHash)
         ImageUpload.checkSize(bytes)
         return uploadMemory.use(bytes) {
             val content = read()
             val file = ImageUpload.check(content)
-            val hash = sha256(content)
+            val hash = checkedOriginalHash ?: sha256(content)
             val saved = savedItemRepository.findActiveByImageHash(memberId, hash)
             if (saved != null) return@use ImageUploadResult.AlreadySaved(saved.id!!)
             val image = ItemImage(
