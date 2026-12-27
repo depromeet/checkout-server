@@ -7,10 +7,10 @@ set -euo pipefail
 sarif="${1:-}"
 [[ -f "$sarif" ]] || { echo "SARIF 파일이 없다: $sarif" >&2; exit 1; }
 
-# 결과(results)가 가리키는 규칙만 센다. 한 줄에 심각도 · ID · 패키지 · 버전 · 고친 버전을 탭으로 나눈다.
+# 결과(results)가 가리키는 규칙만 센다. 취약점이 없으면 Grype 가 rules 를 넣지 않아 빈 목록으로 읽는다. 한 줄에 심각도 · ID · 패키지 · 버전 · 고친 버전을 탭으로 나눈다.
 rows=$(jq -r '
   .runs[0] as $run
-  | ($run.tool.driver.rules | map({key: .id, value: .help.text}) | from_entries) as $help
+  | (($run.tool.driver.rules // []) | map({key: .id, value: .help.text}) | from_entries) as $help
   | [$run.results[].ruleId] | unique[]
   | ($help[.] // "") as $t
   | def field($name): ($t | capture("(?m)^" + $name + ": (?<v>.*)$").v // "-");

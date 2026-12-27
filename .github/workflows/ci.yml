@@ -213,12 +213,15 @@ jobs:
           output-file: grype.sarif
           config: .grype.yaml
 
+      # 결과를 보여 주기만 하는 단계라 실패해도 이미지 푸시 · 배포를 막지 않는다. Critical 은 위 검사 단계가 막는다.
       - name: 취약점 검사 요약
         if: ${{ !cancelled() && hashFiles('grype.sarif') != '' }}
+        continue-on-error: true
         run: scripts/ci/grype-summary.sh grype.sarif >> "$GITHUB_STEP_SUMMARY"
 
       - name: 취약점 검사 결과를 Security 탭에
         if: ${{ !cancelled() && hashFiles('grype.sarif') != '' }}
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: grype.sarif
@@ -431,12 +434,15 @@ jobs:
           output-file: grype.sarif
           config: .grype.yaml
 
+      # 결과를 보여 주기만 하는 단계라 실패해도 이미지 푸시 · 배포를 막지 않는다. Critical 은 위 검사 단계가 막는다.
       - name: 취약점 검사 요약
         if: ${{ !cancelled() && hashFiles('grype.sarif') != '' }}
+        continue-on-error: true
         run: scripts/ci/grype-summary.sh grype.sarif >> "$GITHUB_STEP_SUMMARY"
 
       - name: 취약점 검사 결과를 Security 탭에
         if: ${{ !cancelled() && hashFiles('grype.sarif') != '' }}
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: grype.sarif

@@ -42,6 +42,13 @@ JSON
 out=$("$script" "$work/none.sarif")
 expect_line "$out" "고친 버전이 있는 취약점 없음" "결과 없음"
 
+# Grype 는 찾은 취약점이 없으면 rules 를 아예 넣지 않는다.
+cat >"$work/no-rules.sarif" <<'JSON'
+{"runs":[{"tool":{"driver":{"name":"grype"}},"results":[]}]}
+JSON
+out=$("$script" "$work/no-rules.sarif") || fail "rules 가 없어도 성공해야 함"
+expect_line "$out" "고친 버전이 있는 취약점 없음" "rules 없음"
+
 ! "$script" "$work/missing.sarif" >/dev/null 2>&1 || fail "파일이 없으면 실패해야 함"
 
 if ((failures > 0)); then
