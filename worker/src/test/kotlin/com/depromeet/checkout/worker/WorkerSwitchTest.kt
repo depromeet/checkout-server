@@ -34,6 +34,7 @@ import com.depromeet.checkout.core.job.TEST_PROCESSING_JOB_SETTINGS
 import com.depromeet.checkout.core.job.processingJobService
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.member.WithdrawnMemberCleanupService
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.signUpAgreed
 import com.depromeet.checkout.core.metric.BehaviorEventName
@@ -49,6 +50,7 @@ import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
 import com.depromeet.checkout.worker.schedule.ProcessingDeadlineScheduler
 import com.depromeet.checkout.worker.schedule.RefreshTokenCleanupScheduler
 import com.depromeet.checkout.worker.schedule.SchedulingConfig
+import com.depromeet.checkout.worker.schedule.WithdrawnMemberCleanupScheduler
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
@@ -75,6 +77,7 @@ class WorkerSwitchTest {
         AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
         clock,
     )
+    private val withdrawnMemberCleanupService = WithdrawnMemberCleanupService(memberRepository, emptyList(), clock)
     private val savedItems = FakeSavedItemRepository()
     private val deadlineMembers = FakeMemberRepository()
     private val deadlineJobs = FakeProcessingJobRepository { savedItems.findById(it)?.memberId }
@@ -185,7 +188,7 @@ class WorkerSwitchTest {
         val expired = refreshTokenRepository.save(
             RefreshToken.create(1, "a".repeat(64), UUID.randomUUID(), clock.instant()),
         )
-        clock.advance(RefreshToken.VALIDITY)
+        clock.advance(RefreshToken.VALIDITY.plus(TokenService.EXPIRED_RETENTION))
         val live = refreshTokenRepository.save(
             RefreshToken.create(1, "b".repeat(64), UUID.randomUUID(), clock.instant()),
         )
@@ -223,6 +226,13 @@ class WorkerSwitchTest {
     }
 
     @Test
+    fun `SCHEDULER_ENABLED 가 false 면 탈퇴 회원 삭제 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(WithdrawnMemberCleanupScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
     fun `SCHEDULER_ENABLED 가 true 면 업로드만 하고 저장하지 않은 이미지를 정한 시각에 지운다`() {
         deadlineItemService.uploadImage(deadlineMembers.signUpAgreed("image"), pngBytes())
         clock.advance(Duration.ofHours(26))
@@ -230,6 +240,20 @@ class WorkerSwitchTest {
         context("scheduler.enabled" to "true", "item.image.cleanup-cron" to "* * * * * *").use {
             awaitUntil { images.files.isEmpty() }
         }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 탈퇴한 지 30일이 지난 회원을 정해진 시각에 지운다`() {
+        val withdrawnId = memberRepository.signUpAgreed("kakao-withdrawn", clock.instant())
+        memberRepository.withdraw(memberRepository.findById(withdrawnId)!!.withdraw(clock.instant()))
+        val activeId = memberRepository.signUpAgreed("kakao-active", clock.instant())
+        clock.advance(Duration.ofDays(30).plusSeconds(1))
+
+        context("scheduler.enabled" to "true", "member.withdrawn-member-cleanup-cron" to "* * * * * *").use {
+            awaitUntil { memberRepository.findById(withdrawnId) == null }
+        }
+
+        assertNotNull(memberRepository.findById(activeId))
     }
 
     private fun context(vararg properties: Pair<String, String>): AnnotationConfigApplicationContext =
@@ -240,6 +264,7 @@ class WorkerSwitchTest {
                 "job.republish-interval" to "PT1H",
                 "auth.expired-refresh-token-cleanup-interval" to "PT1H",
                 "metric.expired-behavior-event-cleanup-interval" to "PT1H",
+                "member.withdrawn-member-cleanup-cron" to "-",
                 "chat.answer-concurrency" to "2",
                 "chat.stale-answer-check-interval" to "PT1H",
                 "item.processing-deadline-check-interval" to "PT1H",
@@ -250,6 +275,7 @@ class WorkerSwitchTest {
             registerBean(FakeJobQueue::class.java, Supplier { jobQueue })
             registerBean(TokenService::class.java, Supplier { tokenService })
             registerBean(ChatAnswerService::class.java, Supplier { chatAnswerService })
+            registerBean(WithdrawnMemberCleanupService::class.java, Supplier { withdrawnMemberCleanupService })
             registerBean(BehaviorEventService::class.java, Supplier { behaviorEventService })
             registerBean(ItemService::class.java, Supplier { deadlineItemService })
             register(
@@ -262,6 +288,7 @@ class WorkerSwitchTest {
                 BehaviorEventCleanupScheduler::class.java,
                 ProcessingDeadlineScheduler::class.java,
                 ItemImageCleanupScheduler::class.java,
+                WithdrawnMemberCleanupScheduler::class.java,
             )
             refresh()
         }

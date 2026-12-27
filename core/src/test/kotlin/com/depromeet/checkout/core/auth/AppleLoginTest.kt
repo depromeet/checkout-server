@@ -21,6 +21,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
@@ -193,6 +194,40 @@ class AppleLoginTest {
     }
 
     @Test
+    fun `연결을 끊은 뒤 새로 한 로그인은 알림이 늦게 오거나 다시 와도 남긴다`() {
+        val memberId = signedUp()
+        loginAt(NOW.plusSeconds(60))
+
+        repeat(2) { notify(AppleNotificationType.CONSENT_REVOKED, occurredAt = NOW.plusSeconds(30)) }
+
+        assertEquals(listOf(NOW.plusSeconds(60)), refreshTokenRepository.findAll(memberId).map { it.issuedAt })
+    }
+
+    @Test
+    fun `연결을 끊기 전에 한 로그인은 그 뒤에 재발급했어도 지운다`() {
+        apple.register("signup", "apple-signup", TOKEN)
+        val login = authService.login(AuthProvider.APPLE, web("signup"))
+        tokenServiceAt(NOW.plusSeconds(60)).reissue(login.tokens.refreshToken)
+
+        notify(AppleNotificationType.CONSENT_REVOKED, occurredAt = NOW.plusSeconds(30))
+
+        assertEquals(emptyList(), refreshTokenRepository.findAll(login.memberId))
+    }
+
+    @Test
+    fun `끊기 전에 받은 토큰이 만료된 뒤에 알림이 와도 끊기 전에 한 로그인을 지운다`() {
+        apple.register("signup", "apple-signup", TOKEN)
+        val login = authService.login(AuthProvider.APPLE, web("signup"))
+        val revokedAt = NOW.plus(Duration.ofDays(13))
+        tokenServiceAt(revokedAt.plusSeconds(60)).reissue(login.tokens.refreshToken)
+        tokenServiceAt(NOW.plus(RefreshToken.VALIDITY)).deleteExpiredRefreshTokens()
+
+        notify(AppleNotificationType.CONSENT_REVOKED, occurredAt = revokedAt)
+
+        assertEquals(emptyList(), refreshTokenRepository.findAll(login.memberId))
+    }
+
+    @Test
     fun `애플 계정을 지웠다는 알림이면 탈퇴시키고 모든 기기에서 로그아웃하고 애플 토큰을 지운다`() {
         val memberId = signedUp()
         authService.login(AuthProvider.APPLE, web("signup"))
@@ -278,8 +313,27 @@ class AppleLoginTest {
         }
     }
 
-    private fun notify(type: AppleNotificationType) {
-        apple.registerNotification("payload", AppleNotification(type, "apple-signup"))
+    private fun loginAt(time: Instant) = authService(
+        listOf(FakeOAuthClient(), apple),
+        memberRepository,
+        refreshTokenRepository,
+        clockAt(time),
+        events,
+        withdrawalReasons,
+    ).login(AuthProvider.APPLE, web("signup"))
+
+    private fun tokenServiceAt(time: Instant) = TokenService(
+        memberRepository,
+        refreshTokenRepository,
+        FakeAccessTokenIssuer(),
+        AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+        clockAt(time),
+    )
+
+    private fun clockAt(time: Instant) = Clock.fixed(time, ZoneOffset.UTC)
+
+    private fun notify(type: AppleNotificationType, occurredAt: Instant? = null) {
+        apple.registerNotification("payload", AppleNotification(type, "apple-signup", occurredAt))
         authService.receiveAppleNotification("payload")
     }
 

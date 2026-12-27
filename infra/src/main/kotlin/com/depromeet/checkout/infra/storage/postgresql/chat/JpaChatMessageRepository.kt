@@ -89,6 +89,13 @@ class JpaChatMessageRepository(
     @Transactional
     override fun failStale(chatId: Long): Int = messageJpaRepository.failStaleInChat(chatId, STALE_SECONDS)
 
+    @Transactional
+    override fun purge(chatIds: Collection<Long>): Int {
+        if (chatIds.isEmpty()) return 0
+        referenceJpaRepository.deleteByChatIds(chatIds)
+        return messageJpaRepository.deleteByChatIds(chatIds)
+    }
+
     companion object {
         private val COUNTED = listOf(ChatMessageStatus.DONE, ChatMessageStatus.GENERATING)
         private val STALE_SECONDS = ChatAnswerService.STALE_AFTER.toSeconds()

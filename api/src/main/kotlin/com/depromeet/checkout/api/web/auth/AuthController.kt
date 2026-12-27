@@ -55,7 +55,7 @@ class AuthController(private val authService: AuthService, private val tokenServ
 
     @Operation(
         summary = "애플 서버 알림",
-        description = "애플 서버가 부른다. 웹 · 앱은 부르지 않는다. 사용자가 애플에서 연결만 끊으면 그 회원을 로그아웃시키고, " +
+        description = "애플 서버가 부른다. 웹 · 앱은 부르지 않는다. 사용자가 애플에서 연결만 끊으면 끊기 전에 한 로그인을 모두 로그아웃시키고, " +
             "애플 계정을 지우면 탈퇴시킨다. 탈퇴 사유는 남기지 않는다. " +
             "받으면 본문 없이 200 이다. 애플은 200 이 아니면 같은 알림을 다시 보낸다. " +
             "애플이 서명한 알림이 아니면 400 AUTH_INVALID_OAUTH_CODE.",

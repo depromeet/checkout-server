@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
+import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
@@ -16,6 +17,9 @@ import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.core.member.signUpAgreed
 import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,6 +27,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ItemSaveTest {
     private val clock = FixedClock(NOW)
     private val members = FakeMemberRepository()
@@ -66,6 +71,16 @@ class ItemSaveTest {
 
         assertFalse(result.alreadySaved)
         assertEquals(JobStatus.PENDING, jobs.all().single().status)
+    }
+
+    @Test
+    fun `발행 실패 로그는 원인이 AppException 이면 에러 코드 이름을 남긴다`(output: CapturedOutput) {
+        queue.publishFailure = AppException(LlmError.LLM_UNAVAILABLE, "status=503")
+
+        val result = service.save(memberId, "https://example.com/a", null)
+
+        val line = output.out.lines().single { "작업 발행 실패" in it }
+        assertTrue(line.endsWith("savedItemId=${result.card.itemId}, cause=LLM_UNAVAILABLE"), line)
     }
 
     @Test

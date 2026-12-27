@@ -337,4 +337,17 @@ class JpaSavedItemRepository(
     override fun deleteImage(id: UUID) {
         imageJpaRepository.deleteRow(id)
     }
+
+    override fun findImagesOf(memberId: Long): List<ItemImage> =
+        imageJpaRepository.findByMemberId(memberId).map { it.toDomain() }
+
+    override fun findIdsIncludingDeleted(memberId: Long): List<Long> =
+        savedItemJpaRepository.findIdsIncludingDeleted(memberId)
+
+    @Transactional
+    override fun purge(memberId: Long): Int {
+        keywordJpaRepository.deleteAllOfMember(memberId)
+        embeddingJpaRepository.deleteAllOfMember(memberId)
+        return savedItemJpaRepository.deleteAllOfMember(memberId)
+    }
 }

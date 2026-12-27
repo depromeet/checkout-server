@@ -211,6 +211,13 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { checkNotNull(it.completedAt) { "실패한 작업은 끝난 시각이 있다" } } }
 
+    @Synchronized
+    override fun purge(savedItemIds: Collection<Long>): Int {
+        val ids = jobs.values.filter { it.savedItemId in savedItemIds }.map { it.id!! }
+        ids.forEach(jobs::remove)
+        return ids.size
+    }
+
     private fun ProcessingJob.isReclassify() = jobType == JobType.ANALYZE && reason == JobReason.CATEGORY_CHANGED
 
     private fun ProcessingJob.isRunningAttempt(attempt: Int) = status == JobStatus.RUNNING && attemptCount == attempt

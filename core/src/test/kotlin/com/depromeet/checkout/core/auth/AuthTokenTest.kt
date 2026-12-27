@@ -374,28 +374,25 @@ class AuthTokenTest {
     }
 
     @Test
-    fun `만료된 리프레시 토큰만 지우고 만료 전인 토큰은 폐기 여부와 상관없이 남긴다`() {
+    fun `만료되고 7일이 지난 리프레시 토큰만 지우고 그 전인 토큰은 폐기 여부와 상관없이 남긴다`() {
         val expired = login("expired")
         val expiredRevoked = login("expired-revoked")
         tokenService.reissue(expiredRevoked.tokens.refreshToken)
-        val validityEnd = NOW.plus(RefreshToken.VALIDITY)
-        val beforeEnd = validityEnd.minusSeconds(60)
-        val live = authServiceAt(
-            beforeEnd,
-        ).login(AuthProvider.KAKAO, OAuthAuthorization.Web(register("live"), REDIRECT_URI))
-        val liveRevoked = authServiceAt(beforeEnd).login(
-            AuthProvider.KAKAO,
-            OAuthAuthorization.Web(register("live-revoked"), REDIRECT_URI),
-        )
-        tokenServiceAt(beforeEnd).reissue(liveRevoked.tokens.refreshToken)
+        val later = NOW.plusSeconds(60)
+        val kept = authServiceAt(later)
+            .login(AuthProvider.KAKAO, OAuthAuthorization.Web(register("kept"), REDIRECT_URI))
+        val keptRevoked = authServiceAt(later)
+            .login(AuthProvider.KAKAO, OAuthAuthorization.Web(register("kept-revoked"), REDIRECT_URI))
+        tokenServiceAt(later).reissue(keptRevoked.tokens.refreshToken)
 
-        val deleted = tokenServiceAt(validityEnd).deleteExpiredRefreshTokens()
+        val deleted = tokenServiceAt(NOW.plus(RefreshToken.VALIDITY).plus(Duration.ofDays(7)))
+            .deleteExpiredRefreshTokens()
 
         assertEquals(3, deleted)
         assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(expired.tokens.refreshToken)))
         assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(expiredRevoked.tokens.refreshToken)))
-        assertActive(live.tokens.refreshToken)
-        assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(liveRevoked.tokens.refreshToken))?.revokedAt)
+        assertActive(kept.tokens.refreshToken)
+        assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(keptRevoked.tokens.refreshToken))?.revokedAt)
     }
 
     @Test
@@ -566,7 +563,7 @@ class AuthTokenTest {
         val web = login()
         val share = tokenService.issueShareSession(web.tokens.refreshToken)
         val nextShare = tokenServiceAt(NOW.plus(Duration.ofDays(10))).reissue(share.refreshToken)
-        val afterWebExpiry = tokenServiceAt(NOW.plus(RefreshToken.VALIDITY))
+        val afterWebExpiry = tokenServiceAt(NOW.plus(RefreshToken.VALIDITY).plus(TokenService.EXPIRED_RETENTION))
 
         afterWebExpiry.deleteExpiredRefreshTokens()
 

@@ -11,6 +11,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -396,6 +397,19 @@ class ProcessingJobServiceTest {
         val next = jobRepository.all().takeLast(2)
         assertEquals(next.map { it.id }, jobQueue.published)
         assertTrue(next.all { statusOf(it) == JobStatus.QUEUED })
+    }
+
+    @Test
+    fun `메시지를 지우지 못해도 실패 후처리와 실패로 끝낸 로그는 남는다`(output: CapturedOutput) {
+        val job = publishedJob()
+        handler.failure = jobFailure("LINK_BLOCKED", retryable = false)
+        jobQueue.deleteFailure = IllegalStateException("큐 장애")
+
+        assertFailsWith<IllegalStateException> { service.process(jobQueue.receive(1).single()) }
+
+        assertEquals(JobStatus.FAILED, statusOf(job))
+        assertEquals(listOf(job.id!! to "LINK_BLOCKED"), handler.failed)
+        output.lineWith("작업 실패로 끝낸다")
     }
 
     @Test

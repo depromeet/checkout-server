@@ -26,6 +26,8 @@ class ItemImageJpaEntity(
 )
 
 interface ItemImageJpaRepository : JpaRepository<ItemImageJpaEntity, UUID> {
+    fun findByMemberId(memberId: Long): List<ItemImageJpaEntity>
+
     /** 없는 행이어도 오류가 아니다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from ItemImageJpaEntity i where i.id = :id")

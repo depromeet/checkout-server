@@ -31,6 +31,7 @@ class AppleConfiguration {
             "APPLE_KEY_ID".takeIf { properties.keyId.isBlank() },
             "APPLE_PRIVATE_KEY".takeIf { signingKey == null },
             "APPLE_WEB_CLIENT_ID".takeIf { properties.webClientId.isBlank() },
+            "APPLE_APP_ID".takeIf { properties.appId.isBlank() },
             "APPLE_ALLOWED_REDIRECT_URIS".takeIf { !properties.hasAllowedRedirectUri() },
             "CREDENTIAL_ENCRYPTION_KEY".takeIf { cipher == null },
         )

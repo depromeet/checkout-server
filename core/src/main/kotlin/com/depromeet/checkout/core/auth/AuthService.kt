@@ -65,7 +65,8 @@ class AuthService(
 
     /**
      * 애플 서버 알림을 처리한다. [payload] 는 애플이 서명한 JWT 다.
-     * 사용자가 애플에서 우리 앱 연결만 끊었으면 그 회원을 모든 기기에서 로그아웃시킨다. 다시 로그인해 이어 쓸 수 있어 탈퇴시키지 않는다.
+     * 사용자가 애플에서 우리 앱 연결만 끊었으면 끊기 전에 한 로그인을 모든 기기에서 지운다. 다시 로그인해 이어 쓸 수 있어 탈퇴시키지 않는다.
+     * 알림이 늦게 오거나 다시 와도 끊은 뒤에 새로 한 로그인은 남긴다. 끊은 시각을 알 수 없으면 모두 지운다.
      * 애플 계정을 지웠으면 다시 로그인할 방법이 없어 탈퇴시킨다([withdrawByAppleAccountDeletion]). 탈퇴했거나 모르는 사용자의 알림은 무시한다.
      * 우리가 탈퇴 때 연결을 끊어도 애플이 알림을 보내고, 같은 알림이 여러 번 올 수 있어 몇 번 와도 결과가 같다.
      */
@@ -73,7 +74,12 @@ class AuthService(
         val notification = appleClient().readNotification(payload)
         val memberId = memberRepository.findActiveCredential(AuthProvider.APPLE, notification.providerUserId)?.memberId
         if (memberId != null && notification.type == AppleNotificationType.CONSENT_REVOKED) {
-            val deleted = tokenService.logoutAll(memberId)
+            val occurredAt = notification.occurredAt
+            val deleted = if (occurredAt == null) {
+                tokenService.logoutAll(memberId)
+            } else {
+                tokenService.logoutStartedBefore(memberId, occurredAt)
+            }
             log.info("애플 알림으로 회원을 로그아웃시켰다: vendorType={}, memberId={}, count={}", notification.type, memberId, deleted)
             return
         }
@@ -101,10 +107,10 @@ class AuthService(
 
     /**
      * 탈퇴한다(A-8). 제공자 연결을 끊고, 회원을 탈퇴 상태로 바꾸며 로그인 수단을 끊고, 회원의 리프레시 토큰을 모두 지운다.
-     * 데이터는 지우지 않고 보관한다(PRD COMMON-04, 30일 뒤 삭제는 후속). 끊은 제공자 계정으로 다시 로그인하면 새 회원이 된다.
+     * 데이터는 지우지 않고 보관한다. 30일이 지나면 예약 작업이 지운다(PRD COMMON-04, `WithdrawnMemberCleanupService`). 끊은 제공자 계정으로 다시 로그인하면 새 회원이 된다.
      *
      * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 카카오 연결 끊기가 실패하면 아무것도 바꾸지 않고 실패해 다시 요청할 수 있다.
-     * 애플은 연결 끊기가 실패해도 탈퇴시키고, 나중에 끊을 수 있게 애플 토큰을 남긴다([unlinkOrKeepToken]).
+     * 애플은 연결 끊기가 실패해도 탈퇴시키고, 나중에 끊을 수 있게 애플 토큰을 남긴다([unlinkOrKeepToken]). 30일 뒤 위 예약 작업이 함께 지운다.
      * 그다음 회원 · 로그인 수단 · 리프레시 토큰은 [MemberWithdrawalService] 가 한 트랜잭션으로 커밋한다. 저장이 실패하면 모두 되돌아가고,
      * 다시 요청할 때 제공자가 이미 끊긴 계정으로 답하면 구현은 이를 성공으로 본다.
      * 같은 회원의 탈퇴가 동시에 오면 회원 행의 조건부 갱신으로 하나만 저장하고, 늦은 쪽은 이벤트와 사유 없이 성공으로 끝낸다.

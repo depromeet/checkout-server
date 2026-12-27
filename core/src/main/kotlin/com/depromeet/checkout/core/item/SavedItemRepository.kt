@@ -184,4 +184,18 @@ interface SavedItemRepository {
 
     /** 이미지 기록을 지운다. 파일을 먼저 지우고 부른다. 없으면 아무것도 하지 않는다. */
     fun deleteImage(id: UUID)
+
+    // 아래 셋은 탈퇴한 회원의 보관 기간이 끝나 데이터를 지울 때만 부른다.
+
+    /** [memberId] 가 올린 모든 이미지. 업로드만 하고 저장하지 않은 것도 들어 있다. */
+    fun findImagesOf(memberId: Long): List<ItemImage>
+
+    /** [memberId] 의 모든 저장물 ID. 지운 것도 들어 있다. */
+    fun findIdsIncludingDeleted(memberId: Long): List<Long>
+
+    /**
+     * [memberId] 의 저장물 행을 지운 것까지 모두 없앤다. 키워드 · 임베딩도 함께 없앤다. 되돌릴 수 없다. 없앤 저장물 수를 돌려준다.
+     * 사용자가 저장물을 지울 때는 [delete] 를 쓴다.
+     */
+    fun purge(memberId: Long): Int
 }

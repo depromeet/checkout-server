@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.auth
 
 import com.depromeet.checkout.core.member.AuthError
+import java.time.Instant
 
 /** 애플 연동. 로그인과 연결 끊기에 더해 애플이 보내는 서버 알림을 읽는다. */
 interface AppleLoginClient : OAuthClient {
@@ -8,7 +9,12 @@ interface AppleLoginClient : OAuthClient {
     fun readNotification(payload: String): AppleNotification
 }
 
-data class AppleNotification(val type: AppleNotificationType, val providerUserId: String)
+/** [occurredAt] 은 사용자가 애플에서 연결을 끊는 등 일이 생긴 시각이다. 알림에 없거나 읽을 수 없으면 null 이다. */
+data class AppleNotification(
+    val type: AppleNotificationType,
+    val providerUserId: String,
+    val occurredAt: Instant? = null,
+)
 
 enum class AppleNotificationType {
     /** 사용자가 애플 계정 설정에서 우리 앱 사용을 중단했다. */

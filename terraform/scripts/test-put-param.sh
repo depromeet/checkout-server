@@ -83,7 +83,7 @@ run APPLE_PRIVATE_KEY "-----BEGIN"
 [[ -e "$work/args" ]] && fail "APPLE_PRIVATE_KEY 에 .p8 원본일 때 aws 를 부르면 안 됨"
 
 # 2. 비밀이 아닌 설정은 String.
-for name in APPLE_TEAM_ID APPLE_KEY_ID APPLE_WEB_CLIENT_ID APPLE_ALLOWED_REDIRECT_URIS; do
+for name in APPLE_TEAM_ID APPLE_KEY_ID APPLE_WEB_CLIENT_ID APPLE_APP_ID APPLE_ALLOWED_REDIRECT_URIS; do
   run "$name" "test-value"
   [[ $status -eq 0 ]] || fail "$name 저장이 성공해야 함"
   [[ "$(json_field Type)" == "String" ]] || fail "$name 은 String 이어야 함"
