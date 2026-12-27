@@ -60,9 +60,10 @@ def judge(q: Question, got: sr.Scope) -> str:
     """카테고리와 기간을 따로 본다. 하나라도 다르게 걸었으면 잘못 읽음이다.
 
     둘 중 하나만 읽었으면 찾는 범위가 넓어질 뿐이라 못 읽음이다. 목록형인지는 여기서 보지 않고 따로 센다.
+    아직 오지 않은 날에는 담은 것이 없어 끝 날은 오늘까지로 맞춰 비교한다("이번 달"의 끝이 31일이든 오늘이든 같다).
     """
-    expected = (q.category, (q.start, q.end) if q.start else "")
-    read = (got.category, (got.start.isoformat(), got.end.isoformat()) if got.start else "")
+    expected = (q.category, (q.start, min(q.end, TODAY.isoformat()) if q.start != RECENT else q.end) if q.start else "")
+    read = (got.category, (got.start.isoformat(), min(got.end, TODAY).isoformat()) if got.start else "")
     if any(r and r != e for r, e in zip(read, expected)):
         return WRONG
     return RIGHT if read == expected else MISSED

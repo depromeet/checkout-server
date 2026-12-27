@@ -74,6 +74,10 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(se.WRONG, se.judge(question(), sr.Scope("PLACE")))
         self.assertEqual(se.WRONG, se.judge(question("PLACE+SHOPPING"), sr.Scope("PLACE")))
 
+    def test_future_end_is_same_as_today(self):
+        month = sr.Scope("", date(2026, 12, 1), date(2026, 12, 31))
+        self.assertEqual(se.RIGHT, se.judge(question("", "2026-12-01", "2026-12-27"), month))
+
 
 if __name__ == "__main__":
     unittest.main()
