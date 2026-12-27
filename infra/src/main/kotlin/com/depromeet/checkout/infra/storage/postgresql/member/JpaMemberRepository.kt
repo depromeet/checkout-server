@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.OAuthToken
 import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.WithdrawnMember
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
@@ -79,5 +80,15 @@ class JpaMemberRepository(
             "로그인 수단 삽입이 충돌했는데 활성 로그인 수단이 없다. 그 사이 연결이 끊겼다. provider=$provider"
         }
         return SignUpResult.AlreadySignedUp(existing.memberId)
+    }
+
+    override fun findWithdrawnBefore(before: Instant): List<WithdrawnMember> =
+        memberJpaRepository.findWithdrawnBefore(before)
+
+    @Transactional
+    override fun purgeWithdrawn(memberId: Long, before: Instant): Boolean {
+        if (memberJpaRepository.deleteWithdrawnBefore(memberId, before) == 0) return false
+        credentialJpaRepository.deleteAllOfMember(memberId)
+        return true
     }
 }

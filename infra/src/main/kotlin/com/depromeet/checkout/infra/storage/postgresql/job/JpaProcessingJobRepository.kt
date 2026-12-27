@@ -107,4 +107,8 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
                     it.completedAt
             }
         }
+
+    @Transactional
+    override fun purge(savedItemIds: Collection<Long>): Int =
+        if (savedItemIds.isEmpty()) 0 else jobJpaRepository.deleteBySavedItemIds(savedItemIds)
 }

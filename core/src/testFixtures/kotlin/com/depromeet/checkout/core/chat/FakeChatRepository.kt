@@ -37,4 +37,13 @@ class FakeChatRepository : ChatRepository {
         val chat = chats[chatId] ?: return
         if (chat.deletedAt == null) chats[chatId] = chat.copy(deletedAt = now)
     }
+
+    override fun findIdsIncludingDeleted(memberId: Long): List<Long> =
+        chats.values.filter { it.memberId == memberId }.map { it.id!! }
+
+    override fun purge(memberId: Long): Int {
+        val ids = findIdsIncludingDeleted(memberId)
+        ids.forEach(chats::remove)
+        return ids.size
+    }
 }

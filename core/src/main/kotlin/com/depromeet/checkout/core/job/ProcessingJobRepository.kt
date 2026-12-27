@@ -112,4 +112,7 @@ interface ProcessingJobRepository {
      * 저장물을 정리 한도 실패로 만들 수 있기 때문이다. 자동 분류 작업은 처리 상태 · 실패 원인을 바꾸지 않는다.
      */
     fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
+
+    /** 저장물들의 작업 행을 상태와 상관없이 모두 없앤다. 탈퇴한 회원의 데이터를 지울 때만 부른다. 없앤 수를 돌려준다. */
+    fun purge(savedItemIds: Collection<Long>): Int
 }
