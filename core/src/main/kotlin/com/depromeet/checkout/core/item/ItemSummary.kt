@@ -50,7 +50,7 @@ data class ItemSummary(
             return ItemSummary(
                 savedItemId = id,
                 itemType = item.itemType,
-                title = item.title,
+                title = item.displayTitle,
                 memo = item.memo,
                 memoOnly = item.collectLevel == CollectLevel.LINK_MEMO && item.memo != null,
                 savedAt = item.createdAt,

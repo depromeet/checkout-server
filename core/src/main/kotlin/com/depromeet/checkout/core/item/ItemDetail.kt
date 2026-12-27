@@ -51,7 +51,7 @@ data class ItemDetail(
             return ItemDetail(
                 itemId = checkNotNull(item.id) { "저장한 저장물만 상세를 만든다" },
                 itemType = item.itemType,
-                title = item.title,
+                title = item.displayTitle,
                 thumbnailUrl = imageUrl ?: item.ogImageUrl,
                 platform = item.platform,
                 platformName = item.originalUrl?.let { LinkSites.platformName(it, domains) },

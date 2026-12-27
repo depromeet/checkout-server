@@ -110,7 +110,6 @@ class ItemImageTest {
         val card = result.card
         assertEquals(ItemType.IMAGE, card.itemType)
         assertEquals(ItemCardType.A, card.cardType)
-        assertEquals("이미지", card.title)
         assertEquals("영수증", card.memo)
         assertEquals(url to url, card.thumbnailUrl to card.originalUrl)
         assertEquals(Platform.OTHER to null, card.platform to card.platformName)
@@ -366,6 +365,28 @@ class ItemImageTest {
     }
 
     @Test
+    fun `이미지 제목은 메모 첫 줄이고 메모를 고치면 따라 바뀌며 메모가 없으면 이미지다`() {
+        val itemId = save(upload()).card.itemId
+        assertEquals(List(5) { "이미지" }, titles(itemId))
+
+        service.writeMemo(memberId, itemId, "거실 참고 \r\n조명은 빼고")
+        assertEquals(List(5) { "거실 참고" }, titles(itemId))
+
+        service.writeMemo(memberId, itemId, null)
+        assertEquals(List(5) { "이미지" }, titles(itemId))
+    }
+
+    @Test
+    fun `만든 제목이 있는 이미지는 메모가 있어도 그 제목을 준다`() {
+        val imageId = upload()
+        val itemId = items.put(
+            savedItem(memberId = memberId, imageId = imageId, title = "거실 사진", category = null, memo = "메모"),
+        ).id!!
+
+        assertEquals(List(5) { "거실 사진" }, titles(itemId))
+    }
+
+    @Test
     fun `이미지는 플랫폼 이름이 없다`() {
         val itemId = save(upload()).card.itemId
 
@@ -414,6 +435,15 @@ class ItemImageTest {
         val event = events.all().single { it.eventName == BehaviorEventName.ITEM_VIEWED }
         assertEquals(mapOf<String, Any>("entryPath" to "CHAT", "messageId" to 7L), event.properties)
     }
+
+    /** 목록 · 현황 · 상세 · 정리 상태 카드 · 채팅 요약이 주는 제목. */
+    private fun titles(itemId: Long): List<String?> = listOf(
+        service.list(memberId, ItemFilter.ALL, null, 20).items.single().title,
+        service.summary(memberId).recent.single().title,
+        service.detail(memberId, itemId).title,
+        service.importList(memberId, ImportFilter.ALL, null, 20).items.single().title,
+        service.summaries(listOf(itemId)).getValue(itemId).title,
+    )
 
     private fun upload(seed: Int = 0): UUID =
         assertIs<ImageUploadResult.Uploaded>(service.uploadImage(memberId, pngBytes(seed = seed))).imageId

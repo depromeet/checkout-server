@@ -46,7 +46,7 @@ data class ItemCard(
         /** 플랫폼 이름과 이미지 주소는 비어 있다. 서비스가 채운다. */
         fun of(item: SavedItem) = ItemCard(
             itemId = checkNotNull(item.id) { "저장한 저장물만 카드로 만든다" },
-            title = item.title,
+            title = item.displayTitle,
             thumbnailUrl = item.ogImageUrl,
             platform = item.platform,
             savedAt = item.createdAt,

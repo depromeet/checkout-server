@@ -83,7 +83,7 @@ data class ImportCard(
                 itemType = item.itemType,
                 originalUrl = item.originalUrl
                     ?: checkNotNull(imageUrl) { "이미지 저장물에는 이미지 주소가 있어야 한다" },
-                title = item.title,
+                title = item.displayTitle,
                 platform = item.platform,
                 platformName = item.originalUrl?.let { LinkSites.platformName(it, domains) },
                 chip = chip,

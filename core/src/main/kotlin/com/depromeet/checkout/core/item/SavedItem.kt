@@ -22,6 +22,7 @@ data class SavedItem(
     val memo: String?,
     /** 메모를 마지막으로 쓰거나 고친 시각. 지울 때는 바꾸지 않는다. 재분류를 켤지 정한다([memoWrittenAfter]). */
     val memoWrittenAt: Instant?,
+    /** 수집하거나 만든 제목. 화면에는 [displayTitle] 을 준다. */
     val title: String?,
     val ogImageUrl: String?,
     val processStatus: ProcessStatus,
@@ -67,6 +68,13 @@ data class SavedItem(
     }
 
     val itemType: ItemType get() = ItemType.of(imageId)
+
+    /**
+     * 화면에 주는 제목. 이미지는 만든 제목이 없으면 메모 첫 줄, 메모도 없으면 "이미지"다(spec `be/api-collection.md` 7절).
+     * 웹은 제목이 없으면 주소를 글자로 보여 주므로 이미지는 비워 두지 않는다. 메모를 고치면 따라 바뀌게 저장하지 않고 만든다.
+     */
+    val displayTitle: String?
+        get() = if (itemType == ItemType.IMAGE) title ?: memo?.lines()?.first()?.trim() ?: IMAGE_TITLE else title
 
     /** [memberId] 회원의 저장물인지. 지웠는지는 보지 않는다. */
     fun isOwnedBy(memberId: Long): Boolean = this.memberId == memberId
@@ -162,8 +170,8 @@ data class SavedItem(
         const val OG_IMAGE_URL_MAX = 2048
         const val CODE_MAX = 30
 
-        /** 이미지 저장물의 제목. */
-        const val IMAGE_TITLE = "이미지"
+        /** 만든 제목도 메모도 없는 이미지의 제목([displayTitle]). */
+        private const val IMAGE_TITLE = "이미지"
         private val HASH_PATTERN = Regex("^[0-9a-f]{64}$")
 
         // 아래 셋은 지금 값이 같지만 서로 다른 규칙이라 합치지 않는다. 저장소 구현도 이 값을 쓴다.
@@ -227,7 +235,6 @@ data class SavedItem(
          * 올린 이미지를 담는다(I-11). 이미지 내용을 AI 로 정리하는 기능이 없어, 메모가 없으면 할 일이 없는 정리가 끝난 미분류로 만든다.
          * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 메모 벡터를 못 만들었을 때 다시 정리하거나 이어 갈 길이 없어,
          * 채팅에서 계속 찾지 못한다.
-         * 웹은 제목이 없으면 주소를 글자로 보여 주므로 제목을 비워 두지 않는다(spec `be/api-collection.md` 7절).
          */
         fun createImage(memberId: Long, imageId: UUID, memo: String?, now: Instant): SavedItem = SavedItem(
             id = null,
@@ -239,7 +246,7 @@ data class SavedItem(
             collectLevel = CollectLevel.AUTO,
             memo = memo,
             memoWrittenAt = memo?.let { now },
-            title = IMAGE_TITLE,
+            title = null,
             ogImageUrl = null,
             processStatus = if (memo == null) ProcessStatus.DONE else ProcessStatus.PENDING,
             failCode = null,
