@@ -17,6 +17,7 @@ import jakarta.persistence.Table
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import java.time.Instant
+import java.util.UUID
 
 /**
  * 삽입은 ON CONFLICT 네이티브 쿼리, 결과 저장·카테고리 수정은 조건부 UPDATE 로 한다([SavedItemJpaRepository]).
@@ -30,11 +31,11 @@ class SavedItemJpaEntity(
     val id: Long?,
     val memberId: Long,
     @Column(columnDefinition = "text")
-    val originalUrl: String,
+    val originalUrl: String?,
     @Column(columnDefinition = "text")
-    val normalizedUrl: String,
+    val normalizedUrl: String?,
     @Column(length = 64)
-    val normalizedUrlHash: String,
+    val normalizedUrlHash: String?,
     @Enumerated(EnumType.STRING)
     @Column(length = 30)
     val platform: Platform,
@@ -73,4 +74,5 @@ class SavedItemJpaEntity(
     val createdAt: Instant,
     val updatedAt: Instant,
     val deletedAt: Instant?,
+    val imageId: UUID?,
 )

@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemJobError
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ReclassifyTimeLimit
 import com.depromeet.checkout.core.item.SavedItem
@@ -33,6 +34,8 @@ import java.time.Instant
 /**
  * ANALYZE 작업: 링크 수집 → LLM 분석 → 결과 · 주제어 저장과 EMBED 작업 등록. 외부 호출은 [handle] 에서 트랜잭션 밖으로 하고,
  * 저장은 [JobResult] 로 돌려줘 작업 완료와 한 트랜잭션에서 한다.
+ *
+ * 이미지는 받아 올 원문이 없어 수집을 건너뛴다. 이미지 내용은 아직 분석하지 않고, 내용을 받지 못한 링크처럼 메모로만 카테고리를 고른다.
  *
  * 재분류(CATEGORY_CHANGED)는 실행할 때 저장물이 아직 재분류 대상([SavedItem.canReclassify])일 때만 분석한다. 요청하고 5분이 지났으면
  * 분석하지 않고 결과도 저장하지 않는다([ReclassifyTimeLimit]). 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝낸다
@@ -103,16 +106,16 @@ class AnalyzeJobHandler(
         }
         if (job.reason == JobReason.MEMO_CLASSIFY) return classifyByMemo(job, item)
 
-        val fetched = fetch(job, item)
+        val fetched = if (item.itemType == ItemType.IMAGE) null else fetch(job, item)
         val analysis = analyze(job, item, fetched)
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
         // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리(메모 자동 분류 · 기타)도 그대로 둔다.
         val found = analysis?.takeIf { item.categorySource != CategorySource.USER && !keepsCollection }
         val result = AnalysisResult(
-            title = (fetched.title ?: item.title)?.take(SavedItem.TITLE_MAX),
-            ogImageUrl = fetched.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
-            platform = fetched.platform,
-            collectLevel = fetched.collectLevel,
+            title = (fetched?.title ?: item.title)?.take(SavedItem.TITLE_MAX),
+            ogImageUrl = fetched?.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
+            platform = fetched?.platform ?: item.platform,
+            collectLevel = fetched?.collectLevel ?: item.collectLevel,
             category = found?.category ?: item.category,
             categorySource = if (found != null) CategorySource.AI else item.categorySource,
             summary = analysis?.summary,
@@ -246,7 +249,7 @@ class AnalyzeJobHandler(
      * 링크를 받는다. 비공개(BLOCKED)는 실패로 끝내고, 그 밖의 누락은 본문 없이 진행하되 사유를 남긴다. 주소 · 호스트는 남기지 않는다.
      */
     private fun fetch(job: ProcessingJob, item: SavedItem): FetchedLink {
-        val fetched = linkErrorAsJobFailure { fetcher.fetch(item.originalUrl) }
+        val fetched = linkErrorAsJobFailure { fetcher.fetch(checkNotNull(item.originalUrl)) }
         val miss = fetched.miss ?: return fetched
         if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.asJobError())
         log.info("링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}", job.id, item.id, miss)
@@ -254,25 +257,26 @@ class AnalyzeJobHandler(
     }
 
     /**
-     * 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 메모도 없으면 LLM 을 부르지 않고 null 이다.
+     * 수집한 텍스트가 없으면(이미지면 [fetched] 가 null) 메모로만 분석하고 요약은 비운다. 메모도 없으면 LLM 을 부르지 않고 null 이다.
      * 그러면 카테고리를 정할 재료가 없어 미분류로 둔다(spec `be/api-collection.md` S-3 `reclassify`, '링크만'은 미분류).
      */
-    private fun analyze(job: ProcessingJob, item: SavedItem, fetched: FetchedLink): ItemAnalysis? {
-        val hasText =
-            fetched.miss == null && listOf(fetched.title, fetched.description, fetched.body).any { !it.isNullOrBlank() }
-        if (!hasText && item.memo.isNullOrBlank()) return null
+    private fun analyze(job: ProcessingJob, item: SavedItem, fetched: FetchedLink?): ItemAnalysis? {
+        val text = fetched?.takeIf { link ->
+            link.miss == null && listOf(link.title, link.description, link.body).any { !it.isNullOrBlank() }
+        }
+        if (text == null && item.memo.isNullOrBlank()) return null
         val request = AnalysisRequest(
             memberId = item.memberId,
             processingJobId = job.id!!,
-            url = fetched.finalUrl,
-            title = fetched.title.takeIf { hasText },
-            author = fetched.author.takeIf { hasText },
-            description = fetched.description.takeIf { hasText },
-            body = fetched.body.takeIf { hasText },
+            url = fetched?.finalUrl,
+            title = text?.title,
+            author = text?.author,
+            description = text?.description,
+            body = text?.body,
             memo = item.memo,
         )
         val analysis = llmErrorAsJobFailure { analyzer.analyze(request) }
-        return if (hasText) analysis else analysis.copy(summary = null)
+        return if (text != null) analysis else analysis.copy(summary = null)
     }
 
     /**

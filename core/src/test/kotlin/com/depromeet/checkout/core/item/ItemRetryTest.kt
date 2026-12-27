@@ -32,7 +32,7 @@ class ItemRetryTest {
     private val members = FakeMemberRepository()
     private val jobs = FakeProcessingJobRepository { items.findById(it)?.memberId }
     private val queue = FakeJobQueue()
-    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 2, reclassifyDaily = 5)
+    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 2, reclassifyDaily = 5, imageWeekly = 50)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
     private val memberId = members.save(agreedMember()).id!!
 

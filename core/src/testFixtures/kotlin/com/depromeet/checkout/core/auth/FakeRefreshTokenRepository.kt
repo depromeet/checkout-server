@@ -54,7 +54,7 @@ class FakeRefreshTokenRepository : RefreshTokenRepository {
         return deleteWhere { it.memberId == memberId && it.loginFamilyId in logins }
     }
 
-    override fun deleteExpired(now: Instant): Int = deleteWhere { !it.expiresAt.isAfter(now) }
+    override fun deleteExpired(time: Instant): Int = deleteWhere { !it.expiresAt.isAfter(time) }
 
     private fun deleteWhere(condition: (RefreshToken) -> Boolean): Int {
         val ids = tokens.values.filter(condition).map { it.id!! }

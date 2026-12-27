@@ -42,8 +42,13 @@ internal class S3ImageStorage(
         signer.sign(url, clock.instant().truncatedTo(ChronoUnit.HOURS), URL_VALID_FOR).toString()
     }
 
+    /** 저장물을 지우는 요청이 기다리므로 다시 부르는 것까지 합쳐 [DELETE_TIMEOUT] 안에 끝낸다. 못 지운 파일은 정리 예약 작업이 지운다. */
     override fun delete(key: ImageKey) {
-        call { s3.deleteObject { it.bucket(bucket).key(key.value) } }
+        call {
+            s3.deleteObject { request ->
+                request.bucket(bucket).key(key.value).overrideConfiguration { it.apiCallTimeout(DELETE_TIMEOUT) }
+            }
+        }
     }
 
     /** S3 연결을 닫는다. 앱이 꺼질 때 Spring 이 부른다. */
@@ -67,6 +72,7 @@ internal class S3ImageStorage(
     private companion object {
         val errors = ExternalErrors(ImageError.IMAGE_RATE_LIMITED, ImageError.IMAGE_UNAVAILABLE, "S3")
         val URL_VALID_FOR: Duration = Duration.ofHours(2)
+        val DELETE_TIMEOUT: Duration = Duration.ofSeconds(3)
 
         /** 같은 이름의 파일은 바뀌지 않는다. 공용 캐시에는 남기지 않는다. */
         val CACHE_CONTROL = "private, max-age=${URL_VALID_FOR.toSeconds()}, immutable"

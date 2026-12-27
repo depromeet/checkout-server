@@ -110,8 +110,12 @@ class TokenService(
     fun logoutStartedBefore(memberId: Long, time: Instant): Int =
         refreshTokenRepository.deleteLoginsStartedBefore(memberId, time)
 
-    /** 만료된 리프레시 토큰 행을 지우고 지운 수를 돌려준다. 예약 작업이 하루 한 번 부른다. */
-    fun deleteExpiredRefreshTokens(): Int = refreshTokenRepository.deleteExpired(clock.instant())
+    /**
+     * 만료되고 [EXPIRED_RETENTION] 이 지난 리프레시 토큰 행을 지우고 지운 수를 돌려준다. 예약 작업이 하루 한 번 부른다.
+     * 바로 지우면 애플 연결 끊김 알림이 늦게 왔을 때, 끊은 뒤 재발급한 토큰만 남아 새 로그인으로 잘못 본다([logoutStartedBefore]).
+     */
+    fun deleteExpiredRefreshTokens(): Int =
+        refreshTokenRepository.deleteExpired(clock.instant().minus(EXPIRED_RETENTION))
 
     /** 로테이션으로 이미 폐기된 토큰이 다시 왔다. */
     private fun reissueRotated(stored: RefreshToken, now: Instant): IssuedTokens {
@@ -182,6 +186,9 @@ class TokenService(
         MessageDigest.getInstance("SHA-256").digest(refreshToken.toByteArray()).joinToString("") { "%02x".format(it) }
 
     companion object {
+        /** 만료된 토큰 행을 더 두는 기간. 애플 알림이 이만큼 늦어도 끊기 전에 시작한 로그인을 가린다. */
+        val EXPIRED_RETENTION: Duration = Duration.ofDays(7)
+
         private const val REFRESH_TOKEN_BYTES = 32
         private val secureRandom = SecureRandom()
         private val log = LoggerFactory.getLogger(TokenService::class.java)

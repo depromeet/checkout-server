@@ -1,9 +1,14 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.image.FakeImageStorage
+import com.depromeet.checkout.core.image.ImageStorage
+import com.depromeet.checkout.core.image.ImageUpload
+import com.depromeet.checkout.core.image.ImageUploadMemory
 import com.depromeet.checkout.core.job.FakeJobQueue
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobCompletionService
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.job.ProcessingJobSettings
 import com.depromeet.checkout.core.link.FakeRegistrableDomains
@@ -26,13 +31,25 @@ import java.time.Instant
 fun itemService(
     items: SavedItemRepository = FakeSavedItemRepository(),
     members: FakeMemberRepository = FakeMemberRepository(),
-    jobs: FakeProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
+    jobs: ProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
     queue: FakeJobQueue = FakeJobQueue(),
-    settings: ItemLimitSettings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
+    settings: ItemLimitSettings =
+        ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
     domains: RegistrableDomains = FakeRegistrableDomains(),
     behaviorEvents: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
     deadline: ProcessingDeadline = ProcessingDeadline(Duration.ofMinutes(5)),
+    images: ImageStorage = FakeImageStorage(),
+    uploadMemory: ImageUploadMemory = ImageUploadMemory(ImageUpload.MAX_BYTES * 2, Duration.ZERO),
     clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
+    writeService: ItemWriteService = ItemWriteService(
+        members,
+        MemberConsentService(members),
+        items,
+        jobs,
+        settings,
+        deadline,
+        MemberAccountService(members),
+    ),
 ): ItemService {
     val jobService = ProcessingJobService(
         jobs,
@@ -48,23 +65,27 @@ fun itemService(
         ),
         clock,
     )
-    val memberAccountService = MemberAccountService(members)
-    val consentService = MemberConsentService(members)
     return ItemService(
         items,
-        ItemWriteService(members, consentService, items, jobs, settings, deadline, memberAccountService),
+        writeService,
         jobService,
         jobs,
         settings,
         domains,
         members,
-        consentService,
+        MemberConsentService(members),
         BehaviorEventService(behaviorEvents, clock),
         deadline,
-        memberAccountService,
+        MemberAccountService(members),
+        images,
+        uploadMemory,
         clock,
     )
 }
+
+/** 이미 읽은 파일을 올린다. */
+fun ItemService.uploadImage(memberId: Long, content: ByteArray, originalHash: String? = null): ImageUploadResult =
+    uploadImage(memberId, content.size.toLong(), originalHash) { content }
 
 /** 가짜 구현으로 조립한 채팅 검색 [ItemSearchService]. */
 fun itemSearchService(

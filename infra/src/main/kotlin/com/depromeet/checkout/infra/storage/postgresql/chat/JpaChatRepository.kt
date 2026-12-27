@@ -29,4 +29,10 @@ class JpaChatRepository(private val chatJpaRepository: ChatJpaRepository) : Chat
     override fun delete(chatId: Long, now: Instant) {
         chatJpaRepository.markDeleted(chatId, now)
     }
+
+    override fun findIdsIncludingDeleted(memberId: Long): List<Long> =
+        chatJpaRepository.findIdsIncludingDeleted(memberId)
+
+    @Transactional
+    override fun purge(memberId: Long): Int = chatJpaRepository.deleteAllOfMember(memberId)
 }

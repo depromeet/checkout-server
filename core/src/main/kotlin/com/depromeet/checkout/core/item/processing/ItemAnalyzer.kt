@@ -19,7 +19,8 @@ interface ItemAnalyzer {
 data class AnalysisRequest(
     val memberId: Long,
     val processingJobId: Long,
-    val url: String,
+    /** 링크 주소. 이미지 저장물이면 null 이다. */
+    val url: String?,
     val title: String?,
     val author: String?,
     val description: String?,

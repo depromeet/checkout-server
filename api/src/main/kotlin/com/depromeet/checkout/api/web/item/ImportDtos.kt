@@ -10,6 +10,7 @@ import com.depromeet.checkout.core.item.ItemDailyLimit
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.link.Platform
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
@@ -34,7 +35,9 @@ data class ItemSaveRequest(
 @Schema(description = "정리 상태 카드 (ImportCard)")
 data class ImportCardResponse(
     val itemId: Long,
-    @Schema(description = "사용자가 넣은 링크. 글이 섞여 있었으면 뽑은 링크다")
+    @Schema(description = "LINK 링크, IMAGE 이미지")
+    val itemType: ItemType,
+    @Schema(description = "사용자가 넣은 링크. 글이 섞여 있었으면 뽑은 링크다. " + IMAGE_URL_DESCRIPTION)
     val originalUrl: String,
     @Schema(description = "정리 중에 먼저 채워질 수 있다. 지원하지 않는 링크는 사이트 이름이다. 없으면 null")
     val title: String?,
@@ -83,6 +86,7 @@ data class ImportCardResponse(
     companion object {
         fun from(card: ImportCard) = ImportCardResponse(
             itemId = card.itemId,
+            itemType = card.itemType,
             originalUrl = card.originalUrl,
             title = card.title,
             platform = card.platform,

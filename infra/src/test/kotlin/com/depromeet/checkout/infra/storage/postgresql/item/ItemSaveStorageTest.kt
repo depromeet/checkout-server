@@ -64,7 +64,7 @@ class ItemSaveStorageTest : StorageTest() {
                 MemberConsentService(memberRepository),
                 savedItemRepository,
                 jobRepository,
-                ItemLimitSettings(saveDaily = LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT),
+                ItemLimitSettings(LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT, imageWeekly = LIMIT),
                 ProcessingDeadline(Duration.ofMinutes(5)),
                 MemberAccountService(memberRepository),
             ),
