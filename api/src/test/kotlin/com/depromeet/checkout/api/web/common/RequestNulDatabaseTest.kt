@@ -58,7 +58,8 @@ class RequestNulDatabaseTest {
         val now = Instant.now()
         val member = memberRepository.save(Member.create("나현", null, now))
         memberId = member.id!!
-        memberRepository.appendTermsAgreements(memberId, member.newTermsAgreements(TermsType.entries.toSet(), now), now)
+        val terms = TermsType.entries.associateWith { it.currentVersion }
+        memberRepository.appendTermsAgreements(memberId, member.newTermsAgreements(terms, now), now)
     }
 
     /** 이 테스트가 만든 회원과 그 회원의 데이터를 지운다. api 테스트에는 `JdbcTemplate`(`DatabaseCleaner`)이 없어 JDBC 로 지운다. */
