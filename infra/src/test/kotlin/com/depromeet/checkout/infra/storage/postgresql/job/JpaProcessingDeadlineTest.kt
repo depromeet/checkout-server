@@ -1,5 +1,7 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
@@ -132,7 +134,19 @@ class JpaProcessingDeadlineTest : StorageTest() {
             val saved = savedItemRepository.findById(it)!!
             assertEquals(ProcessStatus.FAILED, saved.processStatus)
             assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
+            assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource)
         }
+    }
+
+    @Test
+    fun `마감은 직접 고른 카테고리를 바꾸지 않는다`() {
+        val itemId = item(ProcessStatus.FAILED)
+        savedItemRepository.changeCategory(itemId, Category.PLACE, NOW)
+
+        savedItemRepository.failByDeadline(itemId, NOW)
+
+        val saved = savedItemRepository.findById(itemId)!!
+        assertEquals(Category.PLACE to CategorySource.USER, saved.category to saved.categorySource)
     }
 
     @Test

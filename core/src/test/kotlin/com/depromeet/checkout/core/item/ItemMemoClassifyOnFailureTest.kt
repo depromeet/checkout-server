@@ -18,6 +18,7 @@ import com.depromeet.checkout.core.link.LinkError
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
+import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
@@ -76,16 +77,49 @@ class ItemMemoClassifyOnFailureTest {
     private val memberId = members.save(agreedMember()).id!!
 
     @Test
-    fun `원문 접근 제한으로 정리에 실패하면 카드와 상세가 정리 실패이면서 분류 중이다`() {
+    fun `메모가 있는 저장물이 정리에 실패하면 기타로 컬렉션에 들어가고 상세는 정리 실패이면서 분류 중이다`() {
         val itemId = failedInitial(memo = "나트랑 숙소")
 
-        val card = service.importList(memberId, ImportFilter.ALL, cursor = null, size = 10).items.single()
         val detail = service.detail(memberId, itemId)
 
-        assertEquals(ImportChip.FAILED, card.chip)
-        assertTrue(card.reclassifying)
+        assertEquals(
+            listOf(itemId),
+            service.list(memberId, ItemFilter.ALL, cursor = null, size = 10).items.map {
+                it.itemId
+            },
+        )
+        assertEquals(Category.ETC, detail.category)
         assertEquals(ProcessStatus.FAILED, detail.processStatus)
         assertEquals(ItemReclassifyState.IN_PROGRESS, detail.reclassify)
+    }
+
+    @Test
+    fun `메모 없이 정리에 실패한 저장물은 컬렉션 개수와 목록에 들어가고 정리 상태 목록에서는 빠진다`() {
+        val itemId = failedInitial(memo = null)
+
+        assertEquals(1, service.summary(memberId).totalCount)
+        assertEquals(
+            listOf(itemId),
+            service.list(memberId, ItemFilter.ALL, cursor = null, size = 10).items.map {
+                it.itemId
+            },
+        )
+        assertTrue(service.importList(memberId, ImportFilter.ALL, cursor = null, size = 10).items.isEmpty())
+    }
+
+    @Test
+    fun `정리 실패로 기타가 된 저장물을 상세에서 다시 정리해 성공하면 정리 완료와 새 카테고리가 된다`() {
+        val itemId = failedInitial(memo = null, error = LinkError.LINK_UNAVAILABLE, attempts = 3)
+        val failed = service.detail(memberId, itemId)
+        fetcher.failWith = null
+
+        service.retry(memberId, itemId)
+        processAll()
+
+        assertEquals(ItemFailReason.TEMPORARY to ItemRetryState.AVAILABLE, failed.failReason to failed.retry)
+        val item = items.findById(itemId)!!
+        assertEquals(ProcessStatus.DONE, item.processStatus)
+        assertEquals(Category.PLACE to CategorySource.AI, item.category to item.categorySource)
     }
 
     @Test
@@ -116,22 +150,70 @@ class ItemMemoClassifyOnFailureTest {
         assertTrue(embeddingClient.requests.single().text.contains("메모: 나트랑 숙소"))
     }
 
-    /** 메모가 있는 저장물을 만들고, 처음 정리 작업을 발행해 워커가 원문 접근 제한으로 실패시킨다. */
-    private fun failedInitial(memo: String): Long {
+    @Test
+    fun `내용 정리는 기타로 끝나고 벡터만 끝내 실패해도 메모로 분류하고 벡터를 저장한다`() {
+        val itemId = pendingInitial(memo = "나트랑 숙소")
+        analyzer.analysis = analyzer.analysis.copy(category = Category.ETC)
+        worker.process(queue.receive(1).single())
+
+        failEmbedding()
+        analyzer.analysis = analyzer.analysis.copy(category = Category.PLACE)
+        processAll()
+
+        val item = items.findById(itemId)!!
+        assertEquals(ProcessStatus.FAILED, item.processStatus)
+        assertEquals(Category.PLACE to CategorySource.AI, item.category to item.categorySource)
+        assertNotNull(items.findEmbedding(itemId))
+    }
+
+    @Test
+    fun `다시 정리의 벡터 단계에서 쓴 메모도 벡터가 끝내 실패하면 그 메모로 분류한다`() {
+        val itemId = failedInitial(memo = null, error = LinkError.LINK_UNAVAILABLE, attempts = 3)
+        fetcher.failWith = null
+        analyzer.analysis = analyzer.analysis.copy(category = Category.ETC)
+        service.retry(memberId, itemId)
+        worker.process(queue.receive(1).single())
+        service.writeMemo(memberId, itemId, "나트랑 숙소")
+
+        failEmbedding()
+        analyzer.analysis = analyzer.analysis.copy(category = Category.PLACE)
+        processAll()
+
+        assertEquals("나트랑 숙소", analyzer.requests.last().memo)
+        assertEquals(Category.PLACE, items.findById(itemId)!!.category)
+    }
+
+    /** 큐에 있는 벡터 작업을 세 번 실패시켜 끝낸 뒤 외부 장애를 푼다. */
+    private fun failEmbedding() {
+        embeddingClient.failWith = AppException(LlmError.LLM_UNAVAILABLE)
+        val message = queue.receive(1).single()
+        repeat(3) { worker.process(message) }
+        embeddingClient.failWith = null
+    }
+
+    /** 저장물을 만들고, 처음 정리 작업을 발행해 워커가 [error] 로 실패시킨다. 다시 시도하는 오류면 [attempts] 번 받아 실패로 끝낸다. */
+    private fun failedInitial(memo: String?, error: LinkError = LinkError.LINK_NOT_FOUND, attempts: Int = 1): Long {
+        val itemId = pendingInitial(memo)
+        fetcher.failWith = AppException(error)
+        val message = queue.receive(1).single()
+        repeat(attempts) { worker.process(message) }
+        return itemId
+    }
+
+    /** 저장물을 만들고 처음 정리 작업을 발행한다. */
+    private fun pendingInitial(memo: String?): Long {
         val itemId = items.put(
             savedItem(
                 memberId = memberId,
                 processStatus = ProcessStatus.PENDING,
                 category = null,
                 memo = memo,
-                memoWrittenAt = SAVED_AT,
+                memoWrittenAt = memo?.let { SAVED_AT },
                 createdAt = SAVED_AT,
             ),
         ).id!!
-        fetcher.failWith = AppException(LinkError.LINK_NOT_FOUND)
         val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, clock.instant()))!!
         worker.publish(job.id!!)
-        worker.process(queue.receive(1).single())
         return itemId
     }
 

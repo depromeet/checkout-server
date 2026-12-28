@@ -134,7 +134,7 @@ data class ImportStatus(
     val counts: ImportCounts,
     /** 아직 정리 상태 목록에 있는 저장물의 카드. 요청한 ID 순서다. */
     val items: List<ImportCard>,
-    /** 카테고리가 정해져 정리 상태 목록에서 빠진 저장물(메모로 분류된 정리 실패 저장물 포함). 요청한 ID 순서다. */
+    /** 카테고리가 정해져 정리 상태 목록에서 빠진 저장물(정리에 실패해 기타가 된 저장물 포함). 요청한 ID 순서다. */
     val completedItemIds: List<Long>,
 )
 

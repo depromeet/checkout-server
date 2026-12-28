@@ -47,9 +47,9 @@ import java.time.Instant
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리([SavedItem.keepsCollectionOnRetry], 실행할 때의 저장물로 본다)는 정리 중으로 바꾸지 않고
- * 카테고리(출처 · 카테고리 정보 포함)를 그대로 둔 채 원문 결과만 저장한다. 실패하면 정리 실패 그대로 실패 원인만 바꾼다. 요청한 뒤 외부 AI 전송
- * 동의를 철회한 적이 있으면 결과 없이 끝내고([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를
- * 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
+ * 원문 결과를 저장한다. 카테고리(출처 · 카테고리 정보 포함)는 AI 가 고른 기타일 때만 새로 찾은 것으로 바꾸고 그 밖에는 그대로 둔다.
+ * 실패하면 정리 실패 그대로 실패 원인만 바꾼다. 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
+ * ([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
  * 바꾸지 않고, 시작한 뒤 철회했으면 작업을 끝낼 때 정리 전(PENDING)으로 되돌린다. 정리 실패로는 바꾸지 않는다.
@@ -78,7 +78,7 @@ class AnalyzeJobHandler(
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
             ?: throw JobFailure(ItemJobError.ITEM_DELETED)
 
-        // 메모를 지워 재료가 없으면 시간 초과 · 철회보다 먼저 미분류로 끝낸다(spec `be/api-collection.md` S-9 '분류하는 동안 메모를 지워').
+        // 메모를 지워 재료가 없으면 시간 초과 · 철회보다 먼저 카테고리를 바꾸지 않고 끝낸다(spec `be/api-collection.md` S-9 '분류하는 동안 메모를 지워').
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) {
             log.info("메모 자동 분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult.NOTHING
@@ -109,8 +109,10 @@ class AnalyzeJobHandler(
         val fetched = if (item.itemType == ItemType.IMAGE) null else fetch(job, item)
         val analysis = analyze(job, item, fetched)
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
-        // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리(메모 자동 분류 · 기타)도 그대로 둔다.
-        val found = analysis?.takeIf { item.categorySource != CategorySource.USER && !keepsCollection }
+        // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리도 기타(정리 실패 · 메모 자동 분류)만 바꾸고 나머지는 그대로 둔다.
+        val found = analysis?.takeIf {
+            if (keepsCollection) item.hasReclassifiableCategory() else item.categorySource != CategorySource.USER
+        }
         val result = AnalysisResult(
             title = (fetched?.title ?: item.title)?.take(SavedItem.TITLE_MAX),
             ogImageUrl = fetched?.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
@@ -142,10 +144,8 @@ class AnalyzeJobHandler(
     }
 
     /**
-     * 처음 정리 · 다시 정리가 실패로 끝나면 저장물을 정리 실패로 바꾼다. 메모가 있고 카테고리가 없으면([SavedItem.classifiesMemoOnFailure])
-     * 그 전에 메모 자동 분류 작업과 메모 벡터 작업을 만들고 돌려준다(PRD PROCESS-02, spec `be/api-import.md` 2절). 카드가 처음 정리 실패로
-     * 보일 때 이미 분류 중이게 하려고 먼저 만든다. 서비스가 바로 발행한다. 재발행(10분)에 맡기면 분류 5분 제한에 걸린다.
-     * 두 작업은 따로 만들어 하나를 만들다 실패해도 다른 하나는 돌려준다. 작업을 만들다 실패해도 정리 실패로는 바꾼다.
+     * 처음 정리 · 다시 정리가 실패로 끝나면 저장물을 정리 실패로 끝내고 메모 자동 분류를 시작한다([failAndClassifyMemo]).
+     * 재분류 · 메모 자동 분류가 실패로 끝나면 카테고리만 기타로 둔다([fallBackToEtc]).
      */
     override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
         if (failure.errorCode == ItemJobError.ITEM_DELETED.name ||
@@ -158,49 +158,11 @@ class AnalyzeJobHandler(
             return emptyList()
         }
         if (!job.changesScreenStatus()) return emptyList()
-        try {
-            return startMemoClassify(job)
-        } finally {
-            itemRepository.updateProcessStatus(
-                job.savedItemId,
-                ProcessStatus.FAILED,
-                failReasonOf(failure),
-                clock.instant(),
-            )
-        }
-    }
-
-    /** 정리 실패 직후 메모 자동 분류 작업과 메모 벡터 작업을 만든다. 메모 벡터 작업은 메모를 고칠 때와 같다(`ItemWriteService.changeMemo`). */
-    private fun startMemoClassify(job: ProcessingJob): List<Long> {
-        val item = itemRepository.findById(job.savedItemId)
-        if (item == null || item.deletedAt != null || !item.classifiesMemoOnFailure()) return emptyList()
-        val now = clock.instant()
-        return listOfNotNull(
-            createNextJob(job, ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, now)),
-            createNextJob(job, ProcessingJob.create(item.id, JobType.EMBED, JobReason.MEMO_CHANGED, now)),
-        )
-    }
-
-    /** 실패 직후 이어지는 작업을 만든다. 만들지 못하면 남기고 null 이다. 다른 작업은 그대로 만들고 발행한다. */
-    private fun createNextJob(job: ProcessingJob, next: ProcessingJob): Long? = try {
-        jobRepository.create(next)?.id
-    } catch (e: Exception) {
-        val cause = e.javaClass.simpleName
-        if (next.jobType == JobType.ANALYZE) {
-            log.warn(
-                "정리 실패 직후 메모 자동 분류 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}",
-                job.id,
-                job.savedItemId,
-                cause,
-            )
-        } else {
-            log.warn("정리 실패 직후 메모 벡터 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}", job.id, job.savedItemId, cause)
-        }
-        null
+        return failAndClassifyMemo(job, failReasonOf(failure), itemRepository, jobRepository, clock.instant(), log)
     }
 
     /**
-     * 메모로만 카테고리를 고르고 카테고리만 저장한다. 제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로 둔다. 메모가 없으면 분석하지 않고 미분류로 끝난다.
+     * 메모로만 카테고리를 고르고 카테고리만 저장한다. 제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로 둔다. 메모가 없으면 분석하지 않고 카테고리를 바꾸지 않은 채 끝난다.
      * 메모가 바뀌면 새 작업이 이 작업을 끝내므로(`ItemWriteService.changeMemo`) 저장할 때 version 이 어긋나면 다시 실행해 새로 읽는다.
      */
     private fun classifyByMemo(job: ProcessingJob, item: SavedItem): JobResult {
@@ -325,7 +287,7 @@ class AnalyzeJobHandler(
         // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다(`ReclassifyProgress` 와 같은 기준).
         val failedAt = minOf(clock.instant(), job.createdAt.plus(ReclassifyTimeLimit.LIMIT))
         if (!consentService.keptAiTransferConsent(item.memberId, job.createdAt, failedAt)) return
-        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니라 미분류로 끝난 것이다(`ReclassifyProgress` 의 못 찾음).
+        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니다. 카테고리를 그대로 둔다(미분류면 `ReclassifyProgress` 의 못 찾음).
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
         log.info(

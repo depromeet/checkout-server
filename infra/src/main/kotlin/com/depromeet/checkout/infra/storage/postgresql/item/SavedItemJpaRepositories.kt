@@ -307,16 +307,37 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     )
     fun findProcessingIds(limit: Limit): List<Long>
 
-    /** 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물만. 카테고리 · version 은 그대로다. */
+    /** 정리 실패로 끝낸다. 카테고리는 [FAIL_PROCESSING] 을 따른다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(
-        """
-        update SavedItemJpaEntity e set e.processStatus = 'FAILED', e.failCode = 'TEMPORARY', e.updatedAt = :now
-        where e.id = :id and e.processStatus <> 'DONE' and e.deletedAt is null
-        """,
-    )
-    fun failByDeadline(@Param("id") id: Long, @Param("now") now: Instant): Int
+    @Query("$FAIL_PROCESSING where e.id = :id and e.deletedAt is null")
+    fun failProcessing(
+        @Param("id") id: Long,
+        @Param("reason") reason: ItemFailReason,
+        @Param("etc") etc: Category,
+        @Param("ai") ai: CategorySource,
+        @Param("now") now: Instant,
+    ): Int
+
+    /** 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물만. 카테고리는 [FAIL_PROCESSING] 을 따른다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("$FAIL_PROCESSING where e.id = :id and e.processStatus <> 'DONE' and e.deletedAt is null")
+    fun failByDeadline(
+        @Param("id") id: Long,
+        @Param("reason") reason: ItemFailReason,
+        @Param("etc") etc: Category,
+        @Param("ai") ai: CategorySource,
+        @Param("now") now: Instant,
+    ): Int
 }
+
+/**
+ * 정리 실패로 바꾸고, 카테고리가 없으면 AI 가 고른 기타로 두고 version 을 올린다. 카테고리가 있으면 카테고리 · version 은 그대로다.
+ * 한 UPDATE 라 카테고리가 없는 정리 실패가 화면에 보이는 순간이 없다. 파라미터는 reason, etc, ai, now 다.
+ */
+private const val FAIL_PROCESSING =
+    "update SavedItemJpaEntity e set e.processStatus = 'FAILED', e.failCode = :reason, " +
+        "e.version = case when e.category is null then e.version + 1 else e.version end, " +
+        "e.category = coalesce(e.category, :etc), e.categorySource = coalesce(e.categorySource, :ai), e.updatedAt = :now"
 
 /**
  * 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물.
