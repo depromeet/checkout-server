@@ -35,6 +35,8 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     updatedAt = updatedAt,
     deletedAt = deletedAt,
     imageId = imageId,
+    saveRoute = saveRoute,
+    importSource = importSource,
 )
 
 internal fun ItemImage.toEntity() = ItemImageJpaEntity(

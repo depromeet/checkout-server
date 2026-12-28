@@ -55,10 +55,11 @@ class ItemService(
     /**
      * I-1 링크 저장. 저장물과 첫 정리 작업을 커밋한 뒤 작업을 발행한다.
      * 발행이 실패해도 저장은 성공이다. 발행하지 못한 작업은 재발행 예약 작업(`republishStale`)이 다시 보낸다.
+     * [saveRoute] 는 새로 담을 때만 남긴다. 이미 담은 링크면 처음 담은 값을 그대로 둔다.
      */
-    fun save(memberId: Long, url: String?, memo: String?): ItemSaveResult {
+    fun save(memberId: Long, url: String?, memo: String?, saveRoute: SaveRoute = SaveRoute.DIRECT): ItemSaveResult {
         val now = clock.instant()
-        val outcome = writeService.save(memberId, url, memo, now)
+        val outcome = writeService.save(memberId, url, memo, now, saveRoute)
         if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId, savedItemId = checkNotNull(outcome.item.id))
         return ItemSaveResult(
             alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
