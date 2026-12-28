@@ -89,7 +89,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 앱, 서버 | SQS·S3 자격 증명. 개발 서버는 `team1-dev-app` IAM 사용자의 액세스 키(6절). Lightsail은 IAM 역할을 붙일 수 없어 환경변수로 준다. AWS SDK가 기본 순서(환경변수, 인스턴스 역할 등)로 찾는다 |
 | `JOB_MAX_ATTEMPTS` | 앱(선택) | DB 시도 횟수 상한. 기본 3 |
 | `JOB_VISIBILITY_TIMEOUT` | 앱(선택) | 받은 메시지의 가시성 제한 시간이자 실행 중인 작업을 멈춘 것으로 보는 시간. ISO-8601(`PT5M`). 기본 5분 |
-| `JOB_RETRY_DELAY` | 앱(선택) | 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. ISO-8601. 기본 15초. `JOB_VISIBILITY_TIMEOUT`보다 짧아야 하고, 정리 5분 안에 시도 3번이 모두 끝나게 둔다(시도 하나 최대 약 83초 × 3 + 대기 × 2 < 5분) |
+| `JOB_RETRY_DELAY` | 앱(선택) | 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. ISO-8601. 기본 15초. `JOB_VISIBILITY_TIMEOUT`보다 짧아야 하고, 정리 5분 안에 시도 3번이 모두 끝나게 둔다(시도 하나 최대 약 83초 × 3 + 대기 × 2 < 5분. 인스타그램 게시물은 AI 정리가 끝난 뒤 썸네일을 복사하는 시간이 더 든다. 앞선 시도가 모두 시간 초과였고 복사까지 느리면 5분을 넘겨 정리 실패가 될 수 있다) |
 | `JOB_REPUBLISH_AFTER` | 앱(선택) | 이보다 오래 PENDING·QUEUED인 작업을 다시 발행한다. ISO-8601. 기본 10분 |
 | `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. ISO-8601. 기본 5분 |
 | `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true`. 서버에서는 `compose.yaml`이 정한다(`app`은 `false`, `worker`는 `true`). `.env`에 있어도 `compose.yaml` 값이 쓰인다 |
@@ -100,7 +100,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `GEMINI_API_KEY` | 앱, 서버 | 대체 LLM(Gemini) API 키. 어느 키가 있을 때 어떤 벤더를 쓰는지는 `ANTHROPIC_API_KEY` 행과 같다 |
 | `GEMINI_MODEL` | 앱(선택) | Gemini 모델 이름. 기본 `gemini-3.5-flash-lite` |
 | `GEMINI_EMBEDDING_MODEL` | 앱(선택) | 저장물 · 질문 벡터를 만드는 Gemini 임베딩 모델. 기본 `gemini-embedding-2`, 768차원. 임베딩은 Gemini만 쓰므로 `GEMINI_API_KEY`가 없으면 벡터를 만들지 못해 처음 정리가 정리 실패로 끝난다. 모델을 바꾸면 저장된 벡터를 다시 만들어야 한다 |
-| `LLM_TIMEOUT` | 앱(선택) | LLM 응답 타임아웃(Claude·Gemini 공통). ISO-8601. 기본 60초. `JOB_VISIBILITY_TIMEOUT`이 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다 |
+| `LLM_TIMEOUT` | 앱(선택) | LLM 응답 타임아웃(Claude·Gemini 공통). ISO-8601. 기본 60초. `JOB_VISIBILITY_TIMEOUT`이 6절 "가시성 제한 시간"의 합보다 길게 남도록 둔다 |
 | `LLM_CHAT_TIMEOUT` | 앱(선택) | 채팅 답변 LLM 응답 타임아웃. ISO-8601. 기본 12초. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로, `GEMINI_QUERY_EMBEDDING_TIMEOUT` + 이 값 × 2 를 만드는 중인 답변을 실패로 끝내는 기준(30초)보다 짧게 둔다. 기본값으로 3 + 12 × 2 = 27초다 |
 | `GEMINI_QUERY_EMBEDDING_TIMEOUT` | 앱(선택) | 채팅 질문 벡터의 Gemini 응답 타임아웃. ISO-8601. 기본 3초. 저장물 벡터는 `LLM_TIMEOUT`을 쓴다. 위 `LLM_CHAT_TIMEOUT`의 합 조건을 함께 지킨다 |
 | `ITEM_IMAGE_ENABLED` | 앱(선택) | 이미지 올리기 · 담기 API(I-10 · I-11)를 연다. 기본 `false`(로컬은 `true`). 끄면 컨트롤러가 뜨지 않는다. 운영에서 켜는 조건은 6절 "이미지 저장소 (S3)"에 있다 |
@@ -110,7 +110,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `TRACING_ENABLED` | 앱(선택) | 트레이싱 켜기(`true`/`false`). 기본은 끔이고 운영 프로필(`application-prod.yml`)만 켠다. 운영에서 끄려면 `false`를 `put-param.sh`로 넣는다(7절 "트레이스") |
 | `TRACING_DB_ENABLED` | 앱(선택) | DB 커넥션 · 쿼리 구간만 켜고 끈다. 기본은 `TRACING_ENABLED`를 따른다. `false`면 요청 · 외부 호출 · 작업 구간은 남고 DB 구간만 빠진다 |
 | `LINK_FETCH_USER_AGENT` | 앱(선택) | 링크 수집 요청에 싣는 봇 이름. `이름/버전` 형식이고 이름은 영문자·`_`·`-`만 쓴다. 형식이 틀리면 뜨지 않는다. 기본 `TeamOneLinkBot/0.1` |
-| `LINK_FETCH_TIMEOUT` | 앱(선택) | 링크 하나를 수집하는 전체 시간 상한(robots.txt, 리다이렉트, 연결 대기 포함). ISO-8601. 기본 20초. `LLM_TIMEOUT`과 합쳐도 `JOB_VISIBILITY_TIMEOUT`보다 짧게 둔다 |
+| `LINK_FETCH_TIMEOUT` | 앱(선택) | 링크 하나를 수집하는 전체 시간 상한(robots.txt, 리다이렉트, 연결 대기 포함). 인스타그램 대표 이미지를 받을 때도 따로 이만큼 쓴다. ISO-8601. 기본 20초. 6절 "가시성 제한 시간"의 합이 `JOB_VISIBILITY_TIMEOUT`보다 짧게 둔다 |
 | `GRAFANA_ADMIN_PASSWORD` | 운영 Compose | Grafana 관리자 비밀번호. Terraform이 SSM에 만들고, Grafana 데이터가 처음 만들어질 때만 쓰인다(7절 "운영 서버 관측") |
 | `DISCORD_WEBHOOK_URL` | 운영 Compose | Grafana 경보를 보낼 디스코드 채널 웹훅 URL(SecureString). 사람이 `put-param.sh`로 넣는다. Compose가 필수로 읽어서 없으면 `write-env.sh`가 실패한다 |
 | `GRAFANA_SITE_ADDRESS` | 운영 Compose | Grafana 공개 주소의 호스트 이름(`grafana.check-out.dev`, String). Caddy가 이 이름으로 인증서를 받고, Grafana 링크와 로그인 뒤 돌아올 주소가 이 이름으로 만들어진다. 아래 Grafana 로그인 값 다섯 개와 함께 사람이 `put-param.sh`로 넣고, Compose가 필수로 읽는다(7절 "운영 서버 관측" Grafana 접속) |
@@ -134,7 +134,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | 큐 | 표준 큐 1개와 DLQ 1개, 환경마다 따로 | 순서가 필요 없다 |
 | 메시지 내용 | 작업 ID만 | 사용자 데이터를 큐에 남기지 않는다 |
 | 받기 | 롱 폴링 20초, 비어 있는 처리 칸 수만큼(최대 10개). 큐의 수신 대기 시간도 20초 | 동시 처리 수 상한을 지키고 빈 응답을 줄인다 |
-| 가시성 제한 시간 | 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 앱이 받을 때 지정하고(기본 5분), 큐 기본값도 5분 | 중단된 작업 복구를 SQS 재전송으로 한다. 처리 중에 다시 보내지 않게 처리 시간보다 길어야 한다. 재시도할 수 있는 실패는 이 시간을 기다리지 않고 재시도 대기(`JOB_RETRY_DELAY`, 기본 15초) 뒤에 다시 받는다 |
+| 가시성 제한 시간 | 링크 수집 타임아웃 × 2(인스타그램 게시물은 대표 이미지도 받는다) + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + S3 올리기(시도마다 최대 10초) + 여유. 앱이 받을 때 지정하고(기본 5분), 큐 기본값도 5분 | 중단된 작업 복구를 SQS 재전송으로 한다. 처리 중에 다시 보내지 않게 처리 시간보다 길어야 한다. 재시도할 수 있는 실패는 이 시간을 기다리지 않고 재시도 대기(`JOB_RETRY_DELAY`, 기본 15초) 뒤에 다시 받는다 |
 | 최대 수신 횟수 | 5회. 넘으면 DLQ로 옮긴다 | DB 재시도 상한(기본 3)보다 크게 둔다. 실패 판정은 DB의 시도 횟수로 한다. DLQ는 안전망이다 |
 | 보관 기간 | 작업 큐 4일(기본), DLQ 14일(최대) | DLQ는 원인을 확인할 시간을 둔다 |
 | 암호화 | SSE-SQS (SQS 관리 키) | 추가 비용이 없다 |
@@ -153,14 +153,14 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 
 - 설정의 환경변수 이름은 5절 표에 있다. 가시성 제한 시간, DB 재시도 상한, 재발행 대기 시간은 앱 기본값을 쓴다. 바꾸려면 개발 서버는 서버 `.env`에 적고, 운영 서버는 SSM(`/checkout/prod/env/<이름>`)에 넣은 뒤 `write-env.sh`로 `.env`를 다시 만든다. 운영 `.env`를 손으로 고치면 다음 `write-env.sh`에서 사라진다.
 - 가시성 제한 시간은 앱이 메시지를 받을 때 직접 지정한다(`JOB_VISIBILITY_TIMEOUT`). 실행 중인 작업을 멈춘 것으로 보는 시간과 같은 값이라 둘이 어긋나지 않는다. 큐에 둔 기본값은 앱이 지정하지 않은 수신에만 쓰인다.
-- 가시성 제한 시간은 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길어야 한다. 현재 기본값은 5분이다.
+- 가시성 제한 시간은 위 표의 합보다 길어야 한다. 현재 기본값은 5분이다.
 - 최대 수신 횟수는 DB 재시도 상한보다 커야 한다. `JOB_MAX_ATTEMPTS`를 5 이상으로 올리면 큐의 최대 수신 횟수도 함께 올린다.
 - 재발행은 5분마다 돈다. 한 번에 100개까지 다룬다.
 - 로컬은 `docker compose`의 ElasticMQ(큐 `team1-jobs`, `docker/elasticmq.conf`)를 쓰고, 테스트는 Testcontainers로 ElasticMQ를 띄운다.
 
 ### 이미지 저장소 (S3)
 
-사용자 사진(`photos/`)과 링크의 대표 이미지(`thumbnails/`)를 두는 버킷이다. 구조와 이유는 [architecture.md](architecture.md) 8장 "경계 인터페이스"와 10장에 있다.
+사용자 사진(`photos/`)과 인스타그램 게시물의 대표 이미지(`thumbnails/`)를 두는 버킷이다. 구조와 이유는 [architecture.md](architecture.md) 8장 "경계 인터페이스"와 10장에 있다.
 
 | 항목 | 값 | 이유 |
 | --- | --- | --- |
@@ -191,6 +191,12 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 1. 사진을 올리고(I-10) 담은 뒤(I-11) 상세의 `originalUrl`이 200으로 열린다. 403이면 앱 IAM 사용자의 `s3:GetObject`를 본다.
 2. 그 주소에서 `?` 뒤를 떼면 403이다. 열리면 버킷이 공개된 것이니 바로 API를 끄고 퍼블릭 액세스 차단을 확인한다.
 3. 저장물을 지운 뒤 같은 주소가 열리지 않는다. 열리면 `이미지를 지우지 못해` 로그의 `detail`을 본다.
+
+인스타그램 썸네일은 이미지 API가 꺼져 있어도 S3에 올리고 보여 준다. 이 기능을 그 서버에 처음 배포하면 공개 게시물 하나를 저장해 아래를 확인한다. 여기서도 결과에는 상태 코드만 적는다. 제목 없이 링크만 남으면 `miss=POST_UNREADABLE` 로그의 `detail`을 본다. `status=403` · `status=429` · `로그인 화면으로 넘겼다`면 인스타그램이 서버를 막은 것이다. `미리보기 값이 없다`는 비공개 · 지워진 게시물에도 나오므로, 브라우저에서 로그인하지 않고 열리는 다른 게시물도 그런지 본다.
+
+1. 정리가 끝난 뒤 상세의 `thumbnailUrl`이 200으로 열린다. 값이 없으면 `썸네일을 복사하지 못해` 로그의 `detail`을, 403이면 앱 IAM 사용자의 `s3:GetObject`를 본다.
+2. 그 주소에서 `?` 뒤를 떼면 403이다. 열리면 버킷이 공개된 것이니 바로 퍼블릭 액세스 차단을 확인한다.
+3. 저장물을 지운 뒤 같은 주소가 열리지 않는다.
 
 로컬은 `docker compose`의 S3Mock(버킷 `team1-images`)을 쓰고, 테스트는 Testcontainers로 S3Mock을 띄운다.
 

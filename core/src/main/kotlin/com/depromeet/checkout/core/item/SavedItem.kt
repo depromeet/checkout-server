@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import java.time.Instant
@@ -45,6 +46,8 @@ data class SavedItem(
     val deletedAt: Instant?,
     /** 담은 이미지([ItemImage.id]). 링크 저장물이면 null 이다. */
     val imageId: UUID? = null,
+    /** 원문의 대표 이미지를 복사해 둔 파일. 주소가 며칠 뒤 만료되는 인스타그램 게시물만 있다. 화면에는 [shownThumbnailKey] 를 준다. */
+    val thumbnailKey: ImageKey? = null,
 ) {
     init {
         if (imageId == null) {
@@ -75,6 +78,12 @@ data class SavedItem(
      */
     val displayTitle: String?
         get() = if (itemType == ItemType.IMAGE) title ?: memo?.lines()?.first()?.trim() ?: IMAGE_TITLE else title
+
+    /**
+     * 화면에 보일 썸네일 파일. 이름을 먼저 적고 파일을 올리므로, 파일이 아직 없을 수 있는 동안에는 주지 않는다.
+     * 게시물의 제목은 파일을 복사한 뒤 글 정리 결과와 함께 저장돼, 제목이 있으면 복사가 끝난 것이다. 벡터를 만들다 정리 실패가 돼도 보인다.
+     */
+    val shownThumbnailKey: ImageKey? get() = thumbnailKey?.takeIf { title != null }
 
     /** [memberId] 회원의 저장물인지. 지웠는지는 보지 않는다. */
     fun isOwnedBy(memberId: Long): Boolean = this.memberId == memberId

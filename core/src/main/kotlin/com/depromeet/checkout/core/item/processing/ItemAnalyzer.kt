@@ -26,6 +26,8 @@ data class AnalysisRequest(
     val description: String?,
     val body: String?,
     val memo: String?,
+    /** 글을 받은 인스타그램 게시물 · 릴스인지. 그러면 [body] 가 게시물 글이고, 카드 제목도 만든다([ItemAnalysis.title]). */
+    val instagramPost: Boolean = false,
 ) {
     /** 수집한 텍스트가 있는지. 없으면 메모로만 분석한다. */
     val hasText: Boolean get() = listOf(title, description, body).any { !it.isNullOrBlank() }
@@ -35,11 +37,15 @@ data class AnalysisRequest(
     }
 }
 
-/** 분석 결과. [keywords] 는 LLM 이 준 순서다. [categoryData] 는 [category] 의 속성 키만 담는다. */
+/**
+ * 분석 결과. [keywords] 는 LLM 이 준 순서다. [categoryData] 는 [category] 의 속성 키만 담는다.
+ * [title] 은 [AnalysisRequest.instagramPost] 면 반드시 있고, 아니면 null 이다.
+ */
 data class ItemAnalysis(
     val category: Category,
     val summary: String?,
     val keywords: List<String>,
     val categoryData: Map<String, String>?,
     val promptVersion: String,
+    val title: String? = null,
 )

@@ -35,6 +35,7 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     updatedAt = updatedAt,
     deletedAt = deletedAt,
     imageId = imageId,
+    thumbnailKey = thumbnailKey?.let(::ImageKey),
 )
 
 internal fun ItemImage.toEntity() = ItemImageJpaEntity(

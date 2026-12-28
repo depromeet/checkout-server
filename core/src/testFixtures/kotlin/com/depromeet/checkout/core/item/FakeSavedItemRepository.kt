@@ -135,7 +135,9 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary {
         val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED)
-        val thumbnail = unconfirmed.firstOrNull { it.imageId != null || !it.ogImageUrl?.trim(' ').isNullOrEmpty() }
+        val thumbnail = unconfirmed.firstOrNull {
+            it.imageId != null || it.shownThumbnailKey != null || !it.ogImageUrl?.trim(' ').isNullOrEmpty()
+        }
         return ItemCollectionSummary(
             totalCount = countCards(memberId, ItemFilter.ALL),
             unconfirmedCount = unconfirmed.size.toLong(),
@@ -144,6 +146,7 @@ class FakeSavedItemRepository : SavedItemRepository {
             unconfirmedLastSavedAt = unconfirmed.firstOrNull()?.createdAt,
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
+            unconfirmedThumbnailKey = thumbnail?.shownThumbnailKey,
         )
     }
 
@@ -218,6 +221,23 @@ class FakeSavedItemRepository : SavedItemRepository {
     override fun deleteImage(id: UUID) {
         images.remove(id)
     }
+
+    override fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey? {
+        update(id, { it.isAlive() && it.thumbnailKey == null }) { it.copy(thumbnailKey = key) }
+        return items[id]?.takeIf { it.isAlive() }?.thumbnailKey
+    }
+
+    override fun clearThumbnailKey(id: Long) {
+        update(id, { true }) { it.copy(thumbnailKey = null) }
+    }
+
+    override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
+        thumbnails { !it.isAlive() }.sortedBy { it.savedItemId }.take(limit)
+
+    override fun findThumbnailsOf(memberId: Long): List<ItemThumbnail> = thumbnails { it.memberId == memberId }
+
+    private fun thumbnails(condition: (SavedItem) -> Boolean): List<ItemThumbnail> =
+        items.values.filter(condition).mapNotNull { item -> item.thumbnailKey?.let { ItemThumbnail(item.id!!, it) } }
 
     /** 테스트 확인용. 지운 것을 포함한 모든 저장물. */
     fun all(): List<SavedItem> = items.values.toList()

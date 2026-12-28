@@ -12,6 +12,7 @@ import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemImage
+import com.depromeet.checkout.core.item.ItemThumbnail
 import com.depromeet.checkout.core.item.MemberItemState
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
@@ -160,6 +161,7 @@ class JpaSavedItemRepository(
         val thumbnail = collectionJpaRepository
             .findUnconfirmedWithThumbnail(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
             .firstOrNull()
+            ?.toDomain()
         return ItemCollectionSummary(
             totalCount = countCards(memberId, ItemFilter.ALL),
             unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
@@ -170,6 +172,7 @@ class JpaSavedItemRepository(
                 .firstOrNull(),
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
+            unconfirmedThumbnailKey = thumbnail?.shownThumbnailKey,
         )
     }
 
@@ -337,6 +340,26 @@ class JpaSavedItemRepository(
     override fun deleteImage(id: UUID) {
         imageJpaRepository.deleteRow(id)
     }
+
+    @Transactional
+    override fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey? {
+        savedItemJpaRepository.updateThumbnailKeyIfAbsent(id, key.value)
+        return savedItemJpaRepository.findAliveThumbnailKey(id)?.let(::ImageKey)
+    }
+
+    @Transactional
+    override fun clearThumbnailKey(id: Long) {
+        savedItemJpaRepository.clearThumbnailKey(id)
+    }
+
+    override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
+        savedItemJpaRepository.findDeletedWithThumbnail(Limit.of(limit)).mapNotNull { it.toThumbnail() }
+
+    override fun findThumbnailsOf(memberId: Long): List<ItemThumbnail> =
+        savedItemJpaRepository.findByMemberIdAndThumbnailKeyIsNotNull(memberId).mapNotNull { it.toThumbnail() }
+
+    private fun SavedItemJpaEntity.toThumbnail(): ItemThumbnail? =
+        thumbnailKey?.let { ItemThumbnail(checkNotNull(id), ImageKey(it)) }
 
     override fun findImagesOf(memberId: Long): List<ItemImage> =
         imageJpaRepository.findByMemberId(memberId).map { it.toDomain() }
