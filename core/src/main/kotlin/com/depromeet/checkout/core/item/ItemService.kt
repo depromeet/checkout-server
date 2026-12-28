@@ -406,12 +406,13 @@ class ItemService(
 
     /**
      * S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다.
+     * [entryPath] 는 받은 값 그대로다. 모르는 값이어도 확인은 한다([recordEntry]).
      * [messageId] 는 누른 채팅 답변의 번호다. 채팅에서 열었을 때만 기록에 넣는다. 저장물은 채팅을 참조하지 않아 내 답변인지 확인하지 않는다.
      */
-    fun open(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
+    fun open(memberId: Long, itemId: Long, entryPath: String, messageId: Long? = null) {
         savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.confirm(itemId, clock.instant())
-        recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS, messageId)
+        recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, itemId, entryPath, OPEN_ENTRY_PATHS, messageId)
     }
 
     /** S-5 북마크 켜기. 이미 켜져 있어도 성공이다. */
@@ -430,25 +431,41 @@ class ItemService(
      * S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 이미지는 열 원문이 없어 상세를 열면 확인으로 바꾼다. 링크는 바꾸지 않는다.
      * 채팅에서 여는 것([EntryPath.CHAT], [messageId])은 이미지만 받는다. 링크는 채팅에서 원문(S-4)이 열린다.
      */
-    fun view(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
+    fun view(memberId: Long, itemId: Long, entryPath: String, messageId: Long? = null) {
         val item = savedItemRepository.getMine(memberId, itemId)
         val isImage = item.itemType == ItemType.IMAGE
         if (isImage) savedItemRepository.confirm(itemId, clock.instant())
         val accepted = if (isImage) VIEW_ENTRY_PATHS + EntryPath.CHAT else VIEW_ENTRY_PATHS
-        recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, accepted, messageId)
+        recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, itemId, entryPath, accepted, messageId)
     }
 
-    /** 이 API 에서 받는 들어온 곳이 아니면(모르는 값 포함) 기록만 건너뛴다. [messageId] 는 채팅에서 연 것만 남긴다. */
+    /**
+     * 이 API 에서 받는 들어온 곳이 아니면(모르는 값 포함) 기록만 건너뛴다. [messageId] 는 채팅에서 연 것만 남긴다.
+     * 모르는 값은 웹이 새 화면을 먼저 낸 것일 수 있어 경고를 남긴다. 응답이 성공이라 로그가 없으면 기록이 빠지는 것을 알 수 없다.
+     */
     private fun recordEntry(
         eventName: BehaviorEventName,
         memberId: Long,
-        entryPath: EntryPath?,
+        itemId: Long,
+        entryPath: String,
         accepted: Set<EntryPath>,
         messageId: Long?,
     ) {
-        if (entryPath == null || entryPath !in accepted) return
-        val answer = messageId?.takeIf { entryPath == EntryPath.CHAT }?.let { mapOf(MESSAGE_ID to it) }.orEmpty()
-        behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to entryPath.name) + answer)
+        val known = EntryPath.from(entryPath)
+        if (known == null) {
+            log.warn(
+                "모르는 들어온 곳이라 기록을 건너뛴다: event={}, memberId={}, savedItemId={}, entryPath={}, length={}",
+                eventName.code,
+                memberId,
+                itemId,
+                EntryPath.loggable(entryPath),
+                entryPath.length,
+            )
+            return
+        }
+        if (known !in accepted) return
+        val answer = messageId?.takeIf { known == EntryPath.CHAT }?.let { mapOf(MESSAGE_ID to it) }.orEmpty()
+        behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to known.name) + answer)
     }
 
     // 정리 상태 목록 · 확인(I-2 · I-5)은 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙).
@@ -613,7 +630,15 @@ class ItemService(
         private const val ENTRY_PATH = "entryPath"
         private const val MESSAGE_ID = "messageId"
         private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
-        private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)
+        private val VIEW_ENTRY_PATHS = setOf(
+            EntryPath.DASHBOARD,
+            EntryPath.COLLECTION,
+            EntryPath.CATEGORY,
+            EntryPath.BOOKMARK,
+            EntryPath.ATTENTION,
+            EntryPath.DUPLICATE,
+            EntryPath.IMPORT_DETAIL,
+        )
 
         private val log = LoggerFactory.getLogger(ItemService::class.java)
     }
