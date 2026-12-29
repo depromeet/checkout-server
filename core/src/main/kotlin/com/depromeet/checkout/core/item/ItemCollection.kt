@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.link.LinkSites
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.link.RegistrableDomains
@@ -28,6 +29,8 @@ data class ItemCard(
     val platformName: String?,
     /** 이미지 저장물이면 담은 이미지([ItemImage.id]). */
     val imageId: UUID? = null,
+    /** 복사해 둔 썸네일. 있으면 서비스가 여는 주소를 만들어 [thumbnailUrl] 에 채운다. */
+    val thumbnailKey: ImageKey? = null,
 ) {
     val itemType: ItemType get() = ItemType.of(imageId)
 
@@ -56,6 +59,7 @@ data class ItemCard(
             originalUrl = item.originalUrl,
             platformName = null,
             imageId = item.imageId,
+            thumbnailKey = item.shownThumbnailKey,
         )
     }
 }
@@ -69,10 +73,12 @@ data class ItemCollectionSummary(
     val recent: List<ItemCard>,
     /** 미확인 저장물 중 가장 최근에 저장한 시각. 썸네일 여부와 상관없다. 미확인이 없으면 null. */
     val unconfirmedLastSavedAt: Instant?,
-    /** 이미지이거나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 미확인 저장물 중 가장 최근에 저장한 것의 썸네일. 그런 저장물이 없으면 null. */
+    /** 이미지이거나 썸네일(주소나 복사한 파일. 빈 문자열 · 스페이스뿐인 주소 제외)이 있는 미확인 저장물 중 가장 최근에 저장한 것의 썸네일. 그런 저장물이 없으면 null. */
     val unconfirmedThumbnailUrl: String?,
     /** 위 저장물이 이미지면 담은 이미지. 이때 저장소는 [unconfirmedThumbnailUrl] 을 null 로 주고 서비스가 채운다. */
     val unconfirmedThumbnailImageId: UUID? = null,
+    /** 위 저장물의 썸네일이 복사해 둔 파일이면 그 파일. 서비스가 [unconfirmedThumbnailUrl] 을 채운다. */
+    val unconfirmedThumbnailKey: ImageKey? = null,
 )
 
 /** 목록 한 페이지(S-2). [count] 는 첫 페이지에만 있다. [nextCursor] 가 null 이면 끝이다. */
