@@ -62,9 +62,12 @@ class MemberController(private val authService: AuthService, private val memberT
 
     @Operation(
         summary = "약관 동의",
-        description = "로그인 응답의 termsAgreementRequired 가 참일 때 부른다. 약관마다 현재 버전과 동의 시각을 기록한다. " +
+        description = "로그인 응답의 termsAgreementRequired 가 참일 때 부른다. 약관마다 화면에 보여 준 버전(versions)과 동의 시각을 기록한다. " +
+            "versions 가 없거나 빠진 약관은 버전 1 로 본다. 지금 버전보다 옛 버전이면 204 로 답하고 기록하지 않는다. " +
+            "이때 약관 동의가 남은 회원은 termsAgreementRequired 가 참 그대로, 철회한 회원은 aiTransferAgreed 가 거짓 그대로다(A-5 로 확인). " +
+            "지금 버전보다 높으면 받은 버전으로 기록하고 동의한 것으로 본다. 버전이 1~9자리 숫자 문자열이 아니면(null 포함) 400 INVALID_INPUT. " +
             "아직 동의하지 않은 필수 약관(외부 AI 전송 AI_TRANSFER 포함)이 빠지면 400 AUTH_REQUIRED_TERMS_NOT_AGREED. " +
-            "이미 동의한 약관은 다시 기록하지 않는다. 외부 AI 전송 동의를 철회한 회원은 AI_TRANSFER 없이 보내도 400 이 아니고, " +
+            "이미 그 버전 이상에 동의한 약관은 다시 기록하지 않는다. 외부 AI 전송 동의를 철회한 회원은 AI_TRANSFER 없이 보내도 400 이 아니고, " +
             "다시 동의할 때 이 API 에 AI_TRANSFER 를 보낸다.",
     )
     @PostMapping("/terms-agreements")
@@ -73,7 +76,7 @@ class MemberController(private val authService: AuthService, private val memberT
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @Valid @RequestBody request: TermsAgreementRequest,
     ) {
-        memberTermsService.agreeToTerms(memberId, request.termsTypes)
+        memberTermsService.agreeToTerms(memberId, request.shownVersions())
     }
 
     @Operation(

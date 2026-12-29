@@ -15,6 +15,9 @@ fun memberTermsService(
     clock: Clock = Clock.fixed(FIXTURE_NOW, ZoneOffset.UTC),
 ): MemberTermsService = MemberTermsService(members, itemService, clock)
 
+/** 약관마다 화면에 지금 버전을 보여 줬을 때 [MemberTermsService.agreeToTerms] 에 넘기는 값. */
+fun currentVersions(vararg types: TermsType): Map<TermsType, Int> = types.associateWith { it.currentVersion }
+
 /** 모든 약관(외부 AI 전송 포함)에 동의한 회원. 외부 AI 로 보낼 수 있다. */
 fun agreedMember(id: Long? = null, now: Instant = FIXTURE_NOW): Member = Member.create("회원", null, now).copy(
     id = id,

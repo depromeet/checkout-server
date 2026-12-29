@@ -887,7 +887,9 @@ class ChatServiceTest {
     private fun withdrawAiTransfer() {
         memberRepository.appendTermsAgreements(
             memberId,
-            listOf(TermsAgreement(TermsType.AI_TRANSFER, "1", TermsAction.WITHDRAWN, NOW)),
+            listOf(
+                TermsAgreement(TermsType.AI_TRANSFER, TermsType.AI_TRANSFER.currentVersion, TermsAction.WITHDRAWN, NOW),
+            ),
             NOW,
         )
     }
