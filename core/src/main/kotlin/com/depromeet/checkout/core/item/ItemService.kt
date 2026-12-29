@@ -36,7 +36,7 @@ import java.util.UUID
 /**
  * 가져오기 API(spec `be/api-import.md`)와 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
  *
- * 조회(S-1 · S-2 · S-3 · S-8 · I-2 · I-4 · I-5)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
+ * 조회(S-1 · S-2 · S-3 · S-8 · S-15 · I-2 · I-4 · I-5)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
  */
 @Service
 class ItemService(
@@ -310,6 +310,33 @@ class ItemService(
         return counts.map { (category, count, latest) ->
             ItemCategorySummary(category, count, latest?.let { urls[it.imageId] ?: it.ogImageUrl })
         }
+    }
+
+    /**
+     * S-15 인사이트 한 줄. 보여 줄 카테고리가 없으면 null.
+     *
+     * 현황이 저장된 카테고리 대신 기타로 세는 저장물은 뺀다. 기타는 보여 주지 않으므로 더할 곳은 없다.
+     * 개수와 썸네일은 같은 시점의 것이어야 해 [summary] 처럼 여기서 묶는다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun insight(memberId: Long): ItemInsight? {
+        val since = clock.instant().minus(ItemInsight.PERIOD)
+        val fallenToEtc = collectionProgress(memberId).fallenToEtc
+        val counts = savedItemRepository.countByCategorySince(memberId, since, except = fallenToEtc)
+        val category = ItemInsight.topCategory(counts) ?: return null
+        val recent = savedItemRepository.findRecentWithThumbnail(
+            memberId,
+            category,
+            since,
+            except = fallenToEtc,
+            limit = ItemInsight.THUMBNAIL_SIZE,
+        )
+        val urls = imageUrls(recent.mapNotNull { it.imageId })
+        return ItemInsight(
+            category = category,
+            count = counts.getValue(category),
+            thumbnailUrls = recent.mapNotNull { urls[it.imageId] ?: it.ogImageUrl },
+        )
     }
 
     /** 작업 때문에 저장된 값과 다르게 보일 수 있는 지우지 않은 내 저장물과 그 작업. */

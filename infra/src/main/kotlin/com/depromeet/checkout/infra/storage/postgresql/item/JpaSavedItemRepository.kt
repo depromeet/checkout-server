@@ -193,8 +193,7 @@ class JpaSavedItemRepository(
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> {
-        // 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 아무것도 빼지 않는다.
-        val excluded = except.ifEmpty { setOf(0L) }
+        val excluded = excluded(except)
         val latest = collectionJpaRepository
             .findLatestWithThumbnailByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY.map { it.name }, excluded)
             .map { it.toDomain() }
@@ -202,6 +201,31 @@ class JpaSavedItemRepository(
         return collectionJpaRepository.countByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY, excluded)
             .map { ItemCategoryCount(it.category, it.count, latest[it.category]) }
     }
+
+    override fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long> =
+        collectionJpaRepository
+            .countByCategorySince(memberId, SavedItem.COLLECTED_WITH_CATEGORY, excluded(except), since)
+            .associate { it.category to it.count }
+
+    override fun findRecentWithThumbnail(
+        memberId: Long,
+        category: Category,
+        since: Instant,
+        except: Set<Long>,
+        limit: Int,
+    ): List<SavedItem> = collectionJpaRepository
+        .findRecentWithThumbnail(
+            memberId,
+            SavedItem.COLLECTED_WITH_CATEGORY,
+            excluded(except),
+            since,
+            category,
+            Limit.of(limit),
+        )
+        .map { it.toDomain() }
+
+    /** 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 아무것도 빼지 않는다. */
+    private fun excluded(except: Set<Long>): Set<Long> = except.ifEmpty { setOf(0L) }
 
     override fun findCards(
         memberId: Long,

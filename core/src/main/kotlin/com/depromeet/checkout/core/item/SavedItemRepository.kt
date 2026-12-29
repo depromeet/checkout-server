@@ -121,6 +121,21 @@ interface SavedItemRepository {
      */
     fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount>
 
+    /** [since] 이후(같은 시각 포함)에 저장한 것만 센 카테고리별 개수(S-15). 세는 기준은 [findCategoryCounts] 와 같다. 없는 카테고리는 빠진다. */
+    fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long>
+
+    /**
+     * [countByCategorySince] 가 [category] 로 센 저장물 중 썸네일이 있는([SavedItem.hasThumbnail]) 것을 저장한 시각, ID 내림차순으로
+     * [limit] 개까지(S-15).
+     */
+    fun findRecentWithThumbnail(
+        memberId: Long,
+        category: Category,
+        since: Instant,
+        except: Set<Long>,
+        limit: Int,
+    ): List<SavedItem>
+
     /**
      * 저장물을 지운다(소프트 딜리트). 삭제 시각만 채우고 version 은 올리지 않는다. 행은 남긴다.
      * 같은 트랜잭션에서 그 저장물의 임베딩을 지워 다음 질문부터 채팅 검색에 나오지 않게 한다.
