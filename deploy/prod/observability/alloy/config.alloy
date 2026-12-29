@@ -25,12 +25,12 @@ loki.source.journal "read" {
   forward_to    = [loki.process.app.receiver]
 }
 
-// 앱 로그는 ECS JSON 한 줄이다. 수준(log.level)만 라벨로 꺼내 에러 경보와 검색에 쓴다.
+// 앱 로그(app · worker 컨테이너)는 ECS JSON 한 줄이다. 수준(log.level)만 라벨로 꺼내 에러 경보와 검색에 쓴다.
 loki.process "app" {
   forward_to = [loki.write.local.receiver]
 
   stage.match {
-    selector = "{container=\"checkout-app-1\"}"
+    selector = "{container=~\"checkout-(app|worker)-1\"}"
 
     stage.json {
       expressions = { level = "log.level" }
@@ -68,13 +68,19 @@ prometheus.exporter.cadvisor "containers" {
   enabled_metrics  = ["cpu", "memory"]
 }
 
-// 앱 상태: 컨테이너 안쪽(app:8080)과 바깥 주소(Caddy·인증서·DNS 포함) 둘 다 본다.
+// 앱 상태: 컨테이너 안쪽(app:8080, worker:8080)과 바깥 주소(Caddy·인증서·DNS 포함)를 본다. worker 는 바깥 주소가 없다.
 prometheus.exporter.blackbox "health" {
   config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { valid_status_codes: [200] } } } }"
 
   target {
     name    = "app"
     address = "http://app:8080/actuator/health"
+    module  = "http_2xx"
+  }
+
+  target {
+    name    = "worker"
+    address = "http://worker:8080/actuator/health"
     module  = "http_2xx"
   }
 
@@ -96,9 +102,13 @@ prometheus.scrape "all" {
 }
 
 // 앱 지표. DB 커넥션 풀 · JVM 힙만 남긴다. 앱이 내는 나머지(요청 시간 · 쿼리 시간 등)는 Caddy 로그 · 트레이스로 보고,
-// 모두 남기면 Prometheus 메모리(상한 192MB)를 많이 쓴다. 상태 확인과 같이 서버 안 app:8080 으로 부른다(Caddy 는 막는다).
+// 모두 남기면 Prometheus 메모리(상한 192MB)를 많이 쓴다. 상태 확인과 같이 서버 안 app:8080 · worker:8080 으로 부른다(Caddy 는 막는다).
+// 풀 크기(app 10, worker 6)와 힙 상한이 달라 job 으로 갈라 본다.
 prometheus.scrape "app" {
-  targets         = [{"__address__" = "app:8080", "job" = "app"}]
+  targets = [
+    {"__address__" = "app:8080", "job" = "app"},
+    {"__address__" = "worker:8080", "job" = "worker"},
+  ]
   metrics_path    = "/actuator/prometheus"
   scrape_interval = "30s"
   forward_to      = [prometheus.relabel.app.receiver]

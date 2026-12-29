@@ -1,7 +1,7 @@
 package com.depromeet.checkout.infra.security.jwt
 
-import com.depromeet.checkout.core.member.AccessToken
-import com.depromeet.checkout.core.member.AccessTokenIssuer
+import com.depromeet.checkout.core.auth.AccessToken
+import com.depromeet.checkout.core.auth.AccessTokenIssuer
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm
 import org.springframework.security.oauth2.jwt.JwsHeader
 import org.springframework.security.oauth2.jwt.JwtClaimsSet

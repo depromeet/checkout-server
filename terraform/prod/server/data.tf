@@ -76,7 +76,7 @@ data "aws_iam_policy_document" "node" {
   }
 }
 
-# 앱: 작업 큐 하나에 발행·받기·삭제·재시도 대기 바꾸기만, 서버 고정 IP 에서만.
+# 앱: 작업 큐 하나에 발행·받기·삭제·재시도 대기 바꾸기, 이미지 버킷에 올리기·지우기는 서버 고정 IP 에서만. 이미지 읽기는 IP 제한이 없다.
 data "aws_iam_policy_document" "app" {
   statement {
     sid = "JobsQueue"
@@ -93,6 +93,29 @@ data "aws_iam_policy_document" "app" {
       variable = "aws:SourceIp"
       values   = ["${aws_lightsail_static_ip.main.ip_address}/32"]
     }
+  }
+
+  statement {
+    sid = "WriteImages"
+    actions = [
+      "s3:PutObject",
+      "s3:DeleteObject",
+    ]
+    resources = ["${local.app.images_bucket_arn}/*"]
+
+    condition {
+      test     = "IpAddress"
+      variable = "aws:SourceIp"
+      values   = ["${aws_lightsail_static_ip.main.ip_address}/32"]
+    }
+  }
+
+  # 서명한 주소는 앱 사용자의 권한으로 열리고, 요청은 사용자 기기에서 온다. 그래서 읽기만 고정 IP 로 묶지 않는다.
+  # 버킷 목록 보기(s3:ListBucket)는 주지 않는다. 키가 새도 무작위 파일 이름을 모르면 이미지를 읽을 수 없다.
+  statement {
+    sid       = "ReadImages"
+    actions   = ["s3:GetObject"]
+    resources = ["${local.app.images_bucket_arn}/*"]
   }
 }
 

@@ -5,7 +5,7 @@ import com.depromeet.checkout.core.chat.ChatAnswerRequest
 import com.depromeet.checkout.core.chat.ChatCandidate
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
 import com.depromeet.checkout.core.llm.LlmClient
@@ -13,6 +13,8 @@ import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.infra.external.llm.claude.ClaudeLlmClient
 import com.depromeet.checkout.infra.external.llm.claude.ClaudeProperties
 import org.junit.jupiter.api.Test
@@ -50,6 +52,7 @@ class ChatAnswerWritingEvalTest {
             llmClient,
             FakeEmbeddingClient(),
             FakeLlmUsageRepository(),
+            MemberAccountService(FakeMemberRepository()),
             LlmUsageSettings(memberDailyTokenLimit = 10_000_000, globalDailyTokenLimit = 10_000_000),
             FixedClock(NOW),
         )
@@ -116,7 +119,7 @@ class ChatAnswerWritingEvalTest {
             // 예외 메시지에는 외부 응답 내용이 섞일 수 있어 종류와 오류 코드만 남긴다.
             tally.failed++
             val code = (e as? AppException)?.errorCode?.toString() ?: "-"
-            // 답변기가 붙인 형식 오류 사유("JSON 아님", "답변 없음")는 응답 내용이 아니라서 남긴다.
+            // 답변기가 붙인 형식 오류 사유("JSON 이 아니다", "답변이 없다")는 응답 내용이 아니라서 남긴다.
             val reason = (e as? AppException)?.detail?.takeIf { it.startsWith(FORMAT_ERROR_PREFIX) }
                 ?: "원인 종류 ${e.cause?.javaClass?.simpleName ?: "없음"}"
             appendLine("- 오류: ${e.javaClass.simpleName} / $code / $reason (${elapsedMillis(startedAt)}ms)")
@@ -211,7 +214,7 @@ class ChatAnswerWritingEvalTest {
         /** 운영의 채팅 답변 타임아웃(`llm.chat-timeout`) 기본값과 같다. */
         private val CHAT_TIMEOUT: Duration = Duration.ofSeconds(12)
         private const val DEFAULT_RUNS = 3
-        private const val FORMAT_ERROR_PREFIX = "chat answer format"
+        private const val FORMAT_ERROR_PREFIX = "채팅 답변 형식이 맞지 않는다"
         private val EMOJI = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}]")
         private val ITEM_NUMBER = Regex("\\[\\d+]")
 

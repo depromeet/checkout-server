@@ -1,4 +1,4 @@
-# 로컬 개발용 PostgreSQL 과 작업 큐(ElasticMQ). PostgreSQL 값은 레포 루트의 .env 에서 읽는다 (cp .env.example .env).
+# 로컬 개발용 PostgreSQL, 작업 큐(ElasticMQ), 이미지 저장소(S3Mock). PostgreSQL 값은 레포 루트의 .env 에서 읽는다 (cp .env.example .env).
 services:
   postgres:
     image: postgres:16
@@ -26,6 +26,15 @@ services:
       - "127.0.0.1:9324:9324"
     volumes:
       - ./docker/elasticmq.conf:/opt/elasticmq.conf:ro
+
+  # S3 호환 이미지 저장소. 주소의 서명과 기한은 검사하지 않는다. 컨테이너를 지우면 이미지도 사라진다.
+  s3mock:
+    image: adobe/s3mock:5.2.3
+    container_name: team1-s3mock
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: ${S3_IMAGE_BUCKET:-team1-images}
+    ports:
+      - "127.0.0.1:9090:9090"
 
 volumes:
   postgres-data:

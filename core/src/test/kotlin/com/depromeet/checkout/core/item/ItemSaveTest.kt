@@ -7,11 +7,19 @@ import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
+import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,13 +27,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ItemSaveTest {
     private val clock = FixedClock(NOW)
     private val members = FakeMemberRepository()
     private val items = FakeSavedItemRepository()
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
-    private val settings = ItemLimitSettings(saveDaily = 3, retryDaily = 5, reclassifyDaily = 5)
+    private val settings = ItemLimitSettings(saveDaily = 3, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
     private val memberId = member(agreed = true)
 
@@ -62,6 +71,16 @@ class ItemSaveTest {
 
         assertFalse(result.alreadySaved)
         assertEquals(JobStatus.PENDING, jobs.all().single().status)
+    }
+
+    @Test
+    fun `발행 실패 로그는 원인이 AppException 이면 에러 코드 이름을 남긴다`(output: CapturedOutput) {
+        queue.publishFailure = AppException(LlmError.LLM_UNAVAILABLE, "status=503")
+
+        val result = service.save(memberId, "https://example.com/a", null)
+
+        val line = output.out.lines().single { "작업 발행 실패" in it }
+        assertTrue(line.endsWith("savedItemId=${result.card.itemId}, cause=LLM_UNAVAILABLE"), line)
     }
 
     @Test
@@ -175,6 +194,28 @@ class ItemSaveTest {
     }
 
     @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 저장 개수를 이어 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        (1..3).forEach { service.save(before, "https://example.com/$it", null) }
+        val after = members.withdrawAndSignUpAgain(before)
+
+        val e = assertFailsWith<AppException> { service.save(after, "https://example.com/4", null) }
+
+        assertEquals(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, e.errorCode)
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입한 회원의 오늘 남은 한도는 예전 회원의 저장을 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        service.save(before, "https://example.com/a", null)
+        val after = members.withdrawAndSignUpAgain(before)
+
+        val limits = service.limits(after)
+
+        assertEquals(1, limits.save.used)
+    }
+
+    @Test
     fun `오늘 한도를 다 써도 이미 저장한 링크는 기존 저장물을 준다`() {
         (1..3).forEach { service.save(memberId, "https://example.com/$it", null) }
 
@@ -232,7 +273,7 @@ class ItemSaveTest {
             member.newTermsAgreements(
                 TermsType.entries.filter {
                     it.required
-                }.toSet(),
+                }.associateWith { it.currentVersion },
                 NOW,
             )
         } else {

@@ -40,7 +40,7 @@ class MemberTest {
     fun `약관에 동의하면 지금 버전의 동의 기록을 만든다`() {
         val member = Member.create("나현", null, NOW)
 
-        val added = member.newTermsAgreements(setOf(TermsType.SERVICE, TermsType.PRIVACY), LATER)
+        val added = member.newTermsAgreements(currentVersions(TermsType.SERVICE, TermsType.PRIVACY), LATER)
 
         assertEquals(
             setOf(agreed(TermsType.SERVICE, LATER), agreed(TermsType.PRIVACY, LATER)),
@@ -52,7 +52,7 @@ class MemberTest {
     fun `이미 동의한 상태인 약관은 다시 기록하지 않는다`() {
         val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW)))
 
-        val added = member.newTermsAgreements(setOf(TermsType.SERVICE), LATER)
+        val added = member.newTermsAgreements(currentVersions(TermsType.SERVICE), LATER)
 
         assertEquals(emptyList(), added)
     }
@@ -74,17 +74,17 @@ class MemberTest {
         val member = Member.create("나현", null, NOW)
             .copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW), withdrawn(TermsType.SERVICE, LATER)))
 
-        val added = member.newTermsAgreements(setOf(TermsType.SERVICE), LATER)
+        val added = member.newTermsAgreements(currentVersions(TermsType.SERVICE), LATER)
 
         assertEquals(listOf(agreed(TermsType.SERVICE, LATER)), added)
     }
 
     @Test
     fun `예전 버전에만 동의한 약관은 다시 동의해야 한다`() {
-        val old = TermsAgreement(TermsType.SERVICE, "0", TermsAction.AGREED, NOW)
+        val old = TermsAgreement(TermsType.SERVICE, 0, TermsAction.AGREED, NOW)
         val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(old))
 
-        val added = member.newTermsAgreements(setOf(TermsType.SERVICE), LATER)
+        val added = member.newTermsAgreements(currentVersions(TermsType.SERVICE), LATER)
 
         assertEquals(TermsType.entries.toSet(), member.missingRequiredTerms())
         assertEquals(listOf(agreed(TermsType.SERVICE, LATER)), added)
@@ -94,14 +94,14 @@ class MemberTest {
     fun `필수 약관에 모두 동의한 회원은 외부 AI 로 보낼 수 있다`() {
         val member = Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW))
 
-        assertTrue(member.canSendToExternalAi())
+        assertTrue(member.isAiTransferAllowed())
     }
 
     @Test
     fun `필수 약관 동의가 남은 회원은 외부 AI 로 보낼 수 없다`() {
         val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW)))
 
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -110,7 +110,7 @@ class MemberTest {
             termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER),
         )
 
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -119,7 +119,7 @@ class MemberTest {
 
         assertEquals(setOf(TermsType.AI_TRANSFER), member.missingRequiredTerms())
         assertFalse(member.aiTransferAgreed())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -127,16 +127,16 @@ class MemberTest {
         val base = Member.create("나현", null, NOW)
         val cases = mapOf(
             base.copy(termsAgreements = requiredAgreed(NOW)) to null,
-            base.copy(termsAgreements = otherRequiredAgreed(NOW)) to ExternalAiRefusalReason.REQUIRED_TERMS_MISSING,
+            base.copy(termsAgreements = otherRequiredAgreed(NOW)) to AiTransferRefusalReason.REQUIRED_TERMS_MISSING,
             base.copy(termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER)) to
-                ExternalAiRefusalReason.AI_TRANSFER_WITHDRAWN,
+                AiTransferRefusalReason.AI_TRANSFER_WITHDRAWN,
             base.copy(termsAgreements = requiredAgreed(NOW)).withdraw(LATER) to
-                ExternalAiRefusalReason.MEMBER_NOT_ACTIVE,
+                AiTransferRefusalReason.MEMBER_NOT_ACTIVE,
         )
 
         for ((member, reason) in cases) {
-            assertEquals(reason, member.externalAiRefusalReason(), member.termsAgreements.toString())
-            assertEquals(reason == null, member.canSendToExternalAi())
+            assertEquals(reason, member.aiTransferRefusalReason(), member.termsAgreements.toString())
+            assertEquals(reason == null, member.isAiTransferAllowed())
         }
     }
 
@@ -147,24 +147,39 @@ class MemberTest {
             termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER),
         )
 
-        val error = assertFailsWith<AppException> { member.requireExternalAiAllowed() }
+        val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=AI_TRANSFER_WITHDRAWN missing=[]", error.detail)
+        assertEquals("외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=AI_TRANSFER_WITHDRAWN, missing=", error.detail)
     }
 
     @Test
     fun `필수 약관 동의가 남은 회원의 거절 상세는 이유와 남은 약관을 남긴다`() {
         val member = Member.create("나현", null, NOW).copy(id = 7, termsAgreements = otherRequiredAgreed(NOW))
 
-        val error = assertFailsWith<AppException> { member.requireExternalAiAllowed() }
+        val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
 
-        assertEquals("외부 AI 로 보낼 수 없는 회원 memberId=7 reason=REQUIRED_TERMS_MISSING missing=[AI_TRANSFER]", error.detail)
+        assertEquals(
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=REQUIRED_TERMS_MISSING, missing=AI_TRANSFER",
+            error.detail,
+        )
+    }
+
+    @Test
+    fun `거절 상세는 남은 약관이 여럿이면 공백 없는 쉼표로 이어 키 사이 구분과 겹치지 않는다`() {
+        val member = Member.create("나현", null, NOW).copy(id = 7)
+
+        val error = assertFailsWith<AppException> { member.requireAiTransferAllowed() }
+
+        assertEquals(
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=7, reason=REQUIRED_TERMS_MISSING, missing=SERVICE,PRIVACY,AI_TRANSFER",
+            error.detail,
+        )
     }
 
     @Test
     fun `외부 AI 로 보낼 수 있는 회원은 거절하지 않는다`() {
-        Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW)).requireExternalAiAllowed()
+        Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW)).requireAiTransferAllowed()
     }
 
     @Test
@@ -184,35 +199,36 @@ class MemberTest {
         )
 
         assertEquals(setOf(TermsType.AI_TRANSFER), member.missingRequiredTerms())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
     fun `예전 버전에서 철회한 회원은 버전이 올라도 가입이 끝난 회원이고 다시 동의하면 지금 버전으로 기록한다`() {
         val member = Member.create("나현", null, NOW).copy(
             termsAgreements = otherRequiredAgreed(NOW) +
-                TermsAgreement(TermsType.AI_TRANSFER, "0", TermsAction.AGREED, NOW) +
-                TermsAgreement(TermsType.AI_TRANSFER, "0", TermsAction.WITHDRAWN, LATER),
+                TermsAgreement(TermsType.AI_TRANSFER, 0, TermsAction.AGREED, NOW) +
+                TermsAgreement(TermsType.AI_TRANSFER, 0, TermsAction.WITHDRAWN, LATER),
         )
 
-        val added = member.newTermsAgreements(setOf(TermsType.AI_TRANSFER), LATER.plusSeconds(60))
+        val added = member.newTermsAgreements(currentVersions(TermsType.AI_TRANSFER), LATER.plusSeconds(60))
 
         assertEquals(emptySet(), member.missingRequiredTerms())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
         assertEquals(listOf(agreed(TermsType.AI_TRANSFER, LATER.plusSeconds(60))), added)
-        assertTrue(member.copy(termsAgreements = member.termsAgreements + added).canSendToExternalAi())
+        assertTrue(member.copy(termsAgreements = member.termsAgreements + added).isAiTransferAllowed())
     }
 
     @Test
     fun `예전 버전의 외부 AI 전송에만 동의한 회원은 다시 동의해야 하고 그 전에는 보낼 수 없다`() {
         val member = Member.create("나현", null, NOW).copy(
             termsAgreements = otherRequiredAgreed(NOW) +
-                TermsAgreement(TermsType.AI_TRANSFER, "0", TermsAction.AGREED, NOW),
+                TermsAgreement(TermsType.AI_TRANSFER, 0, TermsAction.AGREED, NOW),
         )
 
         assertEquals(setOf(TermsType.AI_TRANSFER), member.missingRequiredTerms())
         assertFalse(member.aiTransferAgreed())
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
+        assertNull(member.termsAgreementStatuses().single { it.type == TermsType.AI_TRANSFER }.agreedAt)
     }
 
     @Test
@@ -232,7 +248,7 @@ class MemberTest {
                 agreed(TermsType.AI_TRANSFER, LATER.plusSeconds(60)),
         )
 
-        assertTrue(member.canSendToExternalAi())
+        assertTrue(member.isAiTransferAllowed())
     }
 
     @Test
@@ -258,7 +274,7 @@ class MemberTest {
         val member = Member.create("나현", null, NOW)
             .copy(termsAgreements = requiredAgreed(NOW), status = MemberStatus.WITHDRAWN, withdrawnAt = LATER)
 
-        assertFalse(member.canSendToExternalAi())
+        assertFalse(member.isAiTransferAllowed())
     }
 
     @Test
@@ -302,10 +318,16 @@ class MemberTest {
 
         val statuses = member.termsAgreementStatuses().associateBy { it.type }
 
-        assertEquals(TermsAgreementStatus(TermsType.SERVICE, true, "1", true, NOW), statuses[TermsType.SERVICE])
-        assertEquals(TermsAgreementStatus(TermsType.PRIVACY, true, "1", false, null), statuses[TermsType.PRIVACY])
         assertEquals(
-            TermsAgreementStatus(TermsType.AI_TRANSFER, true, "1", false, NOW),
+            TermsAgreementStatus(TermsType.SERVICE, true, TermsType.SERVICE.currentVersion, true, NOW),
+            statuses[TermsType.SERVICE],
+        )
+        assertEquals(
+            TermsAgreementStatus(TermsType.PRIVACY, true, TermsType.PRIVACY.currentVersion, false, null),
+            statuses[TermsType.PRIVACY],
+        )
+        assertEquals(
+            TermsAgreementStatus(TermsType.AI_TRANSFER, true, TermsType.AI_TRANSFER.currentVersion, false, NOW),
             statuses[TermsType.AI_TRANSFER],
         )
     }
@@ -316,7 +338,10 @@ class MemberTest {
 
         val status = member.termsAgreementStatuses().single { it.type == TermsType.AI_TRANSFER }
 
-        assertEquals(TermsAgreementStatus(TermsType.AI_TRANSFER, true, "1", false, null), status)
+        assertEquals(
+            TermsAgreementStatus(TermsType.AI_TRANSFER, true, TermsType.AI_TRANSFER.currentVersion, false, null),
+            status,
+        )
     }
 
     @Test
@@ -340,6 +365,80 @@ class MemberTest {
         assertFalse(member.aiTransferAgreed())
     }
 
+    @Test
+    fun `지금 버전보다 높은 버전의 외부 AI 전송에 동의한 회원은 동의한 상태이고 외부 AI 로 보낼 수 있다`() {
+        val member = Member.create("나현", null, NOW).copy(
+            termsAgreements = otherRequiredAgreed(NOW) + aiTransfer(NEXT_VERSION, TermsAction.AGREED, NOW),
+        )
+
+        val status = member.termsAgreementStatuses().single { it.type == TermsType.AI_TRANSFER }
+
+        assertTrue(member.isAiTransferAllowed())
+        assertEquals(
+            TermsAgreementStatus(TermsType.AI_TRANSFER, true, TermsType.AI_TRANSFER.currentVersion, true, NOW),
+            status,
+        )
+    }
+
+    /** 철회 기록에는 철회할 때의 지금 버전이 남아, 버전을 올리기 전에 새 버전에 동의했으면 철회 기록의 버전이 더 낮다. */
+    @Test
+    fun `버전을 올리기 전에 새 버전에 동의했다가 철회한 회원은 버전을 올린 뒤에도 철회한 상태다`() {
+        val member = Member.create("나현", null, NOW).copy(
+            termsAgreements = otherRequiredAgreed(NOW) +
+                aiTransfer(TermsType.AI_TRANSFER.currentVersion, TermsAction.AGREED, NOW) +
+                aiTransfer(PREVIOUS_VERSION, TermsAction.WITHDRAWN, LATER),
+        )
+
+        val status = member.termsAgreementStatuses().single { it.type == TermsType.AI_TRANSFER }
+
+        assertEquals(AiTransferRefusalReason.AI_TRANSFER_WITHDRAWN, member.aiTransferRefusalReason())
+        assertEquals(emptySet(), member.missingRequiredTerms())
+        assertEquals(
+            TermsAgreementStatus(TermsType.AI_TRANSFER, true, TermsType.AI_TRANSFER.currentVersion, false, NOW),
+            status,
+        )
+    }
+
+    @Test
+    fun `지금 버전보다 높은 버전을 보고 동의하면 그 버전으로 기록한다`() {
+        val member = Member.create("나현", null, NOW)
+
+        val added = member.newTermsAgreements(mapOf(TermsType.AI_TRANSFER to NEXT_VERSION), LATER)
+
+        assertEquals(listOf(aiTransfer(NEXT_VERSION, TermsAction.AGREED, LATER)), added)
+    }
+
+    @Test
+    fun `지금 버전보다 옛 버전을 보고 동의하면 기록하지 않는다`() {
+        val member = Member.create("나현", null, NOW)
+
+        val added = member.newTermsAgreements(mapOf(TermsType.AI_TRANSFER to PREVIOUS_VERSION), LATER)
+
+        assertEquals(emptyList(), added)
+    }
+
+    @Test
+    fun `지금 버전에 동의한 회원이 더 높은 버전을 보고 동의하면 그 버전을 더 기록한다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW))
+
+        val added = member.newTermsAgreements(mapOf(TermsType.AI_TRANSFER to NEXT_VERSION), LATER)
+
+        assertEquals(listOf(aiTransfer(NEXT_VERSION, TermsAction.AGREED, LATER)), added)
+    }
+
+    @Test
+    fun `더 높은 버전에 동의한 회원이 지금 버전을 보고 동의하면 다시 기록하지 않는다`() {
+        val member = Member.create("나현", null, NOW)
+            .copy(termsAgreements = listOf(aiTransfer(NEXT_VERSION, TermsAction.AGREED, NOW)))
+
+        val added = member.newTermsAgreements(currentVersions(TermsType.AI_TRANSFER), LATER)
+
+        assertEquals(emptyList(), added)
+    }
+
+    private fun aiTransfer(version: Int, action: TermsAction, at: Instant) =
+        TermsAgreement(TermsType.AI_TRANSFER, version, action, at)
+
     private fun requiredAgreed(at: Instant) = TermsType.entries.filter { it.required }.map { agreed(it, at) }
 
     /** 외부 AI 전송을 뺀 필수 약관에 동의한 기록. */
@@ -353,5 +452,7 @@ class MemberTest {
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")
         private val LATER = NOW.plusSeconds(60)
+        private val PREVIOUS_VERSION = TermsType.AI_TRANSFER.currentVersion - 1
+        private val NEXT_VERSION = TermsType.AI_TRANSFER.currentVersion + 1
     }
 }

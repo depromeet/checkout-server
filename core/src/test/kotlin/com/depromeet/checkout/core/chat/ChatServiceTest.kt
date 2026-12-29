@@ -4,7 +4,13 @@ import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
+import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ItemType
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
+import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.item.itemSearchService
 import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
@@ -12,10 +18,13 @@ import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.BeforeEach
@@ -37,34 +46,20 @@ class ChatServiceTest {
     private val chatRepository = FakeChatRepository()
     private val messageRepository = FakeChatMessageRepository(chatRepository, clock)
     private val memberRepository = FakeMemberRepository()
+    private val items = FakeSavedItemRepository()
+    private val itemService = itemService(items, clock = clock)
     private val answerer = FakeChatAnswerer()
     private val runner = FakeChatAnswerRunner()
-    private val service = ChatService(
-        chatRepository,
-        messageRepository,
-        MemberConsentService(memberRepository),
-        ChatWriteService(chatRepository, messageRepository),
-        runner,
-        clock,
-    )
-    private val items = FakeSavedItemRepository()
+    private val service = chatServiceWith(itemService)
     private val embeddingClient = FakeEmbeddingClient(vectorOf = { floatArrayOf(1f, 0f) })
-    private val itemService = itemService(items = items, embeddingClient = embeddingClient, clock = clock)
-    private val answerService = ChatAnswerService(
-        chatRepository,
-        messageRepository,
-        itemService,
-        answerer,
-        MemberConsentService(memberRepository),
-        BehaviorEventService(FakeBehaviorEventRepository(), clock),
-        clock,
-    )
+    private val itemSearchService = itemSearchService(items = items, embeddingClient = embeddingClient, clock = clock)
+    private val answerService = answerServiceWith(memberRepository)
     private var memberId = 0L
 
     @BeforeEach
     fun setUp() {
         memberId = memberRepository.save(agreedMember()).id!!
-        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = false)
+        hasSavedItem(memberId)
     }
 
     // C-1 불러오기
@@ -101,6 +96,7 @@ class ChatServiceTest {
         listOf(0, 101).forEach { limit ->
             val e = assertFailsWith<AppException> { service.current(memberId, null, limit) }
             assertEquals(CommonError.INVALID_INPUT, e.errorCode)
+            assertEquals("size=$limit", e.detail)
         }
     }
 
@@ -118,13 +114,31 @@ class ChatServiceTest {
 
     @Test
     fun `완료된 답변에는 관련 저장물을 붙여 준다`() {
-        messageRepository.savedItems[10] = reference(10)
         searchable(10)
+        items.put(items.findById(10)!!.copy(originalUrl = "https://example.com", createdAt = NOW))
         answerer.cites(10)
 
         askAndComplete("질문")
 
         assertEquals(listOf(reference(10)), service.current(memberId, null, 50).messages.last().references)
+    }
+
+    @Test
+    fun `답변이 여럿이어도 관련 저장물의 지금 값은 한 번에 묻는다`() {
+        searchable(10)
+        searchable(20)
+        answerer.cites(10)
+        repeat(3) { askAndComplete("질문 $it") }
+        val asked = mutableListOf<Set<Long>>()
+        val counting = object : SavedItemRepository by items {
+            override fun findByIds(ids: Collection<Long>): List<SavedItem> =
+                items.findByIds(ids).also { asked += ids.toSet() }
+        }
+
+        val messages = chatServiceWith(itemService(counting, clock = clock)).current(memberId, null, 50).messages
+
+        assertEquals(listOf(setOf(10L, 20L)), asked)
+        assertEquals(3, messages.count { view -> view.references.map { it.savedItemId } == listOf(10L, 20L) })
     }
 
     // C-2 질문 보내기
@@ -159,12 +173,26 @@ class ChatServiceTest {
 
     @Test
     fun `저장물이 없으면 질문을 보낼 수 없고 대화도 만들지 않는다`() {
-        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = false, hasProcessingItems = false)
+        items.all().forEach { items.delete(it.id!!, NOW) }
 
         val e = assertFailsWith<AppException> { service.ask(memberId, "질문") }
 
         assertEquals(ChatError.CHAT_NO_SAVED_ITEM, e.errorCode)
         assertNull(chatRepository.findActive(memberId))
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 질문 수를 이어 센다`() {
+        memberId = memberRepository.signUpAgreed("kakao-1")
+        hasSavedItem(memberId)
+        repeat(ChatDailyLimit.LIMIT) { askAndComplete("질문 $it") }
+        val after = memberRepository.withdrawAndSignUpAgain(memberId)
+        hasSavedItem(after)
+
+        val asked = service.ask(after, "다시 가입한 뒤 질문")
+
+        assertEquals(ChatMessageFailCode.LIMIT_EXCEEDED, asked.answer.message.failCode)
+        assertEquals(ChatDailyLimit.LIMIT, asked.dailyLimit.used)
     }
 
     @Test
@@ -216,7 +244,7 @@ class ChatServiceTest {
         val old = askAndComplete("질문")
         service.startNew(memberId)
         val other = memberRepository.save(agreedMember()).id!!
-        chatRepository.savedItemStates[other] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = false)
+        hasSavedItem(other)
         val othersAnswer = service.ask(other, "남의 질문").answer.message.id!!
 
         listOf(old.answer.message.id!!, othersAnswer).forEach { id ->
@@ -256,6 +284,7 @@ class ChatServiceTest {
         val e = assertFailsWith<AppException> { service.retry(memberId, done) }
 
         assertEquals(ChatError.CHAT_RETRY_NOT_ALLOWED, e.errorCode)
+        assertEquals("chatMessageId=$done, answerStatus=DONE", e.detail)
     }
 
     @Test
@@ -430,6 +459,20 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `답변을 만들 때 회원 행이 없으면 질문 벡터 · 답변기 없이 ERROR 로 끝낸다`() {
+        searchable(10)
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerServiceWith(FakeMemberRepository()).generate(answer.id!!, answer.attempt)
+
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
+    @Test
     fun `시도 번호가 지난 실행은 답변을 만들지 않는다`() {
         val answerId = askAndFail("질문")
         service.retry(memberId, answerId)
@@ -521,6 +564,38 @@ class ChatServiceTest {
     }
 
     // 로그(.claude/rules/logging.md 채팅 답변 흐름)
+
+    @Test
+    fun `동의를 철회해 답변을 만들지 못하면 WARN 한 줄에 동의 거절이 원인으로 남는다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+        withdrawAiTransfer()
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("code=ERROR, cause=AUTH_TERMS_AGREEMENT_REQUIRED" in line, line)
+    }
+
+    @Test
+    fun `동의 거절로 답변을 만들지 못하면 거절 이유가 상세로 남는다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+        withdrawAiTransfer()
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("detail=외부 AI 로 보낼 수 없는 회원이다: memberId=$memberId, reason=AI_TRANSFER_WITHDRAWN" in line, line)
+    }
+
+    @Test
+    fun `회원 행이 없어 답변을 만들지 못하면 회원 없음이 원인으로 남는다`(output: CapturedOutput) {
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerServiceWith(FakeMemberRepository()).generate(answer.id!!, answer.attempt)
+
+        val line = output.out.lines().single { "답변을 만들지 못했다" in it }
+        assertTrue("cause=AUTH_UNAUTHORIZED, detail=회원이 없다: memberId=$memberId" in line, line)
+    }
 
     @Test
     fun `답변기가 AppException 으로 실패하면 원인 코드와 상세를 담은 WARN 한 줄만 남긴다`(output: CapturedOutput) {
@@ -703,6 +778,10 @@ class ChatServiceTest {
         assertTrue("멈춘 답변을 실패로 끝냈다: chatId=$chatId, count=1" in line, line)
     }
 
+    private fun hasSavedItem(owner: Long, status: ProcessStatus = ProcessStatus.DONE) {
+        items.put(savedItem(memberId = owner, processStatus = status))
+    }
+
     /** 질문 벡터(1, 0)와 같은 방향의 벡터가 있는 저장물. [vector] 를 바꾸면 관련도가 달라진다. */
     private fun searchable(id: Long, owner: Long = memberId, vector: FloatArray = floatArrayOf(1f, 0f)) {
         items.put(savedItem(id = id, memberId = owner, summary = "요약"))
@@ -756,7 +835,7 @@ class ChatServiceTest {
     @Test
     fun `정리 전 저장물이 있으면 불러오기와 메시지 읽기의 hasProcessingItems 가 참이다`() {
         val answerId = askAndFail("질문")
-        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = true)
+        hasSavedItem(memberId, ProcessStatus.PENDING)
 
         assertTrue(service.current(memberId, null, 50).savedItems.hasProcessingItems)
         assertTrue(service.findMessage(memberId, answerId).hasProcessingItems)
@@ -764,7 +843,7 @@ class ChatServiceTest {
 
     @Test
     fun `외부 AI 전송 동의를 철회했으면 정리 전 저장물이 있어도 불러오기의 hasProcessingItems 는 거짓이다`() {
-        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = true)
+        hasSavedItem(memberId, ProcessStatus.PENDING)
         withdrawAiTransfer()
 
         val screen = service.current(memberId, null, 50)
@@ -776,7 +855,7 @@ class ChatServiceTest {
     @Test
     fun `외부 AI 전송 동의를 철회했으면 정리 전 저장물이 있어도 메시지 읽기의 hasProcessingItems 는 거짓이다`() {
         val answerId = askAndFail("질문")
-        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = true)
+        hasSavedItem(memberId, ProcessStatus.PENDING)
         withdrawAiTransfer()
 
         val detail = service.findMessage(memberId, answerId)
@@ -784,10 +863,33 @@ class ChatServiceTest {
         assertFalse(detail.hasProcessingItems)
     }
 
+    private fun chatServiceWith(itemService: ItemService) = ChatService(
+        chatRepository,
+        messageRepository,
+        itemService,
+        MemberConsentService(memberRepository),
+        MemberAccountService(memberRepository),
+        ChatWriteService(chatRepository, messageRepository, itemService, MemberAccountService(memberRepository)),
+        runner,
+        clock,
+    )
+
+    private fun answerServiceWith(members: FakeMemberRepository) = ChatAnswerService(
+        chatRepository,
+        messageRepository,
+        itemSearchService,
+        answerer,
+        MemberConsentService(members),
+        BehaviorEventService(FakeBehaviorEventRepository(), clock),
+        clock,
+    )
+
     private fun withdrawAiTransfer() {
         memberRepository.appendTermsAgreements(
             memberId,
-            listOf(TermsAgreement(TermsType.AI_TRANSFER, "1", TermsAction.WITHDRAWN, NOW)),
+            listOf(
+                TermsAgreement(TermsType.AI_TRANSFER, TermsType.AI_TRANSFER.currentVersion, TermsAction.WITHDRAWN, NOW),
+            ),
             NOW,
         )
     }
@@ -798,6 +900,7 @@ class ChatServiceTest {
 
     private fun reference(savedItemId: Long) = ChatAnswerReference(
         savedItemId,
+        ItemType.LINK,
         "제목",
         NOW,
         "https://example.com",

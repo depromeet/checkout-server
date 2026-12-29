@@ -13,9 +13,8 @@ description: Use before opening a PR, after changing docs/, .claude/rules/, API 
 | --- | --- | --- |
 | 1 | `docs/architecture.md`, `docs/testing.md` ↔ `.claude/rules/` | 같은 주제(모듈 의존, 위치와 이름, 트랜잭션, 대역, 마이그레이션)를 서로 다르게 말하는 곳. 한쪽에만 있는 규칙은 문제가 아니다. 서로 반대로 말하거나 값이 다른 경우만 문제다 |
 | 2 | `CLAUDE.md` 규칙 파일 표 ↔ `.claude/rules/*.md`의 `paths` | 표의 "읽히는 때"와 실제 `paths`가 다른 곳, 표에 없는 규칙 파일 |
-| 3 | `docs/api/` ↔ `api` 모듈의 `web/**/*Controller.kt` | 경로·HTTP 메서드가 한쪽에만 있거나 다른 곳. `docs/api/`가 없으면 "대상 없음"으로 적는다 |
-| 4 | `docs/plan/roadmap.md` ↔ GitHub 이슈 | 이슈 번호가 가리키는 이슈의 제목이 스토리와 다른 곳, 담당과 이슈 담당자(assignees)가 다른 곳, 선행과 이슈 본문의 "선행"이 다른 곳, "미등록"인데 같은 제목의 이슈가 있는 곳 |
-| 5 | `docs/plan/stories/` ↔ GitHub 이슈 | 스토리 파일이 있는데 이슈가 닫힌 곳, 파일 머리줄의 이슈 번호가 roadmap과 다른 곳 |
+| 3 | `docs/plan/roadmap.md` ↔ GitHub 이슈 | 이슈 번호가 가리키는 이슈의 제목이 스토리와 다른 곳, 담당과 이슈 담당자(assignees)가 다른 곳, 선행과 이슈 본문의 "선행"이 다른 곳, "미등록"인데 같은 제목의 이슈가 있는 곳 |
+| 4 | `docs/plan/stories/` ↔ GitHub 이슈 | 스토리 파일이 있는데 이슈가 닫힌 곳, 파일 머리줄의 이슈 번호가 roadmap과 다른 곳 |
 
 이슈는 `gh issue list --state all --limit 500 --json number,title,state,assignees,body`로 한 번에 받는다. 담당 이름은 roadmap "에픽·스토리"의 "담당 표기" 줄로 GitHub 로그인과 맞춰 비교한다. 그 줄에 없는 이름만 질문으로 남긴다.
 

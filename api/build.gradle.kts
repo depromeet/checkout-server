@@ -25,7 +25,8 @@ dependencies {
     // 요청의 액세스 토큰(JWT) 검증. 검증에 쓰는 JwtDecoder 빈은 infra(security/jwt)가 만든다.
     implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
 
-    // 테스트용 PostgreSQL 컨테이너 설정을 가져온다.
+    // 가짜 구현과 도메인 객체를 만드는 함수, 테스트용 PostgreSQL 컨테이너 설정을 가져온다.
+    testImplementation(testFixtures(project(":core")))
     testImplementation(testFixtures(project(":infra")))
     testImplementation(libs.archunit)
     // 컨트롤러·보안 설정만 띄우는 테스트(@WebMvcTest)

@@ -1,14 +1,17 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.LinkSites.isUnder
-import java.security.MessageDigest
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.LinkSites
+import com.depromeet.checkout.core.link.LinkSites.isUnder
+import com.depromeet.checkout.core.link.LinkUrl
+import com.depromeet.checkout.core.link.Platform
 
 /**
  * 저장할 링크와 주소로 정하는 값. 원문에 접속하지 않는다.
  *
- * 같은 링크는 [normalizedUrl] 로 가린다. 범위는 PRD 4-1 '같은 링크로 보는 범위' · '다른 링크로 보는 것'(논의, 12/2)이다.
- * 정해지면 [normalize] 만 고친다.
+ * 같은 링크는 [normalizedUrl] 로 가린다. 범위는 PRD 4-1 '같은 링크로 보는 범위' · '다른 링크로 보는 것'이다.
+ * 범위가 바뀌면 [normalize] 만 고친다.
  */
 data class SavedLink(
     /** 사용자가 넣은 링크 그대로. */
@@ -26,7 +29,7 @@ data class SavedLink(
     companion object {
         /** 호스트를 읽을 수 없는 주소는 `ITEM_INVALID_URL` 이다. */
         fun of(url: String): SavedLink {
-            val link = LinkUrl.parse(url) ?: throw AppException(ItemError.ITEM_INVALID_URL, "호스트를 읽을 수 없음")
+            val link = LinkUrl.parse(url) ?: throw AppException(ItemError.ITEM_INVALID_URL, "호스트를 읽을 수 없다")
             val notRequested = link.host.isUnder(LinkSites.NOT_REQUESTED_DOMAINS)
             val platform = if (notRequested) Platform.OTHER else LinkSites.platformOf(link.host)
             val videoId = if (platform == Platform.YOUTUBE) LinkSites.youtubeVideoId(url) else null
@@ -34,7 +37,7 @@ data class SavedLink(
             return SavedLink(
                 originalUrl = url,
                 normalizedUrl = normalized,
-                normalizedUrlHash = sha256(normalized),
+                normalizedUrlHash = sha256(normalized.toByteArray()),
                 platform = platform,
                 collectLevel = when {
                     notRequested -> CollectLevel.LINK_MEMO
@@ -80,9 +83,6 @@ data class SavedLink(
         }
 
         private fun String.isTracking(): Boolean = lowercase().let { it.startsWith("utm_") || it in TRACKING_PARAMS }
-
-        private fun sha256(value: String): String =
-            MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
         private val DURATION = Regex("""(?:([0-9]{1,6})h)?(?:([0-9]{1,6})m)?(?:([0-9]{1,9})s)?""")
 

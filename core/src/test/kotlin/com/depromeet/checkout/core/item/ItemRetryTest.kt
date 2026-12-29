@@ -14,6 +14,8 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
+import com.depromeet.checkout.core.member.signUpAgreed
+import com.depromeet.checkout.core.member.withdrawAndSignUpAgain
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
@@ -30,7 +32,7 @@ class ItemRetryTest {
     private val members = FakeMemberRepository()
     private val jobs = FakeProcessingJobRepository { items.findById(it)?.memberId }
     private val queue = FakeJobQueue()
-    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 2, reclassifyDaily = 5)
+    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 2, reclassifyDaily = 5, imageWeekly = 50)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
     private val memberId = members.save(agreedMember()).id!!
 
@@ -235,6 +237,17 @@ class ItemRetryTest {
     }
 
     @Test
+    fun `정리 실패인데 정리 작업이 실행 중이어도 되돌리지 않고 409 다`() {
+        val itemId = failed(ItemFailReason.TEMPORARY)
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, NOW))!!
+        jobs.start(job.id!!, NOW, NOW)
+
+        assertError(ItemError.ITEM_RETRY_NOT_ALLOWED) { service.retry(memberId, itemId) }
+        assertEquals(ProcessStatus.FAILED, items.findById(itemId)!!.processStatus)
+        assertEquals(JobStatus.RUNNING, jobs.findById(job.id)!!.status)
+    }
+
+    @Test
     fun `이미 받아들인 저장물에 다시 보내면 409 다`() {
         val itemId = failed(ItemFailReason.TEMPORARY)
         service.retry(memberId, itemId)
@@ -306,6 +319,17 @@ class ItemRetryTest {
         val itemId = failed(ItemFailReason.DAILY_LIMIT, failedAt = TODAY_START)
 
         assertEquals(ItemRetryState.WAIT_NEXT_DAY, service.detail(memberId, itemId).retry)
+    }
+
+    @Test
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 다시 정리 횟수를 이어 센다`() {
+        val before = members.signUpAgreed("kakao-1")
+        repeat(2) { service.retry(before, failed(ItemFailReason.TEMPORARY, owner = before)) }
+        val after = members.withdrawAndSignUpAgain(before)
+        val itemId = failed(ItemFailReason.TEMPORARY, owner = after)
+
+        assertError(ItemError.ITEM_RETRY_LIMIT_EXCEEDED) { service.retry(after, itemId) }
+        assertEquals(2, service.limits(after).retry.used)
     }
 
     @Test

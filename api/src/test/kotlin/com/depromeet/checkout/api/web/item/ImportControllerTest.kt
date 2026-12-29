@@ -18,7 +18,8 @@ import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
 import com.depromeet.checkout.core.item.ItemService
-import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.ItemType
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
@@ -168,6 +169,13 @@ class ImportControllerTest {
     }
 
     @Test
+    fun `I-2 정리 상태 목록의 filter 를 순서 번호로 보내면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(get("/api/v1/import/items").param("filter", "0")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
     fun `I-2 정리 상태 목록의 filter 가 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
         mockMvc.perform(authorized(get("/api/v1/import/items").param("filter", "DONE")))
             .andExpect(status().isBadRequest)
@@ -270,6 +278,7 @@ class ImportControllerTest {
 
     private fun card(chip: ImportChip? = ImportChip.PENDING, inCollection: Boolean = false) = ImportCard(
         itemId = 41,
+        itemType = ItemType.LINK,
         originalUrl = "https://www.coupang.com/vp/1",
         title = "쿠팡",
         platform = Platform.OTHER,

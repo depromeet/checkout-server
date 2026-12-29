@@ -127,3 +127,27 @@ data "aws_iam_policy_document" "alarm_to_discord" {
     resources = ["arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter${local.discord_webhook_parameter}"]
   }
 }
+
+# 이미지 버킷: 암호화되지 않은 연결(HTTP)을 막는다. 접근 권한은 앱 IAM 정책(prod/server)으로 준다.
+data "aws_iam_policy_document" "images_bucket" {
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["s3:*"]
+    resources = [
+      aws_s3_bucket.images.arn,
+      "${aws_s3_bucket.images.arn}/*",
+    ]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}

@@ -1,6 +1,11 @@
 spring:
   application:
     name: checkout-server
+  servlet:
+    multipart:
+      # 이미지 한 장의 상한(10MB, ImageUpload.MAX_BYTES)에 여유를 더한 값. 넘으면 413 이다. 기본값은 파일 1MB, 요청 10MB 다.
+      max-file-size: 11MB
+      max-request-size: 11MB
   threads:
     virtual:
       # 요청과 예약 작업을 가상 스레드로 처리한다. DB·외부 API 응답을 기다리는 동안 OS 스레드를 잡지 않는다.
@@ -23,6 +28,12 @@ spring:
           time_zone: UTC
   flyway:
     locations: classpath:db/migration
+  jackson:
+    datatype:
+      enum:
+        # 요청 본문의 enum 은 이름("PLACE")으로만 받는다. 켜지 않으면 숫자(0)나 숫자 문자열("0")을 순서 번호로 읽어
+        # 보낸 적 없는 값으로 바뀐다. enum 순서를 바꾸거나 값을 끼워 넣어도 요청의 뜻이 바뀌지 않게 막는다.
+        fail-on-numbers-for-enums: true
 
 # 카카오 로그인 앱 정보(kakao.*)는 환경변수 KAKAO_CLIENT_ID, KAKAO_CLIENT_SECRET, KAKAO_ALLOWED_REDIRECT_URIS(쉼표 구분)로만 받는다.
 # 여기에 ${...} 로 적지 않는다. 값이 없을 때 자리표시자 문자열이 그대로 들어가 비어 있는지 검사할 수 없다.
@@ -49,20 +60,20 @@ llm:
   # 채팅 답변 LLM 응답 타임아웃. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로,
   # gemini.query-embedding-timeout + 이 값 × 2 를 만드는 중인 답변을 실패로 끝내는 기준(30초)보다 짧게 둔다. 기본값으로 3 + 12 × 2 = 27초다.
   chat-timeout: ${LLM_CHAT_TIMEOUT:PT12S}
-  # 하루(한국 시간 자정 기준) 토큰 상한. 입력 + 출력 토큰 합. 임시값이며 2주차 사용량을 보고 조정한다.
+  # 하루(한국 시간 자정 기준) 토큰 상한. 입력 + 출력 토큰 합.
   member-daily-token-limit: ${LLM_MEMBER_DAILY_TOKEN_LIMIT:1000000}
   global-daily-token-limit: ${LLM_GLOBAL_DAILY_TOKEN_LIMIT:5000000}
 
 # 링크 수집(docs/deployment.md 5절). 필요한 키는 없다.
 link-fetch:
-  # 요청에 싣는 봇 이름. `이름/버전` 이고 이름은 영문자·`_`·`-` 만 쓴다. 임시값이며 E4-6 머지 전에 정한다.
+  # 요청에 싣는 봇 이름. `이름/버전` 이고 이름은 영문자·`_`·`-` 만 쓴다.
   user-agent: ${LINK_FETCH_USER_AGENT:TeamOneLinkBot/0.1}
   # 한 링크에 쓰는 전체 시간. LLM 타임아웃과 합쳐도 job.visibility-timeout 보다 짧게 둔다.
   total-timeout: ${LINK_FETCH_TIMEOUT:PT20S}
   # 웹 페이지 연결 풀 크기. 동시에 수집하는 링크 수가 워커 동시성을 넘지 않아 같은 값을 쓴다.
   max-connections: ${WORKER_CONCURRENCY:4}
 
-# 처리 작업과 작업 큐(docs/deployment.md 6절). 기본값은 운영 값을 정하기 전의 임시 값이다.
+# 처리 작업과 작업 큐(docs/deployment.md 6절).
 job:
   queue:
     url: ${SQS_QUEUE_URL}
@@ -81,6 +92,14 @@ job:
   republish-interval: PT5M
   republish-batch-size: 100
 
+image:
+  storage:
+    # 이미지를 두는 비공개 버킷. 읽기는 서명한 주소로만 한다.
+    bucket: ${S3_IMAGE_BUCKET}
+    region: ${S3_REGION}
+    # 로컬에서 S3Mock 주소를 넣는다. 비우면 AWS S3 에 붙는다.
+    endpoint: ${S3_ENDPOINT:}
+
 worker:
   # 작업 큐 받기 루프를 켠다.
   enabled: ${WORKER_ENABLED:true}
@@ -90,16 +109,28 @@ worker:
 item:
   # 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다(spec be/api-import.md 2절).
   processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
-  # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 5초마다 확인하는 것에 맞춘다.
+  # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 확인하는 기본 간격(5초)에 맞춘다.
   processing-deadline-check-interval: PT5S
   limit:
-    # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. PRD 4-1 하루 한도(논의)를 임시 가정으로 둔다.
+    # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. 값은 PRD 4-1 하루 한도를 따른다.
     save-daily: 20
     retry-daily: 5
     reclassify-daily: 5
+    # 이미지 담기 일주일 한도. 한국 시간 월요일 00:00 에 새로 센다. PRD 에서 정하기 전의 임시 값이다.
+    image-weekly: 50
+  image:
+    # 이미지 올리기 · 담기 API(I-10 · I-11)를 연다. 켜기 전에 확인할 것은 docs/deployment.md 5절에 있다.
+    enabled: ${ITEM_IMAGE_ENABLED:false}
+    # 업로드만 하고 24시간 안에 저장하지 않은 이미지와, 삭제할 때 파일을 지우지 못한 이미지를 지우는 시각.
+    # 매일 04:00(한국 시간)이다. 운영 DB 백업(03:30)과 겹치지 않게 한다.
+    cleanup-cron: "0 0 4 * * *"
+    # 동시에 올리는 이미지가 함께 쓰는 메모리. 한 장이 파일 크기의 두 배를 써서 10MB 는 8장, 2MB 는 40장까지 함께 올라간다.
+    # app 힙(약 420MB, deploy/compose.yaml)에서 로그인 · 채팅 등이 쓸 몫을 남긴다. 나머지는 upload-wait 까지 기다리고, 그래도 자리가 없으면 503 이다.
+    upload-memory: 160MB
+    upload-wait: PT10S
   search:
     # 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다.
-    # 기본값은 임베딩 실험(docs/llm-evaluation.md 9절)의 잠정값이다. 운영 전에 관련 없음 질문을 늘려 다시 잰다.
+    # 기본값은 임베딩 실험(docs/llm-evaluation.md 9절)에서 정했다.
     min-similarity: ${ITEM_SEARCH_MIN_SIMILARITY:0.62}
 
 chat:
@@ -109,17 +140,29 @@ chat:
   stale-answer-check-interval: PT10S
 
 scheduler:
-  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
 
 auth:
   # 만료된 리프레시 토큰 행을 지우는 주기. 폐기된 행도 만료 전에는 탈취 감지에 쓰므로 남긴다.
   expired-refresh-token-cleanup-interval: P1D
 
+member:
+  # 탈퇴한 지 30일이 지난 회원의 데이터를 지우는 시각(한국 시간). 서버 스냅샷(03:00) · DB 백업(03:30)보다 먼저 돌게 한다.
+  # 보관 기간(30일)은 WithdrawnMemberCleanupService.RETENTION 에 있다.
+  withdrawn-member-cleanup-cron: "0 30 2 * * *"
+
+metric:
+  # 보관 기간이 지난 행동 이벤트를 지우는 주기. 보관 기간(90일)은 BehaviorEventService.RETENTION 에 있다.
+  expired-behavior-event-cleanup-interval: P1D
+
 server:
   # 서버에서는 Caddy 가 HTTPS 를 받아 http 로 넘긴다. 프록시가 붙인 X-Forwarded-* 로 원래 주소(https)를 알아야
   # Swagger 문서의 API 주소가 https 가 된다. native 는 Tomcat 이 사설망 · 루프백에서 온 요청의 헤더만 믿는다(docs/deployment.md 7절).
   forward-headers-strategy: native
+  tomcat:
+    # 상한을 넘은 업로드의 남은 본문을 이만큼까지 읽고 버린다. 기본값(2MB)이면 연결을 끊어 화면이 413 응답을 받지 못한다.
+    max-swallow-size: 30MB
 
 management:
   endpoints:
@@ -133,7 +176,7 @@ management:
       # 켜면 구간을 OTLP(http)로 보낸다. 받는 주소는 application-prod.yml 에 있다.
       enabled: ${TRACING_ENABLED:false}
     sampling:
-      # 프리런칭 요청 수가 적어 모든 요청을 남긴다.
+      # 요청 수가 적어 모든 요청을 남긴다.
       probability: 1.0
   # OpenTelemetry 스타터는 지표 · 로그도 OTLP 로 내보내려 한다. 지표는 Prometheus, 로그는 Loki 가 맡으므로 끈다.
   otlp:

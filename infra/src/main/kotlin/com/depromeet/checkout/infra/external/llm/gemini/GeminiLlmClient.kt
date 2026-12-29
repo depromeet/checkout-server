@@ -6,16 +6,15 @@ import com.depromeet.checkout.core.llm.LlmClient
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
+import com.depromeet.checkout.infra.external.ExternalErrors
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
-import org.springframework.web.client.RestClientResponseException
 import java.net.http.HttpClient
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -60,45 +59,40 @@ class GeminiLlmClient(
         return response.toLlmResponse(properties.model) ?: throw unavailable("NO_TEXT_OR_USAGE")
     }
 
-    /**
-     * Gemini 호출의 오류를 내부 예외로 바꾼다. 호출 한도 초과(429)는 다른 오류와 구분한다.
-     * 원인 예외는 붙이지 않는다. 원인의 메시지에 Gemini 응답 본문이 들어 있어 에러 로그에 그대로 찍히기 때문이다.
-     */
-    private fun <T> call(block: () -> T): T = try {
-        block()
-    } catch (e: RestClientResponseException) {
-        val status = e.statusCode.value()
-        if (status == HttpStatus.TOO_MANY_REQUESTS.value()) {
-            log.warn("Gemini 호출 한도 초과: status={}", status)
-            throw AppException(LlmError.LLM_RATE_LIMITED, "Gemini 호출 한도를 넘었다: status=$status")
-        }
-        throw unavailable(status)
-    } catch (e: RestClientException) {
-        throw unavailable(e)
-    }
+    /** Gemini 호출의 오류를 공통 매핑([ExternalErrors])에 따라 내부 예외로 바꾼다. */
+    private fun <T> call(block: () -> T): T = errors.call(
+        onResponse = { errorResponse(it.statusCode.value()) },
+        onNoResponse = ::noResponse,
+        block = block,
+    )
 
     /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `callFailReason` 키로 담는다. */
     private fun unavailable(callFailReason: String): AppException {
         log.warn("Gemini 호출 실패: callFailReason={}", callFailReason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: callFailReason=$callFailReason")
+        return errors.unavailable("callFailReason=$callFailReason")
     }
 
     /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */
-    private fun unavailable(e: RestClientException): AppException {
+    private fun noResponse(e: RestClientException): AppException {
         val cause = causeName(e)
         log.warn("Gemini 호출 실패: cause={}", cause)
-        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: cause=$cause")
+        return errors.unavailable("cause=$cause")
     }
 
-    /** 상태 코드로 끝난 실패(429 제외). */
-    private fun unavailable(status: Int): AppException {
-        log.warn("Gemini 호출 실패: status={}", status)
-        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: status=$status")
+    /** 오류 응답으로 끝난 실패. 호출 한도 초과(429)는 다른 문구로 남긴다. */
+    private fun errorResponse(status: Int): AppException {
+        val exception = errors.ofStatus(status, "status=$status")
+        if (exception.errorCode == LlmError.LLM_RATE_LIMITED) {
+            log.warn("Gemini 호출 한도 초과: status={}", status)
+        } else {
+            log.warn("Gemini 호출 실패: status={}", status)
+        }
+        return exception
     }
 
     companion object {
-        /** 실패 상세의 문장. 대시보드가 찾는 로그 문구 `Gemini 호출 실패: `와 겹치지 않는다. */
-        private const val FAILED = "Gemini 호출이 실패했다"
+        /** 상세 문장(`Gemini 호출이 실패했다`)은 대시보드가 찾는 로그 문구 `Gemini 호출 실패: `와 겹치지 않는다. */
+        private val errors = ExternalErrors(LlmError.LLM_RATE_LIMITED, LlmError.LLM_UNAVAILABLE, service = "Gemini")
         private const val API_KEY_HEADER = "x-goog-api-key"
         private val log = LoggerFactory.getLogger(GeminiLlmClient::class.java)
     }

@@ -2,8 +2,6 @@ package com.depromeet.checkout.infra.storage.postgresql.chat
 
 import com.depromeet.checkout.core.chat.Chat
 import com.depromeet.checkout.core.chat.ChatRepository
-import com.depromeet.checkout.core.chat.ChatSavedItemState
-import com.depromeet.checkout.core.item.ProcessStatus
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
@@ -32,12 +30,9 @@ class JpaChatRepository(private val chatJpaRepository: ChatJpaRepository) : Chat
         chatJpaRepository.markDeleted(chatId, now)
     }
 
-    override fun findSavedItemState(memberId: Long): ChatSavedItemState = ChatSavedItemState(
-        hasSavedItems = chatJpaRepository.existsSavedItem(memberId),
-        hasProcessingItems = chatJpaRepository.existsSavedItemIn(memberId, PROCESSING),
-    )
+    override fun findIdsIncludingDeleted(memberId: Long): List<Long> =
+        chatJpaRepository.findIdsIncludingDeleted(memberId)
 
-    companion object {
-        private val PROCESSING = listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING)
-    }
+    @Transactional
+    override fun purge(memberId: Long): Int = chatJpaRepository.deleteAllOfMember(memberId)
 }

@@ -19,9 +19,10 @@ import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.LastReclassifyResult
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberStatusService
 import com.depromeet.checkout.core.metric.EntryPath
@@ -31,6 +32,7 @@ import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.then
 import org.mockito.BDDMockito.willThrow
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
@@ -93,6 +95,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.recent[0].thumbnailUrl").value("https://img.example.com/55.png"))
             .andExpect(jsonPath("$.data.recent[0].platform").value("NOTION"))
             .andExpect(jsonPath("$.data.recent[0].platformName").value("노션"))
+            .andExpect(jsonPath("$.data.recent[0].originalUrl").value("https://www.notion.so/55"))
             .andExpect(jsonPath("$.data.recent[0].savedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.recent[0].memo").value("주말"))
             .andExpect(jsonPath("$.data.recent[0].confirmed").value(false))
@@ -126,6 +129,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.count").value(null as Any?))
             .andExpect(jsonPath("$.data.items[0].itemId").value(55))
             .andExpect(jsonPath("$.data.items[0].cardType").value("C"))
+            .andExpect(jsonPath("$.data.items[0].originalUrl").value("https://www.notion.so/55"))
             .andExpect(jsonPath("$.data.nextCursor").value(next.encode()))
     }
 
@@ -167,6 +171,7 @@ class ItemControllerTest {
         given(itemService.detail(42, 55)).willReturn(
             ItemDetail(
                 itemId = 55,
+                itemType = ItemType.LINK,
                 title = "주말 브런치 맛집 정리",
                 thumbnailUrl = null,
                 platform = Platform.YOUTUBE,
@@ -260,6 +265,15 @@ class ItemControllerTest {
         mockMvc.perform(get("/api/v1/categories").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(77)}"))
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"))
+    }
+
+    @Test
+    fun `S-2 목록의 filter 를 순서 번호로 보내면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(get("/api/v1/items").param("filter", "0")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+
+        verifyNoInteractions(itemService)
     }
 
     @Test
@@ -362,6 +376,17 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"MUSIC"}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-7 카테고리를 이름 대신 순서 번호(숫자 · 숫자 문자열)로 보내면 400 INVALID_INPUT 이고 바꾸지 않는다`() {
+        listOf("""{"category":0}""", """{"category":"0"}""").forEach { body ->
+            mockMvc.perform(authorized(post("/api/v1/items/55/category")).json(body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(itemService)
     }
 
     @Test
@@ -493,6 +518,29 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-4 원문 열기는 채팅 답변 번호를 함께 넘긴다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":7}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT, 7)
+    }
+
+    @Test
+    fun `S-4 답변 번호가 null 이면 없는 것과 같다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":null}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT, null)
+    }
+
+    @Test
+    fun `S-4 답변 번호가 숫자가 아니면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":"abc"}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
     fun `S-4 모르는 entryPath 는 들어온 곳 없이 넘긴다`() {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
             .andExpect(status().isNoContent)
@@ -539,7 +587,15 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).view(42, 55, EntryPath.COLLECTION)
+        verify(itemService).view(42, 55, EntryPath.COLLECTION, null)
+    }
+
+    @Test
+    fun `S-11 조회 기록은 채팅 답변 번호를 함께 넘긴다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"CHAT","messageId":7}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).view(42, 55, EntryPath.CHAT, 7)
     }
 
     @Test
@@ -567,6 +623,7 @@ class ItemControllerTest {
 
     private fun detail(category: Category?) = ItemDetail(
         itemId = 55,
+        itemType = ItemType.LINK,
         title = "제목",
         thumbnailUrl = null,
         platform = Platform.BLOG,

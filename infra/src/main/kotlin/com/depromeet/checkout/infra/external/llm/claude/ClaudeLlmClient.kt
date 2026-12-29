@@ -6,6 +6,7 @@ import com.depromeet.checkout.core.llm.LlmClient
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
+import com.depromeet.checkout.infra.external.ExternalErrors
 import com.depromeet.checkout.infra.external.llm.LlmCreditExhaustedException
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
@@ -16,7 +17,6 @@ import org.springframework.http.MediaType
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
-import org.springframework.web.client.RestClientResponseException
 import tools.jackson.databind.json.JsonMapper
 import java.net.http.HttpClient
 import java.time.Duration
@@ -72,16 +72,12 @@ class ClaudeLlmClient(
         return response.toLlmResponse(properties.model) ?: throw unavailable("NO_TEXT_OR_USAGE")
     }
 
-    /**
-     * Claude 호출의 오류를 내부 예외로 바꾼다. 원인 예외는 붙이지 않는다. 원인의 메시지에 응답 본문이 들어 있어 에러 로그에 그대로 찍히기 때문이다.
-     */
-    private fun <T> call(block: () -> T): T = try {
-        block()
-    } catch (e: RestClientResponseException) {
-        throw translate(e.statusCode.value(), ClaudeError.parse(e.responseBodyAsString))
-    } catch (e: RestClientException) {
-        throw unavailable(e)
-    }
+    /** Claude 호출의 오류를 내부 예외로 바꾼다. 크레딧 소진을 먼저 가르고 나머지는 공통 매핑([ExternalErrors])을 따른다. */
+    private fun <T> call(block: () -> T): T = errors.call(
+        onResponse = { translate(it.statusCode.value(), ClaudeError.parse(it.responseBodyAsString)) },
+        onNoResponse = ::noResponse,
+        block = block,
+    )
 
     /**
      * 로그는 값마다 키를 붙이고(`status`, `vendorType`, `vendorCode`), 예외 상세는 "<한국어 문장>: <같은 키>"로 담는다.
@@ -89,31 +85,28 @@ class ClaudeLlmClient(
      */
     private fun translate(status: Int, error: ClaudeError): RuntimeException {
         val reason = "status=$status, vendorType=${error.type}, vendorCode=${error.errorCode}"
-        return when {
-            isCreditExhausted(status, error) -> {
-                // 경보 llm-credit-exhausted 가 이 문구를 조회한다(user-features.yaml). 문구를 바꾸면 경보도 고친다.
-                log.warn(
-                    "Claude 크레딧·지출 한도 소진: status={}, vendorType={}, vendorCode={}",
-                    status,
-                    error.type,
-                    error.errorCode,
-                )
-                LlmCreditExhaustedException("Claude 크레딧·지출 한도가 소진됐다: $reason")
-            }
-            status == 429 -> {
-                log.warn(
-                    "Claude 호출 한도 초과: status={}, vendorType={}, vendorCode={}",
-                    status,
-                    error.type,
-                    error.errorCode,
-                )
-                AppException(LlmError.LLM_RATE_LIMITED, "Claude 호출 한도를 넘었다: $reason")
-            }
-            else -> {
-                log.warn("Claude 호출 실패: status={}, vendorType={}, vendorCode={}", status, error.type, error.errorCode)
-                AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: $reason")
-            }
+        if (isCreditExhausted(status, error)) {
+            // 경보 llm-credit-exhausted 가 이 문구를 조회한다(user-features.yaml). 문구를 바꾸면 경보도 고친다.
+            log.warn(
+                "Claude 크레딧·지출 한도 소진: status={}, vendorType={}, vendorCode={}",
+                status,
+                error.type,
+                error.errorCode,
+            )
+            return LlmCreditExhaustedException("Claude 크레딧·지출 한도가 소진됐다: $reason")
         }
+        val exception = errors.ofStatus(status, reason)
+        if (exception.errorCode == LlmError.LLM_RATE_LIMITED) {
+            log.warn(
+                "Claude 호출 한도 초과: status={}, vendorType={}, vendorCode={}",
+                status,
+                error.type,
+                error.errorCode,
+            )
+        } else {
+            log.warn("Claude 호출 실패: status={}, vendorType={}, vendorCode={}", status, error.type, error.errorCode)
+        }
+        return exception
     }
 
     private fun isCreditExhausted(status: Int, error: ClaudeError): Boolean = when (status) {
@@ -134,19 +127,19 @@ class ClaudeLlmClient(
     /** 상태 코드 · 예외 없이 실패한 사유. 로그와 예외 상세에 `callFailReason` 키로 담는다. */
     private fun unavailable(callFailReason: String): AppException {
         log.warn("Claude 호출 실패: callFailReason={}", callFailReason)
-        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: callFailReason=$callFailReason")
+        return errors.unavailable("callFailReason=$callFailReason")
     }
 
     /** 응답을 받지 못한 실패. 예외 메시지에 응답 본문이 들어 있어 종류만 `cause` 키로 담는다. */
-    private fun unavailable(e: RestClientException): AppException {
+    private fun noResponse(e: RestClientException): AppException {
         val cause = causeName(e)
         log.warn("Claude 호출 실패: cause={}", cause)
-        return AppException(LlmError.LLM_UNAVAILABLE, "$FAILED: cause=$cause")
+        return errors.unavailable("cause=$cause")
     }
 
     companion object {
-        /** 실패 상세의 문장. 대시보드가 찾는 로그 문구 `Claude 호출 실패: `와 겹치지 않는다. */
-        private const val FAILED = "Claude 호출이 실패했다"
+        /** 상세 문장(`Claude 호출이 실패했다`)은 대시보드가 찾는 로그 문구 `Claude 호출 실패: `와 겹치지 않는다. */
+        private val errors = ExternalErrors(LlmError.LLM_RATE_LIMITED, LlmError.LLM_UNAVAILABLE, service = "Claude")
         private const val API_KEY_HEADER = "x-api-key"
         private const val VERSION_HEADER = "anthropic-version"
         private const val API_VERSION = "2026-10-21"

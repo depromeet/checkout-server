@@ -56,7 +56,7 @@ class MethodTracingConfig {
  */
 internal class MethodTracingPointcut(
     private val packages: List<String> = listOf("com.depromeet.checkout.core.", "com.depromeet.checkout.infra."),
-    private val skipClasses: Set<String> = setOf("com.depromeet.checkout.infra.external.item.GuavaRegistrableDomains"),
+    private val skipClasses: Set<String> = setOf("com.depromeet.checkout.infra.external.link.GuavaRegistrableDomains"),
 ) : StaticMethodMatcherPointcut() {
     private val skipAnnotations = listOf(Configuration::class.java, ConfigurationProperties::class.java)
     private val objectMethods = setOf("toString", "hashCode", "equals")

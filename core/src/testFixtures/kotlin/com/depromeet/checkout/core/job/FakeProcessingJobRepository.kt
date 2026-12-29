@@ -1,6 +1,5 @@
 package com.depromeet.checkout.core.job
 
-import com.depromeet.checkout.core.item.ReclassifyTimeLimit
 import com.depromeet.checkout.core.llm.LlmError
 import java.time.Instant
 
@@ -33,7 +32,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         createFailureFor(job)?.let { throw it }
         require(job.id == null && job.status == JobStatus.PENDING && job.attemptCount == 0) { "새 작업만 만든다" }
         // 실제 구현의 부분 유일 인덱스: ANALYZE 는 진행 중, EMBED 는 대기 중인 작업이 있으면 만들지 않는다.
-        val blocking = if (job.jobType == JobType.ANALYZE) ACTIVE else WAITING
+        val blocking = if (job.jobType == JobType.ANALYZE) JobStatus.ACTIVE else WAITING
         val duplicate = jobs.values.any {
             it.savedItemId == job.savedItemId && it.jobType == job.jobType && it.status in blocking
         }
@@ -101,7 +100,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun failUnfinished(id: Long, errorCode: String, errorDetail: String?, now: Instant): Int {
         beforeFailUnfinished?.invoke(id, now)
-        return update(id, { it.status in ACTIVE }) {
+        return update(id, { it.status.isActive }) {
             it.copy(
                 status = JobStatus.FAILED,
                 lastErrorCode = errorCode,
@@ -122,6 +121,12 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .take(limit)
 
     @Synchronized
+    override fun markRepublished(id: Long, queuedBefore: Instant, now: Instant): Int =
+        update(id, { it.status in WAITING && it.statusChangedAt.isBefore(queuedBefore) }) {
+            it.copy(status = JobStatus.QUEUED, statusChangedAt = now)
+        }
+
+    @Synchronized
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
             it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY
@@ -131,13 +136,13 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
 
     @Synchronized
     override fun findActive(savedItemId: Long): List<ProcessingJob> =
-        jobs.values.filter { it.savedItemId == savedItemId && it.status in ACTIVE }.sortedBy { it.id }
+        jobs.values.filter { it.savedItemId == savedItemId && it.status.isActive }.sortedBy { it.id }
 
     @Synchronized
     override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> = jobs.values
         .filter {
-            it.status in ACTIVE &&
-                (it.jobType == JobType.EMBED || it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY)
+            it.status.isActive &&
+                (it.jobType == JobType.EMBED || it.reason.isProcessing)
         }
         .map { it.savedItemId to requestedAt(it) }
         .filter { !it.second.isAfter(requestedUntil) }
@@ -148,7 +153,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
 
     /** 마감 후보의 요청 시각. 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
     private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED &&
-        job.reason in PROCESSING_REASONS
+        job.reason.isProcessing
     ) {
         jobs.values.filter { it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE }
             .maxOfOrNull { it.createdAt } ?: job.createdAt
@@ -158,23 +163,23 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
 
     @Synchronized
     override fun existsActiveAnalyze(savedItemId: Long): Boolean =
-        jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
+        jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status.isActive }
 
     @Synchronized
     override fun existsActiveEmbed(savedItemId: Long): Boolean =
-        jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.EMBED && it.status in ACTIVE }
+        jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.EMBED && it.status.isActive }
 
     @Synchronized
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> = jobs.values.filter {
         it.savedItemId in savedItemIds &&
             it.jobType == JobType.ANALYZE &&
-            (it.reason == JobReason.CATEGORY_CHANGED || it.reason == JobReason.MEMO_CLASSIFY) &&
-            it.status in ACTIVE
+            it.reason.isAutoClassify &&
+            it.status.isActive
     }
 
     @Synchronized
     override fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob> = jobs.values.filter {
-        it.savedItemId in savedItemIds && it.reason == JobReason.RETRY && it.status in ACTIVE
+        it.savedItemId in savedItemIds && it.reason == JobReason.RETRY && it.status.isActive
     }
 
     @Synchronized
@@ -183,16 +188,16 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
 
     @Synchronized
-    override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {
-        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) == memberId
+    override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
+        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) in memberIds
     }.toLong()
 
     @Synchronized
-    override fun countRetrySince(memberId: Long, since: Instant): Long = jobs.values.count {
+    override fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
         it.jobType == JobType.ANALYZE &&
             it.reason == JobReason.RETRY &&
             !it.createdAt.isBefore(since) &&
-            memberOf(it.savedItemId) == memberId
+            memberOf(it.savedItemId) in memberIds
     }.toLong()
 
     @Synchronized
@@ -201,10 +206,17 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
             it.savedItemId in savedItemIds &&
                 it.status == JobStatus.FAILED &&
                 it.lastErrorCode == LlmError.LLM_LIMIT_EXCEEDED.name &&
-                !(it.jobType == JobType.ANALYZE && it.reason in ReclassifyTimeLimit.CLASSIFY_REASONS)
+                !(it.jobType == JobType.ANALYZE && it.reason.isAutoClassify)
         }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { checkNotNull(it.completedAt) { "실패한 작업은 끝난 시각이 있다" } } }
+
+    @Synchronized
+    override fun purge(savedItemIds: Collection<Long>): Int {
+        val ids = jobs.values.filter { it.savedItemId in savedItemIds }.map { it.id!! }
+        ids.forEach(jobs::remove)
+        return ids.size
+    }
 
     private fun ProcessingJob.isReclassify() = jobType == JobType.ANALYZE && reason == JobReason.CATEGORY_CHANGED
 
@@ -219,7 +231,5 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
 
     companion object {
         private val WAITING = setOf(JobStatus.PENDING, JobStatus.QUEUED)
-        private val ACTIVE = WAITING + JobStatus.RUNNING
-        private val PROCESSING_REASONS = setOf(JobReason.INITIAL, JobReason.RETRY)
     }
 }

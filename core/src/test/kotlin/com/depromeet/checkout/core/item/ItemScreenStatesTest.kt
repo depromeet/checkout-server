@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.link.CollectLevel
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals

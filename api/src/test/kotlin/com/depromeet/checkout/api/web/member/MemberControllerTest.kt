@@ -3,15 +3,16 @@ package com.depromeet.checkout.api.web.member
 import com.depromeet.checkout.api.config.SecurityConfig
 import com.depromeet.checkout.api.web.common.AuthenticationErrorEntryPoint
 import com.depromeet.checkout.api.web.common.TestJwt
+import com.depromeet.checkout.core.auth.AuthService
+import com.depromeet.checkout.core.auth.WithdrawalReason
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.AuthProvider
-import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.MemberTermsService
 import com.depromeet.checkout.core.member.MyInfo
 import com.depromeet.checkout.core.member.TermsAgreementStatus
 import com.depromeet.checkout.core.member.TermsType
-import com.depromeet.checkout.core.member.WithdrawalReason
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
@@ -40,24 +41,98 @@ class MemberControllerTest {
     @MockitoBean
     private lateinit var authService: AuthService
 
+    @MockitoBean
+    private lateinit var memberTermsService: MemberTermsService
+
     @Test
     fun `약관 동의는 현재 사용자의 동의로 기록하고 204 로 응답한다`() {
         mockMvc
             .perform(agree(TestJwt.token(42), """{"termsTypes":["SERVICE","PRIVACY"]}"""))
             .andExpect(status().isNoContent)
 
-        verify(authService).agreeToTerms(42, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        verify(memberTermsService).agreeToTerms(42, mapOf(TermsType.SERVICE to 1, TermsType.PRIVACY to 1))
     }
 
     @Test
     fun `필수 약관이 빠지면 400 AUTH_REQUIRED_TERMS_NOT_AGREED 로 응답한다`() {
         willThrow(AppException(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, "test"))
-            .given(authService).agreeToTerms(42, setOf(TermsType.SERVICE))
+            .given(memberTermsService).agreeToTerms(42, mapOf(TermsType.SERVICE to 1))
 
         mockMvc
             .perform(agree(TestJwt.token(42), """{"termsTypes":["SERVICE"]}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("AUTH_REQUIRED_TERMS_NOT_AGREED"))
+    }
+
+    @Test
+    fun `약관마다 화면에 보여 준 버전을 넘긴다`() {
+        mockMvc
+            .perform(
+                agree(
+                    TestJwt.token(42),
+                    """{"termsTypes":["PRIVACY","AI_TRANSFER"],"versions":{"PRIVACY":"1","AI_TRANSFER":"10"}}""",
+                ),
+            )
+            .andExpect(status().isNoContent)
+
+        verify(memberTermsService).agreeToTerms(42, mapOf(TermsType.PRIVACY to 1, TermsType.AI_TRANSFER to 10))
+    }
+
+    @Test
+    fun `버전을 보내지 않은 약관은 버전 1 을 본 것으로 넘긴다`() {
+        val expected = mapOf(
+            """{"termsTypes":["AI_TRANSFER"],"versions":null}""" to mapOf(TermsType.AI_TRANSFER to 1),
+            """{"termsTypes":["SERVICE"],"versions":{}}""" to mapOf(TermsType.SERVICE to 1),
+            """{"termsTypes":["PRIVACY","AI_TRANSFER"],"versions":{"AI_TRANSFER":"2"}}""" to
+                mapOf(TermsType.PRIVACY to 1, TermsType.AI_TRANSFER to 2),
+        )
+
+        for ((body, versions) in expected) {
+            mockMvc.perform(agree(TestJwt.token(42), body)).andExpect(status().isNoContent)
+
+            verify(memberTermsService).agreeToTerms(42, versions)
+        }
+    }
+
+    @Test
+    fun `동의하지 않은 약관의 버전은 무시한다`() {
+        mockMvc
+            .perform(agree(TestJwt.token(42), """{"termsTypes":["SERVICE"],"versions":{"AI_TRANSFER":"2"}}"""))
+            .andExpect(status().isNoContent)
+
+        verify(memberTermsService).agreeToTerms(42, mapOf(TermsType.SERVICE to 1))
+    }
+
+    @Test
+    fun `버전이 숫자가 아니면 400 으로 응답하고 동의하지 않는다`() {
+        val texts = listOf("abc", "", " 2", "-1", "+2", "1.0", "1234567890").map { "\"$it\"" }
+        for (version in texts + listOf("null", "{}")) {
+            mockMvc
+                .perform(
+                    agree(TestJwt.token(42), """{"termsTypes":["AI_TRANSFER"],"versions":{"AI_TRANSFER":$version}}"""),
+                )
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(authService, memberTermsService)
+    }
+
+    @Test
+    fun `버전에 모르는 약관이나 순서 번호가 섞이면 400 으로 응답하고 동의하지 않는다`() {
+        for (type in listOf("MARKETING_UNKNOWN", "2", "")) {
+            mockMvc
+                .perform(
+                    agree(
+                        TestJwt.token(42),
+                        """{"termsTypes":["AI_TRANSFER"],"versions":{"AI_TRANSFER":"1","$type":"1"}}""",
+                    ),
+                )
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
@@ -67,7 +142,19 @@ class MemberControllerTest {
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
+    }
+
+    @Test
+    fun `약관 종류를 이름 대신 순서 번호로 보내면 400 으로 응답하고 동의하지 않는다`() {
+        listOf("""{"termsTypes":[0,1,2]}""", """{"termsTypes":["0","1"]}""").forEach { body ->
+            mockMvc
+                .perform(agree(TestJwt.token(42), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
@@ -89,12 +176,12 @@ class MemberControllerTest {
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"))
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
     fun `내 정보를 data 로 감싸 준다`() {
-        given(authService.myInfo(42)).willReturn(
+        given(memberTermsService.myInfo(42)).willReturn(
             MyInfo(42, "나현", AuthProvider.KAKAO, "hy****@kakao.com", NOW, false, true),
         )
 
@@ -112,7 +199,7 @@ class MemberControllerTest {
 
     @Test
     fun `이메일이 없으면 내 정보의 email 은 null 이다`() {
-        given(authService.myInfo(42)).willReturn(MyInfo(42, "나현", AuthProvider.KAKAO, null, NOW, false, true))
+        given(memberTermsService.myInfo(42)).willReturn(MyInfo(42, "나현", AuthProvider.KAKAO, null, NOW, false, true))
 
         mockMvc
             .perform(get("/api/v1/members/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
@@ -126,15 +213,15 @@ class MemberControllerTest {
             .perform(get("/api/v1/members/me"))
             .andExpect(status().isUnauthorized)
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
     fun `약관 동의 상태를 종류마다 준다`() {
-        given(authService.termsAgreementStatuses(42)).willReturn(
+        given(memberTermsService.termsAgreementStatuses(42)).willReturn(
             listOf(
-                TermsAgreementStatus(TermsType.SERVICE, true, "1", true, NOW),
-                TermsAgreementStatus(TermsType.AI_TRANSFER, false, "1", true, null),
+                TermsAgreementStatus(TermsType.SERVICE, true, 1, true, NOW),
+                TermsAgreementStatus(TermsType.AI_TRANSFER, false, 1, true, null),
             ),
         )
 
@@ -159,13 +246,13 @@ class MemberControllerTest {
             .perform(withdraw(TestJwt.token(42), "AI_TRANSFER"))
             .andExpect(status().isNoContent)
 
-        verify(authService).withdrawTerms(42, TermsType.AI_TRANSFER)
+        verify(memberTermsService).withdrawTerms(42, TermsType.AI_TRANSFER)
     }
 
     @Test
     fun `철회할 수 없는 약관이면 400 INVALID_INPUT 으로 응답한다`() {
         willThrow(AppException(CommonError.INVALID_INPUT, "test"))
-            .given(authService).withdrawTerms(42, TermsType.SERVICE)
+            .given(memberTermsService).withdrawTerms(42, TermsType.SERVICE)
 
         mockMvc
             .perform(withdraw(TestJwt.token(42), "SERVICE"))
@@ -180,7 +267,7 @@ class MemberControllerTest {
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
@@ -204,7 +291,7 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
         }
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
@@ -214,7 +301,7 @@ class MemberControllerTest {
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
@@ -224,7 +311,7 @@ class MemberControllerTest {
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
@@ -248,7 +335,7 @@ class MemberControllerTest {
             )
             .andExpect(status().isUnauthorized)
 
-        verifyNoInteractions(authService)
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     private fun leave(token: String, body: String) = delete("/api/v1/members/me")

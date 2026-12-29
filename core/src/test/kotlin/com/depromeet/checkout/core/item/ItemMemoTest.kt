@@ -10,16 +10,23 @@ import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.TermsType
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** S-6 메모 쓰기 · 고치기 · 지우기. */
+@ExtendWith(OutputCaptureExtension::class)
 class ItemMemoTest {
     private val clock = FixedClock(NOW)
     private val members = FakeMemberRepository()
@@ -28,7 +35,15 @@ class ItemMemoTest {
     private val queue = FakeJobQueue()
     private val service = itemService(items, members, jobs, queue, clock = clock)
     private val writeService =
-        ItemWriteService(members, items, jobs, ItemLimitSettings(20, 5, 5), ProcessingDeadline(Duration.ofMinutes(5)))
+        ItemWriteService(
+            members,
+            MemberConsentService(members),
+            items,
+            jobs,
+            ItemLimitSettings(20, 5, 5, 50),
+            ProcessingDeadline(Duration.ofMinutes(5)),
+            MemberAccountService(members),
+        )
     private val memberId = member(agreed = true)
 
     @Test
@@ -126,6 +141,20 @@ class ItemMemoTest {
         assertEquals("메모", saved)
         assertEquals("메모", items.findById(id)?.memo)
         assertEquals(JobStatus.PENDING, jobs.all().single().status)
+    }
+
+    @Test
+    fun `발행 실패 로그는 WARN 으로 작업 번호와 저장물 번호 · 원인 종류를 남긴다`(output: CapturedOutput) {
+        put(memo = null)
+        val id = put(memo = null) // 작업 번호와 다른 저장물 번호를 쓴다.
+        queue.publishFailure = IllegalStateException("https://private.example/secret-path")
+
+        service.writeMemo(memberId, id, "메모")
+
+        val jobId = jobs.all().single().id
+        val line = output.out.lines().single { "작업 발행 실패" in it }
+        assertTrue(" WARN " in line, line)
+        assertTrue(line.endsWith("jobId=$jobId, savedItemId=$id, cause=IllegalStateException"), line)
     }
 
     @Test
@@ -262,7 +291,7 @@ class ItemMemoTest {
             member.newTermsAgreements(
                 TermsType.entries.filter {
                     it.required
-                }.toSet(),
+                }.associateWith { it.currentVersion },
                 NOW,
             )
         } else {

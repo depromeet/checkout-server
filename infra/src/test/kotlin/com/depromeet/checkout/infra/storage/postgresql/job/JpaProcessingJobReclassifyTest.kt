@@ -1,13 +1,13 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.checkout.core.item.CollectLevel
-import com.depromeet.checkout.core.item.Platform
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -64,7 +64,7 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
         val itemId = item()
         jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
 
-        assertEquals(0, jobRepository.countReclassifySince(MEMBER, TODAY_START))
+        assertEquals(0, jobRepository.countReclassifySince(setOf(MEMBER), TODAY_START))
     }
 
     @Test
@@ -111,7 +111,7 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
         jobRepository.create(ProcessingJob.create(item(), JobType.ANALYZE, JobReason.RETRY, NOW))
         create(item(memberId = OTHER_MEMBER))
 
-        val count = jobRepository.countReclassifySince(MEMBER, TODAY_START)
+        val count = jobRepository.countReclassifySince(setOf(MEMBER), TODAY_START)
 
         assertEquals(3, count)
     }

@@ -11,8 +11,8 @@ class FakeLlmUsageRepository : LlmUsageRepository {
 
     override fun findById(id: Long): LlmUsage? = usages.find { it.id == id }
 
-    override fun sumTokensByMemberSince(memberId: Long, since: Instant): Long =
-        usages.filter { it.memberId == memberId && !it.createdAt.isBefore(since) }.sumOf { it.totalTokens() }
+    override fun sumTokensByMembersSince(memberIds: Collection<Long>, since: Instant): Long =
+        usages.filter { it.memberId in memberIds && !it.createdAt.isBefore(since) }.sumOf { it.totalTokens() }
 
     override fun sumTokensSince(since: Instant): Long =
         usages.filter { !it.createdAt.isBefore(since) }.sumOf { it.totalTokens() }

@@ -4,7 +4,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import java.time.Instant
 
 /**
- * 회원. 탈퇴해도 프리런칭 기간에는 행을 지우지 않는다.
+ * 회원. 탈퇴해도 행을 바로 지우지 않고, 30일이 지나면 지운다([WithdrawnMemberCleanupService]).
  * [termsAgreements] 는 약관 동의·철회 이력이고 쌓기만 한다. 더할 때는 [MemberRepository.appendTermsAgreements] 로 뒤에 붙인다.
  */
 data class Member(
@@ -27,14 +27,13 @@ data class Member(
         require((status == MemberStatus.WITHDRAWN) == (withdrawnAt != null)) { "탈퇴 회원만 탈퇴 시각이 있다" }
     }
 
-    /** 지금 받는 버전에 동의한 상태인 약관. 그 종류·버전의 마지막 기록이 동의여야 한다. 예전 버전 동의는 세지 않는다. */
+    /** 지금 받는 버전 이상에 동의한 상태인 약관([isAgreedTo]). 예전 버전 동의는 세지 않는다. */
     fun agreedCurrentTerms(): Set<TermsType> = TermsType.entries.filter { type ->
-        termsAgreements.lastOrNull { it.type == type && it.version == type.currentVersion }?.action ==
-            TermsAction.AGREED
+        termsAgreements.filter { it.type == type }.isAgreedTo(type.currentVersion)
     }.toSet()
 
     /**
-     * 가입을 끝내려면 동의해야 하는 필수 약관. 지금 버전에 동의하지 않은 필수 약관에서 철회한 약관([withdrawnTerms])을 뺀다.
+     * 가입을 끝내려면 동의해야 하는 필수 약관. 지금 버전 이상에 동의하지 않은 필수 약관에서 철회한 약관([withdrawnTerms])을 뺀다.
      * 철회한 회원은 가입이 끝난 회원이라 약관 화면을 다시 띄우지 않는다(PRD COMMON-03).
      */
     fun missingRequiredTerms(): Set<TermsType> =
@@ -55,17 +54,17 @@ data class Member(
      * 외부 AI(LLM)로 회원의 정보를 보내도 되는지. 활성 회원이고, 가입에 필요한 필수 약관에 모두 동의했고, 외부 AI 전송에 동의한 상태여야 한다.
      * 외부 AI 로 보내는 API 와 워커가 같은 기준으로 쓴다.
      */
-    fun canSendToExternalAi(): Boolean = externalAiRefusalReason() == null
+    fun isAiTransferAllowed(): Boolean = aiTransferRefusalReason() == null
 
     /**
-     * 외부 AI 로 보낼 수 없는 이유. 보낼 수 있으면 null 이다. [canSendToExternalAi] 의 조건을 앞에서부터 본다.
+     * 외부 AI 로 보낼 수 없는 이유. 보낼 수 있으면 null 이다. [isAiTransferAllowed] 의 조건을 앞에서부터 본다.
      * 남은 필수 약관이 없는데 외부 AI 전송 동의 상태가 아니면 철회한 것이다. 외부 AI 전송 동의는 필수 약관이라
      * 동의한 적이 없으면 [missingRequiredTerms] 에 남기 때문이다.
      */
-    fun externalAiRefusalReason(): ExternalAiRefusalReason? = when {
-        status != MemberStatus.ACTIVE -> ExternalAiRefusalReason.MEMBER_NOT_ACTIVE
-        missingRequiredTerms().isNotEmpty() -> ExternalAiRefusalReason.REQUIRED_TERMS_MISSING
-        !aiTransferAgreed() -> ExternalAiRefusalReason.AI_TRANSFER_WITHDRAWN
+    fun aiTransferRefusalReason(): AiTransferRefusalReason? = when {
+        status != MemberStatus.ACTIVE -> AiTransferRefusalReason.MEMBER_NOT_ACTIVE
+        missingRequiredTerms().isNotEmpty() -> AiTransferRefusalReason.REQUIRED_TERMS_MISSING
+        !aiTransferAgreed() -> AiTransferRefusalReason.AI_TRANSFER_WITHDRAWN
         else -> null
     }
 
@@ -73,11 +72,11 @@ data class Member(
      * 외부 AI 로 보낼 수 없으면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다. 외부 AI 로 보내는 API 가 같은 문구로 거절하도록 이곳에서만 만든다.
      * 로그에 남는 상세에는 이유와 남은 필수 약관을 담는다. 철회한 회원은 남은 필수 약관이 비어 있어 이유로 가른다.
      */
-    fun requireExternalAiAllowed() {
-        val reason = externalAiRefusalReason() ?: return
+    fun requireAiTransferAllowed() {
+        val reason = aiTransferRefusalReason() ?: return
         throw AppException(
             AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
-            "외부 AI 로 보낼 수 없는 회원 memberId=$id reason=$reason missing=${missingRequiredTerms()}",
+            "외부 AI 로 보낼 수 없는 회원이다: memberId=$id, reason=$reason, missing=${missingRequiredTerms().joinToString(",")}",
         )
     }
 
@@ -86,14 +85,14 @@ data class Member(
      * 보낼 수 있게 되는 것은 약관 동의(외부 AI 전송 · 필수 약관)를 기록할 때뿐이라 그 시각보다 늦지 않다.
      * 정리 5분 마감([com.depromeet.checkout.core.item.ProcessingDeadline])이 철회로 멈춘 동안을 세지 않으려고 쓴다.
      */
-    fun sendableSince(): Instant? {
-        if (!canSendToExternalAi()) return null
+    fun aiTransferAllowedSince(): Instant? {
+        if (!isAiTransferAllowed()) return null
         return termsAgreements.filter { it.action == TermsAction.AGREED }.maxOfOrNull { it.at }
     }
 
     /**
      * [from] 부터 [until] 전까지 외부 AI 전송 동의를 줄곧 유지했는지. [from] 에 동의한 상태였고 그사이 철회한 적이 없어야 한다.
-     * [until] 이 null 이면 지금까지이고, 지금 외부 AI 로 보낼 수 있어야 한다([canSendToExternalAi]).
+     * [until] 이 null 이면 지금까지이고, 지금 외부 AI 로 보낼 수 있어야 한다([isAiTransferAllowed]).
      * 재분류는 요청부터 끝날 때까지 한 번이라도 철회하면 다시 동의해도 결과 없이 끝난다(spec `be/api-collection.md` S-9).
      */
     fun keptAiTransferConsent(from: Instant, until: Instant?): Boolean {
@@ -103,7 +102,7 @@ data class Member(
         val withdrawnBetween = records.any {
             it.action == TermsAction.WITHDRAWN && it.at.isAfter(from) && (until == null || it.at.isBefore(until))
         }
-        return !withdrawnBetween && (until != null || canSendToExternalAi())
+        return !withdrawnBetween && (until != null || isAiTransferAllowed())
     }
 
     /**
@@ -116,36 +115,44 @@ data class Member(
         return TermsAgreement(type, type.currentVersion, TermsAction.WITHDRAWN, now)
     }
 
-    /** 약관 종류마다 동의 상태. 동의 여부는 지금 버전의 마지막 기록이 동의인지다. */
+    /** 약관 종류마다 동의 상태. 동의 여부는 [agreedCurrentTerms], 동의 시각은 지금 버전 이상에 마지막으로 동의한 시각이다. */
     fun termsAgreementStatuses(): List<TermsAgreementStatus> {
         val agreed = agreedCurrentTerms()
         return TermsType.entries.map { type ->
-            val current = termsAgreements.filter { it.type == type && it.version == type.currentVersion }
             TermsAgreementStatus(
                 type = type,
                 required = type.required,
                 version = type.currentVersion,
                 agreed = type in agreed,
-                agreedAt = current.lastOrNull { it.action == TermsAction.AGREED }?.at,
+                agreedAt = termsAgreements.lastOrNull {
+                    it.type == type && it.version >= type.currentVersion && it.action == TermsAction.AGREED
+                }?.at,
             )
         }
     }
 
     /**
-     * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 지금 버전의 마지막 기록이 동의일 때만 참이다.
-     * 기록이 없거나(가입 전) 철회했으면 거짓이다. 둘은 [missingRequiredTerms] 로 나눈다. 외부 AI 로 보내도 되는지는 [canSendToExternalAi] 로 판단한다.
+     * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 지금 버전 이상에 동의한 상태일 때만 참이다.
+     * 기록이 없거나(가입 전) 철회했으면 거짓이다. 둘은 [missingRequiredTerms] 로 나눈다. 외부 AI 로 보내도 되는지는 [isAiTransferAllowed] 로 판단한다.
      */
     fun aiTransferAgreed(): Boolean = TermsType.AI_TRANSFER in agreedCurrentTerms()
 
-    /** 탈퇴한 회원. 활성 회원만 탈퇴할 수 있다. 데이터는 지우지 않고 보관한다(PRD COMMON-04). */
+    /** 탈퇴한 회원. 활성 회원만 탈퇴할 수 있다. 데이터는 30일 보관한 뒤 지운다(PRD COMMON-04). */
     fun withdraw(now: Instant): Member {
         check(status == MemberStatus.ACTIVE) { "활성 회원만 탈퇴할 수 있다 id=$id status=$status" }
         return copy(status = MemberStatus.WITHDRAWN, withdrawnAt = now, updatedAt = now)
     }
 
-    /** [types] 의 지금 버전에 동의할 때 이력에 더할 기록. 이미 동의한 상태인 종류는 빼고, 더할 것이 없으면 빈 목록이다. */
-    fun newTermsAgreements(types: Set<TermsType>, now: Instant): List<TermsAgreement> =
-        (types - agreedCurrentTerms()).map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, now) }
+    /**
+     * 약관마다 화면에 보여 준 버전([shownVersions])에 동의할 때 이력에 더할 기록. 더할 것이 없으면 빈 목록이다.
+     * 지금 버전보다 옛 버전은 새 전문을 보지 못한 동의라 뺀다. 그 버전 이상에 이미 동의한 상태인 종류도 뺀다.
+     * 지금 버전보다 높으면 그 버전으로 기록한다. 새 전문을 넣은 웹이 서버보다 먼저 나갔을 때이고, 서버가 버전을 올린 뒤 다시 묻지 않는다.
+     */
+    fun newTermsAgreements(shownVersions: Map<TermsType, Int>, now: Instant): List<TermsAgreement> = shownVersions
+        .filter { (type, version) ->
+            version >= type.currentVersion && !termsAgreements.filter { it.type == type }.isAgreedTo(version)
+        }
+        .map { (type, version) -> TermsAgreement(type, version, TermsAction.AGREED, now) }
 
     companion object {
         const val NICKNAME_MAX = 30
@@ -168,8 +175,8 @@ data class Member(
 
 enum class MemberStatus { ACTIVE, WITHDRAWN }
 
-/** 외부 AI 로 보낼 수 없는 이유([Member.externalAiRefusalReason]). 로그로 원인을 가르는 데 쓴다. */
-enum class ExternalAiRefusalReason {
+/** 외부 AI 로 보낼 수 없는 이유([Member.aiTransferRefusalReason]). 로그로 원인을 가르는 데 쓴다. */
+enum class AiTransferRefusalReason {
     /** 탈퇴 등으로 활성 회원이 아니다. */
     MEMBER_NOT_ACTIVE,
 

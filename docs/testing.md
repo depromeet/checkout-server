@@ -9,13 +9,13 @@
 | `core` 도메인 모델 | 생성 규칙, 상태 변경, 계산 | 띄우지 않는다 | 없음 |
 | `core` 서비스 | 업무 흐름, 예외, 재시도 판정 | 띄우지 않는다. 생성자로 직접 조립한다 | 직접 만든 가짜 구현 |
 | `infra` 저장소 | 쿼리 결과, 제약 조건, 동시 실행. 서비스의 `@Transactional` 경계(롤백, 잠금 유지) | 필요한 만큼. 서비스는 생성자로 만들어 트랜잭션 프록시(`transactionalProxy`)를 입힌다 | 실제 PostgreSQL (Testcontainers) |
-| `infra` 외부 연동 | 시간 초과·한도 초과·오류 응답을 내부 예외로 바꾸는지 | 띄우지 않는다 | 가짜 HTTP 서버. SQS 구현은 SQS 호환 서버(ElasticMQ, 2절) |
+| `infra` 외부 연동 | 시간 초과·한도 초과·오류 응답을 내부 예외로 바꾸는지 | 띄우지 않는다. 설정에 따라 빈이 달라지는 테스트만 최소 컨텍스트(`ApplicationContextRunner`)를 띄운다 | 가짜 HTTP 서버. SQS 구현은 SQS 호환 서버(ElasticMQ, 2절), S3 구현은 S3 호환 서버(S3Mock, 2절) |
 | `api` 컨트롤러 | 요청 검증, 서비스로 넘기는 값, 상태 코드와 응답 형식 | 컨트롤러와 예외 처리기만 | 서비스를 목으로 |
-| `worker` | 작업 실행 순서, 실패 처리 | 띄우지 않는다. 설정 플래그로 켜고 끄는 테스트만 최소 컨텍스트(`AnnotationConfigApplicationContext`)를 띄운다 | 가짜 작업 큐, 가짜 분석기 |
-| 전체 | 애플리케이션이 뜨는지, 마이그레이션이 적용되는지, 핵심 흐름 | 전체 | 실제 PostgreSQL |
+| `worker` | 작업 실행 순서, 실패 처리 | 띄우지 않는다. 설정 플래그로 켜고 끄는 테스트만 최소 컨텍스트(`AnnotationConfigApplicationContext`)를 띄운다 | 가짜 작업 큐, 가짜 저장소, 가짜 답변기 |
+| 전체 | 애플리케이션이 뜨는지, 마이그레이션이 적용되는지, 설정을 조립했을 때만 보이는 동작(Swagger 문서, 지표 · 트레이스, 경로 접두어, 실제 DB에서의 요청 거절) | 전체 | 실제 PostgreSQL |
 | 구조 | 모듈·패키지 규칙 | 띄우지 않는다 | — (`ArchitectureTest`) |
 
-전체 컨텍스트를 띄우는 테스트는 느리고 메모리를 많이 쓴다. 핵심 흐름 몇 개만 둔다.
+전체 컨텍스트를 띄우는 테스트는 느리고 메모리를 많이 쓴다. 조립해야만 확인할 수 있는 것만 둔다.
 
 ## 2. 가짜 구현, 목, 실제 DB를 쓰는 기준
 
@@ -26,6 +26,7 @@
 | 실제 PostgreSQL | 저장소 테스트, 전체 테스트 | 쿼리는 실행해 봐야 검증된다 |
 | 가짜 HTTP 서버 | 외부 연동 클라이언트 테스트 | 시간 초과와 오류 응답을 실제 통신으로 재현한다 |
 | SQS 호환 서버 (ElasticMQ, Testcontainers) | `JobQueue`의 SQS 구현 테스트 | AWS 없이 실제 SQS API로 발행·받기·삭제를 확인한다. 서비스·워커 테스트는 `JobQueue`의 가짜 구현을 쓴다 |
+| S3 호환 서버 (S3Mock, Testcontainers) | `ImageStorage`의 S3 구현 테스트 | AWS 없이 실제 S3 API로 올리기·주소로 받기·지우기를 확인한다. S3Mock은 주소의 서명과 기한을 검사하지 않아, 서명은 AWS SDK가 같은 시각에 만든 것과 비교한다. 기한이 지난 주소가 막히는지는 개발 버킷에서 사람이 확인한다 |
 
 서비스 테스트에 목을 쓰지 않는 이유는 "저장소의 이 메서드가 한 번 불렸다"는 검증이 구현을 그대로 옮겨 적은 것이라 틀린 구현도 통과시키기 때문이다. H2 같은 대체 DB를 쓰지 않는 이유는 실행을 잡는 조건부 UPDATE의 동시성처럼 PostgreSQL에서만 확인되는 동작이 있기 때문이다.
 
@@ -49,8 +50,8 @@ Gradle의 test-fixtures(`src/testFixtures`)에 둔다. 다른 모듈의 테스�
 
 | 위치 | 두는 것 |
 | --- | --- |
-| `core/src/testFixtures` | 경계 인터페이스의 가짜 구현, 도메인 객체를 만드는 함수 |
-| `infra/src/testFixtures` | 테스트용 PostgreSQL 컨테이너 설정(`PostgreSqlContainerConfiguration`), 저장소 테스트 도우미, 외부 연동 테스트 도우미(가짜 DNS 해석기 `FakeDnsResolver`, robots.txt 요청을 페이지 요청과 나눠 답하는 가짜 HTTP 서버 Dispatcher `RobotsTxtDispatcher`) |
+| `core/src/testFixtures` | 경계 인터페이스의 가짜 구현, 도메인 객체를 만드는 함수, 가짜 구현으로 서비스를 조립하는 함수(`itemService` 등), 고정 시계(`FixedClock`), 다른 스레드를 기다리는 함수(`awaitUntil`) |
+| `infra/src/testFixtures` | 테스트용 PostgreSQL 컨테이너 설정(`PostgreSqlContainerConfiguration`), 저장소 테스트 도우미(트랜잭션 프록시 `transactionalProxy`, 데이터 정리 `DatabaseCleaner`), 외부 연동 테스트 도우미(가짜 DNS 해석기 `FakeDnsResolver`, robots.txt 요청을 페이지 요청과 나눠 답하는 가짜 HTTP 서버 Dispatcher `RobotsTxtDispatcher`) |
 
 가짜 구현을 한 곳에 두면 인터페이스가 바뀔 때 한 곳만 고치면 된다.
 
@@ -74,4 +75,4 @@ Gradle의 test-fixtures(`src/testFixtures`)에 둔다. 다른 모듈의 테스�
 ./gradlew :core:test --tests "com.depromeet.checkout.core.SomeTest"   # 테스트 클래스 하나
 ```
 
-`main`으로 가는 PR은 전체 테스트를 실행하고, 통과해야 머지할 수 있다. `main` 푸시(머지 후)도 전체 테스트를 실행하고, 통과해야 이미지를 올린다. 기능 브랜치와 `develop` 푸시는 바뀐 모듈과 그 모듈에 의존하는 모듈의 테스트, 구조 테스트(`ArchitectureTest`), 포맷 검사를 실행한다. 빌드 전체에 영향을 주는 파일이 바뀌면 전체 테스트를 실행한다. 고르는 규칙은 [ci.md](ci.md)에 있다.
+`main`으로 가는 PR은 전체 테스트를 실행하고, 통과해야 머지할 수 있다. `main` 푸시(머지 후)도 전체 테스트를 실행하고, 통과해야 이미지를 올린다. 기능 브랜치와 `develop` 푸시는 바뀐 모듈과 그 모듈에 의존하는 모듈의 테스트, 구조 테스트(`ArchitectureTest`), 포맷 검사를 실행한다. 빌드 전체에 영향을 주는 파일이 바뀌면 전체 테스트를 실행한다. 고르는 규칙은 [ci.md](ci.md)에 있다. `production` 푸시는 테스트를 다시 돌리지 않고 같은 트리의 `main` CI가 성공했는지 본다.

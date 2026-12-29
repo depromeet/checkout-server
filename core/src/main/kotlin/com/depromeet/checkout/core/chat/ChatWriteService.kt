@@ -1,6 +1,8 @@
 package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.member.MemberAccountService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -14,18 +16,20 @@ import java.time.Instant
 class ChatWriteService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
+    private val itemService: ItemService,
+    private val memberAccountService: MemberAccountService,
 ) {
     /** 질문과 답변을 저장한다. 하루 한도를 넘었으면 답변은 LIMIT_EXCEEDED 로 저장한다. */
     @Transactional
     fun ask(memberId: Long, content: String, now: Instant): Pair<ChatMessage, ChatMessage> {
-        if (!chatRepository.findSavedItemState(memberId).hasSavedItems) {
+        if (!itemService.memberState(memberId).hasItems) {
             throw AppException(ChatError.CHAT_NO_SAVED_ITEM, "memberId=$memberId")
         }
         val chatId = chatRepository.lockOrCreateActive(memberId, now).id!!
         requireNotGenerating(chatId)
 
         val question = messageRepository.save(ChatMessage.question(chatId, content, now))
-        val answer = if (dailyLimit(memberId, now).canAsk()) {
+        val answer = if (messageRepository.dailyLimit(memberAccountService, memberId, now).canAsk()) {
             ChatMessage.answer(chatId, now)
         } else {
             ChatMessage.limitExceededAnswer(chatId, now)
@@ -36,14 +40,14 @@ class ChatWriteService(
     /** 실패한 답변을 다시 만들 상태로 바꾼다. 하루 한도를 넘었으면 LIMIT_EXCEEDED 로 끝낸다. 바뀐 답변을 돌려준다. */
     @Transactional
     fun retry(memberId: Long, messageId: Long, now: Instant): ChatMessage {
-        val chat = chatRepository.lockActive(memberId) ?: throw notFound(memberId, messageId)
-        failStale(chat.id!!)
-        val message = messageRepository.findById(messageId)?.takeIf { it.chatId == chat.id }
-            ?: throw notFound(memberId, messageId)
-        if (!message.isRetryable(messageRepository.findLast(chat.id)?.id)) {
-            throw AppException(ChatError.CHAT_RETRY_NOT_ALLOWED, "chatMessageId=$messageId, status=${message.status}")
+        val message = messageRepository.failStaleAndGet(chatRepository.lockActive(memberId), memberId, messageId, log)
+        if (!message.isRetryable(messageRepository.findLast(message.chatId)?.id)) {
+            throw AppException(
+                ChatError.CHAT_RETRY_NOT_ALLOWED,
+                "chatMessageId=$messageId, answerStatus=${message.status}",
+            )
         }
-        val canAsk = dailyLimit(memberId, now).canAsk()
+        val canAsk = messageRepository.dailyLimit(memberAccountService, memberId, now).canAsk()
         val retried = message.retry(now)
         check(messageRepository.retry(retried)) { "잠근 대화의 답변을 다시 묻지 못했다: chatMessageId=$messageId" }
         if (!canAsk) messageRepository.fail(messageId, retried.attempt, ChatMessageFailCode.LIMIT_EXCEEDED, now)
@@ -58,23 +62,21 @@ class ChatWriteService(
         chatRepository.delete(chat.id, now)
     }
 
+    /** 탈퇴한 회원의 대화를 지운 것까지 메시지 · 관련 저장물과 함께 모두 없앤다. 이미 없앴으면 아무것도 하지 않는다. */
+    @Transactional
+    fun purge(memberId: Long) {
+        // 메시지에는 회원 번호가 없어, 대화를 없애기 전에 대화 ID 로 먼저 없앤다.
+        messageRepository.purge(chatRepository.findIdsIncludingDeleted(memberId))
+        chatRepository.purge(memberId)
+    }
+
     /** 30초 넘게 멈춘 답변은 먼저 실패로 끝낸다. 예약 작업이 꺼져 있어도 막히지 않게 하기 위해서다. */
     private fun requireNotGenerating(chatId: Long) {
-        failStale(chatId)
+        messageRepository.failStaleInChat(chatId, log)
         if (messageRepository.existsGenerating(chatId)) {
             throw AppException(ChatError.CHAT_ANSWER_IN_PROGRESS, "chatId=$chatId")
         }
     }
-
-    private fun failStale(chatId: Long) {
-        ChatAnswerService.logStale(log, chatId, messageRepository.failStale(chatId))
-    }
-
-    private fun dailyLimit(memberId: Long, now: Instant) =
-        ChatDailyLimit.of(messageRepository.countAnswersSince(memberId, ChatDailyLimit.dayStart(now)), now)
-
-    private fun notFound(memberId: Long, messageId: Long) =
-        AppException(ChatError.CHAT_MESSAGE_NOT_FOUND, "memberId=$memberId, chatMessageId=$messageId")
 
     companion object {
         private val log = LoggerFactory.getLogger(ChatWriteService::class.java)

@@ -38,7 +38,6 @@ resource "aws_lightsail_static_ip_attachment" "main" {
 
 # 공개 포트는 HTTP·HTTPS 만. 접속은 SSM Session Manager 로 한다.
 # SSM 등록 전에만 22번을 Lightsail 콘솔 브라우저 SSH 에 연다(var.browser_ssh_enabled).
-# 정식 런칭 전까지는 DB 조회용으로 22번을 모든 주소에 연다(var.ssh_enabled). 키로만 로그인된다.
 # 새 인스턴스는 Lightsail 기본 포트(22 포함)로 뜨므로 다시 적용해 80·443만 남긴다.
 resource "aws_lightsail_instance_public_ports" "main" {
   instance_name = aws_lightsail_instance.main.name
@@ -63,17 +62,14 @@ resource "aws_lightsail_instance_public_ports" "main" {
     ipv6_cidrs = ["::/0"]
   }
 
-  # 22번 규칙은 하나만 둔다. 모든 주소에 열면 브라우저 SSH 도 그 안에 든다.
   dynamic "port_info" {
-    for_each = var.browser_ssh_enabled || var.ssh_enabled ? [1] : []
+    for_each = var.browser_ssh_enabled ? [1] : []
 
     content {
       protocol          = "tcp"
       from_port         = 22
       to_port           = 22
-      cidrs             = var.ssh_enabled ? ["0.0.0.0/0"] : null
-      ipv6_cidrs        = var.ssh_enabled ? ["::/0"] : null
-      cidr_list_aliases = var.ssh_enabled ? null : ["lightsail-connect"]
+      cidr_list_aliases = ["lightsail-connect"]
     }
   }
 }

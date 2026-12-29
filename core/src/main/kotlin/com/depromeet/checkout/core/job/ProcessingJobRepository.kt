@@ -39,7 +39,7 @@ interface ProcessingJobRepository {
     /** 전이 6(RUNNING → FAILED). 재시도할 수 없는 실패이거나 시도 횟수 상한에 닿았다. */
     fun fail(id: Long, attempt: Int, errorCode: String, errorDetail: String?, now: Instant): Int
 
-    /** 전이 7(끝나지 않은 작업 → FAILED). DLQ 로 온 메시지를 처리한다. */
+    /** 전이 7(끝나지 않은 작업 → FAILED). API 요청이나 정리 5분 마감이 남은 작업을 끝낼 때 쓴다. */
     fun failUnfinished(id: Long, errorCode: String, errorDetail: String?, now: Instant): Int
 
     /**
@@ -47,6 +47,13 @@ interface ProcessingJobRepository {
      * 상태는 바꾸지 않는다. 오래된 순서로 [limit] 개까지.
      */
     fun findStale(queuedBefore: Instant, runningBefore: Instant, limit: Int): List<ProcessingJob>
+
+    /**
+     * 전이 8(재발행). [queuedBefore] 전부터 PENDING·QUEUED 그대로인 작업을 QUEUED 로 두고 상태 바뀐 시각을 [now] 로 올린다.
+     * 1 이면 이 호출이 재발행을 맡았다. 다른 스케줄러가 먼저 올렸거나 그사이 워커가 잡았으면 0 이다.
+     * 시각을 올려 다음 주기의 [findStale] 에서 빠지고, 뒤에 있던 작업이 묶음에 들어온다.
+     */
+    fun markRepublished(id: Long, queuedBefore: Instant, now: Instant): Int
 
     /**
      * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
@@ -87,16 +94,16 @@ interface ProcessingJobRepository {
      */
     fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob>
 
-    /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 메모 자동 분류는 세지 않는다. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
-    fun countReclassifySince(memberId: Long, since: Instant): Long
+    /** [memberIds] 회원들의 저장물에 [since] 이후 만든 재분류 작업 수. 메모 자동 분류는 세지 않는다. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
+    fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long
 
     // 다시 정리(I-3) 작업은 ANALYZE · RETRY 다. 이 사유의 작업은 다시 정리 요청만 만든다. 이어지는 벡터 작업은 EMBED · RETRY 다.
 
     /** [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 다시 정리 작업. 정리(ANALYZE)와 이어지는 벡터(EMBED) 작업을 함께 본다. */
     fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob>
 
-    /** 회원의 저장물에 [since] 이후 만든 다시 정리 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 다시 정리 한도). */
-    fun countRetrySince(memberId: Long, since: Instant): Long
+    /** [memberIds] 회원들의 저장물에 [since] 이후 만든 다시 정리 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 다시 정리 한도). */
+    fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long
 
     /**
      * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 카테고리만 고르는
@@ -105,4 +112,7 @@ interface ProcessingJobRepository {
      * 저장물을 정리 한도 실패로 만들 수 있기 때문이다. 자동 분류 작업은 처리 상태 · 실패 원인을 바꾸지 않는다.
      */
     fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
+
+    /** 저장물들의 작업 행을 상태와 상관없이 모두 없앤다. 탈퇴한 회원의 데이터를 지울 때만 부른다. 없앤 수를 돌려준다. */
+    fun purge(savedItemIds: Collection<Long>): Int
 }

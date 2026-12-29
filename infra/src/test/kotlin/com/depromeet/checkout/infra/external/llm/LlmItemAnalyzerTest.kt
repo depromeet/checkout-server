@@ -2,8 +2,8 @@ package com.depromeet.checkout.infra.external.llm
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
-import com.depromeet.checkout.core.item.AnalysisRequest
 import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.processing.AnalysisRequest
 import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
@@ -12,6 +12,8 @@ import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberAccountService
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertContains
@@ -27,6 +29,7 @@ class LlmItemAnalyzerTest {
         llmClient,
         FakeEmbeddingClient(),
         usages,
+        MemberAccountService(FakeMemberRepository()),
         LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         FixedClock(Instant.parse("2026-12-04T03:00:00Z")),
     )
@@ -114,6 +117,18 @@ class LlmItemAnalyzerTest {
         assertContains(sent.prompt, "본문: 성수동에 새로 생긴 카페에 다녀왔다.")
         assertContains(sent.prompt, "사용자 메모: 주말에 가 볼 곳")
         Category.entries.forEach { assertContains(sent.systemInstruction!!, it.displayName) }
+    }
+
+    @Test
+    fun `유튜브 채널은 프롬프트에 넣고 작성자가 없는 링크는 작성자 줄을 넣지 않는다`() {
+        respond("""{"category": "기타", "summary": "", "keywords": [], "details": {}}""")
+
+        analyzer.analyze(request.copy(url = "https://www.youtube.com/watch?v=abc123def45", author = "채널 이름"))
+        analyzer.analyze(request)
+
+        val (youtube, blog) = llmClient.requests.map { it.prompt }
+        assertContains(youtube, "작성자: 채널 이름")
+        assertFalse(blog.contains("작성자"), blog)
     }
 
     @Test

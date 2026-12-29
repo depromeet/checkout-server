@@ -15,11 +15,11 @@ class ItemSearchTest {
     private val items = FakeSavedItemRepository()
     private val embeddingClient = FakeEmbeddingClient(vectorOf = { QUERY })
     private val usages = FakeLlmUsageRepository()
-    private val service = itemService(
+    private val service = itemSearchService(
         items = items,
         embeddingClient = embeddingClient,
         usages = usages,
-        searchSettings = ItemSearchSettings(minSimilarity = 0.5),
+        settings = ItemSearchSettings(minSimilarity = 0.5),
         clock = clock,
     )
 

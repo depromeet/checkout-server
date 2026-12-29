@@ -1,7 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.chat
 
 import com.depromeet.checkout.core.chat.Chat
-import com.depromeet.checkout.core.chat.ChatAnswerReference
 import com.depromeet.checkout.core.chat.ChatMessage
 import com.depromeet.checkout.core.chat.ChatMessageFailCode
 import com.depromeet.checkout.core.chat.ChatMessageReference
@@ -9,11 +8,6 @@ import com.depromeet.checkout.core.chat.ChatMessageRepository
 import com.depromeet.checkout.core.chat.ChatMessageRole
 import com.depromeet.checkout.core.chat.ChatMessageStatus
 import com.depromeet.checkout.core.chat.ChatRepository
-import com.depromeet.checkout.core.chat.ChatSavedItemState
-import com.depromeet.checkout.core.item.CollectLevel
-import com.depromeet.checkout.core.item.Platform
-import com.depromeet.checkout.core.item.SavedItem
-import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -35,9 +29,6 @@ class ChatConversationStorageTest : StorageTest() {
 
     @Autowired
     private lateinit var messageRepository: ChatMessageRepository
-
-    @Autowired
-    private lateinit var savedItemRepository: SavedItemRepository
 
     @Autowired
     private lateinit var transactionTemplate: TransactionTemplate
@@ -94,49 +85,6 @@ class ChatConversationStorageTest : StorageTest() {
     }
 
     @Test
-    fun `저장물이 없으면 저장물 상태가 모두 거짓이다`() {
-        assertEquals(
-            ChatSavedItemState(hasSavedItems = false, hasProcessingItems = false),
-            chatRepository.findSavedItemState(1),
-        )
-    }
-
-    @Test
-    fun `정리 전인 저장물이 있으면 정리 중 저장물이 있다`() {
-        insertItem(memberId = 1, hash = "a")
-
-        assertEquals(
-            ChatSavedItemState(hasSavedItems = true, hasProcessingItems = true),
-            chatRepository.findSavedItemState(1),
-        )
-    }
-
-    @Test
-    fun `정리가 끝난 저장물만 있으면 정리 중 저장물이 없다`() {
-        val id = insertItem(memberId = 1, hash = "a")
-        jdbcTemplate.update("update saved_item set process_status = 'DONE' where id = ?", id)
-        val failedId = insertItem(memberId = 1, hash = "b")
-        jdbcTemplate.update("update saved_item set process_status = 'FAILED' where id = ?", failedId)
-
-        assertEquals(
-            ChatSavedItemState(hasSavedItems = true, hasProcessingItems = false),
-            chatRepository.findSavedItemState(1),
-        )
-    }
-
-    @Test
-    fun `지운 저장물과 다른 회원의 저장물은 세지 않는다`() {
-        val id = insertItem(memberId = 1, hash = "a")
-        jdbcTemplate.update("update saved_item set deleted_at = ? where id = ?", java.sql.Timestamp.from(NOW), id)
-        insertItem(memberId = 2, hash = "b")
-
-        assertEquals(
-            ChatSavedItemState(hasSavedItems = false, hasProcessingItems = false),
-            chatRepository.findSavedItemState(1),
-        )
-    }
-
-    @Test
     fun `메시지를 before 앞에서 최신 size 건만 오래된 것부터 읽는다`() {
         val chatId = chatRepository.save(Chat.create(1, NOW)).id!!
         val ids = (1..5).map { messageRepository.save(done(chatId, ChatMessageRole.USER, "질문 $it")).id!! }
@@ -172,7 +120,19 @@ class ChatConversationStorageTest : StorageTest() {
         val other = chatRepository.save(Chat.create(2, NOW)).id!!
         messageRepository.save(done(other, ChatMessageRole.ASSISTANT, "다른 회원 답변"))
 
-        assertEquals(2, messageRepository.countAnswersSince(1, NOW.minusSeconds(60)))
+        assertEquals(2, messageRepository.countAnswersSince(setOf(1), NOW.minusSeconds(60)))
+    }
+
+    @Test
+    fun `하루 질문 수는 여러 회원의 답변을 함께 세고 목록에 없는 회원은 세지 않는다`() {
+        val first = chatRepository.save(Chat.create(1, NOW)).id!!
+        messageRepository.save(done(first, ChatMessageRole.ASSISTANT, "답변"))
+        val third = chatRepository.save(Chat.create(3, NOW)).id!!
+        messageRepository.save(done(third, ChatMessageRole.ASSISTANT, "다시 가입한 뒤 답변"))
+        val other = chatRepository.save(Chat.create(2, NOW)).id!!
+        messageRepository.save(done(other, ChatMessageRole.ASSISTANT, "다른 회원 답변"))
+
+        assertEquals(2, messageRepository.countAnswersSince(setOf(1, 3), NOW.minusSeconds(60)))
     }
 
     @Test
@@ -283,48 +243,19 @@ class ChatConversationStorageTest : StorageTest() {
     }
 
     @Test
-    fun `관련 저장물은 지금 저장물 값으로 순서대로 읽는다`() {
+    fun `여러 답변의 관련 저장물을 답변마다 순서대로 읽는다`() {
         val chatId = chatRepository.save(Chat.create(1, NOW)).id!!
-        val answerId = messageRepository.save(done(chatId, ChatMessageRole.ASSISTANT, "답변")).id!!
-        val video = insertItem(1, "a", "https://youtu.be/abc", Platform.YOUTUBE, CollectLevel.AUTO)
-        jdbcTemplate.update("update saved_item set title = '바뀐 제목', video_start_seconds = 90 where id = ?", video)
-        val memo = insertItem(1, "b", "https://instagram.com/p/1", Platform.OTHER, CollectLevel.LINK_MEMO, memo = "릴스")
-        val deleted = insertItem(1, "c")
-        jdbcTemplate.update("update saved_item set deleted_at = ? where id = ?", java.sql.Timestamp.from(NOW), deleted)
-        messageRepository.saveReferences(
-            listOf(
-                ChatMessageReference(answerId, video, 0, cited = true),
-                ChatMessageReference(answerId, deleted, 2, cited = false),
-                ChatMessageReference(answerId, memo, 1, cited = false),
-            ),
+        val first = messageRepository.save(done(chatId, ChatMessageRole.ASSISTANT, "답변 1")).id!!
+        val second = messageRepository.save(done(chatId, ChatMessageRole.ASSISTANT, "답변 2")).id!!
+        val other = messageRepository.save(done(chatId, ChatMessageRole.ASSISTANT, "묻지 않은 답변")).id!!
+        val ordered = listOf(
+            ChatMessageReference(first, 30, 0, cited = true),
+            ChatMessageReference(first, 10, 1, cited = false),
+            ChatMessageReference(second, 20, 0, cited = true),
         )
+        messageRepository.saveReferences(ordered.reversed() + ChatMessageReference(other, 40, 0, cited = true))
 
-        val references = messageRepository.findAnswerReferences(listOf(answerId))
-
-        assertEquals(
-            listOf(
-                ChatAnswerReference(
-                    video,
-                    "바뀐 제목",
-                    NOW,
-                    "https://youtu.be/abc?t=90",
-                    cited = true,
-                    memoOnly = false,
-                    deleted = false,
-                ),
-                ChatAnswerReference(
-                    memo,
-                    "릴스",
-                    NOW,
-                    "https://instagram.com/p/1",
-                    cited = false,
-                    memoOnly = true,
-                    deleted = false,
-                ),
-                ChatAnswerReference(deleted, null, NOW, null, cited = false, memoOnly = false, deleted = true),
-            ),
-            references[answerId],
-        )
+        assertEquals(ordered, messageRepository.findReferences(listOf(second, first)))
     }
 
     @Test
@@ -332,29 +263,9 @@ class ChatConversationStorageTest : StorageTest() {
         val chatId = chatRepository.save(Chat.create(1, NOW)).id!!
         val answerId = messageRepository.save(done(chatId, ChatMessageRole.ASSISTANT, "찾지 못했어요")).id!!
 
-        assertEquals(emptyMap(), messageRepository.findAnswerReferences(listOf(answerId)))
-        assertEquals(emptyMap(), messageRepository.findAnswerReferences(emptyList()))
+        assertEquals(emptyList(), messageRepository.findReferences(listOf(answerId)))
+        assertEquals(emptyList(), messageRepository.findReferences(emptyList()))
     }
-
-    private fun insertItem(
-        memberId: Long,
-        hash: String,
-        url: String = "https://example.com/$hash",
-        platform: Platform = Platform.OTHER,
-        collectLevel: CollectLevel = CollectLevel.AUTO,
-        memo: String? = null,
-    ): Long = savedItemRepository.insert(
-        SavedItem.create(
-            memberId = memberId,
-            originalUrl = url,
-            normalizedUrl = url,
-            normalizedUrlHash = hash.repeat(64),
-            platform = platform,
-            collectLevel = collectLevel,
-            memo = memo,
-            now = NOW,
-        ),
-    ).id
 
     private fun done(chatId: Long, role: ChatMessageRole, content: String) =
         ChatMessage(null, chatId, role, content, ChatMessageStatus.DONE, null, 0, NOW, NOW)

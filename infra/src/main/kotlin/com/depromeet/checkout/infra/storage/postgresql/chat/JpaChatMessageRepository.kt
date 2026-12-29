@@ -1,6 +1,5 @@
 package com.depromeet.checkout.infra.storage.postgresql.chat
 
-import com.depromeet.checkout.core.chat.ChatAnswerReference
 import com.depromeet.checkout.core.chat.ChatAnswerService
 import com.depromeet.checkout.core.chat.ChatMessage
 import com.depromeet.checkout.core.chat.ChatMessageFailCode
@@ -42,8 +41,8 @@ class JpaChatMessageRepository(
     override fun existsGenerating(chatId: Long): Boolean =
         messageJpaRepository.existsByChatIdAndStatus(chatId, ChatMessageStatus.GENERATING)
 
-    override fun countAnswersSince(memberId: Long, since: Instant): Int =
-        messageJpaRepository.countAnswers(memberId, ChatMessageRole.ASSISTANT, COUNTED, since).toInt()
+    override fun countAnswersSince(memberIds: Collection<Long>, since: Instant): Int =
+        messageJpaRepository.countAnswers(memberIds, ChatMessageRole.ASSISTANT, COUNTED, since).toInt()
 
     @Transactional
     override fun saveReferences(references: List<ChatMessageReference>): List<ChatMessageReference> =
@@ -52,10 +51,10 @@ class JpaChatMessageRepository(
     override fun findReferences(chatMessageId: Long): List<ChatMessageReference> =
         referenceJpaRepository.findByChatMessageIdOrderBySortOrder(chatMessageId).map { it.toDomain() }
 
-    override fun findAnswerReferences(chatMessageIds: Collection<Long>): Map<Long, List<ChatAnswerReference>> {
-        if (chatMessageIds.isEmpty()) return emptyMap()
-        return referenceJpaRepository.findAnswerReferences(chatMessageIds)
-            .groupBy({ it.chatMessageId }) { it.toAnswerReference() }
+    override fun findReferences(chatMessageIds: Collection<Long>): List<ChatMessageReference> {
+        if (chatMessageIds.isEmpty()) return emptyList()
+        return referenceJpaRepository.findByChatMessageIdInOrderByChatMessageIdAscSortOrderAsc(chatMessageIds)
+            .map { it.toDomain() }
     }
 
     @Transactional
@@ -89,6 +88,13 @@ class JpaChatMessageRepository(
 
     @Transactional
     override fun failStale(chatId: Long): Int = messageJpaRepository.failStaleInChat(chatId, STALE_SECONDS)
+
+    @Transactional
+    override fun purge(chatIds: Collection<Long>): Int {
+        if (chatIds.isEmpty()) return 0
+        referenceJpaRepository.deleteByChatIds(chatIds)
+        return messageJpaRepository.deleteByChatIds(chatIds)
+    }
 
     companion object {
         private val COUNTED = listOf(ChatMessageStatus.DONE, ChatMessageStatus.GENERATING)

@@ -5,16 +5,13 @@ import java.time.Instant
 
 /**
  * 메모리에 저장하는 [ChatMessageRepository]. 번호 발급, 유일 제약(대화마다 GENERATING 하나), 조건부 갱신을 실제 구현처럼 지킨다.
- * 30초 판정([ChatAnswerService.STALE_AFTER])의 "DB 시각"은 [clock] 이다. 관련 저장물의 지금 값은 [savedItems] 에 테스트가 넣는다.
+ * 30초 판정([ChatAnswerService.STALE_AFTER])의 "DB 시각"은 [clock] 이다.
  */
 class FakeChatMessageRepository(private val chatRepository: ChatRepository, private val clock: Clock) :
     ChatMessageRepository {
     private val messages = sortedMapOf<Long, ChatMessage>()
     private val references = mutableListOf<ChatMessageReference>()
     private var sequence = 0L
-
-    /** 저장물 id → 관련 저장물로 보일 값. [ChatAnswerReference.cited] 는 저장된 관련 저장물의 값으로 바뀐다. */
-    val savedItems = mutableMapOf<Long, ChatAnswerReference>()
 
     /** 주면 [complete] 가 실제 구현의 DB 오류처럼 저장하지 않고 이 예외를 던진다. */
     var completeFailure: RuntimeException? = null
@@ -43,8 +40,8 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     override fun existsGenerating(chatId: Long): Boolean =
         messages.values.any { it.chatId == chatId && it.status == ChatMessageStatus.GENERATING }
 
-    override fun countAnswersSince(memberId: Long, since: Instant): Int = messages.values.count {
-        chatRepository.findById(it.chatId)?.memberId == memberId &&
+    override fun countAnswersSince(memberIds: Collection<Long>, since: Instant): Int = messages.values.count {
+        chatRepository.findById(it.chatId)?.memberId in memberIds &&
             it.role == ChatMessageRole.ASSISTANT &&
             it.status != ChatMessageStatus.FAILED &&
             !it.createdAt.isBefore(since)
@@ -58,12 +55,8 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     override fun findReferences(chatMessageId: Long): List<ChatMessageReference> =
         references.filter { it.chatMessageId == chatMessageId }.sortedBy { it.sortOrder }
 
-    override fun findAnswerReferences(chatMessageIds: Collection<Long>): Map<Long, List<ChatAnswerReference>> =
-        chatMessageIds.associateWith { id ->
-            findReferences(id).map {
-                checkNotNull(savedItems[it.savedItemId]) { "저장물 없음 ${it.savedItemId}" }.copy(cited = it.cited)
-            }
-        }.filterValues { it.isNotEmpty() }
+    override fun findReferences(chatMessageIds: Collection<Long>): List<ChatMessageReference> =
+        chatMessageIds.toSortedSet().flatMap { findReferences(it) }
 
     override fun complete(
         id: Long,
@@ -103,6 +96,13 @@ class FakeChatMessageRepository(private val chatRepository: ChatRepository, priv
     override fun failStale(): Int = failStaleWhere { true }
 
     override fun failStale(chatId: Long): Int = failStaleWhere { it.chatId == chatId }
+
+    override fun purge(chatIds: Collection<Long>): Int {
+        val ids = messages.values.filter { it.chatId in chatIds }.map { it.id!! }
+        ids.forEach(messages::remove)
+        references.removeIf { it.chatMessageId in ids }
+        return ids.size
+    }
 
     private fun failStaleWhere(filter: (ChatMessage) -> Boolean): Int {
         val now = clock.instant()

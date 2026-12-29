@@ -256,6 +256,48 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `재발행으로 시각을 올린 작업은 다음 주기의 대상에서 빠져 뒤의 작업이 묶음에 들어온다`() {
+        val jobs = (1L..3L).map { savedItemId ->
+            val createdAt = NOW.plusSeconds(savedItemId)
+            jobRepository.create(analyze(savedItemId = savedItemId, now = createdAt))!!.id!!
+                .also { jobRepository.markQueued(it, createdAt) }
+        }
+        val firstAt = NOW.plus(REPUBLISH_AFTER).plusSeconds(10)
+        val secondAt = firstAt.plus(Duration.ofMinutes(5))
+
+        val first = jobRepository.findStale(firstAt.minus(REPUBLISH_AFTER), firstAt.minus(VISIBILITY), limit = 2)
+        first.forEach { jobRepository.markRepublished(it.id!!, firstAt.minus(REPUBLISH_AFTER), firstAt) }
+        val second = jobRepository.findStale(secondAt.minus(REPUBLISH_AFTER), secondAt.minus(VISIBILITY), limit = 2)
+
+        assertEquals(jobs.take(2), first.map { it.id })
+        assertEquals(listOf(jobs[2]), second.map { it.id })
+    }
+
+    @Test
+    fun `여러 스케줄러가 동시에 같은 작업의 재발행을 맡으려 하면 하나만 맡는다`() {
+        val jobs = (1L..20L).map { jobRepository.create(analyze(savedItemId = it))!!.id!! }
+        val now = NOW.plus(REPUBLISH_AFTER).plusSeconds(1)
+        val queuedBefore = now.minus(REPUBLISH_AFTER)
+        val ready = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(4)
+
+        val results = (1..4).map {
+            executor.submit(
+                Callable {
+                    ready.await()
+                    jobs.filter { jobRepository.markRepublished(it, queuedBefore, now) == 1 }
+                },
+            )
+        }
+        ready.countDown()
+        val claimed = results.flatMap { it.get() }
+        executor.shutdown()
+
+        assertEquals(jobs.sorted(), claimed.sorted())
+        jobs.forEach { assertEquals(JobStatus.QUEUED, jobRepository.findById(it)?.status) }
+    }
+
+    @Test
     fun `저장물마다 가장 최근에 만든 정리 작업의 시각을 준다`() {
         val first = jobRepository.create(analyze(now = NOW))!!.id!!
         jobRepository.failUnfinished(first, "TEST", null, NOW)
@@ -346,5 +388,6 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     companion object {
         private const val SAVED_ITEM_ID = 100L
         private val VISIBILITY: Duration = Duration.ofMinutes(5)
+        private val REPUBLISH_AFTER: Duration = Duration.ofMinutes(10)
     }
 }

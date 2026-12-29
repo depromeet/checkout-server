@@ -1,7 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.chat
 
 import com.depromeet.checkout.core.chat.Chat
-import com.depromeet.checkout.core.chat.ChatAnswerReference
 import com.depromeet.checkout.core.chat.ChatMessage
 import com.depromeet.checkout.core.chat.ChatMessageReference
 
@@ -57,17 +56,4 @@ internal fun ChatMessageReferenceJpaEntity.toDomain() = ChatMessageReference(
     savedItemId = savedItemId,
     sortOrder = sortOrder.toInt(),
     cited = cited,
-)
-
-internal fun ChatAnswerReferenceRow.toAnswerReference() = ChatAnswerReference.of(
-    savedItemId = savedItemId,
-    cited = cited,
-    savedAt = savedAt,
-    title = title,
-    memo = memo,
-    originalUrl = originalUrl,
-    platform = platform,
-    collectLevel = collectLevel,
-    videoStartSeconds = videoStartSeconds,
-    deletedAt = deletedAt,
 )

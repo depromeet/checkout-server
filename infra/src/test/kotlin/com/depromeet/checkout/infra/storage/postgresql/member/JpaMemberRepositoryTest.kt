@@ -5,10 +5,12 @@ import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.member.MemberStatus
+import com.depromeet.checkout.core.member.OAuthToken
 import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.signUpAgreed
 import com.depromeet.checkout.core.member.signedUpMember
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
@@ -20,6 +22,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -65,6 +68,124 @@ class JpaMemberRepositoryTest : StorageTest() {
         assertEquals(LATER, found.withdrawnAt)
         assertEquals(listOf(LATER), memberRepository.findCredentials(member.id!!).map { it.revokedAt })
         assertNull(memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-withdraw"))
+    }
+
+    @Test
+    fun `기준 시각보다 먼저 탈퇴한 회원만 먼저 탈퇴한 순서로 찾는다`() {
+        memberRepository.signUpAgreed("kakao-active", NOW)
+        val later = withdrawnMember("kakao-later", LATER.minusSeconds(1))
+        val earlier = withdrawnMember("kakao-earlier", NOW)
+        withdrawnMember("kakao-exact", LATER)
+
+        val found = memberRepository.findWithdrawnBefore(LATER)
+
+        assertEquals(listOf(earlier, later), found.map { it.id })
+    }
+
+    /** 한 회원의 행 때문에 목록 전체가 실패하면 그날 아무도 지우지 못한다. */
+    @Test
+    fun `도메인 모델로 읽을 수 없는 회원이 섞여도 탈퇴한 회원을 모두 찾는다`() {
+        val unreadable = withdrawnMember("kakao-unreadable", NOW)
+        val other = withdrawnMember("kakao-other", NOW.plusSeconds(1))
+        jdbcTemplate.update(
+            "update member set terms_agreements = replace(terms_agreements::text, 'AI_TRANSFER', 'REMOVED_TERMS')::jsonb where id = ?",
+            unreadable,
+        )
+        assertFails { memberRepository.findById(unreadable) }
+
+        val found = memberRepository.findWithdrawnBefore(LATER)
+
+        assertEquals(listOf(unreadable, other), found.map { it.id })
+    }
+
+    @Test
+    fun `기준 시각보다 먼저 탈퇴한 회원이면 회원 행과 로그인 수단을 없앤다`() {
+        val memberId = withdrawnMember("kakao-purge", NOW)
+
+        val purged = memberRepository.purgeWithdrawn(memberId, LATER)
+
+        assertTrue(purged)
+        assertNull(memberRepository.findById(memberId))
+        assertEquals(emptyList(), memberRepository.findCredentials(memberId))
+    }
+
+    @Test
+    fun `활성 회원이나 기준 시각에 탈퇴한 회원은 없애지 않는다`() {
+        val active = memberRepository.signUpAgreed("kakao-active", NOW)
+        val exact = withdrawnMember("kakao-exact", LATER)
+
+        val purged = listOf(active, exact).map { memberRepository.purgeWithdrawn(it, LATER) }
+
+        assertEquals(listOf(false, false), purged)
+        listOf(active, exact).forEach {
+            assertNotNull(memberRepository.findById(it))
+            assertEquals(1, memberRepository.findCredentials(it).size)
+        }
+    }
+
+    @Test
+    fun `애플 로그인 수단에 토큰을 저장하고 다시 저장하면 덮어쓴다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.APPLE,
+            "apple-token",
+        ).signedUpMember()
+
+        val first = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("old", "ios"))
+        val second = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("new", "ios-2"))
+
+        assertTrue(first)
+        assertTrue(second)
+        assertEquals(OAuthToken("new", "ios-2"), memberRepository.findCredentials(member.id!!).single().oauthToken)
+    }
+
+    @Test
+    fun `탈퇴하면 애플 토큰을 지우고 그 뒤에는 다시 가입한 회원의 것도 바꾸지 않는다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.APPLE,
+            "apple-withdraw",
+        ).signedUpMember()
+        memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("token", "ios"))
+
+        memberRepository.withdraw(member.withdraw(LATER))
+        val rejoined = memberRepository.signUp(
+            Member.create("나현", null, LATER),
+            AuthProvider.APPLE,
+            "apple-withdraw",
+        ).signedUpMember()
+        val savedAfter = memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("late", "ios"))
+
+        assertFalse(savedAfter)
+        assertNull(memberRepository.findCredentials(member.id!!).single().oauthToken)
+        assertNull(memberRepository.findCredentials(rejoined.id!!).single().oauthToken)
+    }
+
+    @Test
+    fun `애플 연결을 끊지 못한 채 탈퇴하면 로그인 수단은 끊고 토큰은 남긴다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.APPLE,
+            "apple-withdraw-keep",
+        ).signedUpMember()
+        memberRepository.saveOAuthToken(member.id!!, AuthProvider.APPLE, OAuthToken("token", "ios"))
+
+        memberRepository.withdraw(member.withdraw(LATER), keepOAuthToken = true)
+
+        val credential = memberRepository.findCredentials(member.id!!).single()
+        assertEquals(LATER, credential.revokedAt)
+        assertEquals(OAuthToken("token", "ios"), credential.oauthToken)
+    }
+
+    @Test
+    fun `카카오 로그인 수단에는 토큰이 없다`() {
+        val member = memberRepository.signUp(
+            Member.create("나현", null, NOW),
+            AuthProvider.KAKAO,
+            "kakao-no-token",
+        ).signedUpMember()
+
+        assertNull(memberRepository.findCredentials(member.id!!).single().oauthToken)
     }
 
     @Test
@@ -126,6 +247,27 @@ class JpaMemberRepositoryTest : StorageTest() {
         ).signedUpMember()
 
         assertEquals(rejoined.id, memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-rejoin")?.memberId)
+    }
+
+    @Test
+    fun `같은 카카오 계정으로 탈퇴하고 다시 가입한 회원들을 함께 찾는다`() {
+        val first = signUp("kakao-same-account")
+        memberRepository.withdraw(first.withdraw(LATER))
+        val second = signUp("kakao-same-account")
+        memberRepository.withdraw(second.withdraw(LATER))
+        val third = signUp("kakao-same-account")
+        signUp("kakao-other-account")
+
+        val ids = memberRepository.findSameAccountMemberIds(third.id!!)
+
+        assertEquals(setOf(first.id, second.id, third.id), ids)
+    }
+
+    @Test
+    fun `로그인 수단이 없는 회원은 같은 계정 회원이 없다`() {
+        val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
+
+        assertEquals(emptySet(), memberRepository.findSameAccountMemberIds(memberId))
     }
 
     @Test
@@ -230,7 +372,7 @@ class JpaMemberRepositoryTest : StorageTest() {
             memberId,
         )
         assertEquals("SERVICE", stored["type"])
-        assertEquals(TermsType.SERVICE.currentVersion, stored["version"])
+        assertEquals(TermsType.SERVICE.currentVersion.toString(), stored["version"])
         assertEquals("AGREED", stored["action"])
         assertEquals("2026-11-21T03:00:00Z", stored["at"])
         assertEquals(1, stored["size"])
@@ -285,8 +427,17 @@ class JpaMemberRepositoryTest : StorageTest() {
         assertEquals(emptyList(), memberRepository.findById(member.id!!)!!.termsAgreements)
     }
 
+    private fun signUp(providerUserId: String): Member =
+        memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, providerUserId).signedUpMember()
+
     private fun record(type: TermsType, action: TermsAction, secondsAfter: Long) =
         TermsAgreement(type, type.currentVersion, action, NOW.plusSeconds(secondsAfter))
+
+    private fun withdrawnMember(providerUserId: String, withdrawnAt: Instant): Long {
+        val memberId = memberRepository.signUpAgreed(providerUserId, NOW)
+        check(memberRepository.withdraw(memberRepository.findById(memberId)!!.withdraw(withdrawnAt)))
+        return memberId
+    }
 
     companion object {
         private val LATER: Instant = StorageTest.NOW.plusSeconds(600)

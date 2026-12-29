@@ -23,3 +23,8 @@ output "backup_bucket" {
   description = "DB 덤프 버킷 이름"
   value       = aws_s3_bucket.backup.bucket
 }
+
+output "images_bucket_arn" {
+  description = "이미지 버킷 ARN. 앱 IAM 정책에 쓴다"
+  value       = aws_s3_bucket.images.arn
+}

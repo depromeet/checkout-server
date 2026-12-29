@@ -1,17 +1,25 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.KoreanDay
+import com.depromeet.checkout.core.common.KoreanWeek
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.common.error.causeName
+import com.depromeet.checkout.core.common.error.withoutForeignMessages
+import com.depromeet.checkout.core.image.ImageFolder
+import com.depromeet.checkout.core.image.ImageKey
+import com.depromeet.checkout.core.image.ImageStorage
+import com.depromeet.checkout.core.image.ImageUpload
+import com.depromeet.checkout.core.image.ImageUploadMemory
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
-import com.depromeet.checkout.core.llm.EmbeddingRequest
-import com.depromeet.checkout.core.llm.EmbeddingTask
-import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.link.RegistrableDomains
+import com.depromeet.checkout.core.member.AiTransferConsentListener
+import com.depromeet.checkout.core.member.MemberAccountService
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberRetentionExpiredListener
 import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.EntryPath
@@ -19,6 +27,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.Instant
+import java.util.UUID
 
 /**
  * 가져오기 API(spec `be/api-import.md`)와 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
@@ -34,12 +43,15 @@ class ItemService(
     private val limitSettings: ItemLimitSettings,
     private val domains: RegistrableDomains,
     private val memberRepository: MemberRepository,
+    private val consentService: MemberConsentService,
     private val behaviorEventService: BehaviorEventService,
-    private val llmService: LlmService,
-    private val searchSettings: ItemSearchSettings,
     private val deadline: ProcessingDeadline,
+    private val memberAccountService: MemberAccountService,
+    private val imageStorage: ImageStorage,
+    private val uploadMemory: ImageUploadMemory,
     private val clock: Clock,
-) {
+) : AiTransferConsentListener,
+    MemberRetentionExpiredListener {
     /**
      * I-1 링크 저장. 저장물과 첫 정리 작업을 커밋한 뒤 작업을 발행한다.
      * 발행이 실패해도 저장은 성공이다. 발행하지 못한 작업은 재발행 예약 작업(`republishStale`)이 다시 보낸다.
@@ -47,7 +59,7 @@ class ItemService(
     fun save(memberId: Long, url: String?, memo: String?): ItemSaveResult {
         val now = clock.instant()
         val outcome = writeService.save(memberId, url, memo, now)
-        if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId)
+        if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId, savedItemId = checkNotNull(outcome.item.id))
         return ItemSaveResult(
             alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
             // 이미 저장한 링크면 기존 저장물이 재분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
@@ -56,11 +68,131 @@ class ItemService(
         )
     }
 
+    /**
+     * I-10 이미지 올리기. 저장물은 만들지 않는다. 같은 이미지를 이미 담았으면 올리지 않고 그 저장물을 준다.
+     * 기록을 먼저 남기고 파일을 올린다. 올리다 실패해도 기록이 남아 정리 예약 작업([removeImages])이 치운다. 반대로 하면 아무도 모르는 파일이 남는다.
+     *
+     * 여러 장이 동시에 와도 메모리가 넘치지 않게, 자리를 얻은 뒤에 [read] 로 파일을 읽는다([ImageUploadMemory]). [bytes] 는 파일 크기다.
+     *
+     * 화면이 이미지를 줄여 올리면 같은 사진도 기기마다 파일이 달라진다. 그래서 줄이기 전 원본의 해시([originalHash])를 받으면 그 값으로 비교한다.
+     */
+    fun uploadImage(
+        memberId: Long,
+        bytes: Long,
+        originalHash: String? = null,
+        read: () -> ByteArray,
+    ): ImageUploadResult {
+        consentService.requireAiTransferAllowed(memberId)
+        val checkedOriginalHash = originalHash?.let(ItemImage::checkHash)
+        ImageUpload.checkSize(bytes)
+        return uploadMemory.use(bytes) {
+            val content = read()
+            val file = ImageUpload.check(content)
+            val hash = checkedOriginalHash ?: sha256(content)
+            val saved = savedItemRepository.findActiveByImageHash(memberId, hash)
+            if (saved != null) return@use ImageUploadResult.AlreadySaved(saved.id!!)
+            val image = ItemImage(
+                id = UUID.randomUUID(),
+                memberId = memberId,
+                key = ImageKey.create(ImageFolder.PHOTO),
+                contentHash = hash,
+                createdAt = clock.instant(),
+            )
+            savedItemRepository.insertImage(image)
+            imageStorage.upload(image.key, file)
+            ImageUploadResult.Uploaded(image.id)
+        }
+    }
+
+    /** I-11 올린 이미지 한 장을 메모와 함께 담는다. [imageId] 가 우리가 준 모양이 아니면 없는 이미지다. */
+    fun saveImage(memberId: Long, imageId: String?, memo: String?): ImageSaveResult {
+        val now = clock.instant()
+        val id = imageId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        val outcome = writeService.saveImage(memberId, id, memo, now)
+        outcome.jobId?.let { publish(it, savedItemId = checkNotNull(outcome.item.id)) }
+        val card = withImageUrls(listOf(ItemCard.of(outcome.item))).singleOrNull()
+            ?: throw AppException(ItemError.ITEM_IMAGE_NOT_FOUND, "memberId=$memberId, imageId=$id")
+        return ImageSaveResult(
+            alreadySaved = outcome.alreadySaved,
+            card = card,
+            limit = ItemDailyLimit(outcome.used, limitSettings.imageWeekly, KoreanWeek.nextStart(now)),
+        )
+    }
+
+    /**
+     * 정리 예약 작업. 지운 저장물의 이미지와 업로드만 하고 저장하지 않은 이미지를 지운다. 지운 수를 돌려준다. 실패한 것은 다음에 다시 한다.
+     * 여기서도 못 지우면 개인 사진이 남으므로 ERROR 다. 저장소가 멈췄으면 남은 것도 실패하므로 [IMAGE_REMOVE_MAX_FAILURES] 번 실패하면 그만한다.
+     */
+    fun removeImages(): Int {
+        val uploadedBefore = clock.instant().minus(ItemImage.REMOVE_UNSAVED_AFTER)
+        var removed = 0
+        var failed = 0
+        var lastFailure: Exception? = null
+        do {
+            val images = savedItemRepository.findRemovableImages(uploadedBefore, IMAGE_REMOVE_BATCH_SIZE)
+            for (image in images) {
+                try {
+                    removeImage(image)
+                    removed++
+                } catch (e: Exception) {
+                    lastFailure = e
+                    if (++failed == IMAGE_REMOVE_MAX_FAILURES) break
+                }
+            }
+        } while (images.size == IMAGE_REMOVE_BATCH_SIZE && failed < IMAGE_REMOVE_MAX_FAILURES)
+        lastFailure?.let {
+            log.error(
+                "쓰지 않는 이미지를 지우지 못했다: count={}, cause={}, detail={}",
+                failed,
+                causeName(it),
+                (it as? AppException)?.detail,
+                it.withoutForeignMessages(),
+            )
+        }
+        return removed
+    }
+
+    /** 저장물을 지울 때 파일도 지운다. 실패해도 정리 예약 작업이 다시 지우므로 삭제는 성공이다. */
+    private fun removeImageOrLeave(image: ItemImage) {
+        try {
+            removeImage(image)
+        } catch (e: AppException) {
+            log.warn(
+                "이미지를 지우지 못해 정리 예약 작업에 맡긴다: imageId={}, cause={}, detail={}",
+                image.id,
+                causeName(e),
+                e.detail,
+            )
+        } catch (e: Exception) {
+            log.error("이미지를 지우지 못해 정리 예약 작업에 맡긴다: imageId={}", image.id, e.withoutForeignMessages())
+        }
+    }
+
+    private fun removeImage(image: ItemImage) {
+        imageStorage.delete(image.key)
+        savedItemRepository.deleteImage(image.id)
+    }
+
+    /** 이미지를 여는 주소. 읽는 사이 저장물을 지워 이미지가 없어졌으면 빠진다. */
+    private fun imageUrls(ids: Collection<UUID>): Map<UUID, String> = if (ids.isEmpty()) {
+        emptyMap()
+    } else {
+        savedItemRepository.findImageKeys(ids).mapValues { (_, key) -> imageStorage.viewUrl(key) }
+    }
+
+    /** 이미지 카드에 주소를 채운다. 읽는 사이 지운 이미지의 카드는 뺀다. */
+    private fun withImageUrls(cards: List<ItemCard>): List<ItemCard> {
+        val urls = imageUrls(cards.mapNotNull { it.imageId })
+        return cards.mapNotNull { card ->
+            if (card.imageId == null) card else urls[card.imageId]?.let { card.withImageUrl(it) }
+        }
+    }
+
     /** I-4 오늘 남은 한도. */
     fun limits(memberId: Long): ImportLimits {
         val now = clock.instant()
         val resetAt = KoreanDay.nextStart(now)
-        val saved = savedItemRepository.countCreatedSince(memberId, KoreanDay.start(now)).toInt()
+        val saved = savedItemRepository.countCreatedSince(sameAccount(memberId), KoreanDay.start(now)).toInt()
         return ImportLimits(
             save = ItemDailyLimit(saved, limitSettings.saveDaily, resetAt),
             retry = ItemDailyLimit(retriedToday(memberId, now), limitSettings.retryDaily, resetAt),
@@ -71,26 +203,34 @@ class ItemService(
     /**
      * 저장물을 정리(ANALYZE) 작업에 넣고, 작업이 커밋된 뒤 발행한다. 만든 작업 ID 를 돌려준다.
      * 같은 저장물에 진행 중인 정리 작업이 있으면 만들지도 발행하지도 않고 null 이다.
-     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY)는 작업이 시작될 때 정리 중이 된다([AnalyzeJobHandler]).
+     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY)는 작업이 시작될 때 정리 중이 된다(`AnalyzeJobHandler`).
      *
      * 검사(약관 동의, 한도, 저장물 상태)는 부르는 쪽이 먼저 한다. 발행이 있어 트랜잭션 밖에서 부른다.
      * 트랜잭션 안에서 부르면 커밋 전에 발행돼 워커가 작업을 찾지 못하고, 재발행 예약 작업이 보낼 때까지 늦어진다.
      */
     fun enqueueAnalyze(itemId: Long, reason: JobReason): Long? =
-        writeService.createAnalyzeJob(itemId, reason, clock.instant())?.also { publish(it) }
+        writeService.createAnalyzeJob(itemId, reason, clock.instant())?.also { publish(it, savedItemId = itemId) }
 
     /**
      * 외부 AI 전송에 다시 동의한 회원의, 정리 전(PENDING)에 멈춘 저장물을 이어서 정리한다(PRD COMMON-03). 넣은 작업 수를 돌려준다.
-     * 철회 동안 정리 작업은 저장물을 정리 전에 둔 채 끝나므로([AnalyzeJobHandler]), 정리 전 저장물마다 처음 정리 작업을 다시 넣는다.
+     * 철회 동안 정리 작업은 저장물을 정리 전에 둔 채 끝나므로(`AnalyzeJobHandler`), 정리 전 저장물마다 처음 정리 작업을 다시 넣는다.
      */
     fun resumePendingItems(memberId: Long): Int =
         savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
 
+    /** 약관 동의로 외부 AI 로 보낼 수 있게 된 회원의 멈춘 정리를 이어 간다. */
+    override fun onAiTransferAgreed(memberId: Long) {
+        resumePendingItems(memberId)
+    }
+
     private fun reclassifiedToday(memberId: Long, now: Instant): Int =
-        jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
+        jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
 
     private fun retriedToday(memberId: Long, now: Instant): Int =
-        jobRepository.countRetrySince(memberId, KoreanDay.start(now)).toInt()
+        jobRepository.countRetrySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
+
+    /** 하루 한도를 셀 회원들. 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 기록도 센다([MemberAccountService]). */
+    private fun sameAccount(memberId: Long): Set<Long> = memberAccountService.sameAccountMemberIds(memberId)
 
     /**
      * I-3 다시 정리. 다시 정리 작업을 커밋한 뒤 발행한다. 카테고리가 없으면 저장물을 정리 전으로 되돌리고, 있으면 정리 실패 그대로 둔다.
@@ -102,25 +242,35 @@ class ItemService(
         // 발행하면 워커가 바로 정리를 시작할 수 있어, 응답 카드(정리 전, 카테고리가 있으면 정리 실패)를 먼저 만든다.
         val item = checkNotNull(savedItemRepository.findById(itemId)) { "다시 정리한 저장물이 없다 itemId=$itemId" }
         val card = importCards(listOf(item)).single()
-        publish(outcome.jobId)
+        publish(outcome.jobId, savedItemId = itemId)
         return ItemRetryResult(
             card = card,
             retryLimit = ItemDailyLimit(outcome.used, limitSettings.retryDaily, KoreanDay.nextStart(now)),
         )
     }
 
-    private fun publish(jobId: Long) {
+    private fun publish(jobId: Long, savedItemId: Long) {
         try {
             jobService.publish(jobId)
         } catch (e: Exception) {
-            log.warn("작업 발행 실패, 재발행에 맡긴다: jobId={}, cause={}", jobId, e.javaClass.simpleName)
+            log.warn(
+                "작업 발행 실패, 재발행에 맡긴다: jobId={}, savedItemId={}, cause={}",
+                jobId,
+                savedItemId,
+                causeName(e),
+            )
         }
     }
 
     /** S-1 현황 카드. */
     fun summary(memberId: Long): ItemCollectionSummary {
         val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE)
-        return summary.copy(recent = summary.recent.map { it.withPlatformName(domains) })
+        return summary.copy(
+            recent = withImageUrls(summary.recent).map { it.withPlatformName(domains) },
+            unconfirmedThumbnailUrl = summary.unconfirmedThumbnailImageId
+                ?.let { imageUrls(listOf(it))[it] }
+                ?: summary.unconfirmedThumbnailUrl,
+        )
     }
 
     /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. */
@@ -128,11 +278,11 @@ class ItemService(
         if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
         val after = cursor?.let { ItemCursor.parse(it) }
         val cards = savedItemRepository.findCards(memberId, filter, after, size + 1)
-        val items = cards.take(size).map { it.withPlatformName(domains) }
+        val page = cards.take(size)
         return ItemCardPage(
             count = if (after == null) savedItemRepository.countCards(memberId, filter) else null,
-            items = items,
-            nextCursor = if (cards.size > size) items.last().let { ItemCursor(it.savedAt, it.itemId) } else null,
+            items = withImageUrls(page).map { it.withPlatformName(domains) },
+            nextCursor = if (cards.size > size) page.last().let { ItemCursor(it.savedAt, it.itemId) } else null,
         )
     }
 
@@ -140,6 +290,10 @@ class ItemService(
     fun detail(memberId: Long, itemId: Long): ItemDetail {
         val item = savedItemRepository.getMine(memberId, itemId)
         val now = clock.instant()
+        val imageUrl = item.imageId?.let {
+            imageUrls(listOf(it))[it]
+                ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId, savedItemId=$itemId")
+        }
         // 분류 중 · 결과는 자동 분류 대상(정리가 끝났거나 실패한 미분류 · AI 기타)에서만, 재분류 횟수는 재분류 대상에서만,
         // 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
         val classifiable = item.isAutoClassifyTarget()
@@ -167,6 +321,7 @@ class ItemService(
             retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
             // 위에서 읽은 가장 최근 정리 작업은 쓰지 않는다. 다시 정리 판정은 재료를 정해진 순서로 다시 읽는다([isRetryInProgress]).
             retryInProgress = keepsCollection && jobRepository.isRetryInProgress(item, deadline, now) { member },
+            imageUrl = imageUrl,
         )
     }
 
@@ -175,15 +330,15 @@ class ItemService(
 
     /**
      * S-7 카테고리 직접 고르기. 처리 작업을 만들지 않고, 재분류 중에도 받는다(PRD PROCESS-02).
-     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 나중에 끝난 분석 · 재분류는 고른 값을 덮지 않는다([AnalyzeJobHandler]).
+     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 나중에 끝난 분석 · 재분류는 고른 값을 덮지 않는다(`AnalyzeJobHandler`).
      */
     fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
-        requireTermsAgreed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         if (!item.canChooseCategory()) {
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
-                "itemId=$itemId processStatus=${item.processStatus}",
+                "savedItemId=$itemId, processStatus=${item.processStatus}",
             )
         }
         if (item.category == category) return category
@@ -192,7 +347,7 @@ class ItemService(
             val current = savedItemRepository.getMine(memberId, itemId)
             throw AppException(
                 ItemError.ITEM_CATEGORY_NOT_EDITABLE,
-                "itemId=$itemId processStatus=${current.processStatus}",
+                "savedItemId=$itemId, processStatus=${current.processStatus}",
             )
         }
         return category
@@ -200,12 +355,12 @@ class ItemService(
 
     /**
      * S-9 재분류 요청. 재분류 작업을 커밋한 뒤 발행한다. 발행이 실패해도 요청은 받아들인 것이고 재발행에 맡긴다.
-     * 처리 상태는 정리 완료 그대로다. 재분류 작업은 화면 상태를 바꾸지 않는다([AnalyzeJobHandler]).
+     * 처리 상태는 정리 완료 그대로다. 재분류 작업은 화면 상태를 바꾸지 않는다(`AnalyzeJobHandler`).
      */
     fun reclassify(memberId: Long, itemId: Long): ItemReclassifyResult {
         val now = clock.instant()
         val outcome = writeService.reclassify(memberId, itemId, now)
-        publish(outcome.jobId)
+        publish(outcome.jobId, savedItemId = itemId)
         return ItemReclassifyResult(
             reclassify = ItemReclassifyState.IN_PROGRESS,
             limit = ItemDailyLimit(outcome.used, limitSettings.reclassifyDaily, KoreanDay.nextStart(now)),
@@ -214,15 +369,16 @@ class ItemService(
 
     /**
      * S-10 저장물 삭제. 행은 남기고 삭제 시각만 채운다. 정리 중이어도 지우고, 동의를 철회해도 지운다(외부 AI 로 보내지 않음).
+     * 이미지면 파일도 바로 지운다. 파일을 지우지 못해도 삭제는 성공이고 정리 예약 작업([removeImages])이 다시 지운다.
      * 이미 지운 내 저장물이면 아무것도 하지 않는다. 진행 중인 처리 작업을 끝내는 일은 워커(E4-6)가 한다.
      */
     fun delete(memberId: Long, itemId: Long) {
-        val item = savedItemRepository.findById(itemId)
-            ?.takeIf { it.memberId == memberId }
-            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
-        if (item.deletedAt != null) return
+        val item = savedItemRepository.getMineIncludingDeleted(memberId, itemId)
+        if (!item.isAlive()) return
         // 0 이면 그 사이 다른 요청이 먼저 지웠다. 결과는 같다.
         savedItemRepository.delete(itemId, clock.instant())
+        val imageId = item.imageId ?: return
+        savedItemRepository.findImage(imageId)?.let { removeImageOrLeave(it) }
     }
 
     /**
@@ -231,60 +387,31 @@ class ItemService(
      * 바뀌면 메모와 임베딩 작업(정리 실패 저장물이면 메모 자동 분류 작업도, [ItemWriteService.changeMemo])을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
      */
     fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
-        requireTermsAgreed(memberId)
+        consentService.requireAiTransferAllowed(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         val newMemo = SaveInput.memo(memo)
         if (!item.canEditMemo()) {
-            throw AppException(ItemError.ITEM_MEMO_NOT_EDITABLE, "itemId=$itemId processStatus=${item.processStatus}")
+            throw AppException(
+                ItemError.ITEM_MEMO_NOT_EDITABLE,
+                "savedItemId=$itemId, processStatus=${item.processStatus}",
+            )
         }
         if (item.memo == newMemo) return newMemo
-        writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it) }
+        writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it, savedItemId = itemId) }
         return newMemo
-    }
-
-    /**
-     * 채팅 검색. 질문 벡터를 만들어(외부 호출, 트랜잭션 없음) [memberId] 의 지우지 않은 저장물 중 기준값을 넘는 것을
-     * 관련도순으로 [limit] 개까지 돌려준다. 질문 벡터의 사용량은 [chatMessageId] 로 기록한다.
-     * 외부 AI 전송 동의 확인은 부르는 쪽(채팅 답변)이 한다.
-     */
-    fun searchRelated(memberId: Long, question: String, chatMessageId: Long, limit: Int): List<ItemSearchHit> {
-        val query = llmService.embed(
-            memberId = memberId,
-            request = EmbeddingRequest(EmbeddingTask.QUERY, question),
-            chatMessageId = chatMessageId,
-        ).vector
-        return savedItemRepository.findEmbeddings(memberId)
-            .mapNotNull { embedding ->
-                cosineSimilarity(query, embedding.vector)
-                    ?.takeIf { it > searchSettings.minSimilarity }
-                    ?.let { embedding.savedItemId to it }
-            }
-            .sortedByDescending { it.second }
-            .take(limit)
-            .mapNotNull { (itemId, similarity) ->
-                // 벡터를 읽은 뒤 지워졌을 수 있어 다시 거른다.
-                savedItemRepository.findMine(memberId, itemId)
-                    ?.let {
-                        ItemSearchHit(it, savedItemRepository.findKeywords(itemId).map { k -> k.keyword }, similarity)
-                    }
-            }
-    }
-
-    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.canSendToExternalAi`). */
-    private fun requireTermsAgreed(memberId: Long) {
-        val member =
-            memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        member.requireExternalAiAllowed()
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
     // 트랜잭션을 걸지 않는다. 확인 · 북마크는 저장소 UPDATE 한 번이고, 기록이 실패해도 확인을 되돌리지 않는다.
 
-    /** S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다. */
-    fun open(memberId: Long, itemId: Long, entryPath: EntryPath?) {
+    /**
+     * S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다.
+     * [messageId] 는 누른 채팅 답변의 번호다. 채팅에서 열었을 때만 기록에 넣는다. 저장물은 채팅을 참조하지 않아 내 답변인지 확인하지 않는다.
+     */
+    fun open(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
         savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.confirm(itemId, clock.instant())
-        recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS)
+        recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS, messageId)
     }
 
     /** S-5 북마크 켜기. 이미 켜져 있어도 성공이다. */
@@ -299,21 +426,29 @@ class ItemService(
         savedItemRepository.unbookmark(itemId)
     }
 
-    /** S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 확인으로 바꾸지 않는다. */
-    fun view(memberId: Long, itemId: Long, entryPath: EntryPath?) {
-        savedItemRepository.getMine(memberId, itemId)
-        recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, VIEW_ENTRY_PATHS)
+    /**
+     * S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 이미지는 열 원문이 없어 상세를 열면 확인으로 바꾼다. 링크는 바꾸지 않는다.
+     * 채팅에서 여는 것([EntryPath.CHAT], [messageId])은 이미지만 받는다. 링크는 채팅에서 원문(S-4)이 열린다.
+     */
+    fun view(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
+        val item = savedItemRepository.getMine(memberId, itemId)
+        val isImage = item.itemType == ItemType.IMAGE
+        if (isImage) savedItemRepository.confirm(itemId, clock.instant())
+        val accepted = if (isImage) VIEW_ENTRY_PATHS + EntryPath.CHAT else VIEW_ENTRY_PATHS
+        recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, accepted, messageId)
     }
 
-    /** 이 API 에서 받는 들어온 곳이 아니면(모르는 값 포함) 기록만 건너뛴다. */
+    /** 이 API 에서 받는 들어온 곳이 아니면(모르는 값 포함) 기록만 건너뛴다. [messageId] 는 채팅에서 연 것만 남긴다. */
     private fun recordEntry(
         eventName: BehaviorEventName,
         memberId: Long,
         entryPath: EntryPath?,
         accepted: Set<EntryPath>,
+        messageId: Long?,
     ) {
         if (entryPath == null || entryPath !in accepted) return
-        behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to entryPath.name))
+        val answer = messageId?.takeIf { entryPath == EntryPath.CHAT }?.let { mapOf(MESSAGE_ID to it) }.orEmpty()
+        behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to entryPath.name) + answer)
     }
 
     // 정리 상태 목록 · 확인(I-2 · I-5)은 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙).
@@ -336,13 +471,11 @@ class ItemService(
      * 지운 · 다른 회원의 · 없는 저장물은 어디에도 넣지 않는다. 같은 ID 는 한 번만 본다.
      */
     fun importStatus(memberId: Long, ids: List<Long>): ImportStatus {
-        if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "ids.size=${ids.size}")
+        if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "size=${ids.size}")
         // 쿼리 `ids=1,,2`의 빈 원소는 Spring 변환이 null 로 넣는다. 타입은 null 이 아니라고 하지만 실제로 들어와, 아래에서 NPE 가 난다.
         val nullable: List<Long?> = ids
         if (nullable.contains(null)) throw AppException(CommonError.INVALID_INPUT, "ids 에 빈 원소가 있다")
-        val requested = ids.distinct()
-        val found = savedItemRepository.findMineByIds(memberId, requested).associateBy { it.id!! }
-        val mine = requested.mapNotNull { found[it] }
+        val mine = savedItemRepository.findAllMine(memberId, ids.distinct())
         val (listed, completed) = mine.partition { it.isInImportList(ImportFilter.ALL) }
         return ImportStatus(
             counts = savedItemRepository.countImportItems(memberId),
@@ -371,12 +504,14 @@ class ItemService(
         val retryLimitReached = items.firstOrNull { it.failReason() != null }
             ?.let { retriedToday(it.memberId, now) >= limitSettings.retryDaily }
             ?: false
-        val canSendToExternalAi = member?.canSendToExternalAi() ?: false
+        val isAiTransferAllowed = member?.isAiTransferAllowed() ?: false
         // 카테고리가 있는 정리 실패 카드만 다시 정리하는 중인지 본다([RetryProgress]). 정리 상태 목록에 나오지 않아 I-3 응답 카드 하나뿐이다.
         val retrying = items.filter { it.keepsCollectionOnRetry() }.mapNotNull { item ->
             item.id?.takeIf { jobRepository.isRetryInProgress(item, deadline, now) { member } }
         }.toSet()
-        return items.map {
+        val urls = imageUrls(items.mapNotNull { it.imageId })
+        // 읽는 사이 지운 이미지의 카드는 뺀다.
+        return items.filter { it.imageId == null || it.imageId in urls }.map {
             ImportCard.of(
                 it,
                 domains,
@@ -384,8 +519,9 @@ class ItemService(
                 lastRequestedAt = lastRequestedAt[it.id],
                 retryFailedToday = it.id in failedToday,
                 retryLimitReached = retryLimitReached,
-                canSendToExternalAi = canSendToExternalAi,
+                isAiTransferAllowed = isAiTransferAllowed,
                 retryInProgress = it.id in retrying,
+                imageUrl = urls[it.imageId],
             )
         }
     }
@@ -427,10 +563,38 @@ class ItemService(
                     it.platform,
                     it.stage,
                 )
-                it.nextJobIds.forEach(::publish)
+                it.nextJobIds.forEach { jobId -> publish(jobId, savedItemId = itemId) }
             }
             ended != null
         }
+    }
+
+    /**
+     * 탈퇴한 회원의 보관 기간이 끝나면 이미지, 저장물, 처리 작업을 모두 없앤다(PRD COMMON-04).
+     * 이미지 파일을 먼저 지운다. 실패하면 예외를 그대로 던져 저장물을 남기고, 다음 날 다시 지운다.
+     */
+    override fun onMemberRetentionExpired(memberId: Long) {
+        savedItemRepository.findImagesOf(memberId).forEach { removeImage(it) }
+        writeService.purge(memberId)
+    }
+
+    // 아래 둘은 채팅이 저장물을 물을 때 부른다.
+
+    /** 회원의 저장물 상태(저장물 유무, 정리 중 여부). */
+    fun memberState(memberId: Long): MemberItemState = savedItemRepository.findMemberState(memberId)
+
+    /**
+     * [ids] 저장물의 지금 값. 내 저장물 찾기가 아니다. 지운 저장물도 빼지 않고 삭제 여부와 함께 준다.
+     * 누구 것인지는 보지 않으므로 부르는 쪽이 자기 회원의 기록에서 얻은 ID 만 넘긴다. 행이 없는 ID 는 결과에 없다.
+     */
+    fun summaries(ids: Collection<Long>): Map<Long, ItemSummary> {
+        val items = savedItemRepository.findByIds(ids)
+        val urls = imageUrls(items.filter { it.isAlive() }.mapNotNull { it.imageId })
+        // 읽는 사이 지운 이미지는 지운 저장물로 준다.
+        return items
+            .map { if (it.imageId == null || it.imageId in urls) it else it.copy(deletedAt = clock.instant()) }
+            .map { ItemSummary.of(it, urls[it.imageId]) }
+            .associateBy { it.savedItemId }
     }
 
     companion object {
@@ -440,7 +604,14 @@ class ItemService(
 
         /** 정리 5분 마감 예약 작업이 한 번에 보는 후보 수(후보 종류마다). */
         private const val DEADLINE_BATCH_SIZE = 100
+
+        /** 이미지 정리 예약 작업이 한 번에 읽는 수. 다 지울 때까지 이어서 읽는다. */
+        private const val IMAGE_REMOVE_BATCH_SIZE = 100
+
+        /** 이미지 정리 예약 작업이 한 번에 견디는 실패 수. */
+        private const val IMAGE_REMOVE_MAX_FAILURES = 3
         private const val ENTRY_PATH = "entryPath"
+        private const val MESSAGE_ID = "messageId"
         private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
         private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)
 

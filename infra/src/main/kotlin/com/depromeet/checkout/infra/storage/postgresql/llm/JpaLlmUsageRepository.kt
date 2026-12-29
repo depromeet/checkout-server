@@ -13,8 +13,8 @@ class JpaLlmUsageRepository(private val llmUsageJpaRepository: LlmUsageJpaReposi
 
     override fun findById(id: Long): LlmUsage? = llmUsageJpaRepository.findById(id).orElse(null)?.toDomain()
 
-    override fun sumTokensByMemberSince(memberId: Long, since: Instant): Long =
-        llmUsageJpaRepository.sumTokensByMemberSince(memberId, since)
+    override fun sumTokensByMembersSince(memberIds: Collection<Long>, since: Instant): Long =
+        llmUsageJpaRepository.sumTokensByMembersSince(memberIds, since)
 
     override fun sumTokensSince(since: Instant): Long = llmUsageJpaRepository.sumTokensSince(since)
 }

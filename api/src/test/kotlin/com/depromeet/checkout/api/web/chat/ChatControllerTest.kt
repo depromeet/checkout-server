@@ -17,6 +17,7 @@ import com.depromeet.checkout.core.chat.ChatSavedItemState
 import com.depromeet.checkout.core.chat.ChatScreen
 import com.depromeet.checkout.core.chat.ChatService
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.member.AuthError
 import org.hamcrest.Matchers.hasEntry
 import org.junit.jupiter.api.Test
@@ -182,7 +183,17 @@ class ChatControllerTest {
 
     @Test
     fun `값이 없는 칸은 빠지지 않고 null 로 온다`() {
-        val deleted = ChatAnswerReference(31, null, Instant.parse("2026-11-20T02:00:00Z"), null, false, false, true)
+        val deleted =
+            ChatAnswerReference(
+                31,
+                ItemType.LINK,
+                null,
+                Instant.parse("2026-11-20T02:00:00Z"),
+                null,
+                false,
+                false,
+                true,
+            )
         given(chatService.findMessage(42, 102)).willReturn(
             ChatMessageDetail(
                 answerView().copy(references = listOf(deleted)),
@@ -254,6 +265,7 @@ class ChatControllerTest {
         references = listOf(
             ChatAnswerReference(
                 55,
+                ItemType.LINK,
                 "노션 회의록 템플릿",
                 Instant.parse("2026-11-20T01:00:00Z"),
                 "https://notion.so/a",

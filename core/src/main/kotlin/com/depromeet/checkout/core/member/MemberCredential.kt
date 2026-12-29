@@ -10,6 +10,11 @@ data class MemberCredential(
     val providerUserId: String,
     val createdAt: Instant,
     val revokedAt: Instant?,
+    /**
+     * 탈퇴할 때 연결을 끊는 데 쓰는 제공자 토큰. 애플만 있고, 탈퇴하면 지운다.
+     * 연결을 끊지 못한 채 탈퇴했으면 남아 있고, 탈퇴 30일 뒤 로그인 수단과 함께 지운다.
+     */
+    val oauthToken: OAuthToken? = null,
 ) {
     init {
         require(providerUserId.isNotBlank() && providerUserId.length <= PROVIDER_USER_ID_MAX) {
@@ -32,4 +37,4 @@ data class MemberCredential(
     }
 }
 
-enum class AuthProvider { KAKAO }
+enum class AuthProvider { KAKAO, APPLE }

@@ -50,7 +50,7 @@ class ProcessingJobService(
 
         val failure = try {
             val handler = handlers[job.jobType]
-                ?: throw JobFailure(ERROR_HANDLER_MISSING, retryable = false, detail = "jobType=${job.jobType}")
+                ?: throw JobFailure(JobServiceError.JOB_HANDLER_MISSING, detail = "jobType=${job.jobType}")
             handler.onStart(job)
             val result = handler.handle(job)
             val outcome = completion.complete(job.id!!, attempt, result)
@@ -73,10 +73,10 @@ class ProcessingJobService(
                 job.id,
                 job.savedItemId,
                 attempt,
-                ERROR_UNEXPECTED,
+                JobServiceError.JOB_UNEXPECTED_ERROR.name,
                 e.withoutForeignMessages(),
             )
-            JobFailure(ERROR_UNEXPECTED, retryable = true, detail = e.javaClass.simpleName, cause = e)
+            JobFailure(JobServiceError.JOB_UNEXPECTED_ERROR, detail = e.javaClass.simpleName, cause = e)
         }
 
         if (failure == null) {
@@ -86,23 +86,55 @@ class ProcessingJobService(
         }
     }
 
-    /** 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다. */
+    /**
+     * 발행이 빠졌거나 메시지를 잃은 작업, 멈춘 작업을 다시 발행한다. 다시 발행한 작업 수를 돌려준다.
+     *
+     * PENDING·QUEUED 작업은 [ProcessingJobRepository.markRepublished] 로 시각을 올린 작업만 발행한다. 여러 스케줄러가 겹쳐도
+     * 하나만 발행하고, 다음 주기에 같은 작업을 또 발행하지 않는다.
+     *
+     * RUNNING 작업은 시각을 올리지 않고 발행한다. 시각을 올리면 [ProcessingJobRepository.start] 가 멈춘 작업으로 보지 않아
+     * 다시 발행한 메시지로 실행을 잡지 못한다.
+     */
     fun republishStale(): Int {
         val now = clock.instant()
+        val queuedBefore = now.minus(settings.republishAfter)
         val stale = jobRepository.findStale(
-            queuedBefore = now.minus(settings.republishAfter),
+            queuedBefore = queuedBefore,
             runningBefore = now.minus(settings.runningTimeout),
             limit = settings.republishBatchSize,
         )
-        stale.forEach { publish(it.id!!) }
-        if (stale.isNotEmpty()) {
+        val republished = mutableListOf<ProcessingJob>()
+        for (job in stale) {
+            // 대기 작업은 시각을 올린 스케줄러만 발행한다. 0 건이면 다른 스케줄러나 워커가 먼저 바꿨다.
+            val claimed =
+                job.status == JobStatus.RUNNING || jobRepository.markRepublished(job.id!!, queuedBefore, now) == 1
+            if (claimed && republish(job)) republished += job
+        }
+        if (republished.isNotEmpty()) {
             log.info(
                 "멈춘 작업을 다시 발행했다: count={}, jobIds={}",
-                stale.size,
-                stale.take(LOGGED_JOB_IDS_MAX).map { it.id },
+                republished.size,
+                republished.take(LOGGED_JOB_IDS_MAX).map { it.id },
             )
         }
-        return stale.size
+        return republished.size
+    }
+
+    /**
+     * 다시 발행한다. 실패해도 나머지 작업은 이어서 발행하고 실패한 작업만 빠진다. 시각을 이미 올린 작업은 [ProcessingJobSettings.republishAfter]
+     * 뒤 다음 재발행에서 다시 잡힌다.
+     */
+    private fun republish(job: ProcessingJob): Boolean = try {
+        jobQueue.publish(job.id!!)
+        true
+    } catch (e: Exception) {
+        log.warn(
+            "멈춘 작업을 다시 발행하지 못했다: jobId={}, savedItemId={}, cause={}",
+            job.id,
+            job.savedItemId,
+            causeName(e),
+        )
+        false
     }
 
     private fun recordFailure(job: ProcessingJob, attempt: Int, failure: JobFailure, message: JobMessage) {
@@ -128,9 +160,9 @@ class ProcessingJobService(
             return
         }
         val failed = jobRepository.fail(job.id!!, attempt, failure.errorCode, detail, now) == 1
-        jobQueue.delete(message)
         if (!failed) {
             logOvertaken(job, attempt)
+            jobQueue.delete(message)
             return
         }
         notifyFailed(job, failure)
@@ -145,6 +177,9 @@ class ProcessingJobService(
             cause,
             detail,
         )
+        // 삭제는 마지막에 한다. 먼저 하다 예외가 나면 후처리와 위 로그를 건너뛰고, 다시 받아도 이미 FAILED 라 메시지만 지운다.
+        // 처음 정리 · 다시 정리는 정리 5분 마감이 끝내 주지만, 원래 실패 사유 대신 일시적 오류로 남는다.
+        jobQueue.delete(message)
     }
 
     /** 실패를 기록하려 했지만 다른 워커가 이미 이 작업을 다시 잡았거나 다른 쪽이 끝냈다(갱신 0건). */
@@ -196,9 +231,6 @@ class ProcessingJobService(
     }
 
     companion object {
-        const val ERROR_HANDLER_MISSING = "JOB_HANDLER_MISSING"
-        const val ERROR_UNEXPECTED = "JOB_UNEXPECTED_ERROR"
-
         /** 재발행 로그에 남기는 작업 번호 수의 상한. */
         private const val LOGGED_JOB_IDS_MAX = 100
 

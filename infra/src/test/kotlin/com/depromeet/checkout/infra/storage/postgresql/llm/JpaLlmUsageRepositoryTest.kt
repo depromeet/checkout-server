@@ -30,7 +30,7 @@ class JpaLlmUsageRepositoryTest : StorageTest() {
         save(memberId = 1, input = 1_000, output = 200, at = since)
         save(memberId = 1, input = 300, output = 0, at = NOW)
 
-        assertEquals(1_500, llmUsageRepository.sumTokensByMemberSince(1, since))
+        assertEquals(1_500, llmUsageRepository.sumTokensByMembersSince(setOf(1), since))
     }
 
     @Test
@@ -39,12 +39,21 @@ class JpaLlmUsageRepositoryTest : StorageTest() {
         save(memberId = 1, input = 5_000, output = 0, at = since.minusSeconds(1))
         save(memberId = 2, input = 7_000, output = 0, at = NOW)
 
-        assertEquals(100, llmUsageRepository.sumTokensByMemberSince(1, since))
+        assertEquals(100, llmUsageRepository.sumTokensByMembersSince(setOf(1), since))
+    }
+
+    @Test
+    fun `여러 회원의 사용량을 함께 더하고 목록에 없는 회원은 넣지 않는다`() {
+        save(memberId = 1, input = 100, output = 0, at = NOW)
+        save(memberId = 3, input = 200, output = 10, at = NOW)
+        save(memberId = 2, input = 7_000, output = 0, at = NOW)
+
+        assertEquals(310, llmUsageRepository.sumTokensByMembersSince(setOf(1, 3), since))
     }
 
     @Test
     fun `사용량이 없으면 사용자별 합은 0 이다`() {
-        assertEquals(0, llmUsageRepository.sumTokensByMemberSince(1, since))
+        assertEquals(0, llmUsageRepository.sumTokensByMembersSince(setOf(1), since))
     }
 
     @Test

@@ -4,8 +4,10 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.OAuthToken
 import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.WithdrawnMember
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
@@ -30,7 +32,19 @@ class JpaMemberRepository(
         credentialJpaRepository.findByMemberId(memberId).map { it.toDomain() }
 
     @Transactional
-    override fun withdraw(member: Member): Boolean {
+    override fun saveOAuthToken(memberId: Long, provider: AuthProvider, token: OAuthToken): Boolean =
+        credentialJpaRepository.updateActiveToken(
+            memberId,
+            provider,
+            token.encryptedRefreshToken,
+            token.clientId,
+        ) > 0
+
+    override fun findSameAccountMemberIds(memberId: Long): Set<Long> =
+        credentialJpaRepository.findSameAccountMemberIds(memberId).toSet()
+
+    @Transactional
+    override fun withdraw(member: Member, keepOAuthToken: Boolean): Boolean {
         val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다 id=${member.id}" }
         val updated = memberJpaRepository.updateStatusIfActive(
             member.id!!,
@@ -39,6 +53,7 @@ class JpaMemberRepository(
             member.updatedAt,
         )
         if (updated == 0) return false
+        if (!keepOAuthToken) credentialJpaRepository.clearActiveTokens(member.id!!)
         credentialJpaRepository.revokeActiveByMemberId(member.id!!, withdrawnAt)
         return true
     }
@@ -65,5 +80,15 @@ class JpaMemberRepository(
             "로그인 수단 삽입이 충돌했는데 활성 로그인 수단이 없다. 그 사이 연결이 끊겼다. provider=$provider"
         }
         return SignUpResult.AlreadySignedUp(existing.memberId)
+    }
+
+    override fun findWithdrawnBefore(before: Instant): List<WithdrawnMember> =
+        memberJpaRepository.findWithdrawnBefore(before)
+
+    @Transactional
+    override fun purgeWithdrawn(memberId: Long, before: Instant): Boolean {
+        if (memberJpaRepository.deleteWithdrawnBefore(memberId, before) == 0) return false
+        credentialJpaRepository.deleteAllOfMember(memberId)
+        return true
     }
 }
