@@ -4,10 +4,9 @@ import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.image.FakeImageStorage
 import com.depromeet.checkout.core.image.ImageError
-import com.depromeet.checkout.core.image.ImageFile
 import com.depromeet.checkout.core.image.ImageFolder
 import com.depromeet.checkout.core.image.ImageKey
-import com.depromeet.checkout.core.image.ImageStorage
+import com.depromeet.checkout.core.image.ImageUpload
 import com.depromeet.checkout.core.image.pngBytes
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
@@ -16,6 +15,7 @@ import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.itemSearchService
+import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobReason
@@ -140,14 +140,9 @@ class InstagramPostAnalyzeTest {
     @Test
     fun `복사하는 사이 저장물을 지웠으면 올린 파일도 지운다`() {
         val item = post()
-        val deletingWhileUploading = object : ImageStorage by images {
-            override fun upload(key: ImageKey, image: ImageFile) {
-                images.upload(key, image)
-                items.delete(item.id!!, clock.instant())
-            }
-        }
+        images.whileUploading = { items.delete(item.id!!, clock.instant()) }
 
-        handler(deletingWhileUploading).handle(jobFor(item))
+        handler().handle(jobFor(item))
 
         assertEquals(1, images.deleteCalls)
         assertTrue(images.files.isEmpty())
@@ -156,19 +151,57 @@ class InstagramPostAnalyzeTest {
 
     @Test
     fun `복사하는 사이 지운 저장물의 파일을 지우지 못하면 이름을 남겨 새벽 정리 작업이 지우게 한다`() {
+        val service = itemService(items = items, members = members, images = images, clock = clock)
         val item = post()
-        val failingAfterDelete = object : ImageStorage by images {
-            override fun upload(key: ImageKey, image: ImageFile) {
-                images.upload(key, image)
-                items.delete(item.id!!, clock.instant())
-                images.failure = AppException(ImageError.IMAGE_UNAVAILABLE, "status=503")
-            }
+        images.whileUploading = {
+            // 삭제 API 는 아직 없는 파일을 지우고 이름을 비운다. 그 뒤에 올리기가 끝난다.
+            service.delete(memberId = 1, itemId = item.id!!)
+            assertNull(reload(item).thumbnailKey)
+            images.failure = AppException(ImageError.IMAGE_UNAVAILABLE, "status=503")
         }
 
-        handler(failingAfterDelete).handle(jobFor(item))
+        handler().handle(jobFor(item))
 
         val left = items.findRemovableThumbnails(limit = 10).single()
         assertEquals(item.id to images.files.keys.single(), left.savedItemId to left.key)
+        images.failure = null
+        service.removeImages()
+        assertTrue(images.files.isEmpty())
+        assertNull(reload(item).thumbnailKey)
+    }
+
+    @Test
+    fun `다시 정리하다 이미지를 받거나 올리지 못하면 보이던 썸네일을 그대로 둔다`(output: CapturedOutput) {
+        val failures = mapOf<String, () -> Unit>(
+            "받지 못함" to { fetcher.postImage = { null } },
+            "올리지 못함" to {
+                fetcher.postImage = { IMAGE }
+                images.failure = AppException(ImageError.IMAGE_UNAVAILABLE, "status=503")
+            },
+        )
+
+        for ((name, fail) in failures) {
+            val key = ImageKey.create(ImageFolder.THUMBNAIL)
+            images.upload(key, ImageUpload.check(IMAGE))
+            val item = items.put(
+                savedItem(
+                    originalUrl = "https://www.instagram.com/p/DXtnrWFEt1z/",
+                    platform = Platform.OTHER,
+                    processStatus = ProcessStatus.FAILED,
+                    title = "홍길동의 성수동 카페 게시물",
+                    ogImageUrl = null,
+                    thumbnailKey = key,
+                ),
+            )
+            fail()
+
+            process(item, JobReason.RETRY)
+
+            assertEquals(key, reload(item).shownThumbnailKey, name)
+            assertTrue(key in images.files, name)
+        }
+        assertEquals(0, images.deleteCalls)
+        assertEquals(2, output.out.lines().count { "썸네일을 복사하지 못해 있던 썸네일을 그대로 둔다" in it })
     }
 
     @Test
@@ -334,8 +367,8 @@ class InstagramPostAnalyzeTest {
         collectLevel = CollectLevel.LINK_MEMO,
     ).copy(platform = Platform.OTHER, ogImageUrl = null)
 
-    private fun handler(storage: ImageStorage = images) =
-        AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), storage, clock)
+    private fun handler() =
+        AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), images, clock)
 
     private fun process(item: SavedItem, reason: JobReason = JobReason.INITIAL): Long? =
         handler().handle(jobFor(item, reason)).save()

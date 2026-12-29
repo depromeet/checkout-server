@@ -8,7 +8,7 @@ with post as (
     select id, member_id, created_at, normalized_url,
            'https://instagram.com/p/' || (regexp_match(
                normalized_url,
-               '^https://(?:[a-z0-9-]+\.)*instagram\.com/(?:(?!share/|stories/)[^/?]+/)?(?:p|reels?)/(?!audio(?:$|[/?]))([A-Za-z0-9_-]+)/?(?:\?.*)?$'
+               '^https://(?:[a-z0-9-]+\.)*instagram\.com/+(?:(?!share/|stories/)[^/?]+/+)?(?:p|reels?)/+(?!audio(?:$|[/?]))([A-Za-z0-9_-]+)/*(?:\?.*)?$'
            ))[1] as new_url
     from saved_item
     where deleted_at is null and normalized_url like 'https://%instagram.com/%'

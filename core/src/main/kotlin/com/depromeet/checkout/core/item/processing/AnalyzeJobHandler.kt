@@ -121,7 +121,7 @@ class AnalyzeJobHandler(
         val found = analysis?.takeIf { item.categorySource != CategorySource.USER && !keepsCollection }
         // 인스타그램 게시물의 제목은 AI 가 만들고, 대표 이미지는 주소가 만료돼 파일로 복사한다. 화면 상태를 바꾸는 정리에서만 복사한다.
         val post = fetched?.takeIf { it.instagramPost }
-        if (job.changesScreenStatus()) post?.ogImageUrl?.let { thumbnails.copy(job, it) }
+        if (job.changesScreenStatus()) post?.ogImageUrl?.let { thumbnails.copy(job, item, it) }
         // 전에 글로 정리한 게시물을 다시 읽지 못했으면(막힘 · 비공개 · 지워짐) 있던 요약 · 주제어 · 수집 수준을 지킨다. 다른 링크는 이때 작업이
         // 실패해 남는다. 게시물의 제목은 글로 정리했을 때만 생긴다.
         val keepsPost = fetched?.miss == FetchMiss.POST_UNREADABLE && item.title != null

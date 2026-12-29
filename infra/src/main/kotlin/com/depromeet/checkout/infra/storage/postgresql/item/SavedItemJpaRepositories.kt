@@ -213,6 +213,10 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Query("update SavedItemJpaEntity e set e.thumbnailKey = null where e.id = :id")
     fun clearThumbnailKey(@Param("id") id: Long): Int
 
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update SavedItemJpaEntity e set e.thumbnailKey = :key where e.id = :id and e.deletedAt is not null")
+    fun updateDeletedThumbnailKey(@Param("id") id: Long, @Param("key") key: String): Int
+
     @Query(
         "select e from SavedItemJpaEntity e where e.deletedAt is not null and e.thumbnailKey is not null order by e.id",
     )

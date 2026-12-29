@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.image.ImageFolder
 import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.image.ImageStorage
 import com.depromeet.checkout.core.image.ImageUpload
+import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.link.LinkContentFetcher
@@ -25,8 +26,9 @@ internal class ThumbnailCopier(
     /**
      * 파일 이름을 저장물에 먼저 적고 올린다. 반대로 하면 올린 뒤 멈췄을 때 아무도 모르는 파일이 남는다.
      * 적어 둔 이름이 있으면 그 파일에 덮어쓴다. 다시 실행한 작업이 파일을 더 만들지 않는다.
+     * [item] 은 작업을 시작할 때 읽은 저장물이다. 그때 이미 보이던 썸네일은 덮어쓰지 못해도 파일이 그대로 있어 지우지 않는다.
      */
-    fun copy(job: ProcessingJob, imageUrl: String) {
+    fun copy(job: ProcessingJob, item: SavedItem, imageUrl: String) {
         var key: ImageKey? = null
         try {
             val bytes = fetcher.fetchPostImage(imageUrl)
@@ -35,23 +37,34 @@ internal class ThumbnailCopier(
             key = itemRepository.assignThumbnailKey(job.savedItemId, ImageKey.create(ImageFolder.THUMBNAIL)) ?: return
             images.upload(key, file)
             // 올리는 사이 저장물을 지웠으면, 지우는 쪽은 아직 없던 파일을 지우고 끝났을 수 있다.
-            if (itemRepository.findById(job.savedItemId)?.isAlive() != true) discard(job, key)
+            if (!isAlive(job)) discard(job, key)
         } catch (e: Exception) {
-            logFailure("썸네일을 복사하지 못해 썸네일 없이 정리한다", job, e)
-            key?.let { discard(job, it) }
+            val shown = item.shownThumbnailKey
+            logFailure(
+                if (shown == null) "썸네일을 복사하지 못해 썸네일 없이 정리한다" else "썸네일을 복사하지 못해 있던 썸네일을 그대로 둔다",
+                job,
+                e,
+            )
+            if (key != null && (key != shown || !isAlive(job))) discard(job, key)
         }
     }
+
+    private fun isAlive(job: ProcessingJob): Boolean = itemRepository.findById(job.savedItemId)?.isAlive() == true
 
     /**
      * 파일을 지우고 이름을 비운다. 파일을 지우지 못했으면 저장물이 살아 있을 때만 비운다. 두면 열리지 않는 썸네일이 화면에 나온다.
      * 지운 저장물은 화면에 없으므로 이름을 남겨, 새벽 정리 작업([SavedItemRepository.findRemovableThumbnails])이 다시 지우게 한다.
+     * 저장물을 지운 쪽이 올리기가 끝나기 전에 이름을 비웠을 수 있어 다시 적는다.
      */
     private fun discard(job: ProcessingJob, key: ImageKey) {
         try {
             images.delete(key)
         } catch (e: Exception) {
             logFailure("쓰지 않는 썸네일을 지우지 못했다", job, e)
-            if (itemRepository.findById(job.savedItemId)?.isAlive() != true) return
+            if (!isAlive(job)) {
+                itemRepository.restoreRemovableThumbnailKey(job.savedItemId, key)
+                return
+            }
         }
         itemRepository.clearThumbnailKey(job.savedItemId)
     }

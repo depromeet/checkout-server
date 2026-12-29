@@ -352,6 +352,11 @@ class JpaSavedItemRepository(
         savedItemJpaRepository.clearThumbnailKey(id)
     }
 
+    @Transactional
+    override fun restoreRemovableThumbnailKey(id: Long, key: ImageKey) {
+        savedItemJpaRepository.updateDeletedThumbnailKey(id, key.value)
+    }
+
     override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
         savedItemJpaRepository.findDeletedWithThumbnail(Limit.of(limit)).mapNotNull { it.toThumbnail() }
 

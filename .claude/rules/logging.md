@@ -152,7 +152,7 @@ paths:
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
 | | 정리 5분 마감으로 정리 실패로 끝냄(예약 작업, 저장물마다) | WARN | `savedItemId`, `platform`, `stage` |
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
-| | 인스타그램 썸네일을 복사하지 못해 썸네일 없이 정리함. 복사하다 만 파일을 지우지 못한 것도 같다 | WARN. 예상하지 못한 예외면 ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `cause`, `detail` |
+| | 인스타그램 썸네일을 복사하지 못해 썸네일 없이(보이던 썸네일이 있으면 그대로 두고) 정리함. 복사하다 만 파일을 지우지 못한 것도 같다 | WARN. 예상하지 못한 예외면 ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `cause`, `detail` |
 | 이미지 | 저장물을 지울 때 파일을 지우지 못함. 예약 작업이 다시 지운다 | WARN | `imageId`(썸네일이면 `savedItemId`), `cause`, `detail` |
 | | 저장물을 지울 때 예상하지 못한 예외(`AppException`이 아닌 것). 삭제가 성공이라 API 실패 로그가 없다 | ERROR + 메시지를 뺀 스택 | `imageId`(썸네일이면 `savedItemId`) |
 | | 예약 작업도 파일을 지우지 못함. 개인 사진이 남아 사람이 봐야 한다. 한 번 돌 때 한 줄 | ERROR + 메시지를 뺀 스택 | 실패한 `count`, `cause`, `detail` |

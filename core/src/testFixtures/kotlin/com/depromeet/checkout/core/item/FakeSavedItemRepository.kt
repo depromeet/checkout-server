@@ -231,6 +231,10 @@ class FakeSavedItemRepository : SavedItemRepository {
         update(id, { true }) { it.copy(thumbnailKey = null) }
     }
 
+    override fun restoreRemovableThumbnailKey(id: Long, key: ImageKey) {
+        update(id, { !it.isAlive() }) { it.copy(thumbnailKey = key) }
+    }
+
     override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
         thumbnails { !it.isAlive() }.sortedBy { it.savedItemId }.take(limit)
 

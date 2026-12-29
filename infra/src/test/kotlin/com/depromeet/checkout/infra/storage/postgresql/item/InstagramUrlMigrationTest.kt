@@ -46,6 +46,8 @@ class InstagramUrlMigrationTest : StorageTest() {
             "https://instagram.com/p/AbC_5-x?img_index=3",
             "https://instagram.com/p/AbC_6-x/?img_index=3",
             "https://m.instagram.com/p/AbC_7-x",
+            "https://instagram.com//p/AbC_8-x",
+            "https://instagram.com//some.one_1//reel//AbC_9-x//?img_index=3",
         )
         val ids = urls.map { insert(it) }
 
@@ -64,6 +66,8 @@ class InstagramUrlMigrationTest : StorageTest() {
             "https://instagram.com/stories/someone/123",
             "https://instagram.com/reels/audio/123",
             "https://instagram.com/share/p/BAabc",
+            "https://instagram.com//share//p/BAabc",
+            "https://instagram.com//reels//audio",
             "https://instagram.com/p/AbC/liked_by",
             "https://fakeinstagram.com/p/AbC",
             "https://example.com/a?u=https://instagram.com/p/AbC",

@@ -196,6 +196,9 @@ interface SavedItemRepository {
     /** 썸네일 파일 이름을 비운다. 지운 저장물도 비운다. */
     fun clearThumbnailKey(id: Long)
 
+    /** 지운 저장물에 지우지 못한 파일 이름을 다시 적어 [findRemovableThumbnails] 가 찾게 한다. 지우지 않은 저장물은 바꾸지 않는다. */
+    fun restoreRemovableThumbnailKey(id: Long, key: ImageKey)
+
     /** 지운 저장물에 남은 썸네일. ID 순서로 [limit] 개까지. */
     fun findRemovableThumbnails(limit: Int): List<ItemThumbnail>
 

@@ -53,6 +53,21 @@ class ItemThumbnailStorageTest : StorageTest() {
     }
 
     @Test
+    fun `지우지 못한 파일 이름은 지운 저장물에만 다시 적고 지울 썸네일로 찾는다`() {
+        val alive = save("A")
+        val deleted = save("B")
+        repository.delete(deleted, NOW)
+        val before = repository.findById(deleted)!!
+        val key = newKey()
+
+        listOf(alive, deleted, -1).forEach { repository.restoreRemovableThumbnailKey(it, key) }
+
+        assertNull(repository.findById(alive)!!.thumbnailKey)
+        assertEquals(before.copy(thumbnailKey = key), repository.findById(deleted))
+        assertEquals(listOf(ItemThumbnail(deleted, key)), repository.findRemovableThumbnails(limit = 10))
+    }
+
+    @Test
     fun `지울 썸네일은 지운 저장물의 것이고 회원의 썸네일은 지운 것까지 모두다`() {
         val alive = withThumbnail("A")
         val deleted = withThumbnail("B")
