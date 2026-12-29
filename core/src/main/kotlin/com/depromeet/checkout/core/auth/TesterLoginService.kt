@@ -26,7 +26,7 @@ class TesterLoginService(private val authService: AuthService, private val membe
         )
         val result = authService.login(AuthProvider.TESTER, authorization)
         if (!result.termsAgreementRequired) return result
-        memberTermsService.agreeToTerms(result.memberId, TermsType.entries.toSet())
+        memberTermsService.agreeToTerms(result.memberId, TermsType.entries.associateWith { it.currentVersion })
         return result.copy(termsAgreementRequired = false)
     }
 
