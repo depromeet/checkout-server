@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportFilter
 import com.depromeet.checkout.core.item.ItemCard
+import com.depromeet.checkout.core.item.ItemCategoryCount
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFailReason
@@ -154,31 +155,67 @@ class JpaSavedItemRepository(
     override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> =
         embeddingJpaRepository.findSearchable(memberId).map { it.toDomain() }
 
-    /** 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일을 REPEATABLE READ 한 트랜잭션에서 읽어 같은 스냅샷을 본다. */
+    /** 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일, 정리 중인 개수를 REPEATABLE READ 한 트랜잭션에서 읽어 같은 스냅샷을 본다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary {
+    override fun findCollectionSummary(
+        memberId: Long,
+        recentLimit: Int,
+        includeUnfinished: Boolean,
+    ): ItemCollectionSummary {
         val thumbnail = collectionJpaRepository
-            .findUnconfirmedWithThumbnail(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
+            .findUnconfirmedWithThumbnail(
+                memberId,
+                ProcessStatus.DONE,
+                SavedItem.COLLECTED_WITH_CATEGORY,
+                includeUnfinished,
+                Limit.of(1),
+            )
             .firstOrNull()
         return ItemCollectionSummary(
-            totalCount = countCards(memberId, ItemFilter.ALL),
-            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
-            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
-            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
+            totalCount = countCards(memberId, ItemFilter.ALL, includeUnfinished),
+            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED, includeUnfinished),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, includeUnfinished),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, includeUnfinished),
             unconfirmedLastSavedAt = collectionJpaRepository
-                .findUnconfirmedSavedAt(memberId, ProcessStatus.DONE, SavedItem.COLLECTED_WITH_CATEGORY, Limit.of(1))
+                .findUnconfirmedSavedAt(
+                    memberId,
+                    ProcessStatus.DONE,
+                    SavedItem.COLLECTED_WITH_CATEGORY,
+                    includeUnfinished,
+                    Limit.of(1),
+                )
                 .firstOrNull(),
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
+            inProgressCount = collectionJpaRepository.countByStatus(memberId, SavedItem.BEING_PROCESSED),
         )
     }
 
-    override fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard> {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> {
+        // 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 아무것도 빼지 않는다.
+        val excluded = except.ifEmpty { setOf(0L) }
+        val latest = collectionJpaRepository
+            .findLatestWithThumbnailByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY.map { it.name }, excluded)
+            .map { it.toDomain() }
+            .associateBy { it.category }
+        return collectionJpaRepository.countByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY, excluded)
+            .map { ItemCategoryCount(it.category, it.count, latest[it.category]) }
+    }
+
+    override fun findCards(
+        memberId: Long,
+        filter: ItemFilter,
+        after: ItemCursor?,
+        limit: Int,
+        includeUnfinished: Boolean,
+    ): List<ItemCard> {
         val entities = if (after == null) {
             collectionJpaRepository.findFirstPage(
                 memberId,
                 ProcessStatus.DONE,
                 SavedItem.COLLECTED_WITH_CATEGORY,
+                includeUnfinished,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 Limit.of(limit),
@@ -188,6 +225,7 @@ class JpaSavedItemRepository(
                 memberId,
                 ProcessStatus.DONE,
                 SavedItem.COLLECTED_WITH_CATEGORY,
+                includeUnfinished,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 after.savedAt,
@@ -198,13 +236,15 @@ class JpaSavedItemRepository(
         return entities.map { ItemCard.of(it.toDomain()) }
     }
 
-    override fun countCards(memberId: Long, filter: ItemFilter): Long = collectionJpaRepository.count(
-        memberId,
-        ProcessStatus.DONE,
-        SavedItem.COLLECTED_WITH_CATEGORY,
-        filter.unconfirmedOnly(),
-        filter.bookmarkedOnly(),
-    )
+    override fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean): Long =
+        collectionJpaRepository.count(
+            memberId,
+            ProcessStatus.DONE,
+            SavedItem.COLLECTED_WITH_CATEGORY,
+            includeUnfinished,
+            filter.unconfirmedOnly(),
+            filter.bookmarkedOnly(),
+        )
 
     @Transactional
     override fun confirm(id: Long, now: Instant): Int = savedItemJpaRepository.updateConfirmed(id, now)

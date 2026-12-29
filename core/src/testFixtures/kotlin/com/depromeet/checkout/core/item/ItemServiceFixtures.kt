@@ -21,6 +21,7 @@ import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.member.MemberRepository
 import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import java.time.Clock
@@ -30,7 +31,7 @@ import java.time.Instant
 /** 가짜 구현으로 조립한 [ItemService]. 작업 수행 구현은 없어서 발행까지만 한다. */
 fun itemService(
     items: SavedItemRepository = FakeSavedItemRepository(),
-    members: FakeMemberRepository = FakeMemberRepository(),
+    members: MemberRepository = FakeMemberRepository(),
     jobs: ProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
     queue: FakeJobQueue = FakeJobQueue(),
     settings: ItemLimitSettings =

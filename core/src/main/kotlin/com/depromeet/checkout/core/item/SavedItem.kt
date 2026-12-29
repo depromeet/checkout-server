@@ -150,9 +150,14 @@ data class SavedItem(
     /**
      * 컬렉션(S-1 · S-2)에 들어가는지. 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이다(spec `be/api-collection.md` 2절, INSIGHT-01).
      * 정리 실패 저장물은 메모 자동 분류나 직접 고르기로 카테고리가 생기면 정리 실패인 채로 들어간다. 지웠는지 · 누구 것인지는 보지 않는다.
+     * [includeUnfinished] 면 정리 전 · 정리 중 · 카테고리가 없는 정리 실패도 들어가 모든 저장물이 들어간다(spec 7절, INSIGHT-01).
      */
-    fun isInCollection(): Boolean =
-        processStatus == ProcessStatus.DONE || (category != null && processStatus in COLLECTED_WITH_CATEGORY)
+    fun isInCollection(includeUnfinished: Boolean = false): Boolean = includeUnfinished ||
+        processStatus == ProcessStatus.DONE ||
+        (category != null && processStatus in COLLECTED_WITH_CATEGORY)
+
+    /** 카드에 보여 줄 썸네일이 있는가. 이미지이거나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. */
+    fun hasThumbnail(): Boolean = imageId != null || !ogImageUrl?.trim(' ').isNullOrEmpty()
 
     /**
      * 가져오기 정리 상태 목록(I-2)의 [filter] 에 들어가는지. 지웠는지 · 누구 것인지는 보지 않는다.
@@ -188,7 +193,7 @@ data class SavedItem(
          */
         val COLLECTED_WITH_CATEGORY: Set<ProcessStatus> = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
 
-        /** 정리가 끝나지 않은(정리 전 · 정리 중) 처리 상태. 채팅의 "정리 중인 저장물이 있는지"([MemberItemState])가 쓴다. */
+        /** 정리가 끝나지 않은(정리 전 · 정리 중) 처리 상태. 채팅의 "정리 중인 저장물이 있는지"([MemberItemState])와 현황의 정리 중인 개수가 쓴다. */
         val BEING_PROCESSED: Set<ProcessStatus> = setOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING)
 
         /** 저장 요청에서 만든다. 처리 상태는 PENDING, 분석 결과는 비어 있다. 제목은 지원하지 않는 링크의 사이트 이름만 미리 넣는다. */

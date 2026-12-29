@@ -217,6 +217,30 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun findActiveReclassify(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
 
+    /**
+     * 회원의 지우지 않은 저장물에 진행 중인 작업과, 가장 최근 정리 작업이 실패한 자동 분류인 것. 회원의 저장물(idx_saved_item_member_created)에서
+     * 저장물의 작업(idx_processing_job_saved_item)으로 간다.
+     */
+    @Query(
+        value = """
+            select j.* from processing_job j
+            join saved_item i on i.id = j.saved_item_id
+            where i.member_id = :memberId and i.deleted_at is null
+              and (
+                j.status in ('PENDING', 'QUEUED', 'RUNNING')
+                or (
+                  j.status = 'FAILED' and j.job_type = 'ANALYZE' and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY')
+                  and not exists (
+                    select 1 from processing_job later
+                    where later.saved_item_id = j.saved_item_id and later.job_type = 'ANALYZE' and later.id > j.id
+                  )
+                )
+              )
+        """,
+        nativeQuery = true,
+    )
+    fun findUnsettledByMember(@Param("memberId") memberId: Long): List<ProcessingJobJpaEntity>
+
     /** 진행 중인 다시 정리 작업(정리 · 벡터). idx_processing_job_saved_item 으로 저장물을 좁힌다. */
     @Query(
         """

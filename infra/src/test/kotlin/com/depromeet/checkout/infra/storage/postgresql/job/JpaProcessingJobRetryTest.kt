@@ -55,6 +55,39 @@ class JpaProcessingJobRetryTest : StorageTest() {
     }
 
     @Test
+    fun `회원의 지우지 않은 저장물에 진행 중인 작업을 종류와 사유에 상관없이 찾는다`() {
+        val first = item()
+        val deleted = item()
+        val expected = listOf(
+            create(first, JobReason.CATEGORY_CHANGED),
+            create(first, JobReason.MEMO_CHANGED, type = JobType.EMBED),
+            create(item(), JobReason.INITIAL).also { jobRepository.markQueued(it.id!!, NOW) },
+        )
+        create(deleted, JobReason.RETRY)
+        savedItemRepository.delete(deleted, NOW)
+        failed(create(item(), JobReason.RETRY), NOW)
+        create(item(memberId = OTHER_MEMBER), JobReason.RETRY)
+
+        val found = jobRepository.findUnsettledByMember(MEMBER)
+
+        assertEquals(expected.map { it.id }.toSet(), found.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `가장 최근 정리 작업이 실패한 자동 분류이면 끝난 작업도 함께 찾는다`() {
+        val latest = item()
+        val classifiedAgain = item()
+        failed(create(latest, JobReason.CATEGORY_CHANGED), NOW)
+        val expected = create(latest, JobReason.MEMO_CLASSIFY).also { failed(it, NOW) }
+        failed(create(classifiedAgain, JobReason.CATEGORY_CHANGED), NOW)
+        failed(create(classifiedAgain, JobReason.RETRY), NOW)
+
+        val found = jobRepository.findUnsettledByMember(MEMBER)
+
+        assertEquals(listOf(expected.id), found.map { it.id })
+    }
+
+    @Test
     fun `진행 중인 다시 정리 작업을 정리 · 벡터 모두 찾는다`() {
         val analyzing = item()
         val embedding = item()
