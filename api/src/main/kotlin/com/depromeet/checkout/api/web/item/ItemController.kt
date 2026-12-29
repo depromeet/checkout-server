@@ -34,7 +34,8 @@ class ItemController(private val itemService: ItemService) {
     @Operation(
         summary = "S-1 현황 카드",
         description = "저장물이 0개면 개수는 모두 0, recent 는 [], lastSavedAt 은 null 이고 categories 는 모든 카테고리를 0개로 준다. " +
-            "모든 값은 같은 시점에 읽는다. 정리가 끝나지 않은 저장물만 있어도 같지만 inProgressCount 는 센다. " +
+            "모든 값은 같은 시점에 읽는다. 정리가 끝나지 않은 저장물만 있어도 같다. 다만 inProgressCount 는 그중 정리 전 · 정리 중이거나 " +
+            "분류 중 · 다시 정리 중인 것을 센다. " +
             "includeUnfinished 가 참이면 그 저장물도 개수와 recent 에 넣는다. 400 INVALID_INPUT(잘못된 includeUnfinished).",
     )
     @GetMapping("/items/summary")

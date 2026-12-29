@@ -62,6 +62,7 @@ class JpaProcessingJobRetryTest : StorageTest() {
             create(first, JobReason.CATEGORY_CHANGED),
             create(first, JobReason.MEMO_CHANGED, type = JobType.EMBED),
             create(item(), JobReason.INITIAL).also { jobRepository.markQueued(it.id!!, NOW) },
+            create(item(), JobReason.RETRY).also { jobRepository.start(it.id!!, NOW, NOW) },
         )
         create(deleted, JobReason.RETRY)
         savedItemRepository.delete(deleted, NOW)
@@ -75,16 +76,19 @@ class JpaProcessingJobRetryTest : StorageTest() {
 
     @Test
     fun `가장 최근 정리 작업이 실패한 자동 분류이면 끝난 작업도 함께 찾는다`() {
-        val latest = item()
+        val memoClassified = item()
         val classifiedAgain = item()
-        failed(create(latest, JobReason.CATEGORY_CHANGED), NOW)
-        val expected = create(latest, JobReason.MEMO_CLASSIFY).also { failed(it, NOW) }
+        failed(create(memoClassified, JobReason.CATEGORY_CHANGED), NOW)
+        val expected = listOf(
+            create(memoClassified, JobReason.MEMO_CLASSIFY),
+            create(item(), JobReason.CATEGORY_CHANGED),
+        ).onEach { failed(it, NOW) }
         failed(create(classifiedAgain, JobReason.CATEGORY_CHANGED), NOW)
         failed(create(classifiedAgain, JobReason.RETRY), NOW)
 
         val found = jobRepository.findUnsettledByMember(MEMBER)
 
-        assertEquals(listOf(expected.id), found.map { it.id })
+        assertEquals(expected.map { it.id!! }, found.map { it.id!! }.sorted())
     }
 
     @Test

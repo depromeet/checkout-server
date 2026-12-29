@@ -128,7 +128,8 @@ data class ItemCategorySummaryResponse(
     val name: String,
     @Schema(
         description = "이 카테고리의 저장물 수. processStatus 가 PENDING · PROCESSING 인 저장물은 세지 않는다. " +
-            "정리 실패는 세고, classifying · retrying 이 참인 동안에도 센다(inProgressCount 와 겹칠 수 있다)",
+            "카테고리가 있는 정리 실패는 세고, classifying · retrying 이 참인 동안에도 센다(inProgressCount 와 겹칠 수 있다). " +
+            "카테고리가 없는 저장물은 어느 카테고리에도 세지 않는다",
     )
     val count: Long,
     @Schema(
