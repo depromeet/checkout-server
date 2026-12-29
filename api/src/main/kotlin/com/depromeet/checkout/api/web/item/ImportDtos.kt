@@ -163,7 +163,7 @@ data class ImportCardPageResponse(
 }
 
 data class ItemRetryResponse(
-    @Schema(description = "다시 정리를 받아들인 저장물의 카드. chip 이 PENDING 이다")
+    @Schema(description = "다시 정리를 받아들인 저장물의 카드. 정리 실패 그대로 컬렉션에 남아 chip 은 FAILED 다")
     val item: ImportCardResponse,
     @Schema(description = "다시 정리 한도")
     val retryLimit: ItemDailyLimitResponse,
@@ -198,7 +198,10 @@ data class ImportStatusResponse(
     val counts: ImportCountsResponse,
     @Schema(description = "아직 정리 상태 목록에 있는 저장물의 카드")
     val items: List<ImportCardResponse>,
-    @Schema(description = "카테고리가 생겨 목록에서 빠진 저장물(AI 분류, 메모 자동 분류, 직접 고르기). 정리 완료 토스트를 띄운다")
+    @Schema(
+        description = "카테고리가 정해져 목록에서 빠진 저장물(AI 분류, 메모 자동 분류, 직접 고르기, 정리에 실패해 기타가 된 것). " +
+            "정리 실패도 들어 있어 이 값만으로 정리 완료로 보지 않는다",
+    )
     val completedItemIds: List<Long>,
 ) {
     companion object {

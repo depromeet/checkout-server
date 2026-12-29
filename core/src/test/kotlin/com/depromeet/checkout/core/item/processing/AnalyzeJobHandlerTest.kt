@@ -760,12 +760,27 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `처음 정리가 실패로 끝나면 카테고리를 기타로 두지 않는다`() {
-        val item = pendingItem()
+    fun `처음 정리 · 다시 정리가 실패로 끝나면 카테고리가 없는 저장물을 AI 가 고른 기타로 둔다`() {
+        listOf(JobReason.INITIAL, JobReason.RETRY).forEach { reason ->
+            val item = pendingItem()
 
-        handler.onFailed(jobFor(item), jobFailure("LLM_UNAVAILABLE", retryable = false))
+            handler.onFailed(jobFor(item, reason), jobFailure("LLM_UNAVAILABLE", retryable = false))
 
-        assertNull(items.findById(item.id!!)!!.category)
+            val saved = items.findById(item.id!!)!!
+            assertEquals(ProcessStatus.FAILED, saved.processStatus, reason.name)
+            assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource, reason.name)
+        }
+    }
+
+    @Test
+    fun `다시 정리가 실패로 끝나도 직접 고른 카테고리와 메모는 그대로다`() {
+        val item = failedWithCategory(Category.PLACE, CategorySource.USER)
+
+        handler.onFailed(jobFor(item, JobReason.RETRY), jobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.PLACE to CategorySource.USER, saved.category to saved.categorySource)
+        assertEquals("메모", saved.memo)
     }
 
     @Test
@@ -1020,13 +1035,13 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `카테고리가 있는 정리 실패 저장물의 다시 정리는 원문 결과를 저장하고 카테고리는 그대로 둔다`() {
-        val item = failedWithCategory()
+    fun `기타가 아닌 카테고리가 있는 정리 실패 저장물의 다시 정리는 원문 결과를 저장하고 카테고리는 그대로 둔다`() {
+        val item = failedWithCategory(Category.SHOPPING)
 
         val nextJobId = handler.handle(jobFor(item, JobReason.RETRY)).save()
 
         val saved = items.findById(item.id!!)!!
-        assertEquals(Category.ETC, saved.category)
+        assertEquals(Category.SHOPPING, saved.category)
         assertEquals(CategorySource.AI, saved.categorySource)
         assertNull(saved.categoryData)
         assertEquals("성수동 카페 소개", saved.summary)
@@ -1034,6 +1049,39 @@ class AnalyzeJobHandlerTest {
         assertEquals(listOf("성수동", "카페"), items.findKeywords(item.id).map { it.keyword })
         val embed = jobs.findById(nextJobId!!)!!
         assertEquals(Pair(JobType.EMBED, JobReason.RETRY), Pair(embed.jobType, embed.reason))
+    }
+
+    @Test
+    fun `AI 가 고른 기타인 정리 실패 저장물의 다시 정리는 새로 찾은 카테고리로 바꾼다`() {
+        val item = failedWithCategory(Category.ETC)
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.PLACE to CategorySource.AI, saved.category to saved.categorySource)
+        assertEquals(ProcessStatus.FAILED, saved.processStatus)
+    }
+
+    @Test
+    fun `직접 고른 기타인 정리 실패 저장물의 다시 정리는 카테고리를 바꾸지 않는다`() {
+        val item = failedWithCategory(Category.ETC, CategorySource.USER)
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.ETC to CategorySource.USER, saved.category to saved.categorySource)
+    }
+
+    @Test
+    fun `AI 가 고른 기타인 정리 실패 저장물의 다시 정리에 분류할 내용이 없으면 기타로 남는다`() {
+        val item = failedWithCategory(Category.ETC, memo = null)
+        fetcher.result = { fetchedLink(it, title = null, description = null, body = null, miss = FetchMiss.NOT_HTML) }
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertTrue(analyzer.requests.isEmpty())
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource)
     }
 
     @Test
@@ -1045,7 +1093,7 @@ class AnalyzeJobHandlerTest {
         val saved = items.findById(item.id!!)!!
         assertEquals(ProcessStatus.FAILED, saved.processStatus)
         assertEquals(ItemFailReason.DAILY_LIMIT, saved.failCode)
-        assertEquals(Category.ETC, saved.category)
+        assertEquals(Category.PLACE, saved.category)
     }
 
     @Test
@@ -1108,14 +1156,43 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `메모가 없거나 카테고리가 있거나 직접 골랐으면 정리 실패로만 바꾸고 작업을 만들지 않는다`() {
+    fun `메모와 함께 담은 이미지의 처음 정리가 실패로 끝나도 기타로 두고 메모 자동 분류를 시작한다`() {
+        val item = items.put(imageItem(memo = "나트랑 숙소"))
+
+        val nextJobIds = handler.onFailed(failedJobFor(item), jobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.FAILED to Category.ETC, saved.processStatus to saved.category)
+        assertEquals(
+            listOf(JobReason.MEMO_CLASSIFY, JobReason.MEMO_CHANGED),
+            nextJobIds.map { jobs.findById(it)!!.reason },
+        )
+    }
+
+    @Test
+    fun `AI 가 고른 기타인 정리 실패 저장물의 다시 정리가 실패로 끝나도 메모 자동 분류를 시작한다`() {
+        val item = failedWithCategory(Category.ETC)
+
+        val nextJobIds = handler.onFailed(
+            failedJobFor(item, JobReason.RETRY),
+            jobFailure("LINK_NOT_FOUND", retryable = false),
+        )
+
+        assertEquals(
+            listOf(JobReason.MEMO_CLASSIFY, JobReason.MEMO_CHANGED),
+            nextJobIds.map { jobs.findById(it)!!.reason },
+        )
+    }
+
+    @Test
+    fun `메모가 없거나 기타가 아닌 카테고리가 있거나 직접 골랐으면 정리 실패로만 바꾸고 작업을 만들지 않는다`() {
         val noMemo = pendingItem()
-        val withCategory = failedWithCategory()
+        val withCategory = failedWithCategory(Category.PLACE)
         val chosen = items.put(
             savedItem(
                 processStatus = ProcessStatus.FAILED,
                 failCode = ItemFailReason.TEMPORARY,
-                category = Category.PLACE,
+                category = Category.ETC,
                 categorySource = CategorySource.USER,
                 memo = "나트랑 숙소",
             ),
@@ -1216,15 +1293,19 @@ class AnalyzeJobHandlerTest {
         assertNull(items.findById(item.id!!)!!.summary)
     }
 
-    /** 메모 자동 분류로 AI 가 기타로 고른 정리 실패 저장물. 컬렉션에 들어가 있다. */
-    private fun failedWithCategory(): SavedItem = items.put(
+    /** 카테고리가 있는 정리 실패 저장물. 기본은 AI 가 고른 맛집 · 장소이고, 컬렉션에 들어가 있다. */
+    private fun failedWithCategory(
+        category: Category = Category.PLACE,
+        source: CategorySource = CategorySource.AI,
+        memo: String? = "메모",
+    ): SavedItem = items.put(
         savedItem(
             processStatus = ProcessStatus.FAILED,
             failCode = ItemFailReason.TEMPORARY,
-            category = Category.ETC,
-            categorySource = CategorySource.AI,
+            category = category,
+            categorySource = source,
             title = null,
-            memo = "메모",
+            memo = memo,
         ),
     )
 

@@ -116,6 +116,7 @@ class EmbedJobHandlerTest {
 
         val saved = items.findById(id)!!
         assertEquals(ProcessStatus.FAILED to ItemFailReason.TEMPORARY, saved.processStatus to saved.failReason())
+        assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource)
     }
 
     @Test
@@ -384,6 +385,7 @@ class EmbedJobHandlerTest {
         handler.onFailed(jobFor(broken), jobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true))
 
         assertEquals(ItemFailReason.DAILY_LIMIT, items.findById(limited.id!!)!!.failCode)
+        assertEquals(Category.CONTENT, items.findById(limited.id)!!.category)
         assertEquals(ProcessStatus.FAILED, items.findById(broken.id!!)!!.processStatus)
         assertEquals(ItemFailReason.TEMPORARY, items.findById(broken.id)!!.failCode)
     }
@@ -640,13 +642,119 @@ class EmbedJobHandlerTest {
         assertEquals(ItemFailReason.TEMPORARY, items.findById(item.id)!!.failCode)
     }
 
-    /** 메모 자동 분류로 AI 가 기타로 고른 정리 실패 저장물. 다시 정리 작업이 원문 결과(요약)를 저장한 뒤다. */
-    private fun failedWithCategory(memberId: Long = MEMBER): SavedItem = items.put(
+    @Test
+    fun `메모가 있고 AI 가 고른 기타인 저장물의 벡터가 끝내 실패하면 메모 자동 분류와 메모 벡터 작업을 만들고 정리 실패로 바꾼다`() {
+        val first = items.put(processingItem(Category.ETC, CategorySource.AI, memo = "나트랑 숙소"))
+        val retried = failedWithCategory()
+
+        val firstNext = failEmbed(first, JobReason.INITIAL)
+        val retriedNext = failEmbed(retried, JobReason.RETRY)
+
+        val expected = listOf(
+            JobType.ANALYZE to JobReason.MEMO_CLASSIFY,
+            JobType.EMBED to JobReason.MEMO_CHANGED,
+        )
+        assertEquals(expected, firstNext.map { it.jobType to it.reason })
+        assertEquals(expected, retriedNext.map { it.jobType to it.reason })
+        assertEquals(ProcessStatus.FAILED, items.findById(first.id!!)!!.processStatus)
+        assertEquals(ProcessStatus.FAILED, items.findById(retried.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `벡터가 끝내 실패하면 메모 자동 분류 작업을 만든 뒤에 정리 실패로 바꾼다`() {
+        val item = items.put(processingItem(Category.ETC, CategorySource.AI, memo = "나트랑 숙소"))
+        var latestWhenFailed: ProcessingJob? = null
+        items.beforeUpdateProcessStatus = { id, status ->
+            if (status == ProcessStatus.FAILED) latestWhenFailed = jobs.findLatestAnalyze(id)
+        }
+
+        failEmbed(item, JobReason.INITIAL)
+
+        assertEquals(JobReason.MEMO_CLASSIFY, latestWhenFailed?.reason)
+    }
+
+    @Test
+    fun `메모가 없거나 기타가 아닌 카테고리가 있거나 직접 골랐으면 벡터가 끝내 실패해도 작업을 만들지 않는다`() {
+        val excluded = listOf(
+            processingItem(Category.ETC, CategorySource.AI, memo = null),
+            processingItem(Category.PLACE, CategorySource.AI, memo = "나트랑 숙소"),
+            processingItem(Category.ETC, CategorySource.USER, memo = "나트랑 숙소"),
+        ).map { items.put(it) }
+
+        val next = excluded.flatMap { failEmbed(it, JobReason.INITIAL) }
+
+        assertTrue(next.isEmpty())
+        assertTrue(excluded.all { items.findById(it.id!!)!!.processStatus == ProcessStatus.FAILED })
+    }
+
+    @Test
+    fun `정리를 마무리하지 않는 메모 벡터 작업이 실패하면 메모 자동 분류를 다시 만들지 않는다`() {
+        val item = failedWithCategory()
+        jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()))
+
+        val next = failEmbed(item, JobReason.MEMO_CHANGED)
+
+        assertTrue(next.isEmpty())
+    }
+
+    @Test
+    fun `마감이 지난 다시 정리의 벡터를 저장하면 벡터는 두고 메모 자동 분류 작업만 이어서 만든다`() {
+        val item = failedWithCategory()
+        completeJob(jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!)
+        clock.advance(Duration.ofMinutes(5))
+        val job = jobFor(item, JobReason.RETRY)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        val next = result.save()
+
+        val created = jobs.findById(assertNotNull(next))!!
+        assertEquals(JobType.ANALYZE to JobReason.MEMO_CLASSIFY, created.jobType to created.reason)
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
+        assertNotNull(items.findEmbedding(item.id))
+        assertTrue(jobs.all().none { it.reason == JobReason.MEMO_CHANGED })
+    }
+
+    @Test
+    fun `메모가 있어도 기타가 아닌 카테고리가 있으면 마감이 지난 다시 정리의 벡터를 저장할 때 메모 자동 분류를 만들지 않는다`() {
+        val item = failedWithCategory(category = Category.PLACE)
+        completeJob(jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!)
+        clock.advance(Duration.ofMinutes(5))
+        val job = jobFor(item, JobReason.RETRY)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        val next = result.save()
+
+        assertNull(next)
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
+        assertEquals(JobReason.RETRY, jobs.findLatestAnalyze(item.id)!!.reason)
+    }
+
+    /** 벡터 작업이 외부 장애로 끝내 실패했을 때 이어서 발행할 작업. 서비스처럼 작업을 실패로 끝낸 뒤 부른다. */
+    private fun failEmbed(item: SavedItem, reason: JobReason): List<ProcessingJob> {
+        val job = jobFor(item, reason)
+        jobs.failUnfinished(job.id!!, LlmError.LLM_UNAVAILABLE.name, null, clock.instant())
+        return handler.onFailed(job, jobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true))
+            .map { jobs.findById(it)!! }
+    }
+
+    private fun processingItem(category: Category, source: CategorySource, memo: String?): SavedItem = savedItem(
+        memberId = MEMBER,
+        processStatus = ProcessStatus.PROCESSING,
+        category = category,
+        categorySource = source,
+        summary = "요약",
+        memo = memo,
+    )
+
+    /** AI 가 카테고리를 고른(기본은 기타) 정리 실패 저장물. 다시 정리 작업이 원문 결과(요약)를 저장한 뒤다. */
+    private fun failedWithCategory(memberId: Long = MEMBER, category: Category = Category.ETC): SavedItem = items.put(
         savedItem(
             memberId = memberId,
             processStatus = ProcessStatus.FAILED,
             failCode = ItemFailReason.TEMPORARY,
-            category = Category.ETC,
+            category = category,
             categorySource = CategorySource.AI,
             summary = "요약",
             memo = "메모",
