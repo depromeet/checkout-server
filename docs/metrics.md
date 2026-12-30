@@ -21,17 +21,17 @@ PRD 1절 성공 지표 네 가지와는 이렇게 이어진다. 서비스 재방
 | --- | --- | --- |
 | 1. 방문 (핵심) | 일·주간 방문자 수. 주간 재방문율: 이번 주 방문자 중 지난주에도 방문한 사람 수 ÷ 이번 주 방문자 수. 회원마다 남는 날짜별 방문 기록으로 센다 | `user_active` |
 | 2. 저장물을 어디서 꺼내 보는지 | 경로별(대시보드, 컬렉션 목록, 채팅, 가져오기 상세) 저장물 열람 수와 비율, 원본 링크로 이동한 비율 | `item_viewed`, `item_original_opened` |
-| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율(`resultCount` = 0), 채팅 탐색 성공률: 원문을 한 번이라도 연 답변 수 ÷ 관련 저장물이 1개 이상인 답변 수(아래 "채팅 탐색 성공률"). 채팅에서 링크를 누르면 상세를 거치지 않고 원문이, 이미지를 누르면 상세가 열린다 | `chat_question_sent`, `item_original_opened` |
+| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율(`resultCount` = 0), 채팅 탐색 성공률: 원문이나 이미지를 한 번이라도 연 답변 수 ÷ 관련 저장물이 1개 이상인 답변 수(아래 "채팅 탐색 성공률"). 채팅에서 링크를 누르면 상세를 거치지 않고 원문이, 이미지를 누르면 상세가 열린다 | `chat_question_sent`, `item_original_opened`, `item_viewed` |
 
 ### 채팅 탐색 성공률
 
-- **분자**: `entryPath`가 `CHAT`이고 `messageId`가 있는 `item_original_opened`를 회원과 `messageId`로 묶어 중복을 뺀 수. 한 답변에서 여러 개를 열거나 여러 번 열어도 1이다.
+- **분자**: `entryPath`가 `CHAT`이고 `messageId`가 있는 `item_original_opened`(원문)와 `item_viewed`(이미지)를 합쳐 회원과 `messageId`로 묶고 중복을 뺀 수. 한 답변에서 여러 개를 열거나 여러 번 열어도, 원문과 이미지를 모두 열어도 1이다. 이미지는 열 원문이 없어 상세를 여는 것을 원문을 여는 것과 같게 본다.
 - **분모**: `resultCount`가 1 이상인 `chat_question_sent` 수. 답변 하나가 완료될 때 한 번만 남고, 실패한 답변을 다시 물어도 같은 답변이라 한 번이다.
 
 ```sql
 select (select count(distinct (member_id, properties ->> 'messageId'))
         from analytics.behavior_event
-        where event_name = 'item_original_opened'
+        where event_name in ('item_original_opened', 'item_viewed')
           and properties ->> 'entryPath' = 'CHAT'
           and properties ->> 'messageId' is not null)::numeric
      / nullif((select count(*)
@@ -42,10 +42,10 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 기간 조건(`occurred_at`)과 4절의 제외 조건은 두 쪽에 같이 붙인다. 남는 한계:
 
-- `messageId`는 웹이 보낸 값 그대로다. 그 회원의 답변인지, 관련 저장물이 있는 답변인지 확인하지 않는다. 없는 번호를 보내면 분자가 실제보다 커진다. `chat_question_sent`에는 답변 번호가 없어 이벤트끼리는 맞춰 볼 수 없다. 거르려면 사람이 쓰는 집계 SQL에서 `chat_message`(`id` = `messageId`)와 `chat`(`member_id`)을 함께 읽어 그 회원의 답변만 남긴다. 앱 코드는 이 조인을 하지 않는다. 탈퇴 30일 뒤에는 대화가 지워져 그 회원의 원문 열기가 분자에서만 빠지므로, 이렇게 거를 때는 `member`에 없는 회원을 분모에서도 뺀다.
-- 원문 열기에는 답변한 시각이 없다. 기간을 자르면 그 전에 받은 답변에서 연 것도 분자에 들어가, 짧은 기간에서는 100%를 넘을 수 있다.
-- 채팅에서 연 이미지는 원문 열기가 아니라 `item_viewed`(`CHAT`)로 남아 분자에 들어가지 않는다. 이미지 API를 켜기 전에 넣을지 정한다.
-- `messageId`가 없는 채팅 원문 열기(웹이 번호를 보내기 전 기록)는 분자에서 빠진다. 웹이 번호를 보내기 시작한 뒤의 기간만 센다.
+- `messageId`는 웹이 보낸 값 그대로다. 그 회원의 답변인지, 관련 저장물이 있는 답변인지 확인하지 않는다. 없는 번호를 보내면 분자가 실제보다 커진다. `chat_question_sent`에는 답변 번호가 없어 이벤트끼리는 맞춰 볼 수 없다. 거르려면 사람이 쓰는 집계 SQL에서 `chat_message`(`id` = `messageId`)와 `chat`(`member_id`)을 함께 읽어 그 회원의 답변만 남긴다. 앱 코드는 이 조인을 하지 않는다. 탈퇴 30일 뒤에는 대화가 지워져 그 회원이 원문이나 이미지를 연 기록이 분자에서만 빠지므로, 이렇게 거를 때는 `member`에 없는 회원을 분모에서도 뺀다.
+- 원문이나 이미지를 연 기록에는 답변한 시각이 없다. 기간을 자르면 그 전에 받은 답변에서 연 것도 분자에 들어가, 짧은 기간에서는 100%를 넘을 수 있다.
+- 이미지는 상세가 열린 것만 안다. 채팅에서 이미지를 눌러 상세를 열면 바로 닫아도 1로 센다.
+- 채팅에서 원문이나 이미지를 열었어도 `messageId`가 없으면(웹이 번호를 보내기 전 기록) 분자에서 빠진다. 웹이 번호를 보내기 시작한 뒤의 기간만 센다.
 
 ## 3. 이벤트
 
