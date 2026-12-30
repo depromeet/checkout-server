@@ -85,7 +85,7 @@ data class ChatAnswer(
 
         fun countOrderUnsupported() = ChatAnswer(COUNT_ORDER_CONTENT, emptyList(), ChatUnsupportedQuestion.COUNT_ORDER)
 
-        /** 관련 저장물 없음. LLM 을 부르지 않았거나, 답변에 쓴 저장물이 하나도 없을 때다. */
+        /** 관련 저장물 없음. 기준값을 넘는 저장물이 없어 LLM 을 부르지 않았거나, 답변에 쓴 저장물이 하나도 없을 때다. */
         fun notFound() = ChatAnswer(NOT_FOUND_CONTENT, emptyList())
 
         /**
