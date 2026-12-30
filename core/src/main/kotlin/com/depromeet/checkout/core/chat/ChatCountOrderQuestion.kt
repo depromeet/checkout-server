@@ -15,8 +15,14 @@ internal fun asksCountOrOrder(question: String): Boolean {
 
 private val WHITESPACE = Regex("""\s+""")
 
-/** 글의 내용을 가리키는 말. 있으면 개수 · 순서 낱말이 있어도 찾을 내용이 있는 질문이다("날짜순으로 정렬하는 방법"). */
-private val ABOUT_CONTENT = Regex("방법|[는리]법|템플릿|꿀?팁|소개한|소개된|추천한|추천된|나온|알려주는|[이그]글에서")
+/**
+ * 있으면 개수 · 순서 낱말이 있어도 찾을 내용이 있는 질문이다.
+ * 글의 내용을 가리키는 말("날짜순으로 정렬하는 방법")과, 몇 개 담아 뒀다고 말한 뒤 그것을 찾는 말("카페 몇 개 담아뒀는데 어디였지")이다.
+ */
+private val ABOUT_CONTENT = Regex(
+    "방법|[는리]법|템플릿|꿀?팁|소개한|소개된|추천한|추천된|나온|알려주는|[이그]글에서" +
+        "|몇(?:개|건|편|가지|장)[가-힣]*(?:는데|던거|던것|던게|으면)[가-힣]",
+)
 
 // 아래 낱말과 문형은 모두 띄어쓰기를 뺀 문장에 맞춘다. 그래서 낱말이 이어져 다른 말이 되지 않는지 봐야 한다("담은 순두부" → "담은순").
 // "넣은 · 넣었"은 요리 재료에 흔히 쓰여 담았다는 말로 보지 않는다.
@@ -63,7 +69,7 @@ private const val SORTED =
 private val COUNT_ORDER_PATTERNS = listOf(
     // 개수
     "$COUNTED$HOW_MANY$ABOUT(?:$IS|(?:들어)?있[가-힣]*|남[았아][가-힣]*|쌓[였이][가-힣]*|$SAVED_END[가-힣]*)(?:좀)?$TELL$END",
-    "$COUNTED$HOW_MANY$ABOUT(?:좀)?(?:$COUNT_IT)?$END",
+    "$COUNTED$HOW_MANY$ABOUT(?:(?:좀)?$COUNT_IT)?$END",
     "$HOW_MANY$ABOUT$SAVED_END[가-힣]*$TELL$END",
     "^(?:전부|모두|다|총)(?:합치면|합쳐서|합해서|합하면)?몇(?:이나|개나?)?$IS$END",
     "(?:$SAVED|저장물)(?:$THING|$CATEGORY)?(?:들)?(?:의)?(?:총|전체)?(?:$COUNT_WORD|수)$ASK_COUNT",
