@@ -9,10 +9,14 @@ package com.depromeet.checkout.core.chat
  */
 internal fun asksCountOrOrder(question: String): Boolean {
     val text = question.replace(WHITESPACE, "")
+    if (ABOUT_CONTENT.containsMatchIn(text)) return false
     return COUNT_ORDER_PATTERNS.any { it.containsMatchIn(text) }
 }
 
 private val WHITESPACE = Regex("""\s+""")
+
+/** 글의 내용을 가리키는 말. 있으면 개수 · 순서 낱말이 있어도 찾을 내용이 있는 질문이다("날짜순으로 정렬하는 방법"). */
+private val ABOUT_CONTENT = Regex("방법|[는리]법|템플릿|꿀?팁|소개한|소개된|추천한|추천된|나온|알려주는|[이그]글에서")
 
 // 아래 낱말과 문형은 모두 띄어쓰기를 뺀 문장에 맞춘다. 그래서 낱말이 이어져 다른 말이 되지 않는지 봐야 한다("담은 순두부" → "담은순").
 // "넣은 · 넣었"은 요리 재료에 흔히 쓰여 담았다는 말로 보지 않는다.
@@ -28,7 +32,7 @@ private const val NUMBER = """(?:\d+|한|하나|두|둘|세|셋|네|넷|다섯|�
 private const val N_ITEMS = "(?:$NUMBER(?:개|건|편|가지)?)"
 private const val MOST = "(?:가장|제일|젤|맨)"
 private const val END = """[?!.~ㅋㅎㅠㅜ]*$"""
-private const val SHOW = "(?:좀|만|을|를)?(?:다시)?(?:띄워|보여|알려|찾아|뽑아|골라|꺼내|요약|정리)[가-힣]*"
+private const val SHOW = "(?:좀|만|을|를)?(?:다시)?(?:띄워|보여|알려|찾아|뽑아|골라|꺼내|요약|정리해|정리좀)[가-힣]*"
 
 private const val HOW_MANY = "(?:총|전부|모두|다)?몇(?:개|건|편|갠|갯수|가지|장)"
 private const val ABOUT = "(?:이나|나|씩|쯤|정도|정도나)?"
@@ -36,6 +40,9 @@ private const val IS =
     "(?:야|이야|지|이지|일까|인가|인가요|예요|이에요|에요|이죠|인지|인지요|갠지|나돼|나되|나될까|이나돼|돼|쯤돼|쯤되지|쯤이야" +
         "|였[가-힣]*|됐[가-힣]*|되[가-힣]*|될까)"
 private const val TELL = "(?:궁금[가-힣]*|알려[가-힣]*|세[줘어][가-힣]*|말해[가-힣]*)?"
+
+/** "맛집 몇 개 알려줘"는 몇 개 골라 달라는 말일 수 있어, 세어 달라는 말만 받는다. */
+private const val COUNT_IT = "(?:세[줘어]|궁금)[가-힣]*"
 
 /** 세는 말 바로 앞에 와야 하는 말. 다른 낱말("재료", "앱")이 오면 글의 내용을 묻는 것이다. */
 private const val COUNTED =
@@ -55,21 +62,22 @@ private const val SORTED =
 
 private val COUNT_ORDER_PATTERNS = listOf(
     // 개수
-    "$COUNTED$HOW_MANY$ABOUT(?:$IS|(?:들어)?있[가-힣]*|남[았아][가-힣]*|쌓[였이][가-힣]*|$SAVED_END[가-힣]*)?(?:좀)?$TELL$END",
+    "$COUNTED$HOW_MANY$ABOUT(?:$IS|(?:들어)?있[가-힣]*|남[았아][가-힣]*|쌓[였이][가-힣]*|$SAVED_END[가-힣]*)(?:좀)?$TELL$END",
+    "$COUNTED$HOW_MANY$ABOUT(?:좀)?(?:$COUNT_IT)?$END",
     "$HOW_MANY$ABOUT$SAVED_END[가-힣]*$TELL$END",
     "^(?:전부|모두|다|총)(?:합치면|합쳐서|합해서|합하면)?몇(?:이나|개나?)?$IS$END",
     "(?:$SAVED|저장물)(?:$THING|$CATEGORY)?(?:들)?(?:의)?(?:총|전체)?(?:$COUNT_WORD|수)$ASK_COUNT",
     "(?:$COUNTED|저장)$COUNT_WORD$ASK_COUNT",
     "(?:$SAVED$THING|저장물)(?:들)?(?:좀|을|를)?(?:다|전부|모두|총)?세[어줘][가-힣]*$END",
-    "얼마나(?:많이)?(?:담[았아]|저장[했해]|스크랩[했해]|북마크[했해])",
+    "얼마나(?:많이)?(?:담았|저장했|스크랩했|북마크했)",
     // 어느 카테고리가 많은지
-    "$MOST(?:많이|적게)(?:$SAVED(?:카테고리|분야|종류|주제|게|건|거|곳|데)(?!중)|$SAVED_END)",
+    "$MOST(?:많이|적게)(?!모)(?:$SAVED(?:카테고리|분야|종류|주제|게|건|거|곳|데)(?!중)|$SAVED_END)",
     "(?:뭘|뭐를|무엇을|어디에|어느걸)(?:더|$MOST)?많이(?:$SAVED_END|저장하)",
     "카테고리(?:중에|중|에서|별로|가)?(?:뭐가|어디가|어느게|어떤게)?$MOST$MANY_OR_FEW",
     "^(?:뭐가|어디가|어느게|어떤게)$MOST$MANY_OR_FEW[가-힣]*$END",
     "$CATEGORY[이가]많아[?,]?$CATEGORY[이가]많아$END",
     // 정렬
-    "$SORTED(?:$SAVED)?(?:$THING|$CATEGORY|전부|다|쭉)?(?:$N_ITEMS(?:만)?)?(?:$SHOW|(?:나열|정렬|볼래|보고싶|부탁)[가-힣]*)?$END",
+    "$SORTED(?:$SAVED)?(?:$THING|$CATEGORY|전부|다|쭉)?(?:$N_ITEMS(?:만)?)?(?:$SHOW|(?:나열|정렬)(?:해[가-힣]*)?|(?:볼래|보고싶|부탁)[가-힣]*)?$END",
     "(?:최신|오래된)(?:글|거|것|꺼|링크)?부터(?:$SHOW)?$END",
     // 가장 최근 · 마지막 · 처음에 담은 것. 뒤에 찾을 내용이 이어지면 맞지 않는다.
     "$WHEN_SAVED(?:내가)?(?:$SAVED|저장)(?:$THING|$CATEGORY)?$N_ITEMS?(?:만|이|가|은|는|을|를|들)?$WHAT$END",
