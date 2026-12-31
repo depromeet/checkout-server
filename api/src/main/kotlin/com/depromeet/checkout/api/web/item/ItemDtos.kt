@@ -141,6 +141,8 @@ data class ItemDetailResponse(
     @Schema(description = "LINK 링크, IMAGE 이미지")
     val itemType: ItemType,
     val title: String?,
+    @Schema(description = "정리할 때 AI 가 만든 요약. 없으면 null(원문 내용을 읽지 못한 저장물 등)")
+    val summary: String?,
     val thumbnailUrl: String?,
     val platform: Platform,
     @Schema(description = PLATFORM_NAME_DESCRIPTION)
@@ -192,6 +194,7 @@ data class ItemDetailResponse(
             itemId = detail.itemId,
             itemType = detail.itemType,
             title = detail.title,
+            summary = detail.summary,
             thumbnailUrl = detail.thumbnailUrl,
             platform = detail.platform,
             platformName = detail.platformName,
