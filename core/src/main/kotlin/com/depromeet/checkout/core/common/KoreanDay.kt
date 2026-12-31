@@ -5,7 +5,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * 한국 시간 하루의 경계. 하루 한도(저장 · 다시 정리 · 재분류 · 질문 · LLM 사용량)는 한국 시간 자정에 새로 센다.
+ * 한국 시간 하루의 경계. 하루 한도(다시 정리 · 재분류 · 질문 · LLM 사용량)는 한국 시간 자정에 새로 센다.
  */
 object KoreanDay {
     val ZONE: ZoneId = ZoneId.of("Asia/Seoul")

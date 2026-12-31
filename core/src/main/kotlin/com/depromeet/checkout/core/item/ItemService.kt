@@ -64,7 +64,7 @@ class ItemService(
             alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
             // 이미 저장한 링크면 기존 저장물이 재분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
             card = importCards(listOf(outcome.item)).single(),
-            saveLimit = ItemDailyLimit(outcome.used, limitSettings.saveDaily, KoreanDay.nextStart(now)),
+            saveLimit = linkLimit(outcome.used, now),
         )
     }
 
@@ -115,7 +115,7 @@ class ItemService(
         return ImageSaveResult(
             alreadySaved = outcome.alreadySaved,
             card = card,
-            limit = ItemDailyLimit(outcome.used, limitSettings.imageWeekly, KoreanWeek.nextStart(now)),
+            limit = imageLimit(outcome.used, now),
         )
     }
 
@@ -188,17 +188,23 @@ class ItemService(
         }
     }
 
-    /** I-4 오늘 남은 한도. */
+    /** I-4 남은 한도. 저장은 이번 주, 다시 정리 · 재분류는 오늘 쓴 수를 센다. */
     fun limits(memberId: Long): ImportLimits {
         val now = clock.instant()
         val resetAt = KoreanDay.nextStart(now)
-        val saved = savedItemRepository.countCreatedSince(sameAccount(memberId), KoreanDay.start(now)).toInt()
         return ImportLimits(
-            save = ItemDailyLimit(saved, limitSettings.saveDaily, resetAt),
+            save = linkLimit(writeService.linksSavedThisWeek(memberId, now), now),
+            saveImage = imageLimit(writeService.imagesSavedThisWeek(memberId, now), now),
             retry = ItemDailyLimit(retriedToday(memberId, now), limitSettings.retryDaily, resetAt),
             reclassify = ItemDailyLimit(reclassifiedToday(memberId, now), limitSettings.reclassifyDaily, resetAt),
         )
     }
+
+    private fun linkLimit(used: Int, now: Instant) =
+        ItemDailyLimit(used, limitSettings.linkWeekly, KoreanWeek.nextStart(now))
+
+    private fun imageLimit(used: Int, now: Instant) =
+        ItemDailyLimit(used, limitSettings.imageWeekly, KoreanWeek.nextStart(now))
 
     /**
      * 저장물을 정리(ANALYZE) 작업에 넣고, 작업이 커밋된 뒤 발행한다. 만든 작업 ID 를 돌려준다.
