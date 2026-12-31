@@ -50,18 +50,89 @@ class MemberControllerTest {
             .perform(agree(TestJwt.token(42), """{"termsTypes":["SERVICE","PRIVACY"]}"""))
             .andExpect(status().isNoContent)
 
-        verify(memberTermsService).agreeToTerms(42, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        verify(memberTermsService).agreeToTerms(42, mapOf(TermsType.SERVICE to 1, TermsType.PRIVACY to 1))
     }
 
     @Test
     fun `필수 약관이 빠지면 400 AUTH_REQUIRED_TERMS_NOT_AGREED 로 응답한다`() {
         willThrow(AppException(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, "test"))
-            .given(memberTermsService).agreeToTerms(42, setOf(TermsType.SERVICE))
+            .given(memberTermsService).agreeToTerms(42, mapOf(TermsType.SERVICE to 1))
 
         mockMvc
             .perform(agree(TestJwt.token(42), """{"termsTypes":["SERVICE"]}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("AUTH_REQUIRED_TERMS_NOT_AGREED"))
+    }
+
+    @Test
+    fun `약관마다 화면에 보여 준 버전을 넘긴다`() {
+        mockMvc
+            .perform(
+                agree(
+                    TestJwt.token(42),
+                    """{"termsTypes":["PRIVACY","AI_TRANSFER"],"versions":{"PRIVACY":"1","AI_TRANSFER":"10"}}""",
+                ),
+            )
+            .andExpect(status().isNoContent)
+
+        verify(memberTermsService).agreeToTerms(42, mapOf(TermsType.PRIVACY to 1, TermsType.AI_TRANSFER to 10))
+    }
+
+    @Test
+    fun `버전을 보내지 않은 약관은 버전 1 을 본 것으로 넘긴다`() {
+        val expected = mapOf(
+            """{"termsTypes":["AI_TRANSFER"],"versions":null}""" to mapOf(TermsType.AI_TRANSFER to 1),
+            """{"termsTypes":["SERVICE"],"versions":{}}""" to mapOf(TermsType.SERVICE to 1),
+            """{"termsTypes":["PRIVACY","AI_TRANSFER"],"versions":{"AI_TRANSFER":"2"}}""" to
+                mapOf(TermsType.PRIVACY to 1, TermsType.AI_TRANSFER to 2),
+        )
+
+        for ((body, versions) in expected) {
+            mockMvc.perform(agree(TestJwt.token(42), body)).andExpect(status().isNoContent)
+
+            verify(memberTermsService).agreeToTerms(42, versions)
+        }
+    }
+
+    @Test
+    fun `동의하지 않은 약관의 버전은 무시한다`() {
+        mockMvc
+            .perform(agree(TestJwt.token(42), """{"termsTypes":["SERVICE"],"versions":{"AI_TRANSFER":"2"}}"""))
+            .andExpect(status().isNoContent)
+
+        verify(memberTermsService).agreeToTerms(42, mapOf(TermsType.SERVICE to 1))
+    }
+
+    @Test
+    fun `버전이 숫자가 아니면 400 으로 응답하고 동의하지 않는다`() {
+        val texts = listOf("abc", "", " 2", "-1", "+2", "1.0", "1234567890").map { "\"$it\"" }
+        for (version in texts + listOf("null", "{}")) {
+            mockMvc
+                .perform(
+                    agree(TestJwt.token(42), """{"termsTypes":["AI_TRANSFER"],"versions":{"AI_TRANSFER":$version}}"""),
+                )
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(authService, memberTermsService)
+    }
+
+    @Test
+    fun `버전에 모르는 약관이나 순서 번호가 섞이면 400 으로 응답하고 동의하지 않는다`() {
+        for (type in listOf("MARKETING_UNKNOWN", "2", "")) {
+            mockMvc
+                .perform(
+                    agree(
+                        TestJwt.token(42),
+                        """{"termsTypes":["AI_TRANSFER"],"versions":{"AI_TRANSFER":"1","$type":"1"}}""",
+                    ),
+                )
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(authService, memberTermsService)
     }
 
     @Test
@@ -149,8 +220,8 @@ class MemberControllerTest {
     fun `약관 동의 상태를 종류마다 준다`() {
         given(memberTermsService.termsAgreementStatuses(42)).willReturn(
             listOf(
-                TermsAgreementStatus(TermsType.SERVICE, true, "1", true, NOW),
-                TermsAgreementStatus(TermsType.AI_TRANSFER, false, "1", true, null),
+                TermsAgreementStatus(TermsType.SERVICE, true, 1, true, NOW),
+                TermsAgreementStatus(TermsType.AI_TRANSFER, false, 1, true, null),
             ),
         )
 

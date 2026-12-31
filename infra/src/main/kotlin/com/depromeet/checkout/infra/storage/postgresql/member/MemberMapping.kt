@@ -34,11 +34,11 @@ internal fun MemberJpaEntity.toDomain() = Member(
 )
 
 private fun TermsAgreement.toJson(): Map<String, String> =
-    mapOf("type" to type.name, "version" to version, "action" to action.name, "at" to at.toString())
+    mapOf("type" to type.name, "version" to version.toString(), "action" to action.name, "at" to at.toString())
 
 private fun Map<String, String>.toTermsAgreement() = TermsAgreement(
     type = TermsType.valueOf(getValue("type")),
-    version = getValue("version"),
+    version = getValue("version").toInt(),
     action = TermsAction.valueOf(getValue("action")),
     at = Instant.parse(getValue("at")),
 )

@@ -57,6 +57,23 @@ class ItemDetailTest {
     }
 
     @Test
+    fun `정리할 때 만든 요약을 준다`() {
+        val item = savedItem(id = 1, summary = "성수동 브런치 가게 세 곳을 비교한 글이다.")
+
+        assertEquals("성수동 브런치 가게 세 곳을 비교한 글이다.", detailOf(item).summary)
+    }
+
+    @Test
+    fun `링크만 저장된 자료는 요약이 없다`() {
+        val item = savedItem(id = 1, collectLevel = CollectLevel.LINK_MEMO, summary = null)
+
+        val detail = detailOf(item)
+
+        assertTrue(detail.linkOnly)
+        assertNull(detail.summary)
+    }
+
+    @Test
     fun `원문을 연 적이 있으면 확인이고 북마크한 시각이 있으면 북마크다`() {
         val item = savedItem(id = 1, confirmedAt = AT, bookmarkedAt = AT)
 
