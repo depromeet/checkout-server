@@ -83,7 +83,7 @@ interface SavedItemRepository {
      */
     fun saveEmbedding(embedding: SavedItemEmbedding): Boolean
 
-    /** 저장물 하나의 임베딩. main 코드에서는 부르지 않고 테스트가 저장된 임베딩을 확인할 때만 쓴다. */
+    /** 저장물 하나의 임베딩. 없으면 null 이다. */
     fun findEmbedding(savedItemId: Long): SavedItemEmbedding?
 
     /**
@@ -226,6 +226,18 @@ interface SavedItemRepository {
      * 그사이 정리 완료가 됐으면 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
      */
     fun failByDeadline(id: Long, now: Instant): Int
+
+    // 아래 둘은 멈춘 저장물을 다시 챙기는 예약 작업의 후보다. 회원을 가리지 않는다. 지우지 않은 저장물을 ID 순서로 [afterId] 보다 큰 것부터
+    // [limit] 개까지 준다. 다시 챙기지 않을 저장물이 앞을 채워도 뒤의 것까지 이어서 읽게 하려고 ID 로 끊는다.
+
+    /** 정리 전(PENDING) 저장물. 정리 작업이 진행 중인지는 보지 않는다. */
+    fun findPendingIdsAfter(afterId: Long, limit: Int): List<Long>
+
+    /**
+     * 정리가 끝난 저장물 중 벡터로 만들 내용([SavedItem.hasEmbeddingContent])이 있는데 벡터가 없거나, 벡터를 만든 version 이 지금보다 낮은 것.
+     * 넓게 고른 후보다. 카테고리만 바뀐 것도 들어 있어, 정말 다시 만들지는 부르는 쪽이 정한다([EmbeddingRecreation]).
+     */
+    fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long>
 
     // 아래는 올린 이미지(I-10 · I-11)다. 담은 뒤에는 저장물이 [SavedItem.imageId] 로 가리킨다.
 
