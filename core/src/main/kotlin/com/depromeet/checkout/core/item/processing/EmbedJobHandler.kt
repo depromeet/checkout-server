@@ -32,7 +32,7 @@ import java.time.Clock
  * 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다. 정리 중이 아닌 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
- * 정리 전(PENDING)으로 되돌리고, 그사이 다시 동의했으면 처음 정리 작업을 다시 넣는다([pauseForAiTransferWithdrawal]).
+ * 정리 전(PENDING)으로 되돌리고, 그사이 다시 동의했으면 벡터 작업을 같은 사유로 다시 넣는다([pauseForAiTransferWithdrawal]).
  * 정리가 끝난 저장물(메모 변경 등)은 그대로 둔다. 이때도 요약도 메모도 없는 저장물의 벡터는 지운다(외부 호출이 없는 일이다).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리 벡터 작업은 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
