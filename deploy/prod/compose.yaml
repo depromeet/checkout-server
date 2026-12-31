@@ -186,7 +186,7 @@ services:
 
   # 트레이스 저장. Alloy 가 넘긴 구간을 받아 로컬 디스크에 15일 둔다(observability/tempo/config.yaml).
   tempo:
-    image: grafana/tempo:2.10.11
+    image: grafana/tempo:3.1.2
     command: ["-config.file=/etc/tempo/config.yaml"]
     environment:
       # Go 는 메모리 목표가 없으면 쓴 메모리를 늦게 돌려준다(로컬 실측: 힙 82MB 일 때 RSS 169MB). 상한의 약 80% 에서 GC 를 서두르게 한다.
