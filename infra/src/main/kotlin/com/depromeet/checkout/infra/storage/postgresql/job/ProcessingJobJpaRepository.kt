@@ -22,8 +22,9 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
      */
     @Query(
         value = """
-            insert into processing_job (saved_item_id, job_type, reason, status, attempt_count, status_changed_at, created_at)
-            values (:savedItemId, :jobType, :reason, 'PENDING', 0, :now, :now)
+            insert into processing_job (saved_item_id, job_type, reason, status, attempt_count, status_changed_at, created_at,
+                started_at, group_id)
+            values (:savedItemId, :jobType, :reason, 'PENDING', 0, :now, :now, cast(:startedAt as timestamptz), cast(:groupId as bigint))
             on conflict do nothing
             returning id
         """,
@@ -34,6 +35,8 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         @Param("jobType") jobType: String,
         @Param("reason") reason: String,
         @Param("now") now: Instant,
+        @Param("startedAt") startedAt: Instant?,
+        @Param("groupId") groupId: Long?,
     ): Long?
 
     /** 전이 2 */
@@ -46,14 +49,36 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun markQueued(@Param("id") id: Long, @Param("now") now: Instant): Int
 
-    /** 전이 3. 올린 시도 횟수를 돌려준다. 가져가지 못하면 null. */
+    /** 함께 처리할 작업들에 묶음 번호를 남긴다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update ProcessingJobJpaEntity j set j.groupId = :groupId where j.id in :ids")
+    fun assignGroup(@Param("ids") ids: Collection<Long>, @Param("groupId") groupId: Long): Int
+
+    /**
+     * 전이 3. 올린 시도 횟수를 돌려준다. 가져가지 못하면 null.
+     * 시작 시각은 처음 한 번만 남긴다. 앞 버전의 앱이 실행한 적이 있으면 만든 때로 채운다([com.depromeet.checkout.core.job.ProcessingJob.countedFrom]).
+     *
+     * 묶음의 작업이면 아직 시작하지 않은 같은 묶음의 작업에도 그 시각을 남긴다. 같은 묶음의 둘이 동시에 시작하면 서로의 행을 기다리게 되므로
+     * 잠긴 행은 건너뛴다. 건너뛴 행은 잠근 쪽이 제 시각을 남긴다.
+     */
     @Query(
         value = """
-            update processing_job
-            set status = 'RUNNING', attempt_count = attempt_count + 1, status_changed_at = :now
-            where id = :id
-              and (status in ('PENDING', 'QUEUED') or (status = 'RUNNING' and status_changed_at < :staleBefore))
-            returning attempt_count
+            with started as (
+                update processing_job
+                set status = 'RUNNING', attempt_count = attempt_count + 1, status_changed_at = :now,
+                    started_at = coalesce(started_at, case when attempt_count > 0 then created_at else :now end)
+                where id = :id
+                  and (status in ('PENDING', 'QUEUED') or (status = 'RUNNING' and status_changed_at < :staleBefore))
+                returning id, attempt_count, started_at, group_id
+            ), waiting as (
+                select w.id, s.started_at from processing_job w
+                join started s on s.group_id = w.group_id and s.id <> w.id
+                where w.status in ('PENDING', 'QUEUED', 'RUNNING') and w.started_at is null
+                for update of w skip locked
+            ), counted as (
+                update processing_job j set started_at = waiting.started_at from waiting where j.id = waiting.id
+            )
+            select attempt_count from started
         """,
         nativeQuery = true,
     )
@@ -106,11 +131,12 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         @Param("now") now: Instant,
     ): Int
 
-    /** 전이 8 */
+    /** 전이 8. 차례를 기다리는 작업(`ProcessingJob.waitsForTurn`)은 발행한 뒤부터 본다. */
     @Query(
         """
         select j from ProcessingJobJpaEntity j
-        where (j.status in ('PENDING', 'QUEUED') and j.statusChangedAt < :queuedBefore)
+        where (j.status in ('PENDING', 'QUEUED') and j.statusChangedAt < :queuedBefore
+                and not (j.status = 'PENDING' and j.jobType = 'ANALYZE' and (j.groupId is not null or j.reason = 'AUTO_RETRY')))
            or (j.status = 'RUNNING' and j.statusChangedAt < :runningBefore)
         order by j.statusChangedAt
         """,
@@ -135,8 +161,62 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         @Param("now") now: Instant,
     ): Int
 
+    // 아래 셋은 1초마다 부른다. 진행 중인 작업만 담는 idx_processing_job_unfinished 를 탄다.
+
+    /** 하나씩 요청해 발행했고 아직 시작하지 않은 작업이 있는가. */
+    @Query(
+        """
+        select count(j) > 0 from ProcessingJobJpaEntity j
+        where j.status in ('PENDING', 'QUEUED') and j.groupId is null and j.reason <> 'AUTO_RETRY'
+          and j.attemptCount = 0 and j.statusChangedAt >= :since
+        """,
+    )
+    fun existsWaitingSingle(@Param("since") since: Instant): Boolean
+
+    /** 차례를 기다리던 작업 중 발행했고 끝나지 않은 것. 벡터 작업은 바로 발행하므로 PENDING 도 센다. */
+    @Query(
+        """
+        select count(j) from ProcessingJobJpaEntity j
+        where j.status in ('PENDING', 'QUEUED', 'RUNNING') and (j.groupId is not null or j.reason = 'AUTO_RETRY')
+          and not (j.status = 'PENDING' and j.jobType = 'ANALYZE')
+        """,
+    )
+    fun countInFlightAfterWaiting(): Long
+
+    /** 처리하던 묶음은 하나라도 발행했거나 시작한 묶음이다. 없으면 번호가 가장 작은 묶음을 고른다. */
+    @Query(
+        value = """
+            with current_group as (
+                select group_id from processing_job
+                where status in ('PENDING', 'QUEUED', 'RUNNING') and group_id is not null
+                group by group_id
+                order by bool_and(status = 'PENDING' and job_type = 'ANALYZE' and started_at is null), group_id
+                limit 1
+            )
+            select j.* from processing_job j
+            where j.status = 'PENDING' and j.job_type = 'ANALYZE'
+              and (
+                j.group_id = (select group_id from current_group)
+                or (j.group_id is null and j.reason = 'AUTO_RETRY' and j.created_at <= :now)
+              )
+            order by j.group_id is null, case when j.group_id is null then j.created_at end, j.id
+            limit :limit
+        """,
+        nativeQuery = true,
+    )
+    fun findNextWaiting(@Param("now") now: Instant, @Param("limit") limit: Int): List<ProcessingJobJpaEntity>
+
+    /** 자동으로 한 번 더 정리하기로 한 적이 있는 저장물. idx_processing_job_saved_item 을 탄다. */
+    @Query(
+        """
+        select distinct j.savedItemId from ProcessingJobJpaEntity j
+        where j.savedItemId in :savedItemIds and j.reason = 'AUTO_RETRY'
+        """,
+    )
+    fun findAutoRetried(@Param("savedItemIds") savedItemIds: Collection<Long>): List<Long>
+
     /**
-     * 저장물마다 가장 최근 정리 작업의 생성 시각. 메모 자동 분류 작업은 정리 요청이 아니라 세지 않는다.
+     * 저장물마다 가장 최근 정리 작업의 생성 시각. 메모 자동 분류와 자동으로 한 번 더 정리하는 작업은 사용자의 정리 요청이 아니라 세지 않는다.
      * 다시 동의해 벡터 작업만 다시 넣었으면 그 벡터 작업도 센다. 바로 앞의 처음 정리 · 다시 정리 작업이 벡터 작업인 것이 그것이다.
      * idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다.
      */
@@ -144,12 +224,12 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         """
         select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
         where j.savedItemId in :savedItemIds and (
-            (j.jobType = 'ANALYZE' and j.reason <> 'MEMO_CLASSIFY')
-            or (j.jobType = 'EMBED' and j.reason in ('INITIAL', 'RETRY') and exists (
+            (j.jobType = 'ANALYZE' and j.reason not in ('MEMO_CLASSIFY', 'AUTO_RETRY'))
+            or (j.jobType = 'EMBED' and j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and exists (
                 select 1 from ProcessingJobJpaEntity p
                 where p.jobType = 'EMBED' and p.id = (
                     select max(q.id) from ProcessingJobJpaEntity q
-                    where q.savedItemId = j.savedItemId and q.reason in ('INITIAL', 'RETRY') and q.id < j.id
+                    where q.savedItemId = j.savedItemId and q.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and q.id < j.id
                 )
             ))
         )
@@ -165,13 +245,13 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     ): List<ProcessingJobJpaEntity>
 
     /**
-     * 정리 5분 마감 후보. [requestedUntil] 까지 요청한 진행 중인 처음 정리 · 다시 정리 · 벡터 작업이 있는 저장물을 오래된 요청 순서로.
-     * 요청 시각은 정리 작업이면 만든 때, 벡터 작업이면 아래와 같다. 해당하는 정리 작업이 없으면 벡터 작업을 만든 때다.
-     * - 처음 정리 · 다시 정리: [findLatestAnalyzeCreatedAt] 과 같다(두 쿼리의 조건을 함께 고친다)
-     * - 메모 변경 · 재분류: 가장 최근 정리 작업이 끝난 처음 정리 · 다시 정리이고 그 뒤 이 작업을 만들기 전에 끝난 벡터 작업이 없으면
-     *   (정리를 이어받음) 그 정리 작업을 만든 때다. 먼저 끝난 벡터 작업이 있으면 이어받은 것으로 보지 않고 만든 때로 잰다
+     * 정리 마감 후보. 시작한 지 5분([startedUntil])이나 시작하지 못하고 1시간([requestedUntil])이 된 진행 중인 처음 정리 · 다시 정리 · 벡터 작업이 있는
+     * 저장물을 먼저 만든 작업 순서로. 시작 시각은 `ProcessingJob.countedFrom` 과 같다.
      *
-     * 마지막 규칙은 `RetryProgress.requestedAt` 과 일부러 다르다. 다시 정리의 벡터가 실패한 뒤 메모를 고친 저장물을 다시 정리 요청 시각으로
+     * 메모 변경 · 재분류의 벡터 작업은, 가장 최근 정리 작업이 끝난 처음 정리 · 다시 정리이고 그 뒤 이 작업을 만들기 전에 끝난 벡터 작업이 없으면
+     * (정리를 이어받음) 그 정리 작업의 시작 시각으로 잰다. 먼저 끝난 벡터 작업이 있으면 이어받은 것으로 보지 않고 제 시각으로 잰다.
+     *
+     * 마지막 규칙은 `RetryProgress.request` 와 일부러 다르다. 다시 정리의 벡터가 실패한 뒤 메모를 고친 저장물을 다시 정리의 시각으로
      * 재면, 예약 작업이 실패 원인을 바로 일시적 오류로 바꾼다.
      * 한계: 저장 없이 끝난(stale) 벡터 작업도 먼저 끝난 것으로 센다. 다시 정리 중 메모를 두 번 고치거나, 다시 정리 전에 만든 메모 벡터 작업이
      * 정리 뒤에 끝나고 메모를 고치면 후보에 늦게 든다. 그 벡터 작업이 끝나면 `EmbedJobHandler.retryOverDeadline` 이 마무리한다.
@@ -182,53 +262,45 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     @Query(
         value = """
             select c.saved_item_id from (
-                select j.saved_item_id,
-                    case
-                        when j.job_type = 'ANALYZE' then j.created_at
-                        when j.reason in ('INITIAL', 'RETRY') then coalesce(
-                            (select max(a.created_at) from processing_job a
-                             where a.saved_item_id = j.saved_item_id
-                               and a.job_type = 'ANALYZE' and a.reason <> 'MEMO_CLASSIFY'
-                               and not exists (
-                                   select 1 from processing_job p
-                                   where p.job_type = 'EMBED' and p.id = (
-                                       select max(q.id) from processing_job q
-                                       where q.saved_item_id = j.saved_item_id
-                                         and q.reason in ('INITIAL', 'RETRY') and q.id < j.id
-                                   )
-                               )),
-                            j.created_at
-                        )
-                        else coalesce(
-                            (select a.created_at from processing_job a
-                             where a.id = (
-                                 select max(l.id) from processing_job l
-                                 where l.saved_item_id = j.saved_item_id and l.job_type = 'ANALYZE'
-                             )
-                               and a.reason in ('INITIAL', 'RETRY') and a.status = 'DONE'
-                               and not exists (
-                                   select 1 from processing_job e
-                                   where e.saved_item_id = j.saved_item_id and e.job_type = 'EMBED'
-                                     and e.completed_at between a.completed_at and j.created_at
-                               )),
-                            j.created_at
-                        )
-                    end as requested_at
+                select j.saved_item_id, j.created_at, coalesce(
+                    case when j.job_type = 'EMBED' and j.reason not in ('INITIAL', 'RETRY', 'AUTO_RETRY') then
+                        (select coalesce(a.started_at, a.created_at) from processing_job a
+                         where a.id = (
+                             select max(l.id) from processing_job l
+                             where l.saved_item_id = j.saved_item_id and l.job_type = 'ANALYZE'
+                         )
+                           and a.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and a.status = 'DONE'
+                           and not exists (
+                               select 1 from processing_job e
+                               where e.saved_item_id = j.saved_item_id and e.job_type = 'EMBED'
+                                 and e.completed_at between a.completed_at and j.created_at
+                           ))
+                    end,
+                    j.started_at,
+                    case when j.attempt_count > 0 then j.created_at end
+                ) as started_at
                 from processing_job j
                 where j.status in ('PENDING', 'QUEUED', 'RUNNING')
-                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY'))
+                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY'))
             ) c
-            where c.requested_at <= :requestedUntil
+            where c.started_at <= :startedUntil or (c.started_at is null and c.created_at <= :requestedUntil)
             group by c.saved_item_id
-            order by min(c.requested_at), c.saved_item_id
+            order by min(c.created_at), c.saved_item_id
             limit :limit
         """,
         nativeQuery = true,
     )
     fun findSavedItemIdsWithActiveProcessing(
+        @Param("startedUntil") startedUntil: Instant,
         @Param("requestedUntil") requestedUntil: Instant,
         @Param("limit") limit: Int,
     ): List<Long>
+
+    /** 저장물의 가장 나중에 만든 [reasons] 사유의 작업. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    fun findFirstBySavedItemIdAndReasonInOrderByIdDesc(
+        savedItemId: Long,
+        reasons: Collection<JobReason>,
+    ): ProcessingJobJpaEntity?
 
     /** 진행 중인 정리 작업이 있는가. uk_processing_job_active_analyze 를 탄다. */
     @Query(
@@ -248,11 +320,31 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun existsActiveEmbed(@Param("savedItemId") savedItemId: Long): Boolean
 
+    /** [savedItemIds] 중 진행 중인 벡터 작업이 있는 것. */
+    @Query(
+        """
+        select distinct j.savedItemId from ProcessingJobJpaEntity j
+        where j.savedItemId in :savedItemIds and j.jobType = 'EMBED' and j.status in ('PENDING', 'QUEUED', 'RUNNING')
+        """,
+    )
+    fun findWithActiveEmbed(@Param("savedItemIds") savedItemIds: Collection<Long>): List<Long>
+
     /**
      * 저장물의 가장 나중에 만든 작업 하나. 생성 시각은 요청을 받은 시각이라 먼저 받은 요청이 늦게 넣은 작업이 더 이를 수 있어 ID 로 고른다.
      * idx_processing_job_saved_item(saved_item_id, created_at desc) 으로 저장물을 좁힌다.
      */
     fun findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId: Long, jobType: JobType): ProcessingJobJpaEntity?
+
+    /** 저장물마다 가장 나중에 만든 정리 작업. idx_processing_job_saved_item 을 탄다. */
+    @Query(
+        """
+        select j from ProcessingJobJpaEntity j where j.id in (
+            select max(l.id) from ProcessingJobJpaEntity l
+            where l.savedItemId in :savedItemIds and l.jobType = 'ANALYZE' group by l.savedItemId
+        )
+        """,
+    )
+    fun findLatestAnalyzes(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
 
     /** 저장물의 [id] 보다 먼저 만든 작업 중 가장 나중 것. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
     fun findFirstBySavedItemIdAndJobTypeAndReasonInAndIdLessThanOrderByIdDesc(
@@ -323,10 +415,15 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun countReclassifySince(@Param("memberIds") memberIds: Collection<Long>, @Param("since") since: Instant): Long
 
-    /** 회원들의 다시 정리 작업 수. [countReclassifySince] 와 같은 길로 간다. 지운 저장물도 센다. */
+    /**
+     * 회원들의 다시 정리 요청 수. [countReclassifySince] 와 같은 길로 간다. 지운 저장물도 센다.
+     * 모두 다시 정리는 요청 하나가 만든 작업의 생성 시각이 같아 시각마다 한 번으로 센다.
+     */
     @Query(
         value = """
-            select count(*) from processing_job j
+            select count(*) filter (where j.group_id is null)
+                + count(distinct j.created_at) filter (where j.group_id is not null)
+            from processing_job j
             join saved_item i on i.id = j.saved_item_id
             where i.member_id in (:memberIds) and j.job_type = 'ANALYZE' and j.reason = 'RETRY'
               and j.created_at >= :since

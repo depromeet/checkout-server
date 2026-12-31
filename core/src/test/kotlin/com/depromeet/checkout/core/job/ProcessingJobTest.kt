@@ -30,9 +30,9 @@ class ProcessingJobTest {
     }
 
     @Test
-    fun `정리 사유는 처음 정리 · 다시 정리이고 자동 분류 사유는 재분류 · 메모 자동 분류다`() {
+    fun `정리 사유는 처음 정리 · 다시 정리 · 자동으로 한 번 더 정리이고 자동 분류 사유는 재분류 · 메모 자동 분류다`() {
         assertEquals(
-            setOf(JobReason.INITIAL, JobReason.RETRY),
+            setOf(JobReason.INITIAL, JobReason.RETRY, JobReason.AUTO_RETRY),
             JobReason.entries.filter { it.isProcessing }.toSet(),
         )
         assertEquals(

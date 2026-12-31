@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.item.ImportBatchRepository
 import com.depromeet.checkout.core.item.ItemLimitSettings
 import com.depromeet.checkout.core.item.ItemWriteService
 import com.depromeet.checkout.core.item.ProcessStatus
@@ -41,6 +42,9 @@ class ItemRecoveryStorageTest : StorageTest() {
     private lateinit var savedItemRepository: SavedItemRepository
 
     @Autowired
+    private lateinit var batchRepository: ImportBatchRepository
+
+    @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
 
     @Autowired
@@ -52,9 +56,10 @@ class ItemRecoveryStorageTest : StorageTest() {
                 memberRepository,
                 MemberConsentService(memberRepository),
                 savedItemRepository,
+                batchRepository,
                 jobRepository,
                 ItemLimitSettings(10, retryDaily = 10, reclassifyDaily = 10, imageWeekly = 10),
-                ProcessingDeadline(Duration.ofMinutes(5)),
+                ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
                 MemberAccountService(memberRepository),
             ),
         )

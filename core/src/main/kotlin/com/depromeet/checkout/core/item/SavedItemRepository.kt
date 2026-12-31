@@ -158,11 +158,27 @@ interface SavedItemRepository {
 
     // 아래 둘은 확인이 필요한 정보([SavedItem.attentionGroup])인, 지우지 않은 [memberId] 의 저장물만 본다.
 
+    // [batchId] 가 있으면 그때 한 번에 담은 것만 본다.
+
     /** [group] 에 드는 저장물을 저장한 시각, ID 내림차순으로 [after] 보다 뒤(오래된 것)부터 [limit] 개까지. [after] 가 null 이면 처음부터. */
-    fun findAttentionItems(memberId: Long, group: AttentionGroup, after: ItemCursor?, limit: Int): List<SavedItem>
+    fun findAttentionItems(
+        memberId: Long,
+        group: AttentionGroup,
+        after: ItemCursor?,
+        limit: Int,
+        batchId: Long? = null,
+    ): List<SavedItem>
 
     /** 묶음마다의 개수. [findAttentionItems] 와 같은 기준이다. 두 개수는 한 시점(같은 스냅샷)에서 센다. */
-    fun countAttention(memberId: Long): ItemAttentionCounts
+    fun countAttention(memberId: Long, batchId: Long? = null): ItemAttentionCounts
+
+    // 아래 둘은 한 번에 담은([SavedItem.importBatchId]) 지우지 않은 [memberId] 의 저장물만 본다.
+
+    /** 정리가 끝나지 않은(정리 전 · 정리 중, [SavedItem.BEING_PROCESSED]) 저장물의 ID. 순서는 정하지 않는다. */
+    fun findUnfinishedIdsInBatch(memberId: Long, batchId: Long): List<Long>
+
+    /** 정리 실패인 저장물 수. */
+    fun countFailedInBatch(memberId: Long, batchId: Long): Long
 
     /**
      * 저장물을 지운다(소프트 딜리트). 삭제 시각만 채우고 version 은 올리지 않는다. 행은 남긴다.

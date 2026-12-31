@@ -23,9 +23,9 @@ import org.springframework.web.bind.annotation.RestController
 import io.swagger.v3.oas.annotations.responses.ApiResponse as SwaggerResponse
 
 /**
- * 가져오기 API (spec `be/api-import.md` I-1 ~ I-6).
+ * 가져오기 API (spec `be/api-import.md` I-1 ~ I-9).
  */
-@Tag(name = "가져오기", description = "링크 저장, 이미 담은 링크 확인, 정리 상태 목록 · 확인, 다시 정리, 남은 한도")
+@Tag(name = "가져오기", description = "링크 저장, 이미 담은 링크 확인, 한 번에 담기, 정리 상태 목록 · 확인, 다시 정리, 남은 한도")
 @RestController
 @RequestMapping("/api/v1")
 class ImportController(private val itemService: ItemService) {
@@ -146,4 +146,52 @@ class ImportController(private val itemService: ItemService) {
         @RequestBody request: LinkCheckRequest,
     ): ApiResponse<LinkCheckResponse> =
         ApiResponse(LinkCheckResponse.from(itemService.checkLinks(memberId, request.urls.orEmpty())))
+
+    @Operation(
+        summary = "I-7 한 번에 담기",
+        description =
+        "모두 담거나 하나도 담지 않는다. 이미 담은 것과 요청 안에서 겹치는 것은 빼고 담는다. 정리는 50개씩 나눠 차례로 하고, 하나씩 담은 링크를 먼저 정리한다. " +
+            "한 번에 담은 것이 일시적 오류로 실패하면 30분 뒤에 한 번 더 정리한다(그동안 PENDING, 다시 정리 한도에 세지 않는다). " +
+            "판정 순서: 동의 철회(403) → 형식(400) → 같은 requestId(200) → 링크(400) → 모두 겹침(200, batch null) → " +
+            "앞서 담은 것을 정리하는 중(409) → 일주일 한도(429) → 저장(201). " +
+            "403 AUTH_TERMS_AGREEMENT_REQUIRED, 400 INVALID_INPUT · ITEM_INVALID_URL · ITEM_URL_TOO_LONG, " +
+            "409 ITEM_BATCH_IN_PROGRESS, 429 ITEM_SAVE_LIMIT_EXCEEDED.",
+    )
+    @ApiResponses(
+        SwaggerResponse(responseCode = "201", description = "새로 담음"),
+        SwaggerResponse(
+            responseCode = "200",
+            description = "같은 requestId 로 이미 담았거나(그때의 batch), 모두 겹쳐 담지 않음(batch null)",
+        ),
+    )
+    @PostMapping("/import/batches")
+    fun saveBatch(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @RequestBody request: ImportBatchSaveRequest,
+    ): ResponseEntity<ApiResponse<ImportBatchSaveResponse>> {
+        val result = itemService.saveBatch(memberId, request.toCore())
+        val status = if (result.created) HttpStatus.CREATED else HttpStatus.OK
+        return ResponseEntity.status(status).body(ApiResponse(ImportBatchSaveResponse.from(result)))
+    }
+
+    @Operation(
+        summary = "I-8 한 번에 담기 진행 상황",
+        description = "가장 최근에 담은 것 하나를 준다. PROCESSING 이면 5초마다 다시 부른다. 동의를 철회한 동안에는 정리가 멈춰 있어 다시 부르지 않는다. " +
+            "동의를 철회해도 부를 수 있다.",
+    )
+    @GetMapping("/import/batches/current")
+    fun currentBatch(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+    ): ApiResponse<CurrentImportBatchResponse> =
+        ApiResponse(CurrentImportBatchResponse.from(itemService.currentBatch(memberId)))
+
+    @Operation(
+        summary = "I-9 한 번에 담기 확인",
+        description = "완료 배너의 [결과 보기]를 누르면 부른다. 그 뒤 I-8 이 주지 않는다. 이미 확인했어도 204 다. 동의를 철회해도 부를 수 있다. " +
+            "409 ITEM_BATCH_IN_PROGRESS(아직 PROCESSING), 404 ITEM_BATCH_NOT_FOUND(없거나 다른 회원의 것).",
+    )
+    @PostMapping("/import/batches/{batchId}/confirm")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun confirmBatch(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable batchId: Long): Unit =
+        itemService.confirmBatch(memberId, batchId)
 }

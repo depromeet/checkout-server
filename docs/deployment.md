@@ -91,7 +91,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `JOB_VISIBILITY_TIMEOUT` | 앱(선택) | 받은 메시지의 가시성 제한 시간이자 실행 중인 작업을 멈춘 것으로 보는 시간. ISO-8601(`PT5M`). 기본 5분 |
 | `JOB_RETRY_DELAY` | 앱(선택) | 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. ISO-8601. 기본 15초. `JOB_VISIBILITY_TIMEOUT`보다 짧아야 하고, 정리 5분 안에 시도 3번이 모두 끝나게 둔다(시도 하나 최대 약 83초 × 3 + 대기 × 2 < 5분. 인스타그램 게시물은 AI 정리가 끝난 뒤 썸네일을 복사하는 시간이 더 든다. 앞선 시도가 모두 시간 초과였고 복사까지 느리면 5분을 넘겨 정리 실패가 될 수 있다) |
 | `JOB_REPUBLISH_AFTER` | 앱(선택) | 이보다 오래 PENDING·QUEUED인 작업을 다시 발행한다. ISO-8601. 기본 10분 |
-| `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. ISO-8601. 기본 5분 |
+| `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 시작하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. 시작하기 전에 기다린 시간은 넣지 않는다. ISO-8601. 기본 5분 |
 | `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true`. 서버에서는 `compose.yaml`이 정한다(`app`은 `false`, `worker`는 `true`). `.env`에 있어도 `compose.yaml` 값이 쓰인다 |
 | `WORKER_CONCURRENCY` | 앱(선택) | 동시에 처리하는 작업 수. 링크 수집의 웹 페이지 연결 풀 크기도 이 값을 쓴다. 기본 4 |
 | `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
@@ -591,6 +591,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 - 이 명령도 되돌리기 직전에 DB를 덤프한다.
 - 이 명령은 이미지만 되돌린다. 서버 파일(`compose.yaml` 등)을 `install.sh`로 옛 커밋에 되돌리는 것은 따로다. `worker` 서비스가 없는 `compose.yaml`로 되돌릴 때는 파일을 되돌리기 전에 `worker` 컨테이너를 지운다(`docker compose rm -sf worker`). 파일을 되돌린 뒤에는 이 명령이 서비스를 찾지 못하므로 `docker compose up -d --remove-orphans`로 지운다. 남겨 두면 `app`(플래그 기본값 켬)과 `worker` 양쪽에서 작업 큐 받기와 예약 작업이 돌고, 이후 배포에서 `worker`만 옛 이미지로 남는다.
 - 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
+- 한 번에 담기(#402)가 나간 배포를 그 앞 앱으로 되돌리기 전에는 `processing_job`에 `reason = 'AUTO_RETRY'`인 행이 있는지 본다. 앞 앱은 이 사유를 몰라, 그 작업이 있는 저장물의 상세 · 정리 상태를 읽을 때 500이 나고 예약 작업도 실패한다. 있으면 되돌리지 않고 고친 앱을 내보낸다.
 - 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
 - 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.
 - 배포 직전 덤프는 DB가 깨졌을 때 복구하는 데만 쓴다. 그때도 복원하기 전에 지금 DB에서 덤프 뒤의 철회·탈퇴(회원의 `terms_agreements`·`status`·`withdrawn_at`, 로그인 수단의 `revoked_at`)와 저장물·대화 삭제(`deleted_at`)를 뽑아 두고, 복원한 뒤 다시 반영하고 탈퇴 회원의 리프레시 토큰을 지운다. 지금 DB를 읽을 수 없으면 덤프 뒤의 철회·탈퇴를 알 수 없어, 복원한 뒤 서비스를 열기 전에 사람에게 확인한다. 덤프 뒤에 보관 기한이 지나 지운 탈퇴 회원도 되살아나지만, 탈퇴 상태와 시각이 그대로라 다음 02:30(KST) 예약 작업이 다시 지운다.

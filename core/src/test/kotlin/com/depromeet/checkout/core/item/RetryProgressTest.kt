@@ -26,7 +26,11 @@ class RetryProgressTest {
         val reads = mutableListOf<String>()
         val jobs = ReadRecordingJobRepository(fake, reads)
 
-        val retrying = jobs.isRetryInProgress(item, ProcessingDeadline(Duration.ofMinutes(5)), NOW) {
+        val retrying = jobs.isRetryInProgress(
+            item,
+            ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
+            NOW,
+        ) {
             reads += "member"
             agreedMember()
         }

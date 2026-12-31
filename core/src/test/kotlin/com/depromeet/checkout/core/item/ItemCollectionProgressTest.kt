@@ -290,7 +290,8 @@ class ItemCollectionProgressTest {
     private fun List<ItemCard>.ids() = map { it.itemId }.toSet()
 
     private fun classify(itemId: Long, reason: JobReason = JobReason.MEMO_CLASSIFY) {
-        checkNotNull(jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, reason, clock.instant())))
+        val job = checkNotNull(jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, reason, clock.instant())))
+        jobs.start(job.id!!, clock.instant(), clock.instant())
     }
 
     private fun failed(category: Category?, memo: String? = null) = put(ProcessStatus.FAILED, category, memo)

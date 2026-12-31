@@ -22,8 +22,18 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
             jobType = job.jobType.name,
             reason = job.reason.name,
             now = job.createdAt,
+            startedAt = job.startedAt,
+            groupId = job.groupId,
         ) ?: return null
         return job.copy(id = id)
+    }
+
+    @Transactional
+    override fun createGroup(jobs: List<ProcessingJob>): List<ProcessingJob> {
+        val created = jobs.mapNotNull { create(it) }
+        val groupId = created.firstOrNull()?.id ?: return emptyList()
+        jobJpaRepository.assignGroup(created.map { it.id!! }, groupId)
+        return created.map { it.copy(groupId = groupId) }
     }
 
     override fun findById(id: Long): ProcessingJob? = jobJpaRepository.findById(id).orElse(null)?.toDomain()
@@ -57,6 +67,16 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun markRepublished(id: Long, queuedBefore: Instant, now: Instant): Int =
         jobJpaRepository.markRepublished(id, queuedBefore, now)
 
+    override fun existsWaitingSingle(since: Instant): Boolean = jobJpaRepository.existsWaitingSingle(since)
+
+    override fun countInFlightAfterWaiting(): Int = jobJpaRepository.countInFlightAfterWaiting().toInt()
+
+    override fun findNextWaiting(now: Instant, limit: Int): List<ProcessingJob> =
+        jobJpaRepository.findNextWaiting(now, limit).map { it.toDomain() }
+
+    override fun findAutoRetried(savedItemIds: Collection<Long>): Set<Long> =
+        if (savedItemIds.isEmpty()) emptySet() else jobJpaRepository.findAutoRetried(savedItemIds).toSet()
+
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
         if (savedItemIds.isEmpty()) {
             emptyMap()
@@ -67,12 +87,21 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun findActive(savedItemId: Long): List<ProcessingJob> =
         jobJpaRepository.findBySavedItemIdAndStatusInOrderById(savedItemId, JobStatus.ACTIVE).map { it.toDomain() }
 
-    override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> =
-        jobJpaRepository.findSavedItemIdsWithActiveProcessing(requestedUntil, limit)
+    override fun findSavedItemIdsWithActiveProcessing(
+        startedUntil: Instant,
+        requestedUntil: Instant,
+        limit: Int,
+    ): List<Long> = jobJpaRepository.findSavedItemIdsWithActiveProcessing(startedUntil, requestedUntil, limit)
+
+    override fun findLatestProcessing(savedItemId: Long): ProcessingJob? =
+        jobJpaRepository.findFirstBySavedItemIdAndReasonInOrderByIdDesc(savedItemId, PROCESSING_REASONS)?.toDomain()
 
     override fun existsActiveAnalyze(savedItemId: Long): Boolean = jobJpaRepository.existsActiveAnalyze(savedItemId)
 
     override fun existsActiveEmbed(savedItemId: Long): Boolean = jobJpaRepository.existsActiveEmbed(savedItemId)
+
+    override fun findWithActiveEmbed(savedItemIds: Collection<Long>): Set<Long> =
+        if (savedItemIds.isEmpty()) emptySet() else jobJpaRepository.findWithActiveEmbed(savedItemIds).toSet()
 
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         if (savedItemIds.isEmpty()) {
@@ -95,6 +124,12 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? =
         jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.ANALYZE)
             ?.toDomain()
+
+    override fun findLatestAnalyzes(savedItemIds: Collection<Long>): List<ProcessingJob> = if (savedItemIds.isEmpty()) {
+        emptyList()
+    } else {
+        jobJpaRepository.findLatestAnalyzes(savedItemIds).map { it.toDomain() }
+    }
 
     override fun findProcessingAnalyzeBefore(savedItemId: Long, jobId: Long): ProcessingJob? =
         jobJpaRepository.findFirstBySavedItemIdAndJobTypeAndReasonInAndIdLessThanOrderByIdDesc(

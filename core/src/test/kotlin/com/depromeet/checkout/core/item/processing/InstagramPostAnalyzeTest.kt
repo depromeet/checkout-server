@@ -351,7 +351,7 @@ class InstagramPostAnalyzeTest {
                 clock,
             ),
             MemberConsentService(members),
-            ProcessingDeadline(Duration.ofMinutes(5)),
+            ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
             clock,
         )
         embedHandler.handle(jobs.findById(embedJobId!!)!!).save()

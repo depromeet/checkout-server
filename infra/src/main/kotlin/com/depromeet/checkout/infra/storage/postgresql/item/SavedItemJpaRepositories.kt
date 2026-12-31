@@ -54,11 +54,12 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
             insert into saved_item (
                 member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level, memo,
                 memo_written_at, title, og_image_url, video_start_seconds, process_status, category, category_source,
-                version, created_at, updated_at, image_id, save_route, import_source
+                version, created_at, updated_at, image_id, save_route, import_source,
+                import_batch_id
             ) values (
                 :memberId, :originalUrl, :normalizedUrl, :normalizedUrlHash, :platform, :collectLevel, :memo,
                 :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, :category, :categorySource,
-                0, :now, :now, :imageId, :saveRoute, :importSource
+                0, :now, :now, :imageId, :saveRoute, :importSource, cast(:importBatchId as bigint)
             )
             on conflict (member_id, normalized_url_hash) where deleted_at is null do nothing
             returning id
@@ -84,6 +85,7 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("imageId") imageId: UUID?,
         @Param("saveRoute") saveRoute: String,
         @Param("importSource") importSource: String?,
+        @Param("importBatchId") importBatchId: Long?,
     ): Long?
 
     @Query(
@@ -456,6 +458,9 @@ private const val HAS_THUMBNAIL =
     "(e.imageId is not null or (e.thumbnailKey is not null and e.title is not null) " +
         "or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))"
 
+/** 한 번에 담은 것으로 좁힌다. null 이면 좁히지 않는다. */
+private const val IN_BATCH = "(:batchId is null or e.importBatchId = :batchId)"
+
 /**
  * 확인이 필요한 정보인([com.depromeet.checkout.core.item.SavedItem.attentionGroup]) 지우지 않은 회원의 저장물.
  * failed 가 참이면 정리하지 못한 묶음(RETRY)이고 failReasons 는 그 묶음에 드는 실패 원인이다. 원인이 없는 정리 실패는 일시적 오류로 본다.
@@ -821,20 +826,52 @@ interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
     fun findMineByIds(@Param("memberId") memberId: Long, @Param("ids") ids: Collection<Long>): List<SavedItemJpaEntity>
 }
 
+/** 한 번에 담은 저장물 조회(I-7 · I-8). 회원의 저장물로 좁힌 뒤(idx_saved_item_member_created) 그때 담은 것만 고른다. */
+interface SavedItemBatchJpaRepository : Repository<SavedItemJpaEntity, Long> {
+    @Query(
+        """
+        select e.id from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.importBatchId = :batchId and e.deletedAt is null
+          and e.processStatus in :statuses
+        """,
+    )
+    fun findIdsIn(
+        @Param("memberId") memberId: Long,
+        @Param("batchId") batchId: Long,
+        @Param("statuses") statuses: Collection<ProcessStatus>,
+    ): List<Long>
+
+    @Query(
+        """
+        select count(e) from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.importBatchId = :batchId and e.deletedAt is null
+          and e.processStatus = :status
+        """,
+    )
+    fun count(
+        @Param("memberId") memberId: Long,
+        @Param("batchId") batchId: Long,
+        @Param("status") status: ProcessStatus,
+    ): Long
+}
+
 /** 확인이 필요한 정보 조회(S-13). 조건은 [NEEDS_ATTENTION], 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다. */
 interface SavedItemAttentionJpaRepository : Repository<SavedItemJpaEntity, Long> {
-    @Query("select e from SavedItemJpaEntity e where $NEEDS_ATTENTION order by e.createdAt desc, e.id desc")
+    @Query(
+        "select e from SavedItemJpaEntity e where $NEEDS_ATTENTION and $IN_BATCH order by e.createdAt desc, e.id desc",
+    )
     fun findFirstPage(
         @Param("memberId") memberId: Long,
         @Param("failed") failed: Boolean,
         @Param("failReasons") failReasons: Collection<ItemFailReason>,
+        @Param("batchId") batchId: Long?,
         limit: Limit,
     ): List<SavedItemJpaEntity>
 
     @Query(
         """
         select e from SavedItemJpaEntity e
-        where $NEEDS_ATTENTION and $AFTER_CURSOR
+        where $NEEDS_ATTENTION and $IN_BATCH and $AFTER_CURSOR
         order by e.createdAt desc, e.id desc
         """,
     )
@@ -842,15 +879,17 @@ interface SavedItemAttentionJpaRepository : Repository<SavedItemJpaEntity, Long>
         @Param("memberId") memberId: Long,
         @Param("failed") failed: Boolean,
         @Param("failReasons") failReasons: Collection<ItemFailReason>,
+        @Param("batchId") batchId: Long?,
         @Param("afterSavedAt") afterSavedAt: Instant,
         @Param("afterId") afterId: Long,
         limit: Limit,
     ): List<SavedItemJpaEntity>
 
-    @Query("select count(e) from SavedItemJpaEntity e where $NEEDS_ATTENTION")
+    @Query("select count(e) from SavedItemJpaEntity e where $NEEDS_ATTENTION and $IN_BATCH")
     fun count(
         @Param("memberId") memberId: Long,
         @Param("failed") failed: Boolean,
         @Param("failReasons") failReasons: Collection<ItemFailReason>,
+        @Param("batchId") batchId: Long?,
     ): Long
 }

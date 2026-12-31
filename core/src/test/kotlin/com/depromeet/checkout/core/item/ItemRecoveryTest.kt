@@ -50,7 +50,7 @@ class ItemRecoveryTest {
             clock,
         ),
         MemberConsentService(members),
-        ProcessingDeadline(Duration.ofMinutes(5)),
+        ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
         clock,
     )
     private val worker = processingJobService(jobs, queue, listOf(handler), clock)

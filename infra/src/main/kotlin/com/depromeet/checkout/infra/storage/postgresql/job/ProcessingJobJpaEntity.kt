@@ -38,4 +38,6 @@ class ProcessingJobJpaEntity(
     val statusChangedAt: Instant,
     val createdAt: Instant,
     val completedAt: Instant?,
+    val startedAt: Instant?,
+    val groupId: Long?,
 )

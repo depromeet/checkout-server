@@ -38,7 +38,7 @@
 | 가져오기 | 링크 단건 저장, 이미 담은 링크 확인, 이미지 한 장 담기(기본은 꺼짐). 링크 · 이미지 여러 개 한 번에 담기는 아직 만들지 않음(#402) | 이미지 AI 정리, 동영상 파일 저장 |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 수집 범위와 수준은 PRD 4-1 데이터 표를 따른다 |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
-| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 실패 처리, 쓰지 않는 이미지 삭제 | — |
+| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 차례를 기다리는 작업 발행, 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 실패 처리, 쓰지 않는 이미지 삭제 | — |
 | 인증 | 카카오 로그인, 애플 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | — |
 | 탈퇴 | 카카오 · 애플 연결 끊기, 로그인 수단 · 리프레시 토큰 정리. 회원 데이터는 30일 보관한 뒤 예약 작업이 지운다(PRD COMMON-04) | — |
 
@@ -114,9 +114,9 @@ core        com.depromeet.checkout.core
 ├── item/               저장물
 │   ├── SavedItem.kt, Category.kt …        도메인 모델 (프레임워크 어노테이션 없음)
 │   ├── SavedItemRepository.kt             경계 인터페이스
-│   ├── ItemService.kt                     가져오기(저장 · 이미 담은 링크 확인 · 정리 상태 목록 · 확인 · 다시 정리 · 남은 한도) · 컬렉션 · 저장물 상세 · 메모 · 카테고리 고르기 · 재분류 · 이미지 올리기와 담기 · 쓰지 않는 이미지 삭제 · 확인/북마크/삭제 · 원문 열기/조회 기록 · 다시 동의 이어 가기(resumePendingItems) · 정리 5분 마감 · 정리 전에 멈춘 저장물 이어 가기 · 벡터 재생성 · 채팅이 묻는 저장물 상태와 요약(memberState, summaries) 서비스
+│   ├── ItemService.kt                     가져오기(저장 · 이미 담은 링크 확인 · 한 번에 담기와 진행 상황 · 정리 상태 목록 · 확인 · 다시 정리 · 남은 한도) · 컬렉션 · 저장물 상세 · 메모 · 카테고리 고르기 · 재분류 · 이미지 올리기와 담기 · 쓰지 않는 이미지 삭제 · 확인/북마크/삭제 · 원문 열기/조회 기록 · 다시 동의 이어 가기(resumePendingItems) · 정리 5분 마감 · 정리 전에 멈춘 저장물 이어 가기 · 벡터 재생성 · 채팅이 묻는 저장물 상태와 요약(memberState, summaries) 서비스
 │   ├── ItemSearchService.kt               채팅 검색(searchRelated). 채팅 답변이 부른다
-│   ├── ItemWriteService.kt                저장물(링크 · 이미지)과 첫 정리 작업, 메모와 임베딩 · 메모 자동 분류 작업, 재분류 작업, 다시 정리 작업을 함께 만들고, 정리 5분 마감으로 작업과 저장물을 함께 끝내고, 멈춘 저장물의 작업을 다시 만드는 트랜잭션
+│   ├── ItemWriteService.kt                저장물(링크 · 이미지)과 첫 정리 작업, 메모와 임베딩 · 메모 자동 분류 작업, 재분류 작업, 다시 정리 작업을 함께 만들고, 여러 개를 한 번에 담거나 다시 정리하고, 정리 5분 마감으로 작업과 저장물을 함께 끝내고, 멈춘 저장물의 작업을 다시 만드는 트랜잭션
 │   ├── FindMine.kt                        내 저장물 찾기(살아 있는 것만, 없으면 404, 지운 것 포함, 여러 개). 판정은 `SavedItem`
 │   ├── ItemCollection.kt, ItemInsight.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 조건 · 개수 · 페이지, 인사이트, 상세)
 │   ├── ItemSummary.kt                     다른 기능(채팅)에 주는 조회 모델 (회원의 저장물 상태, 저장물 요약)
@@ -132,6 +132,8 @@ core        com.depromeet.checkout.core
 │   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(목록 필터, 카드 유형, 실패 원인, 버튼 상태), 목록 커서
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
 │   ├── LinkCheck.kt                       이미 담은 링크 확인(I-6)의 판정과 결과
+│   ├── ImportBatch.kt, ImportBatchRepository.kt  한 번에 담은 기록 · 요청 · 진행 상황(I-7 ~ I-9)
+│   ├── AutoRetry.kt                       한 번에 담은 것이 일시적 오류로 실패했을 때 30분 뒤 한 번 더 정리할지
 │   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
 │   ├── ItemJobFailures.kt  저장물 작업의 실패 코드, 외부 오류(LLM · 링크 수집) → 작업 실패 변환, 다시 정리 동의 확인
 │   ├── ItemSearch.kt                      채팅 검색 기준값 · 검색 결과
@@ -240,6 +242,7 @@ worker      com.depromeet.checkout.worker
 | 회원 | member_credential | 로그인 수단. 회원 1 : N |
 | 인증 | refresh_token | 리프레시 토큰의 해시. 원문은 저장하지 않음. 한 번의 로그인에서 시작된 토큰은 같은 묶음(`family_id`). 앱 공유 시트의 토큰은 다른 묶음이고 어느 웹 로그인에서 나왔는지(`web_family_id`)를 남긴다 |
 | 저장물 | saved_item | 링크나 이미지 한 건과 수집·분석 결과 |
+| 한 번에 담은 기록 | import_batch | 여러 개 한 번에 담은 요청 한 건. 담은 저장물은 `saved_item.import_batch_id`로 가리킨다 |
 | 저장물 | item_image | 올린 이미지 한 장. 담기 전에는 저장물이 없다. 파일은 S3에 있다 |
 | 저장물 | saved_item_keyword | 저장물별 주제어 3~5개 |
 | 저장물 | saved_item_embedding | 저장물별 검색 벡터. 1 : 1 |
@@ -311,6 +314,7 @@ erDiagram
         uuid image_id "NULL, UK"
         varchar save_route
         varchar import_source "NULL"
+        bigint import_batch_id "NULL"
         varchar platform
         varchar collect_level
         varchar memo "NULL"
@@ -332,6 +336,17 @@ erDiagram
         int video_start_seconds "NULL"
         bigint version
         timestamptz deleted_at "NULL"
+    }
+    import_batch {
+        bigint id PK
+        bigint member_id "UK WHERE finished_at IS NULL"
+        uuid request_id "UK(member_id)"
+        varchar item_type
+        int total_count
+        int duplicate_count
+        timestamptz created_at
+        timestamptz finished_at "NULL"
+        timestamptz confirmed_at "NULL"
     }
     item_image {
         uuid id PK
@@ -362,6 +377,8 @@ erDiagram
         varchar status
         int attempt_count
         timestamptz status_changed_at
+        timestamptz started_at "NULL"
+        bigint group_id "NULL"
     }
     chat {
         bigint id PK
@@ -404,6 +421,8 @@ erDiagram
 | member_credential.member_id | member | N : 1 | 같은 애그리거트 | 탈퇴 시 `revoked_at` 기록. 30일 뒤 회원 행과 함께 지움 |
 | refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 애플 연결 끊김 알림이 오면 끊은 시각 전에 시작한 로그인의 행을 지운다. 로그아웃하거나 탈취를 감지하면 같은 묶음(`family_id`)의 행과 거기서 나온 공유 시트 행(`web_family_id`), 탈퇴한 회원의 토큰이 오면 회원의 행을 모두 지운다. 만료되고 7일이 지난 행은 예약 작업이 지운다. 탈퇴하면 회원의 행을 모두 지운다 |
 | saved_item.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴 30일 뒤 키워드 · 벡터 · 처리 작업과 함께 지움 |
+| saved_item.import_batch_id | import_batch | N : 1 | 다른 애그리거트(ID 참조) | 기록은 탈퇴 30일 뒤에만 지운다. 저장물을 지워도 기록의 `total_count`는 그대로다 |
+| import_batch.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴 30일 뒤 저장물과 함께 지움 |
 | saved_item.image_id | item_image | 1 : 1 | 같은 애그리거트 | 저장물을 삭제하면 파일과 item_image 행을 지운다. 번호는 저장물에 남는다 |
 | item_image.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴 30일 뒤 파일과 함께 지움. 업로드만 하고 저장하지 않은 이미지는 예약 작업이 지운다 |
 | saved_item_keyword.saved_item_id | saved_item | N : 1 | 같은 애그리거트 | 재분석 때 교체 |
@@ -487,7 +506,8 @@ erDiagram
 | image_id | uuid | Y | 담은 이미지(item_image). 있으면 이미지 저장물, 없으면 링크 저장물이다. 종류를 나누는 컬럼은 따로 두지 않는다 |
 | video_start_seconds | int | Y | 유튜브 공유 링크의 시작 시점(초). 서버는 저장만 한다 |
 | save_route | varchar(20) | N | 어떻게 담았는지. `DIRECT`(웹에서 링크를 붙여 넣거나 이미지 한 장을 담음, 기본값), `SHARE_SHEET`(앱 공유 시트), `BATCH`(한 번에 가져오기). 지표에만 쓴다. 이미 담은 것을 다시 담아도 바꾸지 않는다 |
-| import_source | varchar(30) | Y | 한 번에 가져올 때 고른 곳. `KAKAO_TALK`, `NOTION`, `BROWSER_BOOKMARK`. 그 밖의 방법이거나 모르면 NULL 이다. 한 번에 가져오기가 아직 없어 지금은 채우는 곳이 없다 |
+| import_source | varchar(30) | Y | 한 번에 가져올 때 고른 곳. `KAKAO_TALK`, `NOTION`, `BROWSER_BOOKMARK`. 그 밖의 방법이거나 모르면 NULL 이다 |
+| import_batch_id | bigint | Y | 참조 import_batch. 하나씩 담았으면 NULL 이다 |
 | version | bigint | N | 낙관적 잠금. 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다. 확인 · 북마크 · 본 횟수 · 삭제는 올리지 않는다 |
 | created_at | timestamptz | N | 저장 시각 |
 | updated_at | timestamptz | N | |
@@ -524,19 +544,36 @@ erDiagram
 | saved_item_version | bigint | N | 이 벡터를 만들 때 읽은 저장물의 `version`. 같은 저장물의 행이 있으면 이 값이 더 클 때만 덮어쓴다 |
 | created_at | timestamptz | N | 마지막으로 만든 시각 |
 
+#### import_batch
+
+한 번에 담은 요청 한 건(I-7)이다. 정리가 얼마나 끝났는지는 저장하지 않고 저장물과 처리 작업에서 센다.
+
+| 컬럼 | 타입 | NULL | 설명 |
+| --- | --- | --- | --- |
+| member_id | bigint | N | 참조 member |
+| request_id | uuid | N | 웹이 만든 요청 번호. 응답을 받지 못해 다시 보내도 두 번 담지 않는다 |
+| item_type | varchar(20) | N | `LINK`. `IMAGE`는 아직 받지 않는다 |
+| total_count | int | N | 새로 담은 수 |
+| duplicate_count | int | N | 이미 담았거나 요청 안에서 겹쳐 뺀 수. 같은 요청을 다시 받으면 이 값을 준다 |
+| created_at | timestamptz | N | 담은 시각. 담은 저장물의 `created_at`과 같다 |
+| finished_at | timestamptz | Y | 정리가 모두 끝난 것을 서버가 확인한 시각(진행 상황을 읽거나 또 담을 때 남긴다). 있으면 늘 끝난 것이라, 그 뒤 다시 정리해도 `DONE`이다 |
+| confirmed_at | timestamptz | Y | 완료 배너에서 결과를 본 시각(I-9) |
+
 #### processing_job
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
 | saved_item_id | bigint | N | 참조 saved_item |
 | job_type | varchar(20) | N | `ANALYZE`(수집 + LLM 분석), `EMBED`(임베딩 생성) |
-| reason | varchar(20) | N | `INITIAL`, `CATEGORY_CHANGED`(재분류), `RETRY`, `MEMO_CHANGED`(메모를 바꿔 만든 EMBED 작업. 정리 실패 직후 저장된 메모로 만든 것과 벡터 재생성 예약 작업이 만든 것도 같다), `MEMO_CLASSIFY`(정리 실패 저장물의 메모 자동 분류 ANALYZE 작업. 메모를 쓰거나 고칠 때와 정리 실패 직후에 만든다) |
+| reason | varchar(20) | N | `INITIAL`, `CATEGORY_CHANGED`(재분류), `RETRY`, `AUTO_RETRY`(한 번에 담은 것이 일시적 오류로 실패해 30분 뒤 자동으로 한 번 더 정리. 저장물마다 한 번), `MEMO_CHANGED`(메모를 바꿔 만든 EMBED 작업. 정리 실패 직후 저장된 메모로 만든 것과 벡터 재생성 예약 작업이 만든 것도 같다), `MEMO_CLASSIFY`(정리 실패 저장물의 메모 자동 분류 ANALYZE 작업. 메모를 쓰거나 고칠 때와 정리 실패 직후에 만든다) |
 | status | varchar(20) | N | `PENDING`, `QUEUED`, `RUNNING`, `DONE`, `FAILED` |
 | attempt_count | int | N | 워커가 실행을 시작한 횟수 |
 | last_error_code | varchar(30) | Y | 워커의 자세한 실패 사유. 저장물 `fail_code`보다 자세하다 |
 | last_error_detail | varchar(500) | Y | 로그용. 링크 본문·LLM 응답 원문은 넣지 않음 |
 | status_changed_at | timestamptz | N | 멈춘 작업을 찾는 기준 |
-| created_at | timestamptz | N | |
+| created_at | timestamptz | N | 처리를 요청한 시각. `AUTO_RETRY`는 정리할 때(실패하고 30분 뒤)로 둔다 |
+| started_at | timestamptz | Y | 정리 5분을 세기 시작한 시각. 아직 시작하지 않았으면 NULL. 재시도해도 바꾸지 않고, 이어지는 벡터 작업이 물려받는다. 이 컬럼을 모르는 앱이 시작한 작업은 NULL이라 `created_at`을 쓴다(`ProcessingJob.countedFrom`) |
+| group_id | bigint | Y | 차례를 기다렸다가 함께 처리하는 작업들의 번호. 그 묶음에서 처음 만든 작업의 ID다. 바로 처리하는 작업은 NULL |
 | completed_at | timestamptz | Y | |
 
 #### chat
@@ -619,10 +656,12 @@ erDiagram
 | saved_item | (member_id, created_at) | 일주일 저장 한도. 지운 저장물도 세므로 조건이 없다 (`idx_saved_item_member_created_all`) |
 | saved_item | UNIQUE (image_id) | 이미지 하나는 저장물 하나에만 쓴다 (`uk_saved_item_image`) |
 | saved_item | CHECK 링크 주소 셋이 모두 있고 image_id 가 없거나, 셋이 모두 없고 image_id 가 있음 | 링크와 이미지가 섞인 행을 막는다 (`ck_saved_item_link_or_image`) |
+| import_batch | UNIQUE (member_id, request_id) | 같은 요청을 두 번 담지 않음. 회원의 최근 기록도 이것으로 찾는다 (`uk_import_batch_member_request`) |
+| import_batch | UNIQUE (member_id) WHERE finished_at IS NULL | 정리가 끝나지 않은 것은 회원마다 하나 (`uk_import_batch_member_unfinished`) |
 | item_image | (member_id, content_hash) | 회원이 담은 같은 이미지 찾기 |
 | saved_item_keyword | UNIQUE (saved_item_id, keyword) | 주제어 중복 방지 |
 | saved_item_embedding | (member_id) | 회원 범위 유사도 계산. 벡터 인덱스 없음 |
-| processing_job | (status, status_changed_at) WHERE status IN ('PENDING','QUEUED','RUNNING') | 멈춘 작업 재발행 |
+| processing_job | (status, status_changed_at) WHERE status IN ('PENDING','QUEUED','RUNNING') | 멈춘 작업 재발행, 차례를 기다리는 작업 찾기 |
 | processing_job | (saved_item_id, created_at DESC) | 저장물의 최근 작업, 진행 중 작업 확인 |
 | processing_job | UNIQUE (saved_item_id) WHERE job_type = 'ANALYZE' AND status IN ('PENDING','QUEUED','RUNNING') | 저장물당 진행 중인 ANALYZE 작업은 하나. 다시 정리 · 재분류 요청이 동시에 와도 작업이 둘 생기지 않음 (`uk_processing_job_active_analyze`) |
 | processing_job | UNIQUE (saved_item_id) WHERE job_type = 'EMBED' AND status IN ('PENDING','QUEUED') | 저장물당 대기 중인 EMBED 작업은 하나. 실행 중인 작업은 묶지 않는다 (`uk_processing_job_pending_embed`) |
@@ -671,14 +710,14 @@ stateDiagram-v2
 
 | # | 전이 | 누가 | WHERE 조건 | 함께 바꾸는 것 |
 | --- | --- | --- | --- | --- |
-| 1 | 없음 → PENDING | 저장 · 다시 정리 · 재분류 요청 API, 메모 쓰기(EMBED), 외부 AI 전송 다시 동의와 철회로 건너뛴 분석 · 임베딩 작업의 완료(정리 전 저장물 이어 가기), 처음 정리 · 다시 정리의 최종 실패 후처리와 정리 5분 마감 예약 작업(메모 자동 분류 ANALYZE · 메모 EMBED, 아래 '정리 실패 직후 메모 자동 분류'), 마감이 지난 다시 정리를 끝낸 EMBED의 완료(메모 자동 분류 ANALYZE), 정리 전에 멈춘 저장물 이어 가기 예약 작업(ANALYZE), 벡터 재생성 예약 작업(EMBED) | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409. 다시 동의 이어 가기와 건너뛴 작업 완료 때의 다시 넣기는 저장물을 바꾸지 않고 작업만 넣으며, 삽입되지 않으면 409 없이 넘어간다(진행 중인 작업이 마무리한다). EMBED는 이 인덱스 대상이 아님. 메모 쓰기는 대기 중(PENDING·QUEUED)인 EMBED 작업이 있으면 새로 만들지 않고 200이다. 그 작업이 실행될 때 최신 메모를 읽는다 | 저장물과 한 트랜잭션. 다시 동의 때의 이어 가기는 저장물을 바꾸지 않고 작업만 따로 넣는다(저장소가 작업마다 커밋). 철회로 건너뛴 작업의 완료 때는 그 작업의 완료 트랜잭션에서, 그사이 다시 동의했으면 저장물 상태는 그대로 두고 같은 일을 다시 넣고, 아니면 처음 정리 · 다시 정리 흐름의 저장물을 정리 전으로 둔다. 최종 실패 후처리는 작업을 하나씩 따로 커밋하고, 정리 실패 변경도 그 뒤 따로 커밋한다 |
-| 2 | PENDING → QUEUED | 발행자(커밋 후) | `status = 'PENDING'` | 재발행(8)은 거꾸로 QUEUED로 먼저 바꾼 뒤 발행하므로, 그 발행이 실패하면 메시지 없이 QUEUED로 남는다. N분 뒤 재발행이 다시 잡는다 |
-| 3 | PENDING·QUEUED → RUNNING | 워커(메시지 수신) | `status IN ('PENDING','QUEUED')` 또는 `status = 'RUNNING' AND status_changed_at < 앱 시계의 지금 - 가시성 제한 시간` | `attempt_count + 1`, 워커는 올린 값을 자기 차례 번호로 기억. INITIAL·RETRY ANALYZE면 정리 전(`PENDING`) 저장물만 `process_status = PROCESSING`(따로 커밋, 조건부 UPDATE). 실행 중에 정리 5분 마감으로 정리 실패가 된 저장물은 되돌리지 않는다. 카테고리가 있는 정리 실패 저장물의 RETRY는 바꾸지 않는다(`FAILED` 그대로). 외부 AI 로 보낼 수 없는 회원이면 바꾸지 않고, 실행할 때 동의를 통과하면 그때 바꾼다 |
+| 1 | 없음 → PENDING | 저장 · 한 번에 담기 · 다시 정리 · 모두 다시 정리 · 재분류 요청 API, 메모 쓰기(EMBED), 외부 AI 전송 다시 동의와 철회로 건너뛴 분석 · 임베딩 작업의 완료(정리 전 저장물 이어 가기), 처음 정리 · 다시 정리의 최종 실패 후처리와 정리 5분 마감 예약 작업(메모 자동 분류 ANALYZE · 메모 EMBED, 아래 '정리 실패 직후 메모 자동 분류'), 마감이 지난 다시 정리를 끝낸 EMBED의 완료(메모 자동 분류 ANALYZE), 정리 전에 멈춘 저장물 이어 가기 예약 작업(ANALYZE), 벡터 재생성 예약 작업(EMBED) | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409(한 번에 담기 · 모두 다시 정리는 그 저장물만 뺀다). 다시 동의 이어 가기와 건너뛴 작업 완료 때의 다시 넣기는 저장물을 바꾸지 않고 작업만 넣으며, 삽입되지 않으면 409 없이 넘어간다(진행 중인 작업이 마무리한다). EMBED는 이 인덱스 대상이 아님. 메모 쓰기는 대기 중(PENDING·QUEUED)인 EMBED 작업이 있으면 새로 만들지 않고 200이다. 그 작업이 실행될 때 최신 메모를 읽는다 | 저장물과 한 트랜잭션. 다시 동의 때의 이어 가기는 저장물을 바꾸지 않고 작업만 따로 넣는다(저장소가 작업마다 커밋). 철회로 건너뛴 작업의 완료 때는 그 작업의 완료 트랜잭션에서, 그사이 다시 동의했으면 저장물 상태는 그대로 두고 같은 일을 다시 넣고, 아니면 처음 정리 · 다시 정리 흐름의 저장물을 정리 전으로 둔다. 최종 실패 후처리는 작업을 하나씩 따로 커밋하고, 정리 실패 변경도 그 뒤 따로 커밋한다 |
+| 2 | PENDING → QUEUED | 발행자(커밋 후. 차례를 기다리는 작업은 예약 작업, 아래 '차례를 기다리는 작업') | `status = 'PENDING'` | 재발행(8)은 거꾸로 QUEUED로 먼저 바꾼 뒤 발행하므로, 그 발행이 실패하면 메시지 없이 QUEUED로 남는다. N분 뒤 재발행이 다시 잡는다 |
+| 3 | PENDING·QUEUED → RUNNING | 워커(메시지 수신) | `status IN ('PENDING','QUEUED')` 또는 `status = 'RUNNING' AND status_changed_at < 앱 시계의 지금 - 가시성 제한 시간` | `attempt_count + 1`, 워커는 올린 값을 자기 차례 번호로 기억. `started_at`이 비었으면 지금으로 채우고, 묶음의 작업이면 아직 시작하지 않은 같은 묶음의 작업에도 채운다. INITIAL·RETRY·AUTO_RETRY ANALYZE면 정리 전(`PENDING`) 저장물만 `process_status = PROCESSING`(따로 커밋, 조건부 UPDATE). 실행 중에 정리 5분 마감으로 정리 실패가 된 저장물은 되돌리지 않는다. 카테고리가 있는 정리 실패 저장물의 RETRY는 바꾸지 않는다(`FAILED` 그대로). 외부 AI 로 보낼 수 없는 회원이면 바꾸지 않고, 실행할 때 동의를 통과하면 그때 바꾼다 |
 | 4 | RUNNING → DONE | 워커 | `status = 'RUNNING' AND attempt_count = 내 차례 번호` | 한 트랜잭션으로: ANALYZE면 분석 결과 · 주제어 저장과 EMBED 작업 생성(커밋 뒤 발행). 재분류 대상이 아니게 된 저장물의 재분류 ANALYZE는 아무것도 저장하지 않고 끝난다. EMBED면 벡터 저장과, 저장물이 `PROCESSING`이고 이 EMBED가 정리를 마무리하면 `process_status = DONE`. 카테고리가 있는 정리 실패 저장물은 `FAILED`여도 RETRY EMBED가 마무리하고, 대기 중인 메모 변경 EMBED에 막혀 RETRY EMBED가 생기지 않았을 수 있어 가장 최근 ANALYZE가 끝난(DONE) RETRY면 다른 EMBED도 마무리한다(`fail_code`도 비운다). 그래서 다시 정리의 EMBED가 실패한 뒤 메모를 고쳐 벡터가 만들어지면 정리 완료가 된다. 실패 직후나 메모를 고칠 때 메모 자동 분류가 시작됐으면 가장 최근 ANALYZE가 그 분류라 마무리하지 않고 정리 실패로 남는다. 다시 정리를 요청하고 5분(아래 정리 5분 마감) 안에 만든 벡터 작업이 5분이 지나 끝나면 정리 실패(`TEMPORARY`)로 끝난다. INITIAL·RETRY EMBED는 마무리하고, 메모 변경 · 재분류 EMBED는 같은 저장물에 진행 중인 ANALYZE가 없을 때만 마무리한다(있으면 그 작업이 정한다. 없으면 정리의 EMBED가 대기 중인 이 EMBED에 막혀 생기지 않은 것이다). 처음 정리는 벡터가 저장된 순간 완료이고, 벡터를 만들 재료(요약 · 메모)가 없으면 벡터 없이 완료다. 결과를 저장할 때 잠그고 다시 읽은 저장물에 요약도 메모도 없으면 남아 있는 벡터를 지운다. 요약이나 메모가 있는데 벡터를 만든 것과 다르면 벡터를 저장하지 않고 `process_status`도 바꾸지 않는다(그 변경이 만든 EMBED가 저장하고 마무리한다). 외부 AI 로 보낼 수 없어 건너뛴 작업이면 결과 대신 다시 넣기 또는 정리 전으로 두기를 하고, 요약도 메모도 없는 저장물의 벡터는 이때도 지운다(아래 비동기 처리 흐름) |
 | 5 | RUNNING → QUEUED | 워커(재시도할 수 있는 실패, 상한 미만) | 4와 같음 | 메시지를 지우지 않고 재시도 대기(`job.retry-delay`, 기본 15초) 뒤에 다시 받도록 SQS에 알린다(`JobQueue.retryLater`). 알리지 못하면 가시성 제한 시간 뒤 재전송 |
-| 6 | RUNNING → FAILED | 워커(재시도 불가 실패, 또는 attempt_count 상한) | 4와 같음 | 메시지 삭제. INITIAL·RETRY ANALYZE이거나, 4의 기준으로 정리를 마무리하는 EMBED면 저장물 `process_status = FAILED`, `fail_code`(따로 커밋). 카테고리가 없으면 같은 UPDATE에서 AI가 고른 기타로 두고 `version`을 올린다(`SavedItemRepository.failProcessing`, 정리 5분 마감도 같다). 그래서 이 앱이 정리 실패로 끝낸 저장물은 모두 컬렉션에 들어간다(PRD PROCESS-02). 카테고리가 있는 정리 실패 저장물의 다시 정리는 `FAILED` 그대로 `fail_code`만 새 결과로 바뀐다. 다시 정리를 요청한 뒤 철회해 끝난 작업(`RETRY_WITHDRAWN`)은 저장물을 바꾸지 않는다. 원인이 없는 글 · 볼 수 없는 글이면 `ACCESS_DENIED`, LLM 사용량 상한이면 `DAILY_LIMIT`, 그 밖은 `TEMPORARY`. 저장물이 지워졌으면(`ITEM_DELETED`) 바꾸지 않는다 |
+| 6 | RUNNING → FAILED | 워커(재시도 불가 실패, 또는 attempt_count 상한) | 4와 같음 | 메시지 삭제. INITIAL·RETRY·AUTO_RETRY ANALYZE이거나, 4의 기준으로 정리를 마무리하는 EMBED면 저장물 `process_status = FAILED`, `fail_code`(따로 커밋). 카테고리가 없으면 같은 UPDATE에서 AI가 고른 기타로 두고 `version`을 올린다(`SavedItemRepository.failProcessing`, 정리 5분 마감도 같다). 그래서 이 앱이 정리 실패로 끝낸 저장물은 모두 컬렉션에 들어간다(PRD PROCESS-02). 카테고리가 있는 정리 실패 저장물의 다시 정리는 `FAILED` 그대로 `fail_code`만 새 결과로 바뀐다. 다시 정리를 요청한 뒤 철회해 끝난 작업(`RETRY_WITHDRAWN`)은 저장물을 바꾸지 않는다. 원인이 없는 글 · 볼 수 없는 글이면 `ACCESS_DENIED`, LLM 사용량 상한이면 `DAILY_LIMIT`, 그 밖은 `TEMPORARY`. 저장물이 지워졌으면(`ITEM_DELETED`) 바꾸지 않는다 |
 | 7 | PENDING·QUEUED·RUNNING → FAILED | 재분류 요청 API(S-9), 메모 쓰기(S-6), 다시 정리 API(I-3), 정리 5분 마감 예약 작업 | `status NOT IN ('DONE','FAILED')` | DLQ로 간 메시지는 앱이 처리하지 않는다(사람이 콘솔에서 본다). S-9는 재분류 중이 아닌 남은 재분류 작업(철회 · 5분 초과)을 끝내고, 0건이면(그사이 워커가 끝냄) 저장물을 다시 읽어 재분류 대상(`SavedItem.canReclassify`)이 아니게 됐을 때만 409. 5분 초과로 끝냈으면 워커의 실패 처리를 거치지 않으므로 그 자리에서 같은 조건부 UPDATE로 카테고리를 기타로 둔다. S-6은 진행 중인 메모 자동 분류 작업을 `MEMO_CLASSIFY_SUPERSEDED`로 끝내고 새 메모로 다시 만든다. 0건이면 그대로 새로 만든다. I-3도 진행 중인 메모 자동 분류 작업을 같은 코드로 끝낸다. I-3은 카테고리가 있는 정리 실패 저장물에 철회로 결과 없이 끝날 다시 정리 작업(정리 · 벡터)이 남아 있으면 `RETRY_WITHDRAWN`으로, 요청하고 5분이 지난 다시 정리 작업이 남아 있으면 `PROCESSING_TIME_LIMIT`으로 끝내고 받는다. 정리 5분 마감 예약 작업은 남은 처음 정리 · 다시 정리 작업(정리 · 벡터)을 `PROCESSING_TIME_LIMIT`으로 끝내고 같은 트랜잭션에서 저장물을 정리 실패(`TEMPORARY`)로 바꾼다(아래 정리 5분 마감) |
-| 8 | PENDING·QUEUED → QUEUED 재발행, RUNNING은 상태 그대로 재발행 | 스케줄러 | 대상: PENDING·QUEUED가 N분 넘게 그대로, 또는 RUNNING이 가시성 제한 시간 넘게 그대로. 오래된 순으로 묶음 크기만큼. PENDING·QUEUED는 `status IN ('PENDING','QUEUED') AND status_changed_at < :queuedBefore`(앱 시계의 지금 − N분)로 UPDATE하고 갱신한 작업만 발행한다. RUNNING은 UPDATE 없이 발행한다 | PENDING·QUEUED는 `status_changed_at`을 앱 시계의 지금으로. 여러 스케줄러가 겹쳐도 하나만 발행하고, 다음 N분 동안 다시 대상이 되지 않아 PENDING·QUEUED끼리는 뒤의 작업이 묶음에 들어온다. 멈춘 RUNNING은 시각을 두므로, 그것이 묶음 크기만큼 쌓이면 워커가 다시 잡아 시각을 올릴 때까지 그 뒤의 작업은 밀린다. RUNNING의 시각을 올리면 3번 조건을 넘지 못해 다시 발행한 메시지로 실행을 잡지 못하므로 그대로 둔다. 메시지가 중복돼도 3번 조건이 하나만 통과시킴 |
+| 8 | PENDING·QUEUED → QUEUED 재발행, RUNNING은 상태 그대로 재발행 | 스케줄러 | 대상: PENDING·QUEUED가 N분 넘게 그대로(차례를 기다리는 PENDING 작업은 뺀다), 또는 RUNNING이 가시성 제한 시간 넘게 그대로. 오래된 순으로 묶음 크기만큼. PENDING·QUEUED는 `status IN ('PENDING','QUEUED') AND status_changed_at < :queuedBefore`(앱 시계의 지금 − N분)로 UPDATE하고 갱신한 작업만 발행한다. RUNNING은 UPDATE 없이 발행한다 | PENDING·QUEUED는 `status_changed_at`을 앱 시계의 지금으로. 여러 스케줄러가 겹쳐도 하나만 발행하고, 다음 N분 동안 다시 대상이 되지 않아 PENDING·QUEUED끼리는 뒤의 작업이 묶음에 들어온다. 멈춘 RUNNING은 시각을 두므로, 그것이 묶음 크기만큼 쌓이면 워커가 다시 잡아 시각을 올릴 때까지 그 뒤의 작업은 밀린다. RUNNING의 시각을 올리면 3번 조건을 넘지 못해 다시 발행한 메시지로 실행을 잡지 못하므로 그대로 둔다. 메시지가 중복돼도 3번 조건이 하나만 통과시킴 |
 
 - 받은 메시지의 작업이 DONE·FAILED면 아무것도 하지 않고 메시지를 지운다. 저장물이 삭제돼 있으면 작업을 FAILED(`ITEM_DELETED`)로 끝낸다.
 - 실패 판정의 기준은 DB `attempt_count`다. 재발행된 메시지는 SQS 수신 횟수가 0부터 다시 시작한다. SQS 최대 수신 횟수는 DB 상한보다 크게 두고, DLQ는 알람용 안전망이다.
@@ -687,8 +726,15 @@ stateDiagram-v2
 - 카테고리 직접 고르기는 `process_status`가 DONE · FAILED일 때만 허용한다(정리 전 · 정리 중이면 409). 처리 작업을 만들지 않는다. UPDATE는 `category` · `category_source = USER`를 바꾸고 `category_data`를 비우고 `version`을 올린다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다(아래 `version` 규칙).
 - 다시 정리 API(I-3)는 `process_status`가 FAILED이고 진행 중인 처음 정리 · 다시 정리 ANALYZE 작업이 없을 때만 허용한다(아니면 409). 메모 자동 분류(`MEMO_CLASSIFY`) 중이면 그 작업을 끝내고(`MEMO_CLASSIFY_SUPERSEDED`) 받는다. 정리 작업은 저장물마다 하나만 진행하기 때문이다(정리 작업 유일 인덱스). 끝낸 메모 자동 분류는 이어 가지 않아, 고친 메모로 다시 분류하려면 메모를 다시 고친다. 원문 접근 제한(`ACCESS_DENIED`)과 정리 한도로 실패한 날(`DAILY_LIMIT`)도 409다. 정리에 실패하면 기타라도 카테고리가 있어 아래 '카테고리가 있는 정리 실패 저장물'로 다시 정리한다. 카테고리가 없는 정리 실패는 배포하는 동안이나 앱을 되돌린 동안 옛 앱이 만든 것뿐이고, 받아들이면 한 트랜잭션에서 저장물을 정리 전(PENDING)으로 되돌리고 `fail_code`를 비운 뒤(`version` · 카테고리 · 메모는 그대로) ANALYZE · `RETRY` 작업을 넣는다. 수집부터 처음부터 다시 한다. 벡터 만들기만 실패했고 카테고리가 AI가 고른 기타가 아니면 벡터만 다시 만든다(아래).
 - 카테고리가 있는 정리 실패 저장물(`SavedItem.keepsCollectionOnRetry`)은 다시 정리를 받아도 정리 전으로 되돌리지 않고 `FAILED` · `fail_code` 그대로 작업만 넣는다. 컬렉션에 남고 정리 상태 목록에는 나오지 않는다(spec `be/api-import.md` I-3). 워커는 실행할 때의 저장물로 이 경우를 알아본다. 정리 중으로 바꾸지 않고, 원문 결과(제목 · 요약 · 주제어)를 저장한다. 카테고리 · 출처 · 카테고리 정보는 AI가 고른 기타일 때만(`SavedItem.hasReclassifiableCategory`, 정리 실패로 된 기타와 메모 자동 분류의 기타) 새로 찾은 것으로 바꾸고, 기타가 아닌 카테고리와 직접 고른 카테고리는 그대로 둔다. 분류할 내용이 없으면 기타로 남는다. 벡터 만들기만 실패한 저장물(바로 앞의 처음 정리 · 다시 정리 ANALYZE 작업이 `DONE`, `findProcessingAnalyzeBefore`)은 원문 결과가 이미 있으므로 수집 · 분석을 건너뛰고 RETRY EMBED만 만든다. AI가 고른 기타는 여기서 빼고 처음부터 다시 정리한다. 새 카테고리를 찾아야 하기 때문이다. 이때도 RETRY ANALYZE 작업은 만들어, 하루 횟수 · 요청 시각 · 5분 마감이 그대로다. 성공하면 RETRY EMBED가 `DONE`으로 바꾼다. 분석이 실패하면 `fail_code`만 바뀐다. 분석이 끝난 뒤 벡터가 실패하면 앞 단계가 저장한 원문 결과와 새 카테고리는 남고 정리 실패다. 다시 정리하는 중(`RetryProgress`)은 다시 정리가 이어지는 중이고 그 요청부터 외부 AI 전송 동의를 줄곧 유지한 것이다(PRD 4-1 '정리 실패 · 카테고리 있음'의 버튼 로딩). 이어지는 중은 진행 중인 RETRY 작업(ANALYZE · EMBED, `findActiveRetry`)이 있거나, 가장 최근 정리 작업이 끝난 RETRY ANALYZE이고 진행 중인 EMBED가 있는 것이다(`existsActiveEmbed`). 뒤의 경우는 RETRY EMBED가 대기 중인 메모 벡터 작업에 막혀 생기지 않고 그 작업이 다시 정리를 마무리하는 때다(`embedFinishesProcessing`). 이렇게 마무리하는 메모 벡터 작업도 그 다시 정리를 요청한 뒤 동의를 줄곧 유지했을 때만 정리 완료 · 실패 원인을 바꾼다. 다시 정리하는 중이면 메모를 고쳐도 메모 자동 분류를 만들지 않는다(가장 최근 정리 작업이 메모 자동 분류가 되면 메모 벡터 작업이 다시 정리를 마무리하지 못한다). 상세 `retry=IN_PROGRESS`, 카드 `retryable=false`, I-3 409가 이 기준을 쓴다. 상태를 따로 저장하지 않고 처리 작업으로 정한다. 철회했으면 다시 동의했어도 다시 정리하는 중이 아니고, 워커도 실행할 때와 결과를 저장하기 전에 같은 기준으로 보고 결과 없이 끝낸다(`RETRY_WITHDRAWN`, 다시 시도하지 않음). 이어 가지 않으며 쓴 횟수는 그대로다(PRD COMMON-03). 벡터 단계에서 철회하면 앞 단계가 저장한 원문 결과와 새 카테고리는 남는다. 철회 뒤 다시 동의하고 I-3을 부르면 남은 작업을 끝내고 받는다.
-- **정리 5분 마감**(spec `be/api-import.md` 2절): 처음 정리 · 다시 정리는 요청하고 5분(`item.processing-deadline`, `ProcessingDeadline`) 안에 정리 완료가 되지 않으면 정리 실패(`TEMPORARY`)다. 5분은 정리를 마지막으로 요청했거나 이어 간 때(정리 상태 카드의 `requestedAt`, 카테고리가 있는 정리 실패 저장물은 `RetryProgress`의 요청 시각)부터 잰다. 큐 대기와 벡터 단계도 5분에 든다. 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)은 마감에 걸리지 않고, 다시 동의하면 마지막 동의 시각(`Member.aiTransferAllowedSince`)부터 다시 잰다. 자동 재시도는 시도 3번이고, 재시도 대기(`job.retry-delay`)는 15초라 시도마다 응답 제한 시간을 다 써도 3번이 5분 안에 끝난다. 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다([deployment.md](deployment.md) `JOB_RETRY_DELAY`). 마감은 예약 작업(`ProcessingDeadlineScheduler`, 5초)이 한다. 후보는 정리 중 저장물과 5분 전에 요청한 진행 중인 정리 · 벡터 작업이 있는 저장물이다. 처음 정리 · 다시 정리의 벡터 작업은 정리가 끝날 때 만들어지므로, 카드의 `requestedAt`과 같은 때로 잰다. 끝난 처음 정리 · 다시 정리를 이어받은 메모 변경 · 재분류 벡터 작업은 그 정리 작업을 만든 때로 잰다. 그 정리 뒤 먼저 끝난 벡터 작업이 있으면 이어받은 것으로 보지 않고 만든 때로 잰다(이유와 한계는 `findSavedItemIdsWithActiveProcessing` KDoc). 저장물마다 한 트랜잭션에서 남은 처음 정리 · 다시 정리 작업(정리 · 벡터)을 `PROCESSING_TIME_LIMIT`으로 끝내고(작업 행 → 저장물 행 순서로 잠근다) 정리 완료가 아니면 정리 실패로 바꾼다. 카테고리가 없으면 다른 정리 실패처럼 AI가 고른 기타로 두고, 메모가 있고 카테고리가 AI가 고른 기타면 메모 자동 분류를 시작한다(아래 '정리 실패 직후 메모 자동 분류'). 끝낸 작업의 늦은 결과는 차례 번호 조건(`JobCompletionService.complete`)에 걸려 저장되지 않고, 실행 중이던 정리 작업도 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다(상태 전이 표 3번). 워커는 이 밖에는 마감을 보지 않아, 5분이 지나고 예약 작업이 돌기 전(최대 5초)에 끝난 정리 중 저장물의 결과는 저장된다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 대신 벡터 작업은 정리 실패 저장물의 다시 정리를 요청하고 5분이 지났으면 벡터만 저장하고, 성공하든 실패하든 정리 완료가 아니라 정리 실패(`TEMPORARY`)로 끝낸다(`EmbedJobHandler`). 메모 변경 · 재분류의 벡터 작업은 마감 전에 만들어진 것만 이렇게 끝낸다. 마감 뒤에 메모를 고쳐 만든 벡터 작업은 새 요청이라 정리 완료로 되살린다. 다시 정리를 넘겨받은 메모 벡터 작업이나 예약 작업과 엇갈려 새로 생긴 다시 정리 벡터 작업이 마감으로 정리 실패가 된 저장물을 나중에 정리 완료로 바꾸지 않게 하고, 예약 작업보다 먼저 끝나 예약 작업이 다시 보지 않게 된 저장물이 예전 실패 원인에 남지 않게 하려는 것이다. 정리 전 저장물은 진행 중인 정리 작업이 있을 때만(없으면 철회로 멈췄거나 이어 가기 예약 작업을 기다리는 것), 카테고리가 있는 정리 실패 저장물은 다시 정리하는 중일 때만 대상이고, 뒤의 경우는 실패 원인만 `TEMPORARY`로 바뀌고 컬렉션에 남는다. 상세 · 카드의 다시 정리하는 중(`isRetryInProgress`)도 5분이 지나면 아니다. 화면이 5초마다 정리 상태를 읽으므로 예약 작업도 5초 간격이다. 끝낸 저장물은 로그(`정리 5분 마감으로 끝낸다`)에 저장물 번호 · 플랫폼 · 단계만 남긴다.
-- 하루 다시 정리 수는 그 회원의 저장물에 한국 시간 오늘 만든 다시 정리(ANALYZE · `RETRY`) 작업 수다. 받아들인 요청만 세고, 지운 저장물의 작업도 센다. 워커의 자동 재시도는 같은 작업을 다시 시도하고, 다시 동의 이어 가기와 정리 전에 멈춘 저장물 이어 가기(예약 작업)는 처음 정리(INITIAL)로 넣으므로 세지 않는다.
+- **정리 5분 마감**(spec `be/api-import.md` 2절): 처음 정리 · 다시 정리는 시작하고 5분(`item.processing-deadline`, `ProcessingDeadline`) 안에 정리 완료가 되지 않거나, 요청하고 1시간(`item.processing-start-deadline`) 안에 시작하지 못하면 정리 실패(`TEMPORARY`)다. 5분은 작업의 `started_at`부터 잰다. 묶음은 그 묶음에서 하나가 처음 시작한 때다. 재시도와 벡터 단계는 5분에 들고, 시작하기 전에 기다린 시간은 들지 않는다. 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)은 마감에 걸리지 않고, 다시 동의하면 마지막 동의 시각(`Member.aiTransferAllowedSince`)부터 5분과 1시간을 다시 잰다. 자동 재시도는 시도 3번이고, 재시도 대기(`job.retry-delay`)는 15초라 시도마다 응답 제한 시간을 다 써도 3번이 5분 안에 끝난다. 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다([deployment.md](deployment.md) `JOB_RETRY_DELAY`). 마감은 예약 작업(`ProcessingDeadlineScheduler`, 5초)이 한다. 후보는 정리 중 저장물과, 진행 중인 정리 · 벡터 작업이 5분 전에 시작했거나 시작하지 못하고 1시간이 된 저장물이다. 처음 정리 · 다시 정리의 벡터 작업은 정리 작업의 시작 시각을 물려받는다. 끝난 처음 정리 · 다시 정리를 이어받은 메모 변경 · 재분류 벡터 작업은 그 정리 작업을 시작한 때로 잰다. 그 정리 뒤 먼저 끝난 벡터 작업이 있으면 이어받은 것으로 보지 않고 만든 때로 잰다(이유와 한계는 `findSavedItemIdsWithActiveProcessing` KDoc). 저장물마다 한 트랜잭션에서 남은 처음 정리 · 다시 정리 작업(정리 · 벡터)을 `PROCESSING_TIME_LIMIT`으로 끝내고(작업 행 → 저장물 행 순서로 잠근다) 정리 완료가 아니면 정리 실패로 바꾼다. 카테고리가 없으면 다른 정리 실패처럼 AI가 고른 기타로 두고, 메모가 있고 카테고리가 AI가 고른 기타면 메모 자동 분류를 시작한다(아래 '정리 실패 직후 메모 자동 분류'). 끝낸 작업의 늦은 결과는 차례 번호 조건(`JobCompletionService.complete`)에 걸려 저장되지 않고, 실행 중이던 정리 작업도 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다(상태 전이 표 3번). 워커는 이 밖에는 마감을 보지 않아, 5분이 지나고 예약 작업이 돌기 전(최대 5초)에 끝난 정리 중 저장물의 결과는 저장된다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 대신 벡터 작업은 정리 실패 저장물의 다시 정리가 마감을 지났으면 벡터만 저장하고, 성공하든 실패하든 정리 완료가 아니라 정리 실패(`TEMPORARY`)로 끝낸다(`EmbedJobHandler`). 메모 변경 · 재분류의 벡터 작업은 마감 전에 만들어진 것만 이렇게 끝낸다. 마감 뒤에 메모를 고쳐 만든 벡터 작업은 새 요청이라 정리 완료로 되살린다. 다시 정리를 넘겨받은 메모 벡터 작업이나 예약 작업과 엇갈려 새로 생긴 다시 정리 벡터 작업이 마감으로 정리 실패가 된 저장물을 나중에 정리 완료로 바꾸지 않게 하고, 예약 작업보다 먼저 끝나 예약 작업이 다시 보지 않게 된 저장물이 예전 실패 원인에 남지 않게 하려는 것이다. 정리 전 저장물은 진행 중인 정리 작업이 있을 때만(없으면 철회로 멈췄거나 이어 가기 예약 작업을 기다리는 것), 카테고리가 있는 정리 실패 저장물은 다시 정리하는 중일 때만 대상이고, 뒤의 경우는 실패 원인만 `TEMPORARY`로 바뀌고 컬렉션에 남는다. 상세 · 카드의 다시 정리하는 중(`isRetryInProgress`)도 5분이 지나면 아니다. 화면이 5초마다 정리 상태를 읽으므로 예약 작업도 5초 간격이다. 끝낸 저장물은 로그(`정리 5분 마감으로 끝낸다`)에 저장물 번호 · 플랫폼 · 단계만 남긴다.
+- **차례를 기다리는 작업**: SQS에는 순서가 없어, 수백 개를 한꺼번에 발행하면 하나씩 담은 링크가 그 뒤에서 기다린다. 그래서 한 번에 담기(I-7) · 모두 다시 정리(S-14) · 다시 동의한 뒤 한 번에 담은 것의 이어 가기는 정리 작업을 50개씩 묶어(`group_id`) 만들기만 하고, 예약 작업(`WaitingJobScheduler`, 1초)이 조금씩 발행한다(`ProcessingJobService.publishWaiting`).
+  - 큐와 워커에 한꺼번에 올려 두는 수는 `job.waiting-in-flight`(6)다. 이어진 벡터 작업도 센다. 끝난 만큼 다음 주기에 올린다.
+  - 처리하던 묶음의 작업이 벡터까지 모두 끝나야 다음 묶음으로 넘어간다. 묶음은 회원을 나누지 않고 먼저 만든 것부터다.
+  - 하나씩 요청한 작업이 아직 시작하지 못하고 기다리면 그 주기에는 올리지 않는다. 1분 넘게 기다린 것은 메시지를 잃은 것일 수 있어 보지 않는다. 이미 올린 것은 멈추지 않는다.
+- **자동으로 한 번 더 정리**(PRD IMPORT-03, `core/item/AutoRetry.kt`): 한 번에 담은 저장물의 정리가 일시적 오류(5분 마감 · 1시간 안에 시작하지 못함 포함)로 끝나면, 정리 실패 대신 정리 전(`PENDING`)으로 두고 `AUTO_RETRY` 작업을 만든다. 저장물마다 한 번이고, 한도로 실패한 것과 하나씩 담은 것은 하지 않는다. 다시 정리 횟수에 세지 않는다.
+  - 작업의 `created_at`을 30분 뒤로 두어, 발행할 때와 1시간을 세기 시작하는 때를 컬럼 하나로 정한다. 정리 상태 카드의 `requestedAt`에는 쓰지 않는다. 때가 되면 위 '차례를 기다리는 작업'이 묶음 뒤의 남는 자리에 올린다.
+  - 실패 후처리와 정리 마감이 겹쳐도 하나만 만든다. 늦게 온 쪽도 정리 실패로 바꾸지 않는다.
+- 하루 다시 정리 수는 그 회원의 저장물에 한국 시간 오늘 만든 다시 정리(ANALYZE · `RETRY`) 작업 수다. 모두 다시 정리(S-14)는 요청 하나가 만든 작업의 `created_at`이 같아, `group_id`가 있는 작업은 시각마다 한 번으로 센다. 받아들인 요청만 세고, 지운 저장물의 작업도 센다. 워커의 자동 재시도는 같은 작업을 다시 시도하고, 다시 동의 이어 가기와 정리 전에 멈춘 저장물 이어 가기(예약 작업)는 처음 정리(INITIAL)로 넣으므로 세지 않는다.
 - 정리 한도로 실패한 날은 저장물의 마지막으로 LLM 사용량 상한(`last_error_code = LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각(`completed_at`)의 한국 날짜다. 카테고리만 고르는 자동 분류 정리 작업(재분류 · 메모 자동 분류)은 처리 상태 · 실패 원인을 바꾸지 않아 빼고, 그 밖의 작업 종류 · 사유는 보지 않는다. 정리를 마무리하는 작업이면 정리 · 벡터, 처음 정리 · 메모 변경 어느 것이든 저장물을 정리 한도 실패로 만들 수 있기 때문이다. 이 실패는 재시도 없이 전이 6으로 끝난다. 컬럼을 두지 않고 `idx_processing_job_saved_item`을 탄다.
 - 재분류 요청(S-9)은 `process_status`가 DONE이고 AI가 고른 기타인 저장물('링크만' 포함)이면서, 마지막 분류 뒤에 메모를 쓰거나 고친 저장물만 받는다(`SavedItem.canRequestReclassify`, 아니면 409). 마지막 분류 시각은 저장물의 가장 최근 정리(ANALYZE) 작업(가장 나중에 만든 작업. 생성 시각은 요청을 받은 시각이라 동시에 온 요청에서는 순서가 뒤집힐 수 있어 ID로 고른다)이 끝난 시각이고, 진행 중이면 요청하고 5분이 되는 시각이다(`ReclassifyTimeLimit.lastClassifiedAt`). 자동 분류(재분류 · 메모 자동 분류)는 요청하고 5분이 되면 끝난 것이라, 워커가 그 뒤에 실패로 끝내도 요청 + 5분을 넘기지 않는다. 늦게 끝난 작업이 그사이 고친 메모를 "고치지 않음"으로 만들지 않게 하려는 것이다. 동의 철회로 결과 없이 끝난 자동 분류는 분류로 세지 않는다. 그 요청을 받을 때 이미 앞 분류 뒤에 쓴 메모가 있었기 때문이다. 메모를 지운 것은 고친 것이 아니다(`memo_written_at`을 바꾸지 않음). 재분류 작업은 ANALYZE · `CATEGORY_CHANGED`이고, 이 사유의 작업은 재분류 요청만 만든다. INITIAL · RETRY가 아니라 화면 상태를 바꾸지 않아, 재분류 중에도 `process_status`는 DONE이다. 분석이 끝나면 다른 ANALYZE처럼 EMBED 작업이 이어진다. 분류할 재료가 없으면(분석기를 부르지 않음) 지금 카테고리를 그대로 둔다. 재분류 작업은 실행할 때 저장물이 아직 재분류 대상인지 다시 보고, 그사이 카테고리를 직접 골랐으면 수집 · 분석 없이 아무것도 저장하지 않고 끝낸다(재분류 결과를 버림). 결과 저장 때 `version`이 어긋나 다시 실행되는 때도 같다.
 - 재분류 중인지는 저장물에 진행 중(PENDING · QUEUED · RUNNING)인 재분류 작업이 있고 저장물이 아직 재분류 대상인지로 본다. 카테고리를 직접 골랐으면 작업이 남아 있어도 재분류 중이 아니다. 요청부터 끝날 때까지 외부 AI 전송 동의를 유지하지 않은 회원의 작업(`ReclassifyTimeLimit.endsByWithdrawal`, `Member.keptAiTransferConsent`)과, 요청하고 5분(`ReclassifyTimeLimit`)이 지난 작업도 재분류 중이 아니다. 앞의 것은 결과 없이 끝날 작업이고(다시 동의해도 이어 가지 않음), 뒤의 것은 끝난 재분류(분류 중 오류)다. 철회를 먼저 본다. 끝날 때는 5분이 지났으면 5분이 되는 시각, 아니면 지금이다. 5분이 지난 뒤의 철회는 이미 끝난 재분류를 바꾸지 않는다. 상세(S-3)와 정리 상태 카드가 같은 기준(`ReclassifyProgress`)을 쓴다. 컬럼을 두지 않는다. 진행 중인 자동 분류 작업 조회(재분류 · 메모 자동 분류)는 `uk_processing_job_active_analyze`를, 상세의 가장 최근 정리 작업 조회(끝난 작업 포함)는 `idx_processing_job_saved_item`을 탄다. 하루 재분류 수는 그 회원의 저장물에 한국 시간 오늘 만든 재분류 작업(`CATEGORY_CHANGED`) 수다. 받아들인 요청을 세므로 카테고리를 찾았는지, 저장물을 지웠는지와 관계없다. 메모 자동 분류(`MEMO_CLASSIFY`)는 세지 않는다.
@@ -743,7 +789,12 @@ stateDiagram-v2
 - 링크 저장(I-1)은 서비스 둘로 한다. `ItemWriteService`가 한 트랜잭션에서 회원 행을 `for update`로 잠그고, 약관 동의 → 입력값 → 같은 링크 → 일주일 한도 순으로 판정한 뒤 저장물과 첫 정리 작업(ANALYZE · INITIAL)을 넣는다. `ItemService`가 커밋 뒤에 작업을 발행한다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않아 나눴다(`ChatWriteService`와 같은 이유). 발행이 실패해도 저장은 성공이고, 멈춘 작업 재발행이 다시 보낸다.
 - 회원 행을 잠그는 것은 같은 회원의 저장이 동시에 와도 일주일 한도를 넘기지 않기 위해서다. 같은 링크가 동시에 오는 경우는 유일 인덱스(`ON CONFLICT`)로도 막힌다.
 - 이번 주 저장 수는 그 회원이 한국 시간 월요일 00:00부터 만든 링크 저장물 수다. 이미지는 같은 기준으로 따로 센다. 지운 저장물도 센다. 저장할 때의 한도 판정과 남은 한도(I-4)는 `ItemWriteService`의 같은 함수(`linksSavedThisWeek`, `imagesSavedThisWeek`)로 센다. 한도 값은 `item.limit.*`(application.yml)이다.
-- 이미 담은 링크 확인(I-6)은 링크 저장(I-1)과 같은 `SaveInput.extractUrl` · `SavedLink.of`로 링크마다 URL 해시를 만들고, 저장한 링크를 쿼리 한 번(`SavedItemRepository.findActiveUrlHashes`)으로 찾는다. `linkKey`는 이 해시다. 받은 주소는 저장하지 않고 로그에도 남기지 않는다. 링크 수는 본문을 읽으면서 세고, 1,000개를 넘으면 나머지를 읽지 않고 거절한다(`LinkUrlsDeserializer`). 다 읽고 나서 세면 짧은 글자로 채운 본문에 앱 메모리가 바닥난다. 본문 크기는 앱이 막지 않는다. spec의 상한(3MB, 넘으면 413)은 아직 적용하지 않았다.
+- 이미 담은 링크 확인(I-6)은 링크 저장(I-1)과 같은 `SaveInput.extractUrl` · `SavedLink.of`로 링크마다 URL 해시를 만들고, 저장한 링크를 쿼리 한 번(`SavedItemRepository.findActiveUrlHashes`)으로 찾는다. `linkKey`는 이 해시다. 받은 주소는 저장하지 않고 로그에도 남기지 않는다. 링크 수는 본문을 읽으면서 세고, 1,000개를 넘으면 나머지를 읽지 않고 거절한다(`CappedListDeserializer`, I-7도 같다). 다 읽고 나서 세면 짧은 글자로 채운 본문에 앱 메모리가 바닥난다. 본문 크기는 앱이 막지 않는다. spec의 상한(3MB, 넘으면 413)은 아직 적용하지 않았다.
+- 한 번에 담기(I-7)는 `ItemWriteService.saveBatch`가 한 트랜잭션에서 회원 행을 잠그고, 약관 동의 → 형식 → 같은 요청 번호 → 링크 → 모두 겹침 → 앞서 담은 것을 정리하는 중 → 일주일 한도 순으로 판정한 뒤 기록(`import_batch`)과 저장물, 정리 작업을 모두 넣거나 하나도 넣지 않는다. 저장 시각이 모두 같고 목록은 ID 내림차순이라, 저장물은 보낸 순서의 반대로 넣는다. 정리 작업은 보낸 순서로 만든다.
+  - 진행 상황(I-8)의 끝난 개수는 담은 수에서 아직 정리 전 · 정리 중인 것을 뺀 수다. 지운 것과 자동으로 한 번 더 정리하는 것은 끝난 것으로 본다. 0개가 남은 것을 처음 본 요청(I-7 · I-8 · I-9)이 `finished_at`을 남긴다.
+  - 확인이 필요한 정보(S-13)는 `batchId`를 받으면 그때 담은 것만 보고 센다.
+- 모두 다시 정리(S-14)는 확인이 필요한 정보의 RETRY 묶음에서 다시 정리(I-3)와 같은 판정으로 할 수 있는 것만 골라 한 트랜잭션에서 작업을 만든다. 할 수 없는 것은 거절하지 않고 뺀다. 고를 것이 없으면 횟수를 세지 않고 받는다(`acceptedCount` 0).
+- 카드 목록 · 정리 상태 확인의 다시 정리하는 중은 저장물이 몇 개든 처리 작업 조회 세 번으로 정한다(`findRetriesInProgress`). 모두 다시 정리하면 한 번에 수백 개가 다시 정리하는 중이 되고, 화면은 5초마다 읽기 때문이다.
 - 이미지 저장물(I-10 · I-11)은 올리기와 담기를 나눈다. 올리기는 파일만 S3에 두고 `item_image` 행을 만들며, 담기가 저장물을 만든다.
   - 올리기는 행을 먼저 넣고 파일을 올린다. 올리다 실패해도 행이 남아 예약 작업이 치운다. 거꾸로 하면 아무도 모르는 파일이 S3에 남는다.
   - 동시에 올리는 이미지가 쓰는 메모리는 `ImageUploadMemory`가 정해 둔 몫(`item.image.upload-memory`, 160MB) 안에 둔다. 파일을 읽기 전에 크기의 두 배(읽은 내용 + AWS SDK 사본)만큼 자리를 얻고, 없으면 온 순서대로 10초까지 기다린 뒤 503 `IMAGE_RATE_LIMITED`로 답한다. 제한이 없으면 큰 이미지가 몰릴 때 app 힙이 바닥나 로그인 · 채팅까지 실패한다. 장수가 아니라 크기로 나눠 작은 이미지는 많이 함께 올라간다. 기다리는 파일은 임시 폴더에 있어 메모리를 쓰지 않는다.
@@ -977,7 +1028,8 @@ sequenceDiagram
 | 작업 | 시점 |
 | --- | --- |
 | 발행이 빠졌거나 메시지를 잃은 처리 작업, 멈춘 처리 작업 재발행 (`JobRepublishScheduler`) | `job.republish-interval` |
-| 처음 정리 · 다시 정리를 요청하고 5분이 지나도 정리 완료가 아닌 저장물을 정리 실패로 끝냄 (`ProcessingDeadlineScheduler`, 위 정리 5분 마감) | 5초 간격 (`item.processing-deadline-check-interval`) |
+| 차례를 기다리는 정리 작업(한 번에 담기 · 모두 다시 정리 · 자동으로 한 번 더 정리)을 발행 (`WaitingJobScheduler`, 7장 '차례를 기다리는 작업') | 1초 간격 (`job.waiting-publish-interval`) |
+| 처음 정리 · 다시 정리를 시작하고 5분이 지나거나 1시간 안에 시작하지 못한 저장물을 정리 실패로 끝냄 (`ProcessingDeadlineScheduler`, 위 정리 5분 마감) | 5초 간격 (`item.processing-deadline-check-interval`) |
 | 진행 중인 정리 작업 없이 정리 전에 멈춘 저장물에 처음 정리 작업을 다시 넣음 (`ItemRecoveryScheduler`, 위 정리 전에 멈춘 저장물). 한 번에 100개까지 만들고 나머지는 다음에 만든다 | 10분마다 (`item.stalled-item-resume-cron`) |
 | 벡터가 없거나 낡은 정리 완료 저장물의 임베딩 작업을 다시 만듦 (`ItemRecoveryScheduler`, 위 벡터 재생성). 한 번에 100개까지 만들고 나머지는 다음에 만든다 | 1시간마다 (`item.embedding-recreate-cron`) |
 | 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
@@ -989,7 +1041,7 @@ sequenceDiagram
 탈퇴 회원 삭제(`WithdrawnMemberCleanupService`)는 아래를 지킨다.
 
 - 30일은 날짜가 아니라 탈퇴 시각(`withdrawn_at`)부터 잰다. 30일이 지난 뒤 처음 오는 02:30에 지운다. 서버 스냅샷(03:00)과 DB 백업(03:30)보다 먼저 돌아 그날 백업부터 빠진다. 이미 만든 백업에는 백업 보관 기간만큼 남는다.
-- 회원마다 저장물(이미지 파일 · `item_image`, 썸네일 파일 → 처리 작업 → 키워드 · 벡터 → 저장물)과 대화(관련 저장물 → 메시지 → 대화)를 지우고, **회원 행과 로그인 수단은 마지막에** 지운다. 저장물, 대화, 회원은 각각 한 트랜잭션이고, 이미지는 그 전에 한 장씩 지운다.
+- 회원마다 저장물(이미지 파일 · `item_image`, 썸네일 파일 → 처리 작업 → 키워드 · 벡터 → 저장물 → 한 번에 담은 기록)과 대화(관련 저장물 → 메시지 → 대화)를 지우고, **회원 행과 로그인 수단은 마지막에** 지운다. 저장물, 대화, 회원은 각각 한 트랜잭션이고, 이미지는 그 전에 한 장씩 지운다.
 - 중간에 실패하면 회원 행이 남아 다음 날 다시 대상이 된다. 그래서 재시도할 일을 따로 저장하지 않는다. 한 회원이 실패해도 다음 회원을 이어서 지운다. 서버가 그 시각에 떠 있지 않았어도 다음 날 함께 지운다.
 - 탈퇴한 지 33일이 지나도 지우지 못하거나, 지울 회원 목록을 읽지 못하면 경보가 울린다([deployment.md](deployment.md) 7절 "운영 서버 관측").
 - 남기는 것: LLM 사용량(`llm_usage`, 통계), 행동 이벤트(90일 뒤 따로 지움), 탈퇴 사유(회원과 연결하지 않음), 집계 제외 회원(사람이 관리). 회원 데이터를 담는 테이블을 새로 만들면 여기에 넣어 지운다. 빠뜨리면 `WithdrawnMemberCleanupStorageTest`가 실패한다.
@@ -1053,7 +1105,7 @@ sequenceDiagram
 | 컬렉션 · 정리 상태 목록 조건은 저장소 파일 안 상수로 뽑아 `@Query`에서 이음. 첫 페이지와 이어 받기 쿼리는 합치지 않음 | 같은 조건이 여러 쿼리에 글자 그대로 반복돼 하나를 빠뜨리면 목록과 개수 · 현황이 어긋난다. 컬렉션 기준은 처리 상태와 카테고리 둘로 정해져(`SavedItem.isInCollection`) 상태 집합 하나로 옮길 수 없으므로, 조건 전체를 문자열 상수로 둔다. 쿼리를 합치면 커서가 null 인 조건 때문에 실행 계획이 달라질 수 있어 상수로 잇는 데서 멈춘다 |
 | 규칙 표에 있는 판정 · 변환은 두 기능 이상(또는 한 기능의 두 곳 이상)에 있으면 한 곳에 두고 예외를 두지 않음. 표에 없는 것을 모으려면 이 장에 행을 넣고 사람 확인을 받은 뒤 표에 더함. 지금 표: 외부 AI 전송 동의 확인 · 거절(채팅 답변 포함, `MemberConsentService`), 회원 없음 401(`member` 안 한 함수), 외부 연동 오류 변환(`infra/external`의 `ExternalErrors`), 내 저장물 찾기(`core/item` 한 파일), 처리 작업 실패 코드(기능 패키지 한 파일), 처리 작업의 상태 · 사유 분류(`core/job` enum), 컬렉션에 남긴 다시 정리의 동의 확인(`core/item`의 실패 코드 파일), 채팅의 메시지 찾기 · 하루 질문 한도 계산(`core/chat`의 `ChatMessageLookup.kt`). 회원 행을 잠가야 하는 곳(저장 · 재분류 · 다시 정리)은 `MemberConsentService`가 잠그고 거절까지 한 뒤 돌려준 `Member`로 뒤 판정을 함 | 예외를 하나 두면 그 자리부터 기준이 다시 갈린다. 대상을 "같은 판정"이라는 말로만 정하면 여러 파일 · 기능에 흩어진 흔한 조건까지 모으라고 읽혀 이슈 범위를 넘으므로, 대상은 표로 정하고 늘리는 일은 사람이 정한다. 도메인 판정 값과 저장소 파일 안 조건 상수는 따로 정한 규칙(바로 위 두 행)을 따른다. 서비스마다 거절을 만들면 회원 없음과 거절이 서로 다른 코드로 나가거나, 거절 이유를 남기지 않고 403 을 만드는 경로가 생긴다. 재분류 · 다시 정리는 잠가서 읽은 회원으로 철회 이력도 보므로 `Member`를 돌려받아야 한다 |
 | 회원 행이 없을 때의 401은 `member` 기능 안 한 함수(`MemberLookup.kt`)로 만듦 | 같은 판정의 로그 상세 문구가 여러 가지로 갈리면 로그로 찾기 어렵다. 다른 기능에서 회원 없음을 만나는 곳은 동의 확인과 탈퇴다. 동의 확인은 `MemberConsentService`를 거치고, 탈퇴(`auth`)는 동의와 상관없이 되어야 해서 이 함수를 직접 부른다. 토큰 재발급은 없는 회원을 탈퇴한 회원과 묶어 리프레시 토큰 거절(`AUTH_INVALID_REFRESH_TOKEN`)로 답하므로 대상이 아니다 |
-| 처리 작업의 진행 중 상태와 사유 분류(처음 정리 · 다시 정리, 자동 분류)는 `core/job`의 enum(`JobStatus.isActive`, `JobReason.isProcessing` · `isAutoClassify`)에 한 번 둠. JPQL · SQL 문자열과, 쿼리마다 다른 사유 집합은 그대로 직접 적음 | 상태나 사유가 늘 때 같은 분류를 다시 적은 곳 하나를 빠뜨리면 그곳만 다르게 판정한다. 분류가 enum 의 필수 값이라 새 값을 더하면 분류를 정해야 컴파일된다. 쿼리 문자열은 enum 의 분류를 읽을 수 없고, 상태는 부분 인덱스 조건과 글자가 맞아야 인덱스를 타므로 직접 적는다 |
+| 처리 작업의 진행 중 상태와 사유 분류(처음 정리 · 다시 정리 · 자동으로 한 번 더 정리, 자동 분류)는 `core/job`의 enum(`JobStatus.isActive`, `JobReason.isProcessing` · `isAutoClassify`)에 한 번 둠. JPQL · SQL 문자열과, 쿼리마다 다른 사유 집합은 그대로 직접 적음 | 상태나 사유가 늘 때 같은 분류를 다시 적은 곳 하나를 빠뜨리면 그곳만 다르게 판정한다. 분류가 enum 의 필수 값이라 새 값을 더하면 분류를 정해야 컴파일된다. 쿼리 문자열은 enum 의 분류를 읽을 수 없고, 상태는 부분 인덱스 조건과 글자가 맞아야 인덱스를 타므로 직접 적는다 |
 | 지금 대화의 메시지 찾기(읽기 전에 멈춘 답변을 끝냄)와 하루 질문 한도 계산은 `core/chat`의 한 파일(`ChatMessageLookup.kt`)에 두고 `ChatService`와 `ChatWriteService`가 함께 씀 | 두 서비스에 따로 두면 대화 소유 · 멈춘 답변 · 한도 기준을 바꿀 때 하나만 고칠 수 있다. 서비스가 아니라 저장소의 내부 함수로 둔 것은 내 저장물 찾기(`FindMine.kt`)와 같은 방식이고, 함께 쓰는 의존이 저장소와 같은 계정 찾기뿐이기 때문이다. 대화를 잠글지(`lockActive`)는 트랜잭션을 가진 쪽이 정해야 해서 함수가 읽지 않고 읽은 대화를 받는다 |
 | 한국 시간 하루의 경계(하루 한도를 세기 시작하는 시각, 다시 채워지는 시각, 날짜)는 `core/common`의 `KoreanDay`로, 일주일의 경계(월요일 00:00)는 `KoreanWeek`로 계산함 | 다시 정리 · 재분류 · 질문 · LLM 사용량 한도는 모두 한국 시간 자정에, 링크 · 이미지 저장 한도는 월요일 00:00에 새로 센다. 기능마다 시간대를 따로 적으면 하나만 다른 시각에 풀릴 수 있다. 답변 프롬프트에 넣는 저장일(`LlmChatAnswerer`)은 한도가 아니라 보여 주는 날짜라 대상이 아니다 |
 | 저장물이 정하는 처리 작업 실패 코드는 `core/item`의 한 파일(`ItemJobFailures.kt`)에 두고, 에러 코드 enum 이름을 쓰는 코드는 enum을 원본으로 둠. 외부 오류(LLM · 링크 수집)를 작업 실패로 바꾸는 것도 종류마다 한 번 둠 | 서비스와 화면 상태 계산이 작업 수행 클래스의 상수를 참조하면 작업 수행 클래스를 고칠 때 화면 쪽이 함께 흔들리고, 같은 값을 두 작업 수행 클래스가 따로 두면 하나만 바뀔 수 있다. 실패 코드는 `core/job`이 아니라 기능이 정하므로 기능 패키지에 둔다. 값은 운영 경보가 문자열로 조회하므로 위치만 정하고 값은 정하지 않는다 |

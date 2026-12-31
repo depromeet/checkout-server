@@ -117,7 +117,10 @@ class ItemController(private val itemService: ItemService) {
             "원문 접근 제한으로 실패한 것과 PDF 처럼 내용을 받아 오지 않는 링크도 없다. " +
             "[다시 정리하기]를 누른 저장물은 정리하는 동안에도 RETRY 에 남고 retry 가 IN_PROGRESS 다. " +
             "group 이 앞 응답과 달라졌는지는 검사하지 않으니, group 을 바꾸면 cursor 없이 처음부터 부른다. " +
-            "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(group 없음 · 잘못된 group · cursor · size).",
+            "한 번에 담은 것이 자동으로 한 번 더 정리하기를 기다리는 동안에도 없다. " +
+            "batchId 를 보내면 counts 도 그때 담은 것만 센다. " +
+            "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(group 없음 · 잘못된 group · cursor · size), " +
+            "404 ITEM_BATCH_NOT_FOUND(없거나 다른 회원의 batchId).",
     )
     @GetMapping("/items/attention")
     fun attention(
@@ -127,8 +130,22 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
         @RequestParam(required = false) cursor: String?,
         @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
+        @Parameter(description = "그때 한 번에 담은 것(I-7)만 본다. 없으면 모두 본다")
+        @RequestParam(required = false) batchId: Long?,
     ): ApiResponse<ItemAttentionPageResponse> =
-        ApiResponse(ItemAttentionPageResponse.from(itemService.attention(memberId, group, cursor, size)))
+        ApiResponse(ItemAttentionPageResponse.from(itemService.attention(memberId, group, cursor, size, batchId)))
+
+    @Operation(
+        summary = "S-14 모두 다시 정리",
+        description = "요청 본문은 없다. S-13 의 RETRY 묶음에서 retry 가 AVAILABLE 인 것을 모두 다시 정리한다. 메모가 있는 정리 실패는 넣지 않는다. " +
+            "몇 개든 다시 정리 하루 5회 중 한 번으로 센다. 다시 정리할 것이 없으면 acceptedCount 가 0 이고 세지 않는다. " +
+            "정리는 50개씩 나눠 차례로 하고 진행 상황은 S-12 로 본다. " +
+            "403 AUTH_TERMS_AGREEMENT_REQUIRED, 429 ITEM_RETRY_LIMIT_EXCEEDED(다시 정리할 것이 있는데 오늘 5번을 이미 씀).",
+    )
+    @PostMapping("/items/retry-all")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    fun retryAll(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ItemRetryAllResponse> =
+        ApiResponse(ItemRetryAllResponse.from(itemService.retryAll(memberId)))
 
     @Operation(
         summary = "S-3 저장물 상세",

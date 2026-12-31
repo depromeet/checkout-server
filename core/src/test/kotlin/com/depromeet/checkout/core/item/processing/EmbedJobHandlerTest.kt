@@ -73,7 +73,7 @@ class EmbedJobHandlerTest {
         jobs,
         llmService,
         MemberConsentService(members),
-        ProcessingDeadline(Duration.ofMinutes(5)),
+        ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
         clock,
     )
 
@@ -702,7 +702,7 @@ class EmbedJobHandlerTest {
         val item = failedWithCategory()
         completeJob(jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!)
         clock.advance(Duration.ofMinutes(5))
-        val job = jobFor(item, JobReason.RETRY)
+        val job = jobs.create(jobs.findLatestAnalyze(item.id!!)!!.followUp(JobType.EMBED, clock.instant()))!!
         val result = handler.handle(job)
         completeJob(job)
 
@@ -720,7 +720,7 @@ class EmbedJobHandlerTest {
         val item = failedWithCategory(category = Category.PLACE)
         completeJob(jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!)
         clock.advance(Duration.ofMinutes(5))
-        val job = jobFor(item, JobReason.RETRY)
+        val job = jobs.create(jobs.findLatestAnalyze(item.id!!)!!.followUp(JobType.EMBED, clock.instant()))!!
         val result = handler.handle(job)
         completeJob(job)
 

@@ -26,6 +26,7 @@ import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
+import com.depromeet.checkout.core.item.ItemRetryAllResult
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.ItemType
@@ -381,7 +382,7 @@ class ItemControllerTest {
     @Test
     fun `S-13 확인이 필요한 정보는 묶음 커서 크기를 넘기고 개수와 카드와 다시 정리 상태를 준다`() {
         val next = ItemCursor(SAVED_AT, 55)
-        given(itemService.attention(42, AttentionGroup.RETRY, "abc", 1)).willReturn(
+        given(itemService.attention(42, AttentionGroup.RETRY, "abc", 1, 7)).willReturn(
             ItemAttentionPage(
                 counts = ItemAttentionCounts(retry = 2, memo = 1),
                 items = listOf(ItemAttention(card(55), ItemFailReason.TEMPORARY, ItemRetryState.AVAILABLE)),
@@ -393,7 +394,8 @@ class ItemControllerTest {
             authorized(get("/api/v1/items/attention"))
                 .param("group", "RETRY")
                 .param("cursor", "abc")
-                .param("size", "1"),
+                .param("size", "1")
+                .param("batchId", "7"),
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.counts.retry").value(2))
@@ -406,7 +408,7 @@ class ItemControllerTest {
 
     @Test
     fun `S-13 크기를 주지 않으면 20개이고 이어 받는 페이지의 counts 와 메모 묶음의 failReason 은 null 이다`() {
-        given(itemService.attention(42, AttentionGroup.MEMO, null, 20)).willReturn(
+        given(itemService.attention(42, AttentionGroup.MEMO, null, 20, null)).willReturn(
             ItemAttentionPage(null, listOf(ItemAttention(card(55), null, ItemRetryState.HIDDEN)), nextCursor = null),
         )
 
@@ -416,6 +418,18 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.items[0].failReason").value(nullValue()))
             .andExpect(jsonPath("$.data.items[0].retry").value("HIDDEN"))
             .andExpect(jsonPath("$.data.nextCursor").value(nullValue()))
+    }
+
+    @Test
+    fun `S-14 모두 다시 정리는 202 와 받아들인 수와 다시 정리 한도를 준다`() {
+        given(itemService.retryAll(42)).willReturn(ItemRetryAllResult(120, ItemDailyLimit(2, 5, SAVED_AT)))
+
+        mockMvc.perform(authorized(post("/api/v1/items/retry-all")))
+            .andExpect(status().isAccepted)
+            .andExpect(jsonPath("$.data.acceptedCount").value(120))
+            .andExpect(jsonPath("$.data.retryLimit.used").value(2))
+            .andExpect(jsonPath("$.data.retryLimit.limit").value(5))
+            .andExpect(jsonPath("$.data.retryLimit.resetAt").value(SAVED_AT.toString()))
     }
 
     @Test

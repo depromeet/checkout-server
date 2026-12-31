@@ -16,11 +16,13 @@ class ProcessingJobConfig {
         @Value("\${job.republish-after}") republishAfter: Duration,
         @Value("\${job.republish-batch-size}") republishBatchSize: Int,
         @Value("\${job.retry-delay}") retryDelay: Duration,
+        @Value("\${job.waiting-in-flight}") waitingInFlight: Int,
     ): ProcessingJobSettings = ProcessingJobSettings(
         maxAttempts = maxAttempts,
         runningTimeout = visibilityTimeout,
         republishAfter = republishAfter,
         republishBatchSize = republishBatchSize,
         retryDelay = retryDelay,
+        waitingInFlight = waitingInFlight,
     )
 }

@@ -40,6 +40,7 @@ class JpaSavedItemRepository(
     private val collectionJpaRepository: SavedItemCollectionJpaRepository,
     private val importJpaRepository: SavedItemImportJpaRepository,
     private val attentionJpaRepository: SavedItemAttentionJpaRepository,
+    private val batchJpaRepository: SavedItemBatchJpaRepository,
     private val imageJpaRepository: ItemImageJpaRepository,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
@@ -65,6 +66,7 @@ class JpaSavedItemRepository(
             imageId = item.imageId,
             saveRoute = item.saveRoute.name,
             importSource = item.importSource?.name,
+            importBatchId = item.importBatchId,
         )
         if (insertedId != null) return SavedItemInsertResult.Inserted(insertedId)
 
@@ -253,12 +255,14 @@ class JpaSavedItemRepository(
         group: AttentionGroup,
         after: ItemCursor?,
         limit: Int,
+        batchId: Long?,
     ): List<SavedItem> {
         val entities = if (after == null) {
             attentionJpaRepository.findFirstPage(
                 memberId,
                 group == AttentionGroup.RETRY,
                 SavedItem.ATTENTION_FAIL_REASONS,
+                batchId,
                 Limit.of(limit),
             )
         } else {
@@ -266,6 +270,7 @@ class JpaSavedItemRepository(
                 memberId,
                 group == AttentionGroup.RETRY,
                 SavedItem.ATTENTION_FAIL_REASONS,
+                batchId,
                 after.savedAt,
                 after.id,
                 Limit.of(limit),
@@ -276,10 +281,16 @@ class JpaSavedItemRepository(
 
     /** 두 개수를 REPEATABLE READ 한 트랜잭션에서 세어 같은 스냅샷을 본다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    override fun countAttention(memberId: Long): ItemAttentionCounts = ItemAttentionCounts(
-        retry = attentionJpaRepository.count(memberId, failed = true, SavedItem.ATTENTION_FAIL_REASONS),
-        memo = attentionJpaRepository.count(memberId, failed = false, SavedItem.ATTENTION_FAIL_REASONS),
+    override fun countAttention(memberId: Long, batchId: Long?): ItemAttentionCounts = ItemAttentionCounts(
+        retry = attentionJpaRepository.count(memberId, failed = true, SavedItem.ATTENTION_FAIL_REASONS, batchId),
+        memo = attentionJpaRepository.count(memberId, failed = false, SavedItem.ATTENTION_FAIL_REASONS, batchId),
     )
+
+    override fun findUnfinishedIdsInBatch(memberId: Long, batchId: Long): List<Long> =
+        batchJpaRepository.findIdsIn(memberId, batchId, SavedItem.BEING_PROCESSED)
+
+    override fun countFailedInBatch(memberId: Long, batchId: Long): Long =
+        batchJpaRepository.count(memberId, batchId, ProcessStatus.FAILED)
 
     override fun findCards(
         memberId: Long,

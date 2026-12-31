@@ -13,7 +13,7 @@ import org.springframework.util.unit.DataSize
 import java.time.Duration
 
 /**
- * 가져오기 한도(item.limit.*), 채팅 검색 기준값(item.search.*), 정리 5분 마감(item.processing-deadline), 이미지 올리기가 쓰는
+ * 가져오기 한도(item.limit.*), 채팅 검색 기준값(item.search.*), 정리 마감(item.processing-deadline, item.processing-start-deadline), 이미지 올리기가 쓰는
  * 메모리(item.image.upload-*)를 core 의 [ItemLimitSettings], [ItemSearchSettings], [ProcessingDeadline], [ImageUploadMemory] 로 넘긴다.
  * 값은 application.yml 에 있다.
  */
@@ -33,8 +33,10 @@ class ItemConfig {
         ItemSearchSettings(minSimilarity = properties.minSimilarity)
 
     @Bean
-    fun processingDeadline(@Value("\${item.processing-deadline}") limit: Duration): ProcessingDeadline =
-        ProcessingDeadline(limit)
+    fun processingDeadline(
+        @Value("\${item.processing-deadline}") limit: Duration,
+        @Value("\${item.processing-start-deadline}") startLimit: Duration,
+    ): ProcessingDeadline = ProcessingDeadline(limit, startLimit)
 
     @Bean
     fun imageUploadMemory(

@@ -87,4 +87,5 @@ class SavedItemJpaEntity(
     val importSource: ImportSource?,
     val viewCount: Int,
     val lastViewedAt: Instant?,
+    val importBatchId: Long?,
 )

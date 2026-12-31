@@ -30,111 +30,109 @@ class JpaProcessingDeadlineTest : StorageTest() {
     private var sequence = 0
 
     @Test
-    fun `마감 후보는 그 시각까지 만든 진행 중인 처음 정리 · 다시 정리 · 벡터 작업이 있는 저장물이다`() {
-        val waiting = item().also { create(it, JobReason.INITIAL, at = EARLIER) }
-        val retryAtCutoff = item().also { create(it, JobReason.RETRY, at = CUTOFF) }
-        val memoEmbedding = item().also { create(it, JobReason.MEMO_CHANGED, at = EARLIER, type = JobType.EMBED) }
-        val recent = item().also { create(it, JobReason.INITIAL, at = CUTOFF.plusMillis(1)) }
-        val finished = item().also { failed(create(it, JobReason.INITIAL, at = EARLIER)) }
-        val reclassifying = item().also { create(it, JobReason.CATEGORY_CHANGED, at = EARLIER) }
-        val memoClassifying = item().also { create(it, JobReason.MEMO_CLASSIFY, at = EARLIER) }
+    fun `마감 후보는 5분 전까지 시작했거나 1시간 전까지 만들고 시작하지 못한 진행 중인 정리 · 벡터 작업이 있는 저장물이다`() {
+        val startedAtCutoff = item().also { started(create(it, JobReason.INITIAL, at = EARLIER), at = CUTOFF) }
+        val memoEmbedding = item().also {
+            started(create(it, JobReason.MEMO_CHANGED, at = EARLIER, type = JobType.EMBED), at = CUTOFF)
+        }
+        val waitingAtCutoff = item().also { create(it, JobReason.RETRY, at = WAITING_CUTOFF) }
+        val justStarted = item().also { started(create(it, JobReason.INITIAL, at = EARLIER), CUTOFF.plusMillis(1)) }
+        val waiting = item().also { create(it, JobReason.INITIAL, at = WAITING_CUTOFF.plusMillis(1)) }
+        val finished = item().also { failed(create(it, JobReason.INITIAL, at = WAITING_CUTOFF)) }
+        val reclassifying = item().also { create(it, JobReason.CATEGORY_CHANGED, at = WAITING_CUTOFF) }
+        val memoClassifying = item().also { create(it, JobReason.MEMO_CLASSIFY, at = WAITING_CUTOFF) }
 
-        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
+        val found = candidates()
 
-        assertEquals(listOf(waiting, memoEmbedding, retryAtCutoff), found)
-        listOf(recent, finished, reclassifying, memoClassifying).forEach { assertEquals(false, it in found) }
+        assertEquals(listOf(waitingAtCutoff, startedAtCutoff, memoEmbedding), found)
+        listOf(justStarted, waiting, finished, reclassifying, memoClassifying).forEach {
+            assertEquals(false, it in found)
+        }
     }
 
     @Test
-    fun `마감 후보는 저장물마다 한 번이고 오래된 작업 순서로 수를 넘지 않는다`() {
+    fun `마감 후보는 저장물마다 한 번이고 먼저 만든 작업 순서로 수를 넘지 않는다`() {
         val twoJobs = item().also {
-            create(it, JobReason.INITIAL, at = EARLIER)
-            create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(1), type = JobType.EMBED)
+            started(create(it, JobReason.INITIAL, at = EARLIER), at = CUTOFF)
+            started(create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(1), type = JobType.EMBED), at = CUTOFF)
         }
-        val later = item().also { create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(2)) }
+        val later = item().also { started(create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(2)), at = CUTOFF) }
 
-        assertEquals(listOf(twoJobs, later), jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100))
-        assertEquals(listOf(twoJobs), jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 1))
+        assertEquals(listOf(twoJobs, later), candidates())
+        assertEquals(listOf(twoJobs), candidates(limit = 1))
     }
 
     @Test
-    fun `처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때로 마감 후보를 고른다`() {
-        val lateEmbed = item().also {
-            failed(create(it, JobReason.RETRY, at = EARLIER))
-            create(it, JobReason.RETRY, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
-        }
-        val recentRequest = item().also {
-            failed(create(it, JobReason.RETRY, at = CUTOFF.plusMillis(1)))
-            create(it, JobReason.RETRY, at = EARLIER, type = JobType.EMBED)
-        }
-        val memoEditAfterRetry = item().also {
-            failed(create(it, JobReason.RETRY, at = EARLIER))
-            create(it, JobReason.MEMO_CHANGED, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
+    fun `이어진 벡터 작업은 정리를 시작한 때로 마감 후보를 고른다`() {
+        val analyzed = item().also {
+            val analyze = create(it, JobReason.RETRY, at = EARLIER)
+            done(analyze, at = CUTOFF)
+            jobRepository.create(
+                jobRepository.findById(analyze.id!!)!!.followUp(JobType.EMBED, CUTOFF.plusSeconds(1)),
+            )
         }
 
-        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
-
-        assertEquals(true, lateEmbed in found)
-        assertEquals(false, recentRequest in found)
-        assertEquals(false, memoEditAfterRetry in found)
+        assertEquals(listOf(analyzed), candidates())
     }
 
     @Test
-    fun `다시 정리를 이어받은 메모 벡터 작업은 다시 정리를 요청한 때로 마감 후보를 고른다`() {
+    fun `다시 정리를 이어받은 메모 벡터 작업은 다시 정리를 시작한 때로 마감 후보를 고른다`() {
         val handedOver = item().also {
-            done(create(it, JobReason.RETRY, at = EARLIER), at = EARLIER.plusSeconds(10))
-            val retryEmbed = create(it, JobReason.RETRY, at = EARLIER.plusSeconds(10), type = JobType.EMBED)
-            val attempt = jobRepository.start(retryEmbed.id!!, NOW, EARLIER.plusSeconds(11))!!
+            done(create(it, JobReason.RETRY, at = EARLIER), at = CUTOFF)
             // 다시 정리의 벡터를 만드는 동안 메모를 고쳤다. 앞 벡터 작업은 저장 없이 끝나고 메모 벡터 작업이 마무리한다.
-            create(it, JobReason.MEMO_CHANGED, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
+            val retryEmbed = create(it, JobReason.RETRY, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
+            val attempt = jobRepository.start(retryEmbed.id!!, NOW, CUTOFF.plusMillis(1))!!
+            create(it, JobReason.MEMO_CHANGED, at = CUTOFF.plusMillis(2), type = JobType.EMBED)
             jobRepository.complete(retryEmbed.id!!, attempt, CUTOFF.plusSeconds(1))
         }
 
-        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
-
-        assertEquals(true, handedOver in found)
+        assertEquals(listOf(handedOver), candidates())
     }
 
     @Test
-    fun `다시 정리가 끝난 뒤 메모를 고쳐 만든 벡터 작업은 만든 때로 마감 후보를 고른다`() {
-        val retryEnded = item().also {
+    fun `다시 정리가 끝난 뒤 메모를 고쳐 만든 벡터 작업은 제 시각으로 마감 후보를 고른다`() {
+        item().also {
             done(create(it, JobReason.RETRY, at = EARLIER), at = EARLIER.plusSeconds(10))
             val retryEmbed = create(it, JobReason.RETRY, at = EARLIER.plusSeconds(10), type = JobType.EMBED)
             jobRepository.failUnfinished(retryEmbed.id!!, "LLM_LIMIT_EXCEEDED", null, EARLIER.plusSeconds(20))
             create(it, JobReason.MEMO_CHANGED, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
         }
 
-        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
-
-        assertEquals(false, retryEnded in found)
+        assertEquals(emptyList(), candidates())
     }
 
     @Test
-    fun `정리 중에 메모 자동 분류 작업이 더 늦게 만들어져도 정리를 요청한 때로 마감 후보를 고른다`() {
-        val memoClassified = item().also {
-            done(create(it, JobReason.INITIAL, at = EARLIER), at = EARLIER.plusSeconds(10))
-            create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(10), type = JobType.EMBED)
-            create(it, JobReason.MEMO_CLASSIFY, at = CUTOFF.plusMillis(1))
+    fun `앞 버전의 앱이 시작해 시작 시각이 없는 작업은 만든 때로 마감 후보를 고른다`() {
+        val old = item().also {
+            started(create(it, JobReason.INITIAL, at = CUTOFF), at = CUTOFF.plusSeconds(10))
         }
+        jdbcTemplate.update("update processing_job set started_at = null")
 
-        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
-
-        assertEquals(true, memoClassified in found)
+        assertEquals(listOf(old), candidates())
+        assertEquals(CUTOFF, jobRepository.findLatestProcessing(old)!!.countedFrom)
     }
 
     @Test
-    fun `다시 동의해 벡터 작업만 다시 넣은 저장물은 이어진 때로 마감 후보를 고른다`() {
-        val resumed = item().also {
-            done(create(it, JobReason.INITIAL, at = EARLIER), at = EARLIER.plusSeconds(10))
-            done(create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(10), type = JobType.EMBED), at = CUTOFF)
-            create(it, JobReason.INITIAL, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
-        }
+    fun `시작 시각은 처음 실행을 잡을 때 한 번만 남긴다`() {
+        val job = create(item(), JobReason.INITIAL, at = EARLIER)
+        started(job, at = CUTOFF)
+        jobRepository.requeue(job.id!!, 1, "LLM_UNAVAILABLE", null, CUTOFF.plusSeconds(1))
 
-        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
-        val foundLater = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF.plusMillis(1), limit = 100)
+        started(job, at = NOW)
 
-        assertEquals(false, resumed in found)
-        assertEquals(true, resumed in foundLater)
+        assertEquals(CUTOFF, jobRepository.findById(job.id!!)!!.startedAt)
+    }
+
+    @Test
+    fun `가장 최근 처음 정리 · 다시 정리 작업은 이어진 벡터 작업을 보고 메모 작업은 보지 않는다`() {
+        val itemId = item()
+        create(itemId, JobReason.INITIAL).also { done(it, NOW) }
+        val embed = create(itemId, JobReason.INITIAL, type = JobType.EMBED).also { done(it, NOW) }
+        create(itemId, JobReason.MEMO_CLASSIFY)
+        create(itemId, JobReason.MEMO_CHANGED, type = JobType.EMBED)
+
+        assertEquals(embed.id, jobRepository.findLatestProcessing(itemId)?.id)
+        assertEquals(null, jobRepository.findLatestProcessing(item()))
     }
 
     @Test
@@ -230,6 +228,13 @@ class JpaProcessingDeadlineTest : StorageTest() {
         assertEquals(ProcessStatus.FAILED, savedItemRepository.findById(failed)!!.processStatus)
     }
 
+    private fun candidates(limit: Int = 100): List<Long> =
+        jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, WAITING_CUTOFF, limit)
+
+    private fun started(job: ProcessingJob, at: Instant) {
+        jobRepository.start(job.id!!, at, at)
+    }
+
     private fun create(
         savedItemId: Long,
         reason: JobReason,
@@ -270,5 +275,6 @@ class JpaProcessingDeadlineTest : StorageTest() {
         private const val MEMBER = 1L
         private val CUTOFF: Instant = NOW.minusSeconds(300)
         private val EARLIER: Instant = CUTOFF.minusSeconds(60)
+        private val WAITING_CUTOFF: Instant = NOW.minusSeconds(3600)
     }
 }

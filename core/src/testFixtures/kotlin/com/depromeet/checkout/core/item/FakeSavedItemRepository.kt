@@ -205,8 +205,10 @@ class FakeSavedItemRepository : SavedItemRepository {
         group: AttentionGroup,
         after: ItemCursor?,
         limit: Int,
+        batchId: Long?,
     ): List<SavedItem> = items.values
         .filter { it.memberId == memberId && it.isAlive() && it.attentionGroup() == group }
+        .filter { batchId == null || it.importBatchId == batchId }
         .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
         .filter {
             after == null ||
@@ -215,8 +217,19 @@ class FakeSavedItemRepository : SavedItemRepository {
         }
         .take(limit)
 
-    override fun countAttention(memberId: Long): ItemAttentionCounts {
-        val groups = items.values.filter { it.memberId == memberId && it.isAlive() }.mapNotNull { it.attentionGroup() }
+    override fun findUnfinishedIdsInBatch(memberId: Long, batchId: Long): List<Long> =
+        inBatch(memberId, batchId).filter { it.processStatus in SavedItem.BEING_PROCESSED }.map { it.id!! }
+
+    override fun countFailedInBatch(memberId: Long, batchId: Long): Long =
+        inBatch(memberId, batchId).count { it.processStatus == ProcessStatus.FAILED }.toLong()
+
+    private fun inBatch(memberId: Long, batchId: Long) =
+        items.values.filter { it.memberId == memberId && it.importBatchId == batchId && it.isAlive() }
+
+    override fun countAttention(memberId: Long, batchId: Long?): ItemAttentionCounts {
+        val groups = items.values
+            .filter { it.memberId == memberId && it.isAlive() && (batchId == null || it.importBatchId == batchId) }
+            .mapNotNull { it.attentionGroup() }
         return ItemAttentionCounts(
             retry = groups.count { it == AttentionGroup.RETRY }.toLong(),
             memo = groups.count { it == AttentionGroup.MEMO }.toLong(),
