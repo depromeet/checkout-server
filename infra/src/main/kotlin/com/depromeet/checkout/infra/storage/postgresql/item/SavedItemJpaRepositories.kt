@@ -94,6 +94,17 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     )
     fun findActiveId(@Param("memberId") memberId: Long, @Param("hash") normalizedUrlHash: String): Long?
 
+    @Query(
+        """
+        select e.normalizedUrlHash from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.normalizedUrlHash in :hashes and e.deletedAt is null
+        """,
+    )
+    fun findActiveUrlHashes(
+        @Param("memberId") memberId: Long,
+        @Param("hashes") normalizedUrlHashes: Collection<String>,
+    ): List<String>
+
     fun findByMemberIdAndNormalizedUrlHashAndDeletedAtIsNull(
         memberId: Long,
         normalizedUrlHash: String,

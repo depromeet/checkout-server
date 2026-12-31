@@ -11,8 +11,11 @@ import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
 import com.depromeet.checkout.core.item.ItemType
+import com.depromeet.checkout.core.item.LinkCheckResult
+import com.depromeet.checkout.core.item.LinkCheckStatus
 import com.depromeet.checkout.core.link.Platform
 import io.swagger.v3.oas.annotations.media.Schema
+import tools.jackson.databind.annotation.JsonDeserialize
 import java.time.Instant
 
 // 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양.
@@ -30,6 +33,41 @@ data class ItemSaveRequest(
         example = "주말에 볼 것",
     )
     val memo: String?,
+)
+
+data class LinkCheckRequest(
+    @Schema(
+        description = "확인할 링크. 1~1,000개. 더 많으면 나눠 보낸다",
+        example = "[\"https://youtu.be/abc123\", \"https://blog.naver.com/abc/223456\"]",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    @param:JsonDeserialize(using = LinkUrlsDeserializer::class)
+    val urls: List<String?>?,
+)
+
+data class LinkCheckResponse(
+    @Schema(description = "보낸 순서대로 링크마다 하나씩 있다")
+    val results: List<LinkCheckResultResponse>,
+) {
+    companion object {
+        fun from(results: List<LinkCheckResult>) = LinkCheckResponse(
+            results.map { LinkCheckResultResponse(it.index, it.status, it.linkKey) },
+        )
+    }
+}
+
+data class LinkCheckResultResponse(
+    @Schema(description = "요청 urls 에서의 자리. 0부터 센다")
+    val index: Int,
+    @Schema(
+        description = "NEW 담을 수 있음, ALREADY_SAVED 이미 담은 링크, " +
+            "DUPLICATED 아직 담지 않았고 요청 안에서 앞에 나온 링크와 같음, INVALID 링크로 볼 수 없거나 2,048자를 넘음",
+    )
+    val status: LinkCheckStatus,
+    @Schema(
+        description = "같은 링크끼리 같은 값. 나눠 보낸 요청에서도 같다. 같은지 비교하는 데만 쓴다. INVALID 면 null",
+    )
+    val linkKey: String?,
 )
 
 @Schema(description = "정리 상태 카드 (ImportCard)")

@@ -95,6 +95,13 @@ class JpaSavedItemRepository(
             normalizedUrlHash,
         )?.toDomain()
 
+    override fun findActiveUrlHashes(memberId: Long, normalizedUrlHashes: Set<String>): Set<String> =
+        if (normalizedUrlHashes.isEmpty()) {
+            emptySet()
+        } else {
+            savedItemJpaRepository.findActiveUrlHashes(memberId, normalizedUrlHashes).toSet()
+        }
+
     override fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long =
         savedItemJpaRepository.countCreatedSince(memberIds, since)
 

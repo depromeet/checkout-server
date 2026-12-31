@@ -2,7 +2,7 @@ package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.error.AppException
 
-/** 링크 저장(I-1) 요청의 입력값. 길이는 Kotlin `String.length`(JS `length` 와 같다)로 센다. */
+/** 링크 저장(I-1) 요청의 입력값. 이미 담은 링크 확인(I-6)도 링크를 같은 기준으로 뽑는다. 길이는 Kotlin `String.length`(JS `length` 와 같다)로 센다. */
 object SaveInput {
     const val URL_MAX = 2048
 
