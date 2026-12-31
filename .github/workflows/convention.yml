@@ -16,7 +16,7 @@ jobs:
   convention:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       # Dependabot PR 은 브랜치 이름과 제목 끝의 (#이슈번호)를 설정으로 바꿀 수 없어 제목·브랜치 이름·본문 검사를 건너뛴다.

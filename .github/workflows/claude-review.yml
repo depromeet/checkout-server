@@ -156,7 +156,7 @@ jobs:
           path: ${{ runner.temp }}/input
 
       # 기본 브랜치(main)를 받는다. 리뷰 지시문, 레포 규칙, 스크립트는 여기 것을 쓴다.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
