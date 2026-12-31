@@ -644,7 +644,7 @@ A1은 원문을 두 번 보내 입력이 1.7배, A2는 모든 카테고리의 �
 | --- | --- | --- |
 | 1차 100개 | [llm-evaluation/count-order-questions-tuning.csv](llm-evaluation/count-order-questions-tuning.csv) | **봤다.** 처음 채점한 뒤 틀린 질문을 보고 규칙을 고쳤다 |
 | 2차 100개 | [llm-evaluation/count-order-questions-unseen.csv](llm-evaluation/count-order-questions-unseen.csv) | **안 봤다.** 1차로 고친 규칙을 고정한 뒤 열었다. 그 뒤 코드 리뷰가 찾은 문장("담은 순두부 맛집", "레시피 계란 개수")을 막지 않게 규칙을 좁혔지만, 2차에서 틀린 질문을 보고 고친 것은 없다 |
-| 3차 150개 | [llm-evaluation/count-order-questions-unseen-2.csv](llm-evaluation/count-order-questions-unseen-2.csv) | **안 봤다.** 좁힌 규칙을 고정한 뒤 열었다. 그 뒤 다시 한 코드 리뷰가 찾은 문장("맛집 몇 개 알려줘", "강릉 카페 몇 개 담아뒀는데 어디였지?", "엑셀 날짜순으로 정렬하는 방법", "사진 날짜순으로 정리해주는 앱 뭐였지?")을 막지 않게 고쳤지만, 3차에서 틀린 질문을 보고 고친 것은 없다. 잘못 거는지를 보려고 아닌 질문을 110개 넣었다 |
+| 3차 150개 | [llm-evaluation/count-order-questions-unseen-2.csv](llm-evaluation/count-order-questions-unseen-2.csv) | **안 봤다.** 좁힌 규칙을 고정한 뒤 열었다. 그 뒤 다시 한 코드 리뷰가 찾은 문장("맛집 몇 개 알려줘", "강릉 카페 몇 개 담아뒀는데 어디였지?", "엑셀 날짜순으로 정렬하는 방법", "사진 날짜순으로 정리해주는 앱 뭐였지?", "매실청 얼마나 담았다가 걸러?", "인스타에서 가장 많이 저장한 게시물", "엑셀 날짜순 정렬")을 막지 않게 고쳤지만, 3차에서 틀린 질문을 보고 고친 것은 없다. 잘못 거는지를 보려고 아닌 질문을 110개 넣었다 |
 
 - 세 묶음 모두 규칙을 보지 않은 에이전트가 질문과 라벨을 함께 썼다. `count_order`가 1이면 개수 · 순서를 묻는 질문이다.
 - 띄어쓰기를 빼면 2차의 3개는 1차와, 3차의 2개는 1차 · 2차와 같은 질문이다. 모두 규칙이 알아보는 질문이다.
