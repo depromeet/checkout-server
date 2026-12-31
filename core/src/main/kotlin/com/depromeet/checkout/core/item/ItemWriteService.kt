@@ -33,7 +33,13 @@ class ItemWriteService(
 ) {
     /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 일주일 한도(429) → 저장(201). */
     @Transactional
-    fun save(memberId: Long, url: String?, memo: String?, now: Instant): ItemSaveOutcome {
+    fun save(
+        memberId: Long,
+        url: String?,
+        memo: String?,
+        now: Instant,
+        saveRoute: SaveRoute = SaveRoute.DIRECT,
+    ): ItemSaveOutcome {
         consentService.requireAiTransferAllowedLocked(memberId)
         val link = SavedLink.of(SaveInput.extractUrl(url))
         val itemMemo = SaveInput.memo(memo)
@@ -56,6 +62,7 @@ class ItemWriteService(
             now = now,
             title = link.title,
             videoStartSeconds = link.videoStartSeconds,
+            saveRoute = saveRoute,
         )
         val itemId = when (val inserted = savedItemRepository.insert(item)) {
             is SavedItemInsertResult.Inserted -> inserted.id

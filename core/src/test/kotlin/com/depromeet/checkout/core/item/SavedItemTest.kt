@@ -213,6 +213,14 @@ class SavedItemTest {
         assertEquals(listOf(ProcessStatus.DONE, ProcessStatus.FAILED), editable)
     }
 
+    @Test
+    fun `가져온 곳은 한 번에 가져온 저장물에만 넣을 수 있다`() {
+        val batch = newItem().copy(saveRoute = SaveRoute.BATCH, importSource = ImportSource.NOTION)
+
+        assertEquals(ImportSource.NOTION, batch.importSource)
+        assertFailsWith<IllegalArgumentException> { newItem().copy(importSource = ImportSource.NOTION) }
+    }
+
     private fun newItem(hash: String = "0".repeat(64), memo: String? = null) = SavedItem.create(
         memberId = 1,
         originalUrl = "https://example.com",

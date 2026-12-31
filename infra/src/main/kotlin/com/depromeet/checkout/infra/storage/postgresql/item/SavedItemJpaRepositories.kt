@@ -54,11 +54,11 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
             insert into saved_item (
                 member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level, memo,
                 memo_written_at, title, og_image_url, video_start_seconds, process_status, category, category_source,
-                version, created_at, updated_at, image_id
+                version, created_at, updated_at, image_id, save_route, import_source
             ) values (
                 :memberId, :originalUrl, :normalizedUrl, :normalizedUrlHash, :platform, :collectLevel, :memo,
                 :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, :category, :categorySource,
-                0, :now, :now, :imageId
+                0, :now, :now, :imageId, :saveRoute, :importSource
             )
             on conflict (member_id, normalized_url_hash) where deleted_at is null do nothing
             returning id
@@ -82,6 +82,8 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("categorySource") categorySource: String?,
         @Param("now") now: Instant,
         @Param("imageId") imageId: UUID?,
+        @Param("saveRoute") saveRoute: String,
+        @Param("importSource") importSource: String?,
     ): Long?
 
     @Query(

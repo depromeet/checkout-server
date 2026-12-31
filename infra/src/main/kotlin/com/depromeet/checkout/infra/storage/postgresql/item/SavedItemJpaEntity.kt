@@ -2,8 +2,10 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.ImportSource
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SaveRoute
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import jakarta.persistence.Column
@@ -77,4 +79,10 @@ class SavedItemJpaEntity(
     val imageId: UUID?,
     @Column(length = 100)
     val thumbnailKey: String?,
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    val saveRoute: SaveRoute,
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    val importSource: ImportSource?,
 )

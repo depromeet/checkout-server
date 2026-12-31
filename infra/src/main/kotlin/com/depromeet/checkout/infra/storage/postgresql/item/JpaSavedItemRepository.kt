@@ -63,6 +63,8 @@ class JpaSavedItemRepository(
             categorySource = item.categorySource?.name,
             now = item.createdAt,
             imageId = item.imageId,
+            saveRoute = item.saveRoute.name,
+            importSource = item.importSource?.name,
         )
         if (insertedId != null) return SavedItemInsertResult.Inserted(insertedId)
 

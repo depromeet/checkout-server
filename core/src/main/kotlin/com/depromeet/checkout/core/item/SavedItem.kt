@@ -48,6 +48,10 @@ data class SavedItem(
     val imageId: UUID? = null,
     /** 원문의 대표 이미지를 복사해 둔 파일. 주소가 며칠 뒤 만료되는 인스타그램 게시물만 있다. 화면에는 [shownThumbnailKey] 를 준다. */
     val thumbnailKey: ImageKey? = null,
+    /** 어떻게 담았는지. 처음 담을 때 정하고, 같은 것을 다시 담아도 바꾸지 않는다. */
+    val saveRoute: SaveRoute = SaveRoute.DIRECT,
+    /** 한 번에 가져올 때 고른 곳. 그 밖의 방법이거나 고른 곳을 모르면 null 이다. */
+    val importSource: ImportSource? = null,
 ) {
     init {
         if (imageId == null) {
@@ -68,6 +72,7 @@ data class SavedItem(
         require((category == null) == (categorySource == null)) { "카테고리와 카테고리 출처는 함께 채운다" }
         require(videoStartSeconds == null || videoStartSeconds >= 0) { "영상 시작 시점은 0초 이상이다" }
         require(version >= 0) { "version 은 0 이상이다" }
+        require(importSource == null || saveRoute == SaveRoute.BATCH) { "가져온 곳은 한 번에 가져온 저장물에만 있다" }
     }
 
     val itemType: ItemType get() = ItemType.of(imageId)
@@ -240,6 +245,8 @@ data class SavedItem(
             now: Instant,
             title: String? = null,
             videoStartSeconds: Int? = null,
+            saveRoute: SaveRoute = SaveRoute.DIRECT,
+            importSource: ImportSource? = null,
         ): SavedItem = SavedItem(
             id = null,
             memberId = memberId,
@@ -266,6 +273,8 @@ data class SavedItem(
             createdAt = now,
             updatedAt = now,
             deletedAt = null,
+            saveRoute = saveRoute,
+            importSource = importSource,
         )
 
         /**
@@ -273,7 +282,13 @@ data class SavedItem(
          * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 메모 벡터를 못 만들었을 때 다시 정리하거나 이어 갈 길이 없어,
          * 채팅에서 계속 찾지 못한다.
          */
-        fun createImage(memberId: Long, imageId: UUID, memo: String?, now: Instant): SavedItem = SavedItem(
+        fun createImage(
+            memberId: Long,
+            imageId: UUID,
+            memo: String?,
+            now: Instant,
+            saveRoute: SaveRoute = SaveRoute.DIRECT,
+        ): SavedItem = SavedItem(
             id = null,
             memberId = memberId,
             originalUrl = null,
@@ -300,6 +315,7 @@ data class SavedItem(
             updatedAt = now,
             deletedAt = null,
             imageId = imageId,
+            saveRoute = saveRoute,
         )
     }
 }
