@@ -1,8 +1,12 @@
 package com.depromeet.checkout.api.web.item
 
 import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.ItemAttention
+import com.depromeet.checkout.core.item.ItemAttentionCounts
+import com.depromeet.checkout.core.item.ItemAttentionPage
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCardPage
+import com.depromeet.checkout.core.item.ItemCardStatus
 import com.depromeet.checkout.core.item.ItemCardType
 import com.depromeet.checkout.core.item.ItemCategorySummary
 import com.depromeet.checkout.core.item.ItemCollectionSummary
@@ -106,6 +110,8 @@ data class ItemSummaryResponse(
             "여러 개에 해당해도 한 번만 세고, includeUnfinished 와 상관없이 같다",
     )
     val inProgressCount: Long,
+    @Schema(description = ATTENTION_COUNT_DESCRIPTION + ". 0 이면 배너를 두지 않는다. includeUnfinished 와 상관없이 같다")
+    val attentionCount: Long,
 ) {
     companion object {
         fun from(summary: ItemCollectionSummary) = ItemSummaryResponse(
@@ -119,6 +125,7 @@ data class ItemSummaryResponse(
             recent = summary.recent.map(ItemCardResponse::from),
             categories = summary.categories.map(ItemCategorySummaryResponse::from),
             inProgressCount = summary.inProgressCount,
+            attentionCount = summary.attentionCount,
         )
     }
 }
@@ -202,6 +209,66 @@ data class ItemCardPageResponse(
     }
 }
 
+data class ItemCardStatusResponse(
+    @Schema(description = "요청한 ids 순서. 정리가 끝난 저장물도 바뀐 카드로 준다")
+    val items: List<ItemCardResponse>,
+    @Schema(description = ATTENTION_COUNT_DESCRIPTION)
+    val attentionCount: Long,
+) {
+    companion object {
+        fun from(status: ItemCardStatus) = ItemCardStatusResponse(
+            items = status.items.map(ItemCardResponse::from),
+            attentionCount = status.attentionCount,
+        )
+    }
+}
+
+@Schema(description = "확인이 필요한 정보의 묶음마다의 개수. 둘을 더하면 현황(S-1)의 attentionCount 다")
+data class ItemAttentionCountsResponse(
+    @Schema(description = "정리하지 못한 것(RETRY)", example = "2")
+    val retry: Long,
+    @Schema(description = "메모가 필요한 것(MEMO)", example = "1")
+    val memo: Long,
+) {
+    companion object {
+        fun from(counts: ItemAttentionCounts) = ItemAttentionCountsResponse(counts.retry, counts.memo)
+    }
+}
+
+@Schema(description = "확인이 필요한 정보 하나")
+data class ItemAttentionResponse(
+    val card: ItemCardResponse,
+    @Schema(description = "상세(S-3) failReason 과 같은 값. MEMO 묶음에서는 null")
+    val failReason: ItemFailReason?,
+    @Schema(description = "[다시 정리하기] 버튼 상태. 상세(S-3) retry 와 같은 값. MEMO 묶음에서는 HIDDEN")
+    val retry: ItemRetryState,
+) {
+    companion object {
+        fun from(item: ItemAttention) =
+            ItemAttentionResponse(ItemCardResponse.from(item.card), item.failReason, item.retry)
+    }
+}
+
+data class ItemAttentionPageResponse(
+    @Schema(
+        description = "group 과 상관없이 둘 다 준다. 첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다",
+        types = ["object", "null"],
+    )
+    val counts: ItemAttentionCountsResponse?,
+    @Schema(description = "최근 저장순")
+    val items: List<ItemAttentionResponse>,
+    @Schema(description = "다음 페이지 커서. null 이면 끝이다. 웹은 해석하지 않고 그대로 돌려보낸다")
+    val nextCursor: String?,
+) {
+    companion object {
+        fun from(page: ItemAttentionPage) = ItemAttentionPageResponse(
+            counts = page.counts?.let(ItemAttentionCountsResponse::from),
+            items = page.items.map(ItemAttentionResponse::from),
+            nextCursor = page.nextCursor?.encode(),
+        )
+    }
+}
+
 @Schema(description = "카테고리")
 data class CategoryResponse(
     val code: Category,
@@ -253,6 +320,11 @@ data class ItemDetailResponse(
     )
     val linkOnly: Boolean,
     @Schema(
+        description = "참이면 내용을 읽지 못한 저장물이다. 링크는 linkOnly 와 같은 값이고 이미지는 거짓이다. 메모가 있어도 참이다. " +
+            "정리 전 · 정리 중이거나 정리에 실패한 저장물은 거짓이다",
+    )
+    val contentUnreadable: Boolean,
+    @Schema(
         description = "재분류 버튼 상태. IN_PROGRESS 분류 중(정리 실패면 메모 자동 분류 중), HIDDEN 없음, NOT_READY 정리 전 · 중, " +
             "MEMO_NOT_CHANGED 마지막 분류 뒤 메모를 고치지 않음(메모가 없을 때도), LIMIT_REACHED 오늘 5번을 다 씀, AVAILABLE 누를 수 있음. " +
             "동의를 철회해도 그대로다. 재분류 중에 철회하면 IN_PROGRESS 가 아니다",
@@ -285,6 +357,7 @@ data class ItemDetailResponse(
             failReason = detail.failReason,
             retry = detail.retry,
             linkOnly = detail.linkOnly,
+            contentUnreadable = detail.contentUnreadable,
             reclassify = detail.reclassify,
             reclassifyResult = detail.reclassifyResult,
         )
@@ -363,6 +436,10 @@ data class ItemViewRequest(
     @Schema(description = "이미지를 연 답변의 메시지 id. entryPath 가 CHAT 일 때 보낸다. 없거나 null 이어도 된다")
     val messageId: Long? = null,
 )
+
+/** 현황(S-1)과 정리 상태 확인(S-12)이 같이 쓰는 attentionCount 설명. */
+internal const val ATTENTION_COUNT_DESCRIPTION =
+    "확인이 필요한 정보 수. 목록(S-13) 두 묶음의 개수를 더한 것이다"
 
 /** 현황(S-1)과 목록(S-2)이 같이 쓰는 includeUnfinished 설명. */
 internal const val INCLUDE_UNFINISHED_DESCRIPTION =

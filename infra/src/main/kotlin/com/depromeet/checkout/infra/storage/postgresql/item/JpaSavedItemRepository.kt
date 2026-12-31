@@ -2,10 +2,12 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.AnalysisResult
+import com.depromeet.checkout.core.item.AttentionGroup
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportFilter
+import com.depromeet.checkout.core.item.ItemAttentionCounts
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCategoryCount
 import com.depromeet.checkout.core.item.ItemCollectionSummary
@@ -36,6 +38,7 @@ class JpaSavedItemRepository(
     private val embeddingJpaRepository: SavedItemEmbeddingJpaRepository,
     private val collectionJpaRepository: SavedItemCollectionJpaRepository,
     private val importJpaRepository: SavedItemImportJpaRepository,
+    private val attentionJpaRepository: SavedItemAttentionJpaRepository,
     private val imageJpaRepository: ItemImageJpaRepository,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
@@ -208,6 +211,39 @@ class JpaSavedItemRepository(
         return collectionJpaRepository.countByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY, excluded)
             .map { ItemCategoryCount(it.category, it.count, latest[it.category]) }
     }
+
+    override fun findAttentionItems(
+        memberId: Long,
+        group: AttentionGroup,
+        after: ItemCursor?,
+        limit: Int,
+    ): List<SavedItem> {
+        val entities = if (after == null) {
+            attentionJpaRepository.findFirstPage(
+                memberId,
+                group == AttentionGroup.RETRY,
+                SavedItem.ATTENTION_FAIL_REASONS,
+                Limit.of(limit),
+            )
+        } else {
+            attentionJpaRepository.findPageAfter(
+                memberId,
+                group == AttentionGroup.RETRY,
+                SavedItem.ATTENTION_FAIL_REASONS,
+                after.savedAt,
+                after.id,
+                Limit.of(limit),
+            )
+        }
+        return entities.map { it.toDomain() }
+    }
+
+    /** 두 개수를 REPEATABLE READ 한 트랜잭션에서 세어 같은 스냅샷을 본다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    override fun countAttention(memberId: Long): ItemAttentionCounts = ItemAttentionCounts(
+        retry = attentionJpaRepository.count(memberId, failed = true, SavedItem.ATTENTION_FAIL_REASONS),
+        memo = attentionJpaRepository.count(memberId, failed = false, SavedItem.ATTENTION_FAIL_REASONS),
+    )
 
     override fun findCards(
         memberId: Long,
