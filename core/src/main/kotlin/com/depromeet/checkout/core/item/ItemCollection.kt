@@ -11,8 +11,9 @@ import java.util.UUID
 // (`SavedItem.isInCollection`, spec `be/api-collection.md` 2절).
 
 /**
- * 저장물 카드 하나. 카테고리는 넣지 않는다.
+ * 저장물 카드 하나.
  * 저장소는 [platformName] 을 null 로 주고, 서비스가 [withPlatformName] 으로 채운다. 등록 도메인 계산이 경계 인터페이스라서다.
+ * [classifying] · [retrying] 도 저장소는 거짓으로 주고 서비스가 [withProgress] 로 채운다. 처리 작업을 읽어야 정할 수 있어서다.
  */
 data class ItemCard(
     val itemId: Long,
@@ -27,10 +28,17 @@ data class ItemCard(
     /** 원문 주소. 이미지면 저장소는 null 로 주고 서비스가 [withImageUrl] 로 채운다. */
     val originalUrl: String?,
     val platformName: String?,
+    /** 저장된 카테고리. 분석이 끝나면 정리 중에도 있어, 정리 중인지는 [processStatus] 로 본다. 오류로 끝난 자동 분류는 저장하기 전에도 기타다([withProgress]). */
+    val category: Category?,
+    val processStatus: ProcessStatus,
     /** 이미지 저장물이면 담은 이미지([ItemImage.id]). */
     val imageId: UUID? = null,
     /** 복사해 둔 썸네일. 있으면 서비스가 여는 주소를 만들어 [thumbnailUrl] 에 채운다. */
     val thumbnailKey: ImageKey? = null,
+    /** 자동 분류(재분류 · 메모 자동 분류) 중이다. 상세 `reclassify` 의 `IN_PROGRESS` 와 같다. */
+    val classifying: Boolean = false,
+    /** 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이다. 상세 `retry` 의 `IN_PROGRESS` 와 같다. */
+    val retrying: Boolean = false,
 ) {
     val itemType: ItemType get() = ItemType.of(imageId)
 
@@ -45,6 +53,13 @@ data class ItemCard(
     /** 담은 이미지를 여는 주소를 채운 카드. 썸네일과 원문 주소가 같은 이미지다(spec `be/api-collection.md` 7절). */
     fun withImageUrl(url: String): ItemCard = copy(thumbnailUrl = url, originalUrl = url)
 
+    /** 작업으로 정한 진행 상태를 채운 카드. 자동 분류가 오류로 끝났으면 상세처럼 카테고리가 기타다. */
+    fun withProgress(progress: ItemCollectionProgress): ItemCard = copy(
+        category = if (itemId in progress.fallenToEtc) Category.ETC else category,
+        classifying = itemId in progress.classifying,
+        retrying = itemId in progress.retrying,
+    )
+
     companion object {
         /** 플랫폼 이름과 이미지 주소는 비어 있다. 서비스가 채운다. */
         fun of(item: SavedItem) = ItemCard(
@@ -58,6 +73,8 @@ data class ItemCard(
             bookmarked = item.bookmarkedAt != null,
             originalUrl = item.originalUrl,
             platformName = null,
+            category = item.category,
+            processStatus = item.processStatus,
             imageId = item.imageId,
             thumbnailKey = item.shownThumbnailKey,
         )
@@ -79,7 +96,35 @@ data class ItemCollectionSummary(
     val unconfirmedThumbnailImageId: UUID? = null,
     /** 위 저장물의 썸네일이 복사해 둔 파일이면 그 파일. 서비스가 [unconfirmedThumbnailUrl] 을 채운다. */
     val unconfirmedThumbnailKey: ImageKey? = null,
+    /** 정리 중인 저장물 수. 저장소는 정리 전 · 정리 중만 세고, 서비스가 분류 중 · 다시 정리 중을 더한다. */
+    val inProgressCount: Long = 0,
+    /** 카테고리마다 하나, [Category] 순서. 0개인 것도 있다. 저장소는 비워 주고 서비스가 [ItemCategoryCount] 로 채운다. */
+    val categories: List<ItemCategorySummary> = emptyList(),
 )
+
+/** 현황의 카테고리 하나. [thumbnailUrl] 은 썸네일이 있는 가장 최근 저장물의 것이고, 없으면 null 이다. */
+data class ItemCategorySummary(val category: Category, val count: Long, val thumbnailUrl: String?)
+
+/** 저장소가 센 카테고리 하나. [latestWithThumbnail] 은 썸네일이 있는([SavedItem.hasThumbnail]) 가장 최근 저장물이다. */
+data class ItemCategoryCount(val category: Category, val count: Long, val latestWithThumbnail: SavedItem?) {
+    /** 이 카테고리로 볼 저장물 [items] 를 더한 것. */
+    fun plus(items: List<SavedItem>): ItemCategoryCount = copy(
+        count = count + items.size,
+        latestWithThumbnail = (items.filter { it.hasThumbnail() } + listOfNotNull(latestWithThumbnail))
+            .maxWithOrNull(compareBy<SavedItem> { it.createdAt }.thenBy { it.id }),
+    )
+}
+
+/** 처리 작업으로 정한 컬렉션 저장물의 진행 상태. 값은 저장물 ID 다. */
+data class ItemCollectionProgress(
+    val classifying: Set<Long>,
+    val retrying: Set<Long>,
+    /** 자동 분류가 오류로 끝나(5분을 넘긴 것 포함) 기타로 보이지만 아직 그렇게 저장하지 않은 저장물. */
+    val fallenToEtc: Set<Long>,
+) {
+    /** 분류 중이거나 다시 정리 중인 저장물 수. 둘 다여도 한 번만 센다. */
+    val count: Int get() = (classifying + retrying).size
+}
 
 /** 목록 한 페이지(S-2). [count] 는 첫 페이지에만 있다. [nextCursor] 가 null 이면 끝이다. */
 data class ItemCardPage(val count: Long?, val items: List<ItemCard>, val nextCursor: ItemCursor?)

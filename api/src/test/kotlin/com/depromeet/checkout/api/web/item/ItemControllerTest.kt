@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCardPage
+import com.depromeet.checkout.core.item.ItemCategorySummary
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemDailyLimit
@@ -15,6 +16,7 @@ import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -103,6 +105,76 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-1 현황은 카테고리별 개수와 썸네일과 정리 중인 개수를 준다`() {
+        given(itemService.summary(42, includeUnfinished = true)).willReturn(
+            ItemCollectionSummary(
+                totalCount = 3,
+                unconfirmedCount = 0,
+                bookmarkedCount = 0,
+                recent = emptyList(),
+                unconfirmedLastSavedAt = null,
+                unconfirmedThumbnailUrl = null,
+                inProgressCount = 2,
+                categories = listOf(
+                    ItemCategorySummary(Category.PLACE, 3, "https://img.example.com/53.png"),
+                    ItemCategorySummary(Category.ETC, 0, null),
+                ),
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/summary")).param("includeUnfinished", "true"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.inProgressCount").value(2))
+            .andExpect(jsonPath("$.data.categories.length()").value(2))
+            .andExpect(jsonPath("$.data.categories[0].code").value("PLACE"))
+            .andExpect(jsonPath("$.data.categories[0].name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.categories[0].count").value(3))
+            .andExpect(jsonPath("$.data.categories[0].thumbnailUrl").value("https://img.example.com/53.png"))
+            .andExpect(jsonPath("$.data.categories[1].count").value(0))
+            .andExpect(jsonPath("$.data.categories[1].thumbnailUrl").value(nullValue()))
+    }
+
+    @Test
+    fun `S-2 카드는 카테고리와 정리 상태를 주고 정리가 끝나지 않은 저장물도 보는 조건을 넘긴다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20, includeUnfinished = true)).willReturn(
+            ItemCardPage(
+                count = 2,
+                items = listOf(
+                    card(55),
+                    card(54).copy(
+                        category = null,
+                        processStatus = ProcessStatus.DONE,
+                        classifying = true,
+                        retrying = false,
+                    ),
+                ),
+                nextCursor = null,
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items")).param("includeUnfinished", "true"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.items[0].category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.items[0].processStatus").value("FAILED"))
+            .andExpect(jsonPath("$.data.items[0].classifying").value(false))
+            .andExpect(jsonPath("$.data.items[0].retrying").value(true))
+            .andExpect(jsonPath("$.data.items[1].category").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[1].processStatus").value("DONE"))
+            .andExpect(jsonPath("$.data.items[1].classifying").value(true))
+            .andExpect(jsonPath("$.data.items[1].retrying").value(false))
+    }
+
+    @Test
+    fun `S-1 S-2 includeUnfinished 가 참 거짓이 아니면 400 INVALID_INPUT 이다`() {
+        for (path in listOf("/api/v1/items/summary", "/api/v1/items")) {
+            mockMvc.perform(authorized(get(path)).param("includeUnfinished", "abc"))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+    }
+
+    @Test
     fun `S-1 미확인이 없으면 lastSavedAt 과 thumbnailUrl 은 null 이다`() {
         given(itemService.summary(42)).willReturn(ItemCollectionSummary(0, 0, 0, emptyList(), null, null))
 
@@ -111,6 +183,30 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value(null as Any?))
             .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.recent").isEmpty)
+    }
+
+    @Test
+    fun `S-15 인사이트는 카테고리와 개수와 썸네일을 준다`() {
+        given(itemService.insight(42)).willReturn(
+            ItemInsight(Category.PLACE, 5, listOf("https://img.example.com/1.png", "https://img.example.com/2.png")),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.insight.category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.insight.count").value(5))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls.length()").value(2))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls[0]").value("https://img.example.com/1.png"))
+    }
+
+    @Test
+    fun `S-15 보여 줄 인사이트가 없으면 404 가 아니라 200 이고 insight 는 null 이다`() {
+        given(itemService.insight(42)).willReturn(null)
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight").value(nullValue()))
     }
 
     @Test
@@ -619,6 +715,9 @@ class ItemControllerTest {
             bookmarked = true,
             originalUrl = "https://www.notion.so/$id",
             platformName = "노션",
+            category = Category.PLACE,
+            processStatus = ProcessStatus.FAILED,
+            retrying = true,
         )
 
     private fun detail(category: Category?) = ItemDetail(

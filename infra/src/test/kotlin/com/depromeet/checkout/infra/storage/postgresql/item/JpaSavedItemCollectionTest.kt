@@ -1,5 +1,7 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.image.ImageFolder
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
@@ -169,6 +171,8 @@ class JpaSavedItemCollectionTest : StorageTest() {
                 originalUrl = "https://blog.example.com/1",
                 // 화면 이름은 저장소가 아니라 서비스가 채운다.
                 platformName = null,
+                category = null,
+                processStatus = ProcessStatus.DONE,
             ),
             card,
         )
@@ -331,6 +335,25 @@ class JpaSavedItemCollectionTest : StorageTest() {
     }
 
     @Test
+    fun `정리가 끝나지 않은 저장물도 보면 현황의 모든 값이 정리 전 정리 중 카테고리 없는 정리 실패를 함께 본다`() {
+        val done = item(savedAt = NOW)
+        val failed = item(savedAt = NOW.plusSeconds(1), status = ProcessStatus.FAILED, bookmarkedAt = NOW)
+        val pending = item(savedAt = NOW.plusSeconds(2), status = ProcessStatus.PENDING, ogImageUrl = "https://a.b/p")
+        val processing = item(savedAt = NOW.plusSeconds(3), status = ProcessStatus.PROCESSING)
+        item(savedAt = NOW.plusSeconds(4), status = ProcessStatus.PENDING, deleted = true)
+        item(savedAt = NOW.plusSeconds(4), status = ProcessStatus.PENDING, memberId = OTHER_MEMBER)
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, includeUnfinished = true)
+
+        assertEquals(4, summary.totalCount)
+        assertEquals(4, summary.unconfirmedCount)
+        assertEquals(1, summary.bookmarkedCount)
+        assertEquals(listOf(processing, pending, failed, done), summary.recent.ids())
+        assertEquals(NOW.plusSeconds(3), summary.unconfirmedLastSavedAt)
+        assertEquals("https://a.b/p", summary.unconfirmedThumbnailUrl)
+    }
+
+    @Test
     fun `첫 페이지와 이어 받기와 개수는 필터마다 SavedItem 의 컬렉션 기준과 같은 저장물을 본다`() {
         for (status in ProcessStatus.entries) {
             for (category in listOf(null, Category.PLACE)) {
@@ -343,19 +366,159 @@ class JpaSavedItemCollectionTest : StorageTest() {
         }
         val beforeAll = ItemCursor(NOW, Long.MAX_VALUE)
 
-        for (filter in ItemFilter.entries) {
-            val expected = collectedIds(filter)
-            assertEquals(expected, savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50).ids())
-            assertEquals(expected, savedItemRepository.findCards(MEMBER, filter, beforeAll, limit = 50).ids())
-            assertEquals(expected.size.toLong(), savedItemRepository.countCards(MEMBER, filter))
+        for (includeUnfinished in listOf(false, true)) {
+            for (filter in ItemFilter.entries) {
+                val expected = collectedIds(filter, includeUnfinished)
+                val first = savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50, includeUnfinished)
+                val next = savedItemRepository.findCards(MEMBER, filter, beforeAll, limit = 50, includeUnfinished)
+                assertEquals(expected, first.ids())
+                assertEquals(expected, next.ids())
+                assertEquals(
+                    expected.size.toLong(),
+                    savedItemRepository.countCards(MEMBER, filter, includeUnfinished),
+                )
+            }
         }
     }
 
+    @Test
+    fun `카테고리마다 지우지 않은 내 저장물을 세고 정리 중이거나 카테고리가 없으면 세지 않는다`() {
+        repeat(2) { item(category = Category.PLACE) }
+        item(category = Category.PLACE, status = ProcessStatus.FAILED)
+        item(category = Category.DESIGN)
+        item(category = null)
+        item(category = Category.PLACE, status = ProcessStatus.PENDING)
+        item(category = Category.PLACE, status = ProcessStatus.PROCESSING)
+        item(category = Category.PLACE, deleted = true)
+        item(category = Category.PLACE, memberId = OTHER_MEMBER)
+
+        val found = savedItemRepository.findCategoryCounts(MEMBER, except = emptySet())
+
+        assertEquals(mapOf(Category.PLACE to 3L, Category.DESIGN to 1L), found.associate { it.category to it.count })
+    }
+
+    @Test
+    fun `카테고리의 썸네일은 썸네일이 있는 가장 최근 저장물의 것이고 같은 시각이면 ID 가 큰 것이다`() {
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), ogImageUrl = "https://a.b/first")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), ogImageUrl = "https://a.b/second")
+        item(category = Category.PLACE, savedAt = NOW, ogImageUrl = "https://a.b/old")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(2), ogImageUrl = " ")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(3), ogImageUrl = null)
+        item(category = Category.DESIGN, ogImageUrl = "")
+
+        val found = savedItemRepository.findCategoryCounts(MEMBER, except = emptySet()).associateBy { it.category }
+
+        assertEquals("https://a.b/second", found.getValue(Category.PLACE).latestWithThumbnail?.ogImageUrl)
+        assertNull(found.getValue(Category.DESIGN).latestWithThumbnail)
+    }
+
+    @Test
+    fun `카테고리 개수와 썸네일에서 뺄 저장물을 뺀다`() {
+        item(category = Category.PLACE, ogImageUrl = "https://a.b/old")
+        val excepted = item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), ogImageUrl = "https://a.b/new")
+
+        val found = savedItemRepository.findCategoryCounts(MEMBER, except = setOf(excepted)).single()
+
+        assertEquals(1, found.count)
+        assertEquals("https://a.b/old", found.latestWithThumbnail?.ogImageUrl)
+    }
+
+    @Test
+    fun `기준 시각부터 저장한 카테고리별 개수는 정확히 기준 시각에 저장한 것까지 센다`() {
+        item(category = Category.PLACE, savedAt = NOW)
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1))
+        item(category = Category.PLACE, savedAt = NOW.minusMillis(1))
+        item(category = Category.DESIGN, savedAt = NOW.minusSeconds(1))
+
+        val counts = savedItemRepository.countByCategorySince(MEMBER, since = NOW, except = emptySet())
+
+        assertEquals(mapOf(Category.PLACE to 2L), counts)
+    }
+
+    @Test
+    fun `기준 시각부터 저장한 카테고리별 개수는 현황의 카테고리 개수와 같은 기준으로 센다`() {
+        repeat(2) { item(category = Category.PLACE) }
+        item(category = Category.PLACE, status = ProcessStatus.FAILED)
+        item(category = Category.ETC)
+        val excepted = item(category = Category.PLACE)
+        item(category = null)
+        item(category = Category.PLACE, status = ProcessStatus.PENDING)
+        item(category = Category.PLACE, status = ProcessStatus.PROCESSING)
+        item(category = Category.PLACE, deleted = true)
+        item(category = Category.PLACE, memberId = OTHER_MEMBER)
+
+        val counts = savedItemRepository.countByCategorySince(MEMBER, since = NOW, except = setOf(excepted))
+
+        assertEquals(mapOf(Category.PLACE to 3L, Category.ETC to 1L), counts)
+        val summary = savedItemRepository.findCategoryCounts(MEMBER, except = setOf(excepted))
+        assertEquals(summary.associate { it.category to it.count }, counts)
+    }
+
+    @Test
+    fun `카테고리의 최근 썸네일은 썸네일이 있는 것만 최근 저장순이고 같은 시각이면 ID 가 큰 것부터 정한 개수까지다`() {
+        item(category = Category.PLACE, savedAt = NOW, ogImageUrl = "https://a.b/4")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), ogImageUrl = "https://a.b/3")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), ogImageUrl = "https://a.b/2")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(2), ogImageUrl = "https://a.b/1")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(3), ogImageUrl = null)
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(3), ogImageUrl = " ")
+
+        val found = recentWithThumbnail(limit = 3)
+
+        assertEquals(listOf("https://a.b/1", "https://a.b/2", "https://a.b/3"), found.map { it.ogImageUrl })
+    }
+
+    @Test
+    fun `카테고리의 최근 썸네일에는 기준 시각부터 센 그 카테고리의 저장물 것만 나온다`() {
+        val url = "https://a.b/image"
+        val onTime = item(category = Category.PLACE, savedAt = NOW, ogImageUrl = url)
+        val failed = item(category = Category.PLACE, status = ProcessStatus.FAILED, ogImageUrl = url)
+        val excepted = item(category = Category.PLACE, ogImageUrl = url)
+        item(category = Category.PLACE, savedAt = NOW.minusMillis(1), ogImageUrl = url)
+        item(category = Category.DESIGN, ogImageUrl = url)
+        item(category = Category.PLACE, status = ProcessStatus.PROCESSING, ogImageUrl = url)
+        item(category = Category.PLACE, deleted = true, ogImageUrl = url)
+        item(category = Category.PLACE, memberId = OTHER_MEMBER, ogImageUrl = url)
+
+        val found = recentWithThumbnail(except = setOf(excepted), limit = 10)
+
+        assertEquals(listOf(failed, onTime), found.map { it.id })
+    }
+
+    @Test
+    fun `현황의 정리 중인 개수는 정리 전과 정리 중인 저장물 수다`() {
+        item(status = ProcessStatus.PENDING)
+        item(status = ProcessStatus.PROCESSING)
+        item(status = ProcessStatus.FAILED)
+        item()
+        item(status = ProcessStatus.PENDING, deleted = true)
+        item(status = ProcessStatus.PENDING, memberId = OTHER_MEMBER)
+
+        assertEquals(2, savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4).inProgressCount)
+    }
+
+    @Test
+    fun `카테고리의 썸네일은 복사해 둔 썸네일도 보고 제목이 없어 복사가 끝나지 않은 것은 뺀다`() {
+        val copied = item(category = Category.PLACE, ogImageUrl = null)
+        val copying = item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), title = null, ogImageUrl = null)
+        listOf(copied, copying).forEach {
+            savedItemRepository.assignThumbnailKey(it, ImageKey.create(ImageFolder.THUMBNAIL))
+        }
+
+        val found = savedItemRepository.findCategoryCounts(MEMBER, except = emptySet()).single()
+
+        assertEquals(copied, found.latestWithThumbnail?.id)
+        assertEquals(listOf(copied), recentWithThumbnail(limit = 3).map { it.id })
+    }
+
+    private fun recentWithThumbnail(except: Set<Long> = emptySet(), limit: Int) =
+        savedItemRepository.findRecentWithThumbnail(MEMBER, Category.PLACE, since = NOW, except, limit)
+
     /** 지우지 않은 내 저장물 중 도메인 판정([SavedItem.isInCollection])과 [filter] 에 맞는 것. 저장한 시각이 모두 같아 ID 내림차순이다. */
-    private fun collectedIds(filter: ItemFilter): List<Long> =
+    private fun collectedIds(filter: ItemFilter, includeUnfinished: Boolean): List<Long> =
         jdbcTemplate.queryForList("select id from saved_item order by id desc", Long::class.java)
             .mapNotNull { savedItemRepository.findById(it!!) }
-            .filter { it.isOwnedBy(MEMBER) && it.isAlive() && it.isInCollection() }
+            .filter { it.isOwnedBy(MEMBER) && it.isAlive() && it.isInCollection(includeUnfinished) }
             .filter {
                 when (filter) {
                     ItemFilter.ALL -> true

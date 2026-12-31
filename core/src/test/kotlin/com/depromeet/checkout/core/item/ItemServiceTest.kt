@@ -149,6 +149,39 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `정리가 끝나지 않은 저장물도 보면 현황의 개수와 최근 저장물과 목록에 함께 들어간다`() {
+        val done = put(savedAt = BASE)
+        val unfinished = listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING, ProcessStatus.FAILED)
+            .mapIndexed { i, status -> put(savedAt = BASE.plusSeconds(i + 1L), status = status, category = null) }
+        val expected = (listOf(done) + unfinished).reversed()
+
+        val summary = service.summary(MEMBER, includeUnfinished = true)
+        val page = service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20, includeUnfinished = true)
+
+        assertEquals(4, summary.totalCount)
+        assertEquals(expected, summary.recent.map { it.itemId })
+        assertEquals(4, page.count)
+        assertEquals(expected, page.items.map { it.itemId })
+    }
+
+    @Test
+    fun `정리가 끝나지 않은 저장물까지 본 목록은 같은 조건으로만 이어 받는다`() {
+        val ids = (0L..2).map { put(savedAt = BASE.plusSeconds(it), status = ProcessStatus.PENDING, category = null) }
+        val first = service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 2, includeUnfinished = true)
+        val cursor = assertNotNull(first.nextCursor).encode()
+
+        val last = service.list(MEMBER, ItemFilter.ALL, cursor, size = 2, includeUnfinished = true)
+
+        assertEquals(listOf(ids[0]), last.items.map { it.itemId })
+        listOf(
+            { service.list(MEMBER, ItemFilter.ALL, cursor, size = 2) },
+            { service.importList(MEMBER, ImportFilter.ALL, cursor, size = 2) },
+        ).forEach {
+            assertEquals(CommonError.INVALID_INPUT, assertFailsWith<AppException> { it() }.errorCode)
+        }
+    }
+
+    @Test
     fun `상세는 정리가 끝나지 않은 내 저장물도 준다`() {
         val id = put(status = ProcessStatus.PENDING)
 

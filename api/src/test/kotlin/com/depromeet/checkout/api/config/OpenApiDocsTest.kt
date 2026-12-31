@@ -134,6 +134,7 @@ class OpenApiDocsTest {
             "/api/v1/import/limits" to "get", // I-4
             "/api/v1/import/items/status" to "get", // I-5
             "/api/v1/items/summary" to "get", // S-1
+            "/api/v1/items/insight" to "get", // S-15
             "/api/v1/items" to "get", // S-2
             "/api/v1/items/{itemId}" to "get", // S-3
             "/api/v1/items/{itemId}/open" to "post", // S-4
