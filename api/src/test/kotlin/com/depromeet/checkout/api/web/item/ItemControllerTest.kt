@@ -343,6 +343,7 @@ class ItemControllerTest {
                 itemId = 55,
                 itemType = ItemType.LINK,
                 title = "주말 브런치 맛집 정리",
+                summary = "성수동 브런치 가게 세 곳을 비교한 영상이다.",
                 thumbnailUrl = null,
                 platform = Platform.YOUTUBE,
                 platformName = "유튜브",
@@ -365,6 +366,7 @@ class ItemControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.itemId").value(55))
             .andExpect(jsonPath("$.data.title").value("주말 브런치 맛집 정리"))
+            .andExpect(jsonPath("$.data.summary").value("성수동 브런치 가게 세 곳을 비교한 영상이다."))
             .andExpect(jsonPath("$.data.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.platform").value("YOUTUBE"))
             .andExpect(jsonPath("$.data.platformName").value("유튜브"))
@@ -396,6 +398,15 @@ class ItemControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.reclassify").value("MEMO_NOT_CHANGED"))
             .andExpect(jsonPath("$.data.reclassifyResult").value("NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-3 요약이 없는 저장물의 summary 는 null 이다`() {
+        given(itemService.detail(42, 55)).willReturn(detail(category = null).copy(summary = null))
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.summary").value(null as Any?))
     }
 
     @Test
@@ -798,6 +809,7 @@ class ItemControllerTest {
         itemId = 55,
         itemType = ItemType.LINK,
         title = "제목",
+        summary = null,
         thumbnailUrl = null,
         platform = Platform.BLOG,
         platformName = "example",

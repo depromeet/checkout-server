@@ -10,6 +10,8 @@ data class ItemDetail(
     val itemId: Long,
     val itemType: ItemType,
     val title: String?,
+    /** 정리할 때 AI 가 만든 요약. 없으면 null 이다(원문 내용을 읽지 못한 저장물 등). */
+    val summary: String?,
     val thumbnailUrl: String?,
     val platform: Platform,
     /** 화면에 보이는 플랫폼 이름. 사용자가 넣은 주소의 도메인으로 정한다([LinkSites.platformName], 표에 없으면 등록 도메인). */
@@ -53,6 +55,7 @@ data class ItemDetail(
                 itemId = checkNotNull(item.id) { "저장한 저장물만 상세를 만든다" },
                 itemType = item.itemType,
                 title = item.displayTitle,
+                summary = item.summary,
                 thumbnailUrl = imageUrl ?: thumbnailUrl ?: item.ogImageUrl,
                 platform = item.platform,
                 platformName = item.originalUrl?.let { LinkSites.platformName(it, domains) },
