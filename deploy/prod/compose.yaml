@@ -202,7 +202,7 @@ services:
 
   # 13.x 는 처음 뜰 때 메모리를 330MB 넘게 써서 12.4 를 쓴다(로컬 실측: 12.4 약 120MB).
   grafana:
-    image: grafana/grafana:12.4.9
+    image: grafana/grafana:13.4.1
     environment:
       # 관리자 비밀번호는 Grafana 데이터가 처음 만들어질 때만 쓰인다. 그 뒤에 바꾸려면 Grafana 안에서 바꾼다.
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env 에 GRAFANA_ADMIN_PASSWORD 가 없습니다}
