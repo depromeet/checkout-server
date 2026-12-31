@@ -99,6 +99,15 @@ squash 머지하면 PR 제목 뒤에 GitHub가 PR 번호를 붙여(`… (#이슈
 - 릴리스 PR은 새벽에 머지한다. 서버가 한 대라 배포하는 동안 앱이 잠깐 내려간다([deployment.md](deployment.md) 7절 "운영 배포").
 - 릴리스 PR을 머지하기 전에 `main`의 CI(이미지)가 끝났는지 본다. 끝나지 않았으면 배포가 20분까지 기다린다.
 
+### Dependabot PR
+
+Dependabot이 여는 의존성 업데이트 PR이다([ci.md](ci.md) 8장).
+
+- `Convention` 검사는 PR을 연 계정이 `dependabot[bot]`이면 제목 · 브랜치 이름 · 본문을 검사하지 않는다. Dependabot은 브랜치 이름(`dependabot/...`)과 제목 끝의 `(#이슈번호)`를 설정으로 바꿀 수 없다. `[bot]` 계정은 GitHub 앱만 가질 수 있어 사람이 흉내 낼 수 없다.
+- 커밋 메시지는 Dependabot이 만든 커밋만 건너뛴다. 사람이 Dependabot 브랜치에 커밋을 더하면 그 커밋은 규칙대로 쓴다. 커밋 작성자 이름은 누구나 정할 수 있어서, Dependabot이 연 PR이 아니면 작성자를 보지 않는다.
+- 이슈에 묶이지 않는다. 테스트(`ci-result`)가 통과하고 팀원이 바뀐 버전을 확인하면 squash 머지한다.
+- 다른 봇은 예외가 아니다. 예외 계정은 `scripts/check-convention.sh`의 `EXEMPT_BOT`이다.
+
 ### 본문 작성
 
 PR 본문은 리뷰어가 처음 읽고 바로 이해할 수 있게 쓴다. 절 구성은 `.github/PULL_REQUEST_TEMPLATE.md`를 따른다.
@@ -168,7 +177,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 | 커밋할 때: `commit-msg` 훅 | 브랜치 이름에서 이슈 번호를 읽어 메시지에 붙이고, 형식이 틀리면 커밋을 거부한다 | `--no-verify`로 건너뛸 수 있다 |
 | Claude Code가 커밋할 때: 커밋 직전 훅(`.claude/settings.json`) | 문서 검사(`scripts/check-docs.sh`). 실패하면 커밋을 막는다 | 세션을 시작한 폴더만 검사한다. 다른 워크트리에서 한 커밋은 검사하지 않는다 |
 | 푸시할 때: `pre-push` 훅 | 문서 검사(`scripts/check-docs.sh`): 문서 안 상대 링크, roadmap 이슈 번호, 지운 표기, 미정 표기, 코드에서 쓰는 환경변수가 `docs/deployment.md` 표와 `.env.example`에 있는지 | `--no-verify`로 건너뛸 수 있다 |
-| PR을 올리거나 수정할 때: `Convention` 워크플로 | PR 제목, 브랜치 이름, PR에 든 커밋 메시지, PR 본문(`Closes`·`Refs`, 닫는 이슈의 스토리 파일)을 검사한다. `production` 대상 PR은 제목·브랜치 이름·본문 대신 head가 이 레포의 `main`인지 본다 | 통과해야 머지할 수 있다 |
+| PR을 올리거나 수정할 때: `Convention` 워크플로 | PR 제목, 브랜치 이름, PR에 든 커밋 메시지, PR 본문(`Closes`·`Refs`, 닫는 이슈의 스토리 파일)을 검사한다. `production` 대상 PR은 제목·브랜치 이름·본문 대신 head가 이 레포의 `main`인지 본다. Dependabot PR은 제목·브랜치 이름·본문과 Dependabot이 만든 커밋을 검사하지 않는다(4절 "Dependabot PR") | 통과해야 머지할 수 있다 |
 | 기능 브랜치·`develop`에 푸시할 때: `CI` 워크플로 | 바뀐 모듈과 그 모듈에 의존하는 모듈의 테스트, 구조 테스트, 포맷 검사 ([ci.md](ci.md)), 문서 검사 | 머지를 막지 않는다. `develop`은 통과해야 이미지를 올리고 개발 서버에 반영한다 |
 | `main`에 푸시될 때(머지 후): `CI` 워크플로 | `./gradlew ktlintCheck build` (포맷 검사, 전체 테스트), 문서 검사 | 통과해야 이미지를 올린다 |
 | `production`에 푸시될 때(릴리스 PR 머지 후): `CI` 워크플로 | 테스트 없이 트리가 `main` 커밋과 같고 그 커밋의 `main` CI가 성공했는지 확인한 뒤, 이미지를 빌드해 운영 서버에 반영한다 ([ci.md](ci.md)) | 확인이나 빌드가 실패하면 운영에 나가지 않는다. 서버에 반영한 뒤 상태 확인이 실패하면 잡은 실패하지만 새 이미지가 남는다(자동으로 되돌리지 않음, [deployment.md](deployment.md) 7절 "운영 배포") |
