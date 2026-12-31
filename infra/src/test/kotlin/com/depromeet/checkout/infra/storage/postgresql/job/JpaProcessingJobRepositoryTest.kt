@@ -328,6 +328,22 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `다시 동의해 벡터 작업만 다시 넣었으면 정리 작업 시각은 그 벡터 작업을 만든 시각이다`() {
+        val itemId = SAVED_ITEM_ID + 22
+        listOf(JobType.ANALYZE to NOW, JobType.EMBED to NOW.plusSeconds(10)).forEach { (type, at) ->
+            val job = jobRepository.create(ProcessingJob.create(itemId, type, JobReason.INITIAL, at))!!
+            jobRepository.complete(job.id!!, jobRepository.start(job.id!!, at, at)!!, at)
+        }
+        val beforeResume = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+        jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.INITIAL, NOW.plusSeconds(60)))
+
+        val resumed = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+
+        assertEquals(mapOf(itemId to NOW), beforeResume)
+        assertEquals(mapOf(itemId to NOW.plusSeconds(60)), resumed)
+    }
+
+    @Test
     fun `가장 최근 정리 작업은 생성 시각이 앞서도 나중에 만든 작업이다`() {
         val itemId = SAVED_ITEM_ID + 21
         val first = jobRepository.create(analyze(JobReason.MEMO_CLASSIFY, savedItemId = itemId, now = NOW))!!.id!!

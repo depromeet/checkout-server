@@ -335,6 +335,38 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
+    fun `다시 정리의 벡터를 만드는 동안 메모를 고쳐 메모 벡터 작업이 이어받아도 요청하고 5분이 지나면 일시적 오류가 된다`() {
+        val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
+        done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
+        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        val attempt = jobs.start(retryEmbed.id!!, clock.instant(), clock.instant())!!
+        clock.advance(Duration.ofMinutes(2))
+        job(itemId, JobType.EMBED, JobReason.MEMO_CHANGED)
+        clock.advance(Duration.ofSeconds(1))
+        jobs.complete(retryEmbed.id, attempt, clock.instant())
+        clock.advance(LIMIT.minusSeconds(121))
+
+        val ended = service.failOverdueProcessing()
+
+        assertEquals(1, ended)
+        assertFailedTemporary(itemId)
+    }
+
+    @Test
+    fun `다시 정리의 벡터가 하루 한도로 실패한 뒤 메모를 고쳐도 예약 작업이 바로 실패 원인을 바꾸지 않는다`() {
+        val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
+        done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
+        fail(job(itemId, JobType.EMBED, JobReason.RETRY))
+        clock.advance(Duration.ofMinutes(6))
+        job(itemId, JobType.EMBED, JobReason.MEMO_CHANGED)
+
+        val ended = service.failOverdueProcessing()
+
+        assertEquals(0, ended)
+        assertEquals(ItemFailReason.DAILY_LIMIT, items.findById(itemId)!!.failCode)
+    }
+
+    @Test
     fun `예약 작업보다 먼저 끝난 다시 정리의 벡터 작업은 마감이 지났으면 일시적 오류로 끝낸다`() {
         val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
         val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)

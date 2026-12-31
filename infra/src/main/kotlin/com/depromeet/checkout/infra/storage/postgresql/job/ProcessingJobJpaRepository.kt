@@ -136,12 +136,22 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
 
     /**
      * 저장물마다 가장 최근 정리 작업의 생성 시각. 메모 자동 분류 작업은 정리 요청이 아니라 세지 않는다.
+     * 다시 동의해 벡터 작업만 다시 넣었으면 그 벡터 작업도 센다. 바로 앞의 처음 정리 · 다시 정리 작업이 벡터 작업인 것이 그것이다.
      * idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다.
      */
     @Query(
         """
         select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE' and j.reason <> 'MEMO_CLASSIFY'
+        where j.savedItemId in :savedItemIds and (
+            (j.jobType = 'ANALYZE' and j.reason <> 'MEMO_CLASSIFY')
+            or (j.jobType = 'EMBED' and j.reason in ('INITIAL', 'RETRY') and exists (
+                select 1 from ProcessingJobJpaEntity p
+                where p.jobType = 'EMBED' and p.id = (
+                    select max(q.id) from ProcessingJobJpaEntity q
+                    where q.savedItemId = j.savedItemId and q.reason in ('INITIAL', 'RETRY') and q.id < j.id
+                )
+            ))
+        )
         group by j.savedItemId
         """,
     )
@@ -155,18 +165,47 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
 
     /**
      * 정리 5분 마감 후보. [requestedUntil] 까지 요청한 진행 중인 처음 정리 · 다시 정리 · 벡터 작업이 있는 저장물을 오래된 요청 순서로.
-     * 처음 정리 · 다시 정리의 벡터 작업은 요청 시각이 그 저장물의 가장 최근 정리 작업을 만든 때다(없으면 벡터 작업을 만든 때).
+     * 요청 시각은 정리 작업이면 만든 때, 벡터 작업이면 아래와 같다. 해당하는 정리 작업이 없으면 벡터 작업을 만든 때다.
+     * - 처음 정리 · 다시 정리: [findLatestAnalyzeCreatedAt] 과 같다(두 쿼리의 조건을 함께 고친다)
+     * - 메모 변경 · 재분류: 가장 최근 정리 작업이 끝난 처음 정리 · 다시 정리이고 그 뒤 이 작업을 만들기 전에 끝난 벡터 작업이 없으면
+     *   (정리를 이어받음) 그 정리 작업을 만든 때다. 먼저 끝난 벡터 작업이 있으면 정리는 이미 끝났고 이 작업은 새 요청이다
      * 진행 중인 작업만 담는 idx_processing_job_unfinished 로 고르고, 정리 작업은 idx_processing_job_saved_item 으로 찾는다.
      */
     @Query(
         value = """
             select c.saved_item_id from (
                 select j.saved_item_id,
-                    case when j.job_type = 'EMBED' and j.reason in ('INITIAL', 'RETRY') then coalesce(
-                        (select max(a.created_at) from processing_job a
-                         where a.saved_item_id = j.saved_item_id and a.job_type = 'ANALYZE'),
-                        j.created_at
-                    ) else j.created_at end as requested_at
+                    case
+                        when j.job_type = 'ANALYZE' then j.created_at
+                        when j.reason in ('INITIAL', 'RETRY') then coalesce(
+                            (select max(a.created_at) from processing_job a
+                             where a.saved_item_id = j.saved_item_id
+                               and a.job_type = 'ANALYZE' and a.reason <> 'MEMO_CLASSIFY'
+                               and not exists (
+                                   select 1 from processing_job p
+                                   where p.job_type = 'EMBED' and p.id = (
+                                       select max(q.id) from processing_job q
+                                       where q.saved_item_id = j.saved_item_id
+                                         and q.reason in ('INITIAL', 'RETRY') and q.id < j.id
+                                   )
+                               )),
+                            j.created_at
+                        )
+                        else coalesce(
+                            (select a.created_at from processing_job a
+                             where a.id = (
+                                 select max(l.id) from processing_job l
+                                 where l.saved_item_id = j.saved_item_id and l.job_type = 'ANALYZE'
+                             )
+                               and a.reason in ('INITIAL', 'RETRY') and a.status = 'DONE'
+                               and not exists (
+                                   select 1 from processing_job e
+                                   where e.saved_item_id = j.saved_item_id and e.job_type = 'EMBED'
+                                     and e.completed_at between a.completed_at and j.created_at
+                               )),
+                            j.created_at
+                        )
+                    end as requested_at
                 from processing_job j
                 where j.status in ('PENDING', 'QUEUED', 'RUNNING')
                   and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY'))

@@ -129,10 +129,17 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
-            it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY
+            it.savedItemId in savedItemIds &&
+                ((it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY) || isResumedEmbed(it))
         }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
+
+    /** 다시 동의해 벡터 작업만 다시 넣은 것인가. 바로 앞의 처음 정리 · 다시 정리 작업이 정리가 아니라 벡터 작업이다. */
+    private fun isResumedEmbed(job: ProcessingJob): Boolean = job.jobType == JobType.EMBED &&
+        job.reason.isProcessing &&
+        jobs.values.filter { it.savedItemId == job.savedItemId && it.reason.isProcessing && it.id!! < job.id!! }
+            .maxByOrNull { it.id!! }?.jobType == JobType.EMBED
 
     @Synchronized
     override fun findActive(savedItemId: Long): List<ProcessingJob> =
@@ -151,14 +158,25 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .distinct()
         .take(limit)
 
-    /** 마감 후보의 요청 시각. 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
-    private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED &&
-        job.reason.isProcessing
-    ) {
-        jobs.values.filter { it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE }
-            .maxOfOrNull { it.createdAt } ?: job.createdAt
-    } else {
-        job.createdAt
+    /** 마감 후보의 요청 시각. 실제 구현의 쿼리와 같은 기준이다. */
+    private fun requestedAt(job: ProcessingJob): Instant = when {
+        job.jobType == JobType.ANALYZE -> job.createdAt
+        job.reason.isProcessing -> findLatestAnalyzeCreatedAt(listOf(job.savedItemId))[job.savedItemId]
+        else -> handedOverAnalyze(job)?.createdAt
+    } ?: job.createdAt
+
+    /** 메모 변경 · 재분류의 벡터 작업이 이어받은 정리 작업. 그 정리 뒤, 이 작업을 만들기 전에 끝난 벡터 작업이 있으면 이어받은 것이 아니다. */
+    private fun handedOverAnalyze(job: ProcessingJob): ProcessingJob? {
+        val ofItem = jobs.values.filter { it.savedItemId == job.savedItemId }
+        val analyze = ofItem.filter { it.jobType == JobType.ANALYZE }.maxByOrNull { it.id!! }
+            ?.takeIf { it.reason.isProcessing && it.status == JobStatus.DONE } ?: return null
+        val alreadyFinished = ofItem.any {
+            val completedAt = it.completedAt
+            it.jobType == JobType.EMBED &&
+                completedAt != null &&
+                completedAt in analyze.completedAt!!..job.createdAt
+        }
+        return analyze.takeUnless { alreadyFinished }
     }
 
     @Synchronized
