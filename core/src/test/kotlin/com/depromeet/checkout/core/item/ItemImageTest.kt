@@ -129,12 +129,14 @@ class ItemImageTest {
     }
 
     @Test
-    fun `메모 없이 담으면 작업 없이 정리가 끝난 미분류 저장물이 된다`() {
+    fun `메모 없이 담으면 작업 없이 정리가 끝난 기타 저장물이 된다`() {
         val itemId = save(upload(), "  ").card.itemId
 
         assertTrue(jobs.all().isEmpty())
         val item = items.findById(itemId)!!
-        assertEquals(ProcessStatus.DONE to null, item.processStatus to item.category)
+        assertEquals(ProcessStatus.DONE, item.processStatus)
+        assertEquals(Category.ETC to CategorySource.AI, item.category to item.categorySource)
+        assertEquals(listOf(itemId), service.importStatus(memberId, listOf(itemId)).completedItemIds)
     }
 
     @Test
@@ -404,7 +406,7 @@ class ItemImageTest {
     @Test
     fun `목록과 현황과 상세와 정리 상태 카드가 이미지를 여는 주소를 준다`() {
         val imageId = upload()
-        val itemId = save(imageId).card.itemId
+        val itemId = putWithoutCategory(imageId)
         val url = images.viewUrl(items.findImage(imageId)!!.key)
 
         val listed = service.list(memberId, ItemFilter.ALL, null, 20).items.single()
@@ -422,7 +424,7 @@ class ItemImageTest {
 
     @Test
     fun `이미지 제목은 메모 첫 줄이고 메모를 고치면 따라 바뀌며 메모가 없으면 이미지다`() {
-        val itemId = save(upload()).card.itemId
+        val itemId = putWithoutCategory(upload())
         assertEquals(List(5) { "이미지" }, titles(itemId))
 
         service.writeMemo(memberId, itemId, "거실 참고 \r\n조명은 빼고")
@@ -454,8 +456,8 @@ class ItemImageTest {
     @Test
     fun `목록을 읽는 사이 이미지가 지워진 카드는 뺀다`() {
         val gone = upload(seed = 1)
-        save(gone)
-        val alive = save(upload(seed = 2)).card.itemId
+        putWithoutCategory(gone)
+        val alive = putWithoutCategory(upload(seed = 2))
         items.deleteImage(gone)
 
         val listed = service.list(memberId, ItemFilter.ALL, null, 20).items
@@ -500,6 +502,11 @@ class ItemImageTest {
         service.importList(memberId, ImportFilter.ALL, null, 20).items.single().title,
         service.summaries(listOf(itemId)).getValue(itemId).title,
     )
+
+    /** 옛 앱이 카테고리 없이 정리를 끝낸 이미지. 컬렉션과 정리 상태 목록에 모두 보여 여러 화면을 한 번에 확인할 때 쓴다. */
+    private fun putWithoutCategory(imageId: UUID): Long = items.put(
+        savedItem(memberId = memberId, imageId = imageId, platform = Platform.OTHER, title = null, category = null),
+    ).id!!
 
     private fun upload(seed: Int = 0, originalHash: String? = null): UUID = uploadBy(memberId, seed, originalHash)
 

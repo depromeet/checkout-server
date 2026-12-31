@@ -42,7 +42,7 @@ class JpaSavedItemRepository(
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
     @Transactional
     override fun insert(item: SavedItem): SavedItemInsertResult {
-        require(item.id == null && item.category == null && item.categoryData == null) { "새 저장물만 삽입한다" }
+        require(item.id == null && item.categoryData == null) { "새 저장물만 삽입한다" }
         val insertedId = savedItemJpaRepository.insertIfAbsent(
             memberId = item.memberId,
             originalUrl = item.originalUrl,
@@ -56,6 +56,8 @@ class JpaSavedItemRepository(
             ogImageUrl = item.ogImageUrl,
             videoStartSeconds = item.videoStartSeconds,
             processStatus = item.processStatus.name,
+            category = item.category?.name,
+            categorySource = item.categorySource?.name,
             now = item.createdAt,
             imageId = item.imageId,
         )

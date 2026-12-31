@@ -287,7 +287,7 @@ class InstagramPostAnalyzeTest {
     }
 
     @Test
-    fun `읽지 못했거나 글이 없는 게시물은 분석하지 않고 링크만 남긴다`() {
+    fun `읽지 못했거나 글이 없는 게시물은 분석하지 않고 기타로 두며 링크만 남긴다`() {
         for (miss in listOf(FetchMiss.POST_UNREADABLE, FetchMiss.POST_WITHOUT_TEXT)) {
             fetcher.result = { linkOnly(it, miss) }
             val item = post()
@@ -296,7 +296,8 @@ class InstagramPostAnalyzeTest {
 
             val saved = reload(item)
             assertEquals(CollectLevel.LINK_MEMO, saved.collectLevel, "$miss")
-            assertEquals(listOf(null, null, null), listOf(saved.title, saved.category, saved.thumbnailKey), "$miss")
+            assertEquals(null to null, saved.title to saved.thumbnailKey, "$miss")
+            assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource, "$miss")
             assertEquals(JobType.EMBED, jobs.findById(next!!)!!.jobType, "$miss")
         }
         assertTrue(analyzer.requests.isEmpty())
