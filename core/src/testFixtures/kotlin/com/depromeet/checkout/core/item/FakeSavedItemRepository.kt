@@ -27,7 +27,7 @@ class FakeSavedItemRepository : SavedItemRepository {
     var beforeChangeCategory: ((id: Long) -> Unit)? = null
 
     override fun insert(item: SavedItem): SavedItemInsertResult {
-        require(item.id == null && item.category == null && item.categoryData == null) { "새 저장물만 삽입한다" }
+        require(item.id == null && item.categoryData == null) { "새 저장물만 삽입한다" }
         items.values.firstOrNull {
             item.imageId == null &&
                 it.memberId == item.memberId &&

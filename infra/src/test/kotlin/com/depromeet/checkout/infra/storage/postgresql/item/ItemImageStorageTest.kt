@@ -2,11 +2,14 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.image.ImageFolder
 import com.depromeet.checkout.core.image.ImageKey
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ImageSaveOutcome
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.ItemLimitSettings
 import com.depromeet.checkout.core.item.ItemWriteService
+import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemInsertResult
@@ -66,6 +69,17 @@ class ItemImageStorageTest : StorageTest() {
         val expected = SavedItem.createImage(MEMBER, image.id, "영수증", NOW).copy(id = id)
         assertEquals(expected, savedItemRepository.findById(id))
         assertEquals(expected, savedItemRepository.findByImageId(image.id))
+    }
+
+    @Test
+    fun `메모 없는 이미지 저장물은 AI 가 고른 기타로 저장된다`() {
+        val image = image()
+
+        val id = save(image)
+
+        val saved = savedItemRepository.findById(id)!!
+        assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource)
+        assertEquals(ProcessStatus.DONE, saved.processStatus)
     }
 
     @Test

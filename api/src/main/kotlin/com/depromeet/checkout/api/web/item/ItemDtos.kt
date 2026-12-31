@@ -154,7 +154,7 @@ data class ItemDetailResponse(
     val confirmed: Boolean,
     val bookmarked: Boolean,
     val memo: String?,
-    @Schema(description = "null 이면 \"미분류\"")
+    @Schema(description = "정리 전 · 정리 중이면 null 일 수 있다. 정리가 끝났거나 실패했으면 null 이 아니다(카테고리를 정하지 못하면 기타)")
     val category: CategoryResponse?,
     @Schema(
         description = "PENDING 정리 전, PROCESSING 정리 중, DONE 정리 완료(재분류 중 포함), FAILED 정리 실패. " +
@@ -184,9 +184,9 @@ data class ItemDetailResponse(
     @Schema(
         description = "마지막 자동 분류(재분류, 정리 실패 저장물의 메모 자동 분류) 결과. " +
             "ERROR 오류로 끝나 카테고리를 기타로 둠(작업 실패, 요청하고 5분 안에 끝나지 않음), " +
-            "NOT_FOUND 분류할 재료가 없어 미분류로 끝남. " +
+            "NOT_FOUND 는 카테고리가 없을 때만 주는 값이라 새로 나오지 않는다. " +
             "카테고리를 찾았거나, 직접 골랐거나, 자동 분류 중이거나, 자동 분류한 적이 없거나, 동의 철회로 결과 없이 끝났거나, " +
-            "메모를 지워 재료 없이 끝났는데 카테고리가 이미 있거나, 자동 분류 뒤에 다시 정리를 요청했으면 null",
+            "메모를 지워 재료 없이 끝났거나, 자동 분류 뒤에 다시 정리를 요청했으면 null",
     )
     val reclassifyResult: LastReclassifyResult?,
 ) {
@@ -247,7 +247,7 @@ data class ItemMemoResponse(
 
 data class ItemCategoryRequest(
     @Schema(
-        description = "S-8 의 code 중 하나. 미분류로 되돌릴 수는 없다",
+        description = "S-8 의 code 중 하나",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val category: Category,

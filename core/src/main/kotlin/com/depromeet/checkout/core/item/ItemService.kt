@@ -294,7 +294,7 @@ class ItemService(
             imageUrls(listOf(it))[it]
                 ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId, savedItemId=$itemId")
         }
-        // 분류 중 · 결과는 자동 분류 대상(정리가 끝났거나 실패한 미분류 · AI 기타)에서만, 재분류 횟수는 재분류 대상에서만,
+        // 분류 중 · 결과는 자동 분류 대상(정리가 끝났거나 실패했고 직접 고르지 않은 것)에서만, 재분류 횟수는 재분류 대상에서만,
         // 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
         val classifiable = item.isAutoClassifyTarget()
         val reclassifiable = item.canReclassify()

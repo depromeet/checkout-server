@@ -141,9 +141,9 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-9 재분류 요청",
-        description = "요청 본문은 없다. 정리가 끝난 미분류('링크만' 포함)이거나 AI 가 기타로 분류한 저장물의 카테고리를 AI 가 다시 고른다. " +
+        description = "요청 본문은 없다. 정리가 끝났고 AI 가 고른 기타('링크만' 포함)인 저장물의 카테고리를 AI 가 다시 고른다. " +
             "마지막 분류(처음 정리 · 다시 정리 · 재분류 · 메모 자동 분류가 끝난 때) 뒤에 메모를 쓰거나 고친 저장물만 받는다. 메모를 지운 것은 고친 것이 아니다. " +
-            "재분류 중에도 processStatus 는 DONE 이다. 못 찾으면 category 는 그대로 null 이다. " +
+            "재분류 중에도 processStatus 는 DONE 이다. 분류하는 동안 메모를 지워 재료가 없으면 category 는 기타 그대로다. " +
             "받아들인 요청을 하루 5번까지 센다(찾았는지와 관계없다). 403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
             "409 ITEM_RECLASSIFY_NOT_ALLOWED(정리 전 · 정리 중, 정리 실패, 직접 고른 카테고리나 기타가 아닌 카테고리가 있음, " +
             "마지막 분류 뒤에 메모를 쓰거나 고치지 않음, 이미 재분류 중), " +

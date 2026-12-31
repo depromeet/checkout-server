@@ -80,7 +80,7 @@ class JpaSavedItemImportTest : StorageTest() {
     }
 
     @Test
-    fun `카테고리를 정하지 못하고 정리가 끝난 저장물은 미분류 목록에 들어간다`() {
+    fun `옛 앱이 카테고리 없이 정리를 끝낸 저장물은 미분류 목록에 들어간다`() {
         val id = item(status = ProcessStatus.PENDING)
 
         finishWithoutCategory(id)

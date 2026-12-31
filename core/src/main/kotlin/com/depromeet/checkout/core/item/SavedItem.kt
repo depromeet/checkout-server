@@ -86,14 +86,14 @@ data class SavedItem(
     fun canChooseCategory(): Boolean = processStatus in CATEGORY_CHANGEABLE
 
     /**
-     * 재분류 대상인지. 정리가 끝났고 미분류('링크만' 포함)이거나 AI 가 기타로 분류한 저장물이다(PRD PROCESS-02).
+     * 재분류 대상인지. 정리가 끝났고 AI 가 고른 기타('링크만' 포함)인 저장물이다(PRD PROCESS-02). 카테고리가 없는 것은 옛 앱이 남긴 것뿐이다.
      * 이미 재분류 중인지는 처리 작업으로, 마지막 분류 뒤 메모를 고쳤는지는 [canRequestReclassify] 로 본다.
      */
     fun canReclassify(): Boolean = processStatus == ProcessStatus.DONE && hasReclassifiableCategory()
 
     /**
-     * 카테고리가 재분류 · 다시 정리 · 정리 실패 직후 메모 자동 분류로 바뀔 수 있는지. 미분류이거나 AI 가 고른 기타다(정리에 실패해 된 기타 포함).
-     * 직접 고른 카테고리는 무엇이든 바뀌지 않는다.
+     * 카테고리가 재분류 · 다시 정리 · 정리 실패 직후 메모 자동 분류로 바뀔 수 있는지. 아직 정해지지 않았거나 AI 가 고른 기타다
+     * (카테고리를 정하지 못했거나 정리에 실패해 된 기타 포함). 직접 고른 카테고리는 무엇이든 바뀌지 않는다.
      */
     fun hasReclassifiableCategory(): Boolean =
         category == null || (category == Category.ETC && categorySource == CategorySource.AI)
@@ -112,7 +112,7 @@ data class SavedItem(
         canReclassify() && memoWrittenAfter(lastClassifiedAt)
 
     /**
-     * 자동 분류(재분류 · 메모 자동 분류)의 대상인가. 정리가 끝났으면 재분류 대상 카테고리(미분류, AI 기타)이고, 정리 실패면 직접 고른
+     * 자동 분류(재분류 · 메모 자동 분류)의 대상인가. 정리가 끝났으면 재분류 대상 카테고리(AI 기타)이고, 정리 실패면 직접 고른
      * 카테고리가 없는 것이다(메모 자동 분류, [startsMemoClassify]). 분류 중 · 마지막 결과를 보이고, 자동 분류가 오류로 끝나면 카테고리를
      * AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류'). 직접 고른 카테고리는 그대로 둔다.
      */
@@ -161,8 +161,8 @@ data class SavedItem(
 
     /**
      * 가져오기 정리 상태 목록(I-2)의 [filter] 에 들어가는지. 지웠는지 · 누구 것인지는 보지 않는다.
-     * 전체 목록은 컬렉션에 들어가지 않는 저장물과 정리가 끝난 미분류다. 카테고리가 생기면(AI 분류 · 메모 자동 분류 · 직접 고르기)
-     * 정리 실패 저장물도 두 목록에서 빠진다.
+     * 전체 목록은 컬렉션에 들어가지 않는 저장물과 카테고리 없이 정리가 끝난 저장물(미분류)이다. 카테고리를 정하지 못하면 기타로 두므로
+     * 미분류는 옛 앱이 남긴 것뿐이고, 새로 정리가 끝나거나 실패한 저장물은 두 목록에 없다.
      */
     fun isInImportList(filter: ImportFilter): Boolean = when (filter) {
         ImportFilter.ALL -> category == null || !isInCollection()
@@ -237,7 +237,7 @@ data class SavedItem(
         )
 
         /**
-         * 올린 이미지를 담는다(I-11). 이미지 내용을 AI 로 정리하는 기능이 없어, 메모가 없으면 할 일이 없는 정리가 끝난 미분류로 만든다.
+         * 올린 이미지를 담는다(I-11). 이미지 내용을 AI 로 정리하는 기능이 없어, 메모가 없으면 할 일이 없어 정리가 끝난 기타(AI)로 만든다.
          * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 메모 벡터를 못 만들었을 때 다시 정리하거나 이어 갈 길이 없어,
          * 채팅에서 계속 찾지 못한다.
          */
@@ -255,8 +255,8 @@ data class SavedItem(
             ogImageUrl = null,
             processStatus = if (memo == null) ProcessStatus.DONE else ProcessStatus.PENDING,
             failCode = null,
-            category = null,
-            categorySource = null,
+            category = if (memo == null) Category.ETC else null,
+            categorySource = if (memo == null) CategorySource.AI else null,
             summary = null,
             categoryData = null,
             promptVersion = null,

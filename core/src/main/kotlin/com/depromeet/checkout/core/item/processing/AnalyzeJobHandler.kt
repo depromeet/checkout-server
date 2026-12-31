@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.item.processing
 
 import com.depromeet.checkout.core.item.AnalysisResult
+import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemJobError
@@ -108,7 +109,7 @@ class AnalyzeJobHandler(
 
         val fetched = if (item.itemType == ItemType.IMAGE) null else fetch(job, item)
         val analysis = analyze(job, item, fetched)
-        // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
+        // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(분류할 재료가 없음) 지금 카테고리를 그대로 두고, 없으면 기타로 둔다.
         // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리도 기타(정리 실패 · 메모 자동 분류)만 바꾸고 나머지는 그대로 둔다.
         val found = analysis?.takeIf {
             if (keepsCollection) item.hasReclassifiableCategory() else item.categorySource != CategorySource.USER
@@ -118,8 +119,8 @@ class AnalyzeJobHandler(
             ogImageUrl = fetched?.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
             platform = fetched?.platform ?: item.platform,
             collectLevel = fetched?.collectLevel ?: item.collectLevel,
-            category = found?.category ?: item.category,
-            categorySource = if (found != null) CategorySource.AI else item.categorySource,
+            category = found?.category ?: item.category ?: Category.ETC,
+            categorySource = if (found != null) CategorySource.AI else item.categorySource ?: CategorySource.AI,
             summary = analysis?.summary,
             categoryData = if (found != null) found.categoryData else item.categoryData,
             promptVersion = analysis?.promptVersion ?: NO_LLM_VERSION,
@@ -220,7 +221,7 @@ class AnalyzeJobHandler(
 
     /**
      * 수집한 텍스트가 없으면(이미지면 [fetched] 가 null) 메모로만 분석하고 요약은 비운다. 메모도 없으면 LLM 을 부르지 않고 null 이다.
-     * 그러면 카테고리를 정할 재료가 없어 미분류로 둔다(spec `be/api-collection.md` S-3 `reclassify`, '링크만'은 미분류).
+     * 그러면 카테고리를 정할 재료가 없어, 카테고리가 없던 저장물은 AI 가 고른 기타가 된다(PRD PROCESS-02).
      */
     private fun analyze(job: ProcessingJob, item: SavedItem, fetched: FetchedLink?): ItemAnalysis? {
         val text = fetched?.takeIf { link ->
@@ -287,7 +288,7 @@ class AnalyzeJobHandler(
         // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다(`ReclassifyProgress` 와 같은 기준).
         val failedAt = minOf(clock.instant(), job.createdAt.plus(ReclassifyTimeLimit.LIMIT))
         if (!consentService.keptAiTransferConsent(item.memberId, job.createdAt, failedAt)) return
-        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니다. 카테고리를 그대로 둔다(미분류면 `ReclassifyProgress` 의 못 찾음).
+        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니다. 카테고리를 그대로 둔다.
         if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
         log.info(
