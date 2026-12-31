@@ -60,9 +60,14 @@ llm:
   # 채팅 답변 LLM 응답 타임아웃. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로,
   # gemini.query-embedding-timeout + 이 값 × 2 를 만드는 중인 답변을 실패로 끝내는 기준(30초)보다 짧게 둔다. 기본값으로 3 + 12 × 2 = 27초다.
   chat-timeout: ${LLM_CHAT_TIMEOUT:PT12S}
-  # 하루(한국 시간 자정 기준) 토큰 상한. 입력 + 출력 토큰 합.
-  member-daily-token-limit: ${LLM_MEMBER_DAILY_TOKEN_LIMIT:1000000}
-  global-daily-token-limit: ${LLM_GLOBAL_DAILY_TOKEN_LIMIT:5000000}
+  # 하루(한국 시간 자정 기준) 토큰 상한. 입력 + 출력 토큰 합. 저장물(정리 · 분류 · 벡터)과 채팅을 따로 센다.
+  # 저장물 상한은 일주일 한도인 링크 500개를 하루에 모두 담아도 정리되게 둔 값이다. 운영 사용량을 보고 다시 맞춘다(#402).
+  item:
+    member-daily-token-limit: ${LLM_ITEM_MEMBER_DAILY_TOKEN_LIMIT:4000000}
+    global-daily-token-limit: ${LLM_ITEM_GLOBAL_DAILY_TOKEN_LIMIT:40000000}
+  chat:
+    member-daily-token-limit: ${LLM_CHAT_MEMBER_DAILY_TOKEN_LIMIT:1000000}
+    global-daily-token-limit: ${LLM_CHAT_GLOBAL_DAILY_TOKEN_LIMIT:5000000}
 
 # 링크 수집(docs/deployment.md 5절). 필요한 키는 없다.
 link-fetch:

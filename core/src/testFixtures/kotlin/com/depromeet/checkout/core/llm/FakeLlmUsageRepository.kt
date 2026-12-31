@@ -11,14 +11,18 @@ class FakeLlmUsageRepository : LlmUsageRepository {
 
     override fun findById(id: Long): LlmUsage? = usages.find { it.id == id }
 
-    override fun sumTokensByMembersSince(memberIds: Collection<Long>, since: Instant): Long =
-        usages.filter { it.memberId in memberIds && !it.createdAt.isBefore(since) }.sumOf { it.totalTokens() }
+    override fun sumTokensByMembersSince(memberIds: Collection<Long>, since: Instant, kind: LlmUsageKind): Long =
+        usages.filter {
+            it.memberId in memberIds && !it.createdAt.isBefore(since) && it.isKind(kind)
+        }.sumOf { it.totalTokens() }
 
-    override fun sumTokensSince(since: Instant): Long =
-        usages.filter { !it.createdAt.isBefore(since) }.sumOf { it.totalTokens() }
+    override fun sumTokensSince(since: Instant, kind: LlmUsageKind): Long =
+        usages.filter { !it.createdAt.isBefore(since) && it.isKind(kind) }.sumOf { it.totalTokens() }
 
     /** 테스트 확인용: 저장한 사용량 전체. */
     fun all(): List<LlmUsage> = usages.toList()
+
+    private fun LlmUsage.isKind(kind: LlmUsageKind) = LlmUsageKind.of(chatMessageId) == kind
 
     private fun LlmUsage.totalTokens(): Long = inputTokens.toLong() + outputTokens
 }

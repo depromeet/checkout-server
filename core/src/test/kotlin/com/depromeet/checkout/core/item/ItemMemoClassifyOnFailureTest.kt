@@ -19,7 +19,7 @@ import com.depromeet.checkout.core.llm.FakeEmbeddingClient
 import com.depromeet.checkout.core.llm.FakeLlmClient
 import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
 import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.llm.llmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
@@ -52,7 +52,7 @@ class ItemMemoClassifyOnFailureTest {
         embeddingClient,
         FakeLlmUsageRepository(),
         MemberAccountService(FakeMemberRepository()),
-        LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
+        llmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         clock,
     )
     private val worker = ProcessingJobService(

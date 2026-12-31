@@ -114,6 +114,7 @@ paths:
 | `shownVersion` | 동의할 때 화면이 보여 준 약관 버전. 보내지 않았으면 1 |
 | `model` | LLM 모델 이름 |
 | `scope` | 걸린 LLM 사용량 상한이 회원별(`MEMBER`)인지 전체(`GLOBAL`)인지 |
+| `kind` | 걸린 LLM 사용량 상한이 저장물(`ITEM`)인지 채팅(`CHAT`)인지 |
 | `sinceRevokedSeconds`, `graceSeconds` | 폐기된 리프레시 토큰이 폐기 뒤 몇 초 지나 다시 왔는지, 재사용 유예 초 |
 | `withdrawnDays` | 보관 기간이 지났는데 지우지 못한 회원이 탈퇴한 뒤 지난 날 수 |
 
