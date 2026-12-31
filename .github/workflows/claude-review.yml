@@ -167,7 +167,7 @@ jobs:
           NUMBER: ${{ needs.target.outputs.number }}
         run: git fetch --no-tags origin "+refs/pull/$NUMBER/head:refs/remotes/pr/head"
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
