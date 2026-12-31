@@ -34,7 +34,7 @@
 
 | 영역 | 만든 것 | 범위 밖 |
 | --- | --- | --- |
-| 저장물 | 링크 · 이미지, 사용자 메모, 썸네일(대표 이미지 주소만), 요약·카테고리·주제어, 처리 상태, 확인 상태, 북마크. 삭제는 소프트 딜리트 | 썸네일 복사, 컬렉션 목록 검색, 카테고리별 필터(PRD 5절) |
+| 저장물 | 링크 · 이미지, 사용자 메모, 썸네일(대표 이미지 주소만), 요약·카테고리·주제어, 처리 상태, 확인 상태, 북마크, 본 횟수(쌓기만 함). 삭제는 소프트 딜리트 | 썸네일 복사, 컬렉션 목록 검색, 카테고리별 필터(PRD 5절) |
 | 가져오기 | 링크 단건 저장, 이미지 한 장 담기(기본은 꺼짐) | 기존 저장물 일괄 가져오기, 여러 이미지 한 번에 담기, 이미지 AI 정리, 동영상 파일 저장 |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 수집 범위와 수준은 PRD 4-1 데이터 표를 따른다 |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
@@ -317,6 +317,8 @@ erDiagram
         varchar prompt_version "NULL"
         timestamptz confirmed_at "NULL"
         timestamptz bookmarked_at "NULL"
+        int view_count
+        timestamptz last_viewed_at "NULL"
         int video_start_seconds "NULL"
         bigint version
         timestamptz deleted_at "NULL"
@@ -469,9 +471,11 @@ erDiagram
 | prompt_version | varchar(30) | Y | 분석에 쓴 프롬프트·카테고리 정의 버전 |
 | confirmed_at | timestamptz | Y | 처음 확인한 시각. 비어 있으면 미확인. 링크는 원문을, 이미지는 상세를 처음 연 때다. 채팅에서 열어도 찍는다 |
 | bookmarked_at | timestamptz | Y | 북마크한 시각. 비어 있으면 북마크 아님 |
+| view_count | int | N | 본 횟수. 기본값 0. 세기만 하고 API 응답으로 내보내지 않는다 |
+| last_viewed_at | timestamptz | Y | 본 횟수를 마지막으로 센 시각. 센 적이 없으면 비어 있다 |
 | image_id | uuid | Y | 담은 이미지(item_image). 있으면 이미지 저장물, 없으면 링크 저장물이다. 종류를 나누는 컬럼은 따로 두지 않는다 |
 | video_start_seconds | int | Y | 유튜브 공유 링크의 시작 시점(초). 서버는 저장만 한다 |
-| version | bigint | N | 낙관적 잠금. 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다. 확인 · 북마크 · 삭제는 올리지 않는다 |
+| version | bigint | N | 낙관적 잠금. 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다. 확인 · 북마크 · 본 횟수 · 삭제는 올리지 않는다 |
 | created_at | timestamptz | N | 저장 시각 |
 | updated_at | timestamptz | N | |
 | deleted_at | timestamptz | Y | 소프트 딜리트 |
@@ -742,7 +746,8 @@ stateDiagram-v2
 - 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 인스타그램과 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다. 단축 주소처럼 저장할 때는 사이트를 알 수 없는 링크는 수집기가 넘어간 곳을 보고 사이트 이름을 제목으로 돌려준다.
 - 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
-- 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
+- 확인 · 북마크 · 본 횟수 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
+- 본 횟수(`view_count`)는 상세를 연 것(S-11)과 채팅에서 원문을 바로 연 것(S-4의 `CHAT`)을 각각 1회로 센다(PRD INSIGHT-07). 상세 안에서 원문을 연 것은 상세로 이미 세어 빼고, S-11은 들어온 곳이 모르는 값이어도 센다. 마지막으로 센 지 3초(`SavedItem.VIEW_COUNT_INTERVAL`)가 지나지 않았으면 연속 클릭이나 재전송으로 보고 세지 않는다. 조건을 UPDATE 한 번에 넣어 따로 잠그지 않는다. 지표 이벤트는 이와 상관없이 부를 때마다 남긴다.
 - 원문 열기(S-4) · 조회 기록(S-11)의 행동 이벤트는 `BehaviorEventService`로 남긴다. 기록이 실패하면 로그만 남기고 응답은 그대로 성공한다. 트랜잭션 밖에서 불러, 기록 실패가 확인을 되돌리지 않는다.
 - 방문(`user_active`)은 `UserActiveService`가 가입을 마친 회원의 한국 시간 날짜별 첫 인증 요청에 남긴다. 요청마다 DB를 읽지 않도록 오늘 남긴 회원을 프로세스 메모리에 기억하고, 날짜가 바뀌면 버린다. 하루 한 번은 저장소가 지킨다(`BehaviorEventRepository.saveIfAbsentSince`): 회원 · 이벤트별 트랜잭션 잠금(`pg_advisory_xact_lock`)을 잡고 오늘 것이 없을 때만 넣는다. 유일 제약은 두지 않았다. 서버가 다시 뜨거나 여러 대여도 하루 한 번이고, 남기지 못하면 기억하지 않아 다음 요청에서 다시 남긴다.
 - 채팅 질문(`chat_question_sent`)은 `ChatAnswerService`가 답변을 완료(DONE)로 저장한 뒤에 남긴다. 답변 하나는 완료가 한 번뿐이라(시도 번호 조건부 UPDATE) 다시 묻기로 완료돼도 질문 하나에 한 번이다.

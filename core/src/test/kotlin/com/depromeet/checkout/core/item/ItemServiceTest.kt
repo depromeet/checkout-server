@@ -529,6 +529,43 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `상세를 열면 본 횟수가 1 오르고 센 시각이 남는다`() {
+        val id = put()
+
+        service.view(MEMBER, id, EntryPath.COLLECTION)
+
+        assertEquals(1 to NOW, viewsOf(id))
+    }
+
+    @Test
+    fun `들어온 곳을 몰라도 상세를 열었으면 센다`() {
+        val id = put()
+
+        service.view(MEMBER, id, null)
+
+        assertEquals(1 to NOW, viewsOf(id))
+    }
+
+    @Test
+    fun `채팅에서 원문을 바로 열면 본 횟수를 센다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.CHAT)
+
+        assertEquals(1 to NOW, viewsOf(id))
+    }
+
+    @Test
+    fun `상세 안에서 원문을 열거나 들어온 곳을 모르는 원문 열기는 세지 않는다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.DETAIL)
+        service.open(MEMBER, id, null)
+
+        assertEquals(0 to null, viewsOf(id))
+    }
+
+    @Test
     fun `없거나 다른 회원의 것이거나 지운 저장물은 원문 열기 북마크 조회 기록 모두 ITEM_NOT_FOUND 다`() {
         val ids = listOf(999L, put(memberId = OTHER_MEMBER), put(savedAt = BASE.plusSeconds(1), deletedAt = BASE))
         val calls = listOf<(Long) -> Unit>(
@@ -536,6 +573,7 @@ class ItemServiceTest {
             { service.bookmark(MEMBER, it) },
             { service.unbookmark(MEMBER, it) },
             { service.view(MEMBER, it, EntryPath.COLLECTION) },
+            { service.open(MEMBER, it, EntryPath.CHAT) },
         )
 
         ids.forEach { id ->
@@ -546,6 +584,7 @@ class ItemServiceTest {
             }
         }
         assertEquals(emptyList(), events.all())
+        assertEquals(listOf(0, 0), ids.drop(1).map { repository.findById(it)?.viewCount })
     }
 
     @Test
@@ -727,6 +766,8 @@ class ItemServiceTest {
 
     private fun opened(entryPath: EntryPath) =
         BehaviorEvent(BehaviorEventName.ITEM_ORIGINAL_OPENED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)
+
+    private fun viewsOf(id: Long) = repository.findById(id)!!.let { it.viewCount to it.lastViewedAt }
 
     private fun viewed(entryPath: EntryPath) =
         BehaviorEvent(BehaviorEventName.ITEM_VIEWED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)
