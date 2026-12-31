@@ -57,7 +57,7 @@ data class ImportCard(
 ) {
     companion object {
         /**
-         * [reclassifyJobActive] 는 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
+         * [reclassifyJobActive] 는 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 정리를 마지막으로 요청했거나 이어 간 시각이다.
          * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다. [retryFailedToday] · [retryLimitReached] 는 [ItemRetryState.of] 에 넘긴다.
          * [isAiTransferAllowed] 는 저장물 주인이 외부 AI 로 보낼 수 있는지다. 보낼 수 없으면 정리 중을 정리 전으로 보인다.
          * [retryInProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다([RetryProgress]). 그동안은 다시 정리할 수 없다.
