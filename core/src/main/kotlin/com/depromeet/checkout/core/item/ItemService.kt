@@ -571,8 +571,8 @@ class ItemService(
 
     /**
      * 정리 전에 멈춘 저장물을 이어 가는 예약 작업. 외부 AI 로 보낼 수 있는 회원의 정리 전 저장물 중 진행 중인 정리 작업이 없는 것의 처음 정리
-     * 작업을 만들고 발행한다. 다시 동의한 기록을 커밋한 뒤 작업을 만들지 못하면([onAiTransferAgreed]) 다시 챙기는 곳이 여기뿐이다.
-     * 만든 작업 수를 돌려준다.
+     * 작업을 만들고 발행한다. 다시 동의한 기록을 커밋한 뒤 작업을 만들지 못했을 때([onAiTransferAgreed]), 사용자가 다시 동의하지 않아도
+     * 챙기는 곳은 여기뿐이다. 만든 작업 수를 돌려준다.
      */
     fun resumeStalledItems(): Int = recover(savedItemRepository::findPendingIdsAfter, writeService::resumeStalled)
 

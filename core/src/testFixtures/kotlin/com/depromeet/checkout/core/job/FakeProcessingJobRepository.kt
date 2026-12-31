@@ -193,10 +193,9 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }.maxByOrNull { it.id!! }
 
     @Synchronized
-    override fun findLatestEmbeds(savedItemId: Long, limit: Int): List<ProcessingJob> = jobs.values
+    override fun findEmbeds(savedItemId: Long): List<ProcessingJob> = jobs.values
         .filter { it.savedItemId == savedItemId && it.jobType == JobType.EMBED }
         .sortedByDescending { it.id }
-        .take(limit)
 
     @Synchronized
     override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {

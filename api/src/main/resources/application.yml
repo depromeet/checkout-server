@@ -111,10 +111,10 @@ item:
   processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
   # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 확인하는 기본 간격(5초)에 맞춘다.
   processing-deadline-check-interval: PT5S
-  # 진행 중인 정리 작업 없이 정리 전에 멈춘 저장물(다시 동의한 뒤 작업을 만들지 못한 것 등)의 정리를 이어 가는 예약 작업의 주기.
-  stalled-item-resume-interval: PT10M
-  # 벡터가 없거나 낡은 저장물의 벡터를 다시 만드는 예약 작업의 주기.
-  embedding-recreate-interval: PT1H
+  # 진행 중인 정리 작업 없이 정리 전에 멈춘 저장물(다시 동의한 뒤 작업을 만들지 못한 것 등)의 정리를 이어 가는 시각(한국 시간). 10분마다다.
+  stalled-item-resume-cron: "0 5/10 * * * *"
+  # 벡터가 없거나 낡은 저장물의 벡터를 다시 만드는 시각(한국 시간). 1시간마다다. 새벽 02:30 · 04:00 예약 작업과 겹치지 않게 한다.
+  embedding-recreate-cron: "0 10 * * * *"
   limit:
     # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. 값은 PRD 4-1 하루 한도를 따른다.
     save-daily: 20

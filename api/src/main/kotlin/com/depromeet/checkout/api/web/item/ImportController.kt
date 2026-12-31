@@ -73,7 +73,7 @@ class ImportController(private val itemService: ItemService) {
     @Operation(
         summary = "I-3 다시 정리하기",
         description =
-        "요청 본문은 없다. 정리 실패 저장물을 처음부터 다시 정리한다. 직접 고른 카테고리와 메모는 바뀌지 않는다. " +
+        "요청 본문은 없다. 정리 실패 저장물을 처음부터 다시 정리한다. 카테고리가 있고 벡터 만들기만 실패했으면 벡터만 다시 만든다. 직접 고른 카테고리와 메모는 바뀌지 않는다. " +
             "카테고리가 없으면 정리 전(PENDING)으로 되돌려 정리 상태 목록에 보인다. " +
             "카테고리가 있으면 FAILED 그대로 컬렉션에 남고 정리 상태 목록에는 보이지 않는다. 상세 retry 는 IN_PROGRESS 이고, " +
             "응답 카드 chip 은 FAILED 다. 성공해도 카테고리는 그대로다(메모 자동 분류 · 기타 포함). " +

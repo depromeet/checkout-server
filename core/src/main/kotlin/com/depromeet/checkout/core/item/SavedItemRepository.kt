@@ -168,8 +168,8 @@ interface SavedItemRepository {
     fun findPendingIdsAfter(afterId: Long, limit: Int): List<Long>
 
     /**
-     * 정리가 끝났고 벡터로 만들 내용([SavedItem.hasEmbeddingContent])이 있는데, 벡터가 없거나 벡터를 만든 version 이 지금보다 낮은 저장물.
-     * 스페이스가 아닌 공백뿐인 내용은 거르지 않으므로 부르는 쪽이 다시 본다.
+     * 정리가 끝난 저장물 중 벡터로 만들 내용([SavedItem.hasEmbeddingContent])이 있는데 벡터가 없거나, 벡터를 만든 version 이 지금보다 낮은 것.
+     * 넓게 고른 후보다. 카테고리만 바뀐 것도 들어 있어, 정말 다시 만들지는 부르는 쪽이 정한다([EmbeddingRecreation]).
      */
     fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long>
 

@@ -57,7 +57,7 @@ interface ProcessingJobRepository {
 
     /**
      * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
-     * 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기가 모두 정리 작업을 만들므로, 정리를 마지막으로 요청한 시각이다.
+     * 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기 · 멈춘 저장물 이어 가기가 모두 정리 작업을 만들므로, 정리를 마지막으로 요청하거나 이어 간 시각이다.
      * 메모 자동 분류(`MEMO_CLASSIFY`) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
@@ -74,8 +74,8 @@ interface ProcessingJobRepository {
      */
     fun findProcessingAnalyzeBefore(savedItemId: Long, jobId: Long): ProcessingJob?
 
-    /** 저장물의 벡터(EMBED) 작업을 나중에 만든 것부터 [limit] 개까지. 사유는 가리지 않고 끝난 작업도 본다. */
-    fun findLatestEmbeds(savedItemId: Long, limit: Int): List<ProcessingJob>
+    /** 저장물의 벡터(EMBED) 작업 전부를 나중에 만든 것부터. 사유는 가리지 않고 끝난 작업도 본다. */
+    fun findEmbeds(savedItemId: Long): List<ProcessingJob>
 
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 작업. 종류 · 사유는 가리지 않는다. */
     fun findActive(savedItemId: Long): List<ProcessingJob>

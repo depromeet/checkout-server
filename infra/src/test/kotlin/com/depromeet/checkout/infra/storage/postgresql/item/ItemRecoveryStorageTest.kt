@@ -63,9 +63,13 @@ class ItemRecoveryStorageTest : StorageTest() {
     private var itemNumber = 0
 
     @Test
-    fun `벡터 재생성 후보는 내용이 있는데 벡터가 없거나 낡은 정리 완료 저장물이다`() {
+    fun `벡터 재생성 후보는 내용이 있는데 벡터가 없거나 벡터가 낡은 정리 완료 저장물이다`() {
         val withoutVector = item(ProcessStatus.DONE, memo = "카페")
         val stale = item(ProcessStatus.DONE, memo = "카페").also {
+            embed(it, version = 0)
+            jdbcTemplate.update("update saved_item set version = 1 where id = ?", it)
+        }
+        val withoutContent = item(ProcessStatus.DONE, memo = null).also {
             embed(it, version = 0)
             jdbcTemplate.update("update saved_item set version = 1 where id = ?", it)
         }
@@ -75,9 +79,15 @@ class ItemRecoveryStorageTest : StorageTest() {
         item(ProcessStatus.PENDING, memo = "카페")
         savedItemRepository.delete(item(ProcessStatus.DONE, memo = "카페"), NOW)
 
-        assertEquals(listOf(withoutVector, stale), savedItemRepository.findIdsWithoutFreshEmbeddingAfter(0, 10))
+        assertEquals(
+            listOf(withoutVector, stale, withoutContent),
+            savedItemRepository.findIdsWithoutFreshEmbeddingAfter(0, 10),
+        )
         assertEquals(listOf(withoutVector), savedItemRepository.findIdsWithoutFreshEmbeddingAfter(0, 1))
-        assertEquals(listOf(stale), savedItemRepository.findIdsWithoutFreshEmbeddingAfter(withoutVector, 10))
+        assertEquals(
+            listOf(stale, withoutContent),
+            savedItemRepository.findIdsWithoutFreshEmbeddingAfter(withoutVector, 10),
+        )
     }
 
     @Test
@@ -105,12 +115,26 @@ class ItemRecoveryStorageTest : StorageTest() {
     }
 
     @Test
-    fun `최근 벡터 작업을 나중에 만든 것부터 정한 수만큼 준다`() {
+    fun `벡터 작업을 나중에 만든 것부터 모두 준다`() {
         val itemId = item(ProcessStatus.DONE)
         val embeds = List(3) { finished(itemId, JobType.EMBED, JobReason.MEMO_CHANGED) }
         finished(itemId, JobType.ANALYZE, JobReason.CATEGORY_CHANGED)
 
-        assertEquals(embeds.reversed().take(2), jobRepository.findLatestEmbeds(itemId, 2).map { it.id })
+        assertEquals(embeds.reversed(), jobRepository.findEmbeds(itemId).map { it.id })
+    }
+
+    @Test
+    fun `메모를 바꾼 시각과 그때 만든 벡터 작업의 시각이 DB 에서도 같다`() {
+        // 다시 만드는 횟수를 이 두 시각을 견줘 센다. DB 는 마이크로초까지만 담아 나노초가 있는 시각으로 본다.
+        val itemId = item(ProcessStatus.DONE, memo = "카페")
+
+        listOf(499L, 500L, 501L, 999L).forEachIndexed { i, nanos ->
+            writeService.changeMemo(itemId, "메모 $i".takeIf { i < 3 }, NOW.plusSeconds(i + 1L).plusNanos(nanos))
+            val job = jobRepository.findEmbeds(itemId).first()
+
+            assertEquals(savedItemRepository.findById(itemId)!!.updatedAt, job.createdAt)
+            jdbcTemplate.update("update processing_job set status = 'DONE' where id = ?", job.id)
+        }
     }
 
     @Test

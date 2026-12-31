@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -109,6 +110,25 @@ class ItemRecoveryTest {
         assertEquals(next, jobs.all().single().savedItemId)
     }
 
+    @Test
+    fun `한 번에 100개까지만 만들고 나머지는 다음에 만든다`() {
+        repeat(101) { item(ProcessStatus.PENDING) }
+
+        assertEquals(listOf(100, 1, 0), List(3) { service.resumeStalledItems() })
+    }
+
+    @Test
+    fun `세 번 실패하면 남은 저장물은 그만하고 다음에 만든다`() {
+        repeat(3) { item(ProcessStatus.PENDING) }
+        item(ProcessStatus.PENDING)
+        var calls = 0
+        jobs.createFailureFor = { if (++calls <= 3) IllegalStateException("db") else null }
+
+        assertEquals(0, service.resumeStalledItems())
+        assertEquals(3, calls)
+        assertEquals(4, service.resumeStalledItems())
+    }
+
     // 벡터가 없거나 낡은 저장물
 
     @Test
@@ -134,6 +154,7 @@ class ItemRecoveryTest {
         work()
         assertEquals(0, items.findEmbedding(itemId)!!.savedItemVersion)
         embeddingClient.failWith = null
+        clock.advance(EmbeddingRecreation.RETRY_AFTER)
 
         assertEquals(1, service.recreateEmbeddings())
         work()
@@ -198,6 +219,104 @@ class ItemRecoveryTest {
     }
 
     @Test
+    fun `메모를 지운 뒤에도 다시 만드는 횟수를 새로 센다`() {
+        val itemId = item(ProcessStatus.DONE, summary = "요약")
+        service.writeMemo(memberId, itemId, "예전 메모")
+        work()
+        embeddingClient.failWith = AppException(LlmError.LLM_UNAVAILABLE)
+        clock.advance(Duration.ofMinutes(1))
+        service.writeMemo(memberId, itemId, "새 메모")
+        work()
+        assertEquals(EmbeddingRecreation.LIMIT, recreateUntilStopped())
+
+        service.writeMemo(memberId, itemId, null)
+        work()
+        assertEquals(EmbeddingRecreation.LIMIT, recreateUntilStopped())
+    }
+
+    @Test
+    fun `메모를 지워 내용이 없어졌는데 벡터를 지우지 못했으면 다시 지운다`() {
+        val itemId = item(ProcessStatus.DONE)
+        service.writeMemo(memberId, itemId, "지울 메모")
+        work()
+        clock.advance(Duration.ofMinutes(1))
+        service.writeMemo(memberId, itemId, null)
+        failed(jobs.all().last(), "JOB_UNEXPECTED_ERROR")
+        assertNotNull(items.findEmbedding(itemId))
+        clock.advance(EmbeddingRecreation.RETRY_AFTER)
+        val calls = embeddingClient.requests.size
+
+        assertEquals(1, service.recreateEmbeddings())
+        work()
+
+        assertNull(items.findEmbedding(itemId))
+        assertEquals(calls, embeddingClient.requests.size)
+        assertEquals(0, service.recreateEmbeddings())
+    }
+
+    @Test
+    fun `마지막 실패 뒤 1시간이 지나야 벡터를 다시 만든다`() {
+        val itemId = item(ProcessStatus.DONE)
+        embeddingClient.failWith = AppException(LlmError.LLM_UNAVAILABLE)
+        service.writeMemo(memberId, itemId, "카페")
+        clock.advance(Duration.ofMinutes(30))
+        work()
+
+        clock.advance(EmbeddingRecreation.RETRY_AFTER.minusSeconds(1))
+        assertEquals(0, service.recreateEmbeddings())
+        clock.advance(Duration.ofSeconds(1))
+        assertEquals(1, service.recreateEmbeddings())
+    }
+
+    @Test
+    fun `카테고리만 바뀐 저장물은 벡터를 다시 만들지 않는다`() {
+        val itemId = item(ProcessStatus.DONE)
+        service.writeMemo(memberId, itemId, "예전 메모")
+        work()
+        clock.advance(Duration.ofMinutes(1))
+        service.writeMemo(memberId, itemId, "카페")
+        clock.advance(Duration.ofSeconds(5))
+        work()
+        clock.advance(Duration.ofMinutes(1))
+
+        service.chooseCategory(memberId, itemId, Category.ETC)
+
+        assertTrue(items.findEmbedding(itemId)!!.savedItemVersion < items.findById(itemId)!!.version)
+        assertEquals(0, service.recreateEmbeddings())
+    }
+
+    @Test
+    fun `벡터 작업이 철회로 벡터 없이 끝났으면 카테고리가 바뀌었어도 다시 만든다`() {
+        val itemId = item(ProcessStatus.DONE)
+        service.writeMemo(memberId, itemId, "예전 메모")
+        work()
+        clock.advance(Duration.ofMinutes(1))
+        service.writeMemo(memberId, itemId, "카페")
+        val skipped = jobs.all().last()
+        jobs.complete(skipped.id!!, jobs.start(skipped.id!!, clock.instant(), clock.instant())!!, clock.instant())
+        service.chooseCategory(memberId, itemId, Category.ETC)
+
+        assertEquals(1, service.recreateEmbeddings())
+    }
+
+    @Test
+    fun `벡터를 어느 작업이 만들었는지 알 수 없게 겹쳐 돌았으면 다시 만든다`() {
+        val itemId = item(ProcessStatus.DONE)
+        service.writeMemo(memberId, itemId, "예전 메모")
+        val slow = jobs.all().last()
+        val slowAttempt = jobs.start(slow.id!!, clock.instant(), clock.instant())!!
+        clock.advance(Duration.ofSeconds(1))
+        service.writeMemo(memberId, itemId, "카페")
+        val last = jobs.all().last()
+        clock.advance(Duration.ofSeconds(1))
+        items.saveEmbedding(SavedItemEmbedding(itemId, memberId, floatArrayOf(1f), "model", 1, clock.instant()))
+        jobs.complete(slow.id!!, slowAttempt, clock.instant())
+        jobs.complete(last.id!!, jobs.start(last.id!!, clock.instant(), clock.instant())!!, clock.instant())
+
+        assertEquals(1, service.recreateEmbeddings())
+    }
+
+    @Test
     fun `벡터를 다시 만들어도 정리 상태 카드의 요청 시각은 그대로다`() {
         val itemId = item(ProcessStatus.DONE, memo = "카페", category = null)
         val analyze = create(itemId, JobType.ANALYZE, JobReason.INITIAL)
@@ -252,5 +371,8 @@ class ItemRecoveryTest {
         owner: Long = memberId,
         memo: String? = null,
         category: Category? = Category.CONTENT,
-    ): Long = items.put(savedItem(memberId = owner, processStatus = status, memo = memo, category = category)).id!!
+        summary: String? = null,
+    ): Long = items.put(
+        savedItem(memberId = owner, processStatus = status, memo = memo, category = category, summary = summary),
+    ).id!!
 }

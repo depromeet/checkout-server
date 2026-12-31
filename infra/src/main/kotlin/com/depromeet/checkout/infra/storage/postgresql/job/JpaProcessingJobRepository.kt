@@ -101,9 +101,8 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
             jobId,
         )?.toDomain()
 
-    override fun findLatestEmbeds(savedItemId: Long, limit: Int): List<ProcessingJob> =
-        jobJpaRepository.findBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.EMBED, Limit.of(limit))
-            .map { it.toDomain() }
+    override fun findEmbeds(savedItemId: Long): List<ProcessingJob> =
+        jobJpaRepository.findBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.EMBED).map { it.toDomain() }
 
     override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long =
         jobJpaRepository.countReclassifySince(memberIds, since)

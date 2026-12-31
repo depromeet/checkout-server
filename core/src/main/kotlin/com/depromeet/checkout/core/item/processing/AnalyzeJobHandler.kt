@@ -51,6 +51,7 @@ import java.time.Instant
  * 카테고리(출처 · 카테고리 정보 포함)를 그대로 둔 채 원문 결과만 저장한다. 실패하면 정리 실패 그대로 실패 원인만 바꾼다. 요청한 뒤 외부 AI 전송
  * 동의를 철회한 적이 있으면 결과 없이 끝내고([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를
  * 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
+ * 이 저장물이 벡터 만들기만 실패했으면 수집 · 분석 없이 벡터 작업만 만든다([onlyEmbeddingFailed]).
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
  * 바꾸지 않고, 시작한 뒤 철회했으면 작업을 끝낼 때 정리 전(PENDING)으로 되돌린다. 정리 실패로는 바꾸지 않는다.

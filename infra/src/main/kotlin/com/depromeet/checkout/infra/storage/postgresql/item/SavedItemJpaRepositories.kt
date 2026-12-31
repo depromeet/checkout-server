@@ -322,8 +322,8 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         """
         select e.id from SavedItemJpaEntity e left join SavedItemEmbeddingJpaEntity v on v.savedItemId = e.id
         where e.id > :afterId and e.processStatus = 'DONE' and e.deletedAt is null
-          and (trim(e.summary) <> '' or trim(e.memo) <> '')
-          and (v.savedItemId is null or v.savedItemVersion < e.version)
+          and (v.savedItemVersion < e.version
+            or (v.savedItemId is null and (trim(e.summary) <> '' or trim(e.memo) <> '')))
         order by e.id
         """,
     )

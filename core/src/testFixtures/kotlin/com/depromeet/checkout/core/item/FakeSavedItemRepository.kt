@@ -192,8 +192,7 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long> = idsAfter(afterId, limit) {
         it.processStatus == ProcessStatus.DONE &&
-            it.hasEmbeddingContent() &&
-            (embeddings[it.id]?.savedItemVersion ?: -1) < it.version
+            (embeddings[it.id]?.let { v -> v.savedItemVersion < it.version } ?: it.hasEmbeddingContent())
     }
 
     private fun idsAfter(afterId: Long, limit: Int, condition: (SavedItem) -> Boolean): List<Long> = items.values
