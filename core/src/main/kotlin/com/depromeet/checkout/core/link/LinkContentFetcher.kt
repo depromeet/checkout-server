@@ -31,7 +31,10 @@ enum class FetchMiss {
     /** 약관이나 봇 차단 때문에 요청하지 않기로 한 곳이거나, 요청하지 않는 주소 형태(영상이 아닌 유튜브 주소 등)다. */
     NOT_REQUESTED,
 
-    /** 비공개 페이지라 받지 못했다. 지금은 노션의 404만 이렇게 본다. 권한 오류 응답(401·403)은 [LinkError.LINK_BLOCKED] 예외다. */
+    /**
+     * 비공개 페이지라 받지 못했다. 수집기는 노션의 404만 이렇게 본다. 권한 오류 응답(401·403)은 [LinkError.LINK_BLOCKED] 예외다.
+     * 분석은 [LinkError.LINK_NOT_FOUND] · [LinkError.LINK_BLOCKED] 도 이것과 같이 링크만 저장한다.
+     */
     BLOCKED,
 
     /** 사설망·메타데이터처럼 서버 안쪽을 가리키거나, 허용하지 않는 형태의 주소라 요청하지 않았다. */

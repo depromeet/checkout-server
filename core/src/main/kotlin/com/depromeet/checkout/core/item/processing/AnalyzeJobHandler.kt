@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.item.processing
 
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.causeName
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
@@ -11,7 +13,6 @@ import com.depromeet.checkout.core.item.ReclassifyTimeLimit
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemKeyword
 import com.depromeet.checkout.core.item.SavedItemRepository
-import com.depromeet.checkout.core.item.asJobError
 import com.depromeet.checkout.core.item.checkRetryConsent
 import com.depromeet.checkout.core.item.linkErrorAsJobFailure
 import com.depromeet.checkout.core.item.llmErrorAsJobFailure
@@ -22,10 +23,12 @@ import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.FetchMiss
 import com.depromeet.checkout.core.link.FetchedLink
 import com.depromeet.checkout.core.link.LinkContentFetcher
 import com.depromeet.checkout.core.link.LinkError
+import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory
@@ -35,6 +38,9 @@ import java.time.Instant
 /**
  * ANALYZE 작업: 링크 수집 → LLM 분석 → 결과 · 주제어 저장과 EMBED 작업 등록. 외부 호출은 [handle] 에서 트랜잭션 밖으로 하고,
  * 저장은 [JobResult] 로 돌려줘 작업 완료와 한 트랜잭션에서 한다.
+ *
+ * 원문에 접근할 수 없는 링크(비공개 · 없는 페이지 · 접근 거절)는 정리 실패가 아니라 링크만 저장된 자료로 끝낸다(PRD 4-1 정리 실패). 메모가 있으면
+ * 메모로만 카테고리를 고른다. 전에 원문을 읽은 적이 있으면 그때의 결과를 지키고, 카테고리는 AI 가 고른 기타일 때만 바꾼다.
  *
  * 이미지는 받아 올 원문이 없어 수집을 건너뛴다. 이미지 내용은 아직 분석하지 않고, 내용을 받지 못한 링크처럼 메모로만 카테고리를 고른다.
  *
@@ -109,21 +115,28 @@ class AnalyzeJobHandler(
 
         val fetched = if (item.itemType == ItemType.IMAGE) null else fetch(job, item)
         val analysis = analyze(job, item, fetched)
+        // 전에 원문을 읽은 저장물(벡터 단계에서 실패했거나 동의 철회로 멈춘 뒤의 정리 등)에 이번에는 접근할 수 없으면 있던 결과를 지킨다.
+        val keepsContent = fetched?.miss == FetchMiss.BLOCKED && item.hasReadContent()
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(분류할 재료가 없음) 지금 카테고리를 그대로 두고, 없으면 기타로 둔다.
-        // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리도 기타(정리 실패 · 메모 자동 분류)만 바꾸고 나머지는 그대로 둔다.
+        // 컬렉션에 남긴 다시 정리와 전에 읽은 결과를 지키는 정리는 AI 가 고른 카테고리도 기타(정리 실패 · 메모 자동 분류)만 바꾸고 나머지는 그대로 둔다.
+        val onlyEtc = keepsCollection || keepsContent
         val found = analysis?.takeIf {
-            if (keepsCollection) item.hasReclassifiableCategory() else item.categorySource != CategorySource.USER
+            if (onlyEtc) item.hasReclassifiableCategory() else item.categorySource != CategorySource.USER
         }
         val result = AnalysisResult(
             title = (fetched?.title ?: item.title)?.take(SavedItem.TITLE_MAX),
             ogImageUrl = fetched?.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
             platform = fetched?.platform ?: item.platform,
-            collectLevel = fetched?.collectLevel ?: item.collectLevel,
+            collectLevel = fetched?.collectLevel?.takeIf { !keepsContent } ?: item.collectLevel,
             category = found?.category ?: item.category ?: Category.ETC,
             categorySource = if (found != null) CategorySource.AI else item.categorySource ?: CategorySource.AI,
-            summary = analysis?.summary,
+            summary = if (keepsContent) item.summary else analysis?.summary,
             categoryData = if (found != null) found.categoryData else item.categoryData,
-            promptVersion = analysis?.promptVersion ?: NO_LLM_VERSION,
+            promptVersion = if (keepsContent) {
+                found?.promptVersion ?: item.promptVersion
+            } else {
+                analysis?.promptVersion ?: NO_LLM_VERSION
+            },
         )
         val keywords =
             analysis?.keywords.orEmpty().map { it.take(SavedItemKeyword.KEYWORD_MAX) }.filter { it.isNotBlank() }
@@ -139,8 +152,8 @@ class AnalyzeJobHandler(
                 consentService.checkRetryConsent(job, item.memberId, log)
             }
             saveResult(item, result, now)
-            itemRepository.replaceKeywords(item.id!!, keywords, now)
-            jobRepository.create(ProcessingJob.create(item.id, JobType.EMBED, job.reason, now))?.id
+            if (!keepsContent) itemRepository.replaceKeywords(item.id!!, keywords, now)
+            jobRepository.create(ProcessingJob.create(item.id!!, JobType.EMBED, job.reason, now))?.id
         }
     }
 
@@ -209,15 +222,43 @@ class AnalyzeJobHandler(
     }
 
     /**
-     * 링크를 받는다. 비공개(BLOCKED)는 실패로 끝내고, 그 밖의 누락은 본문 없이 진행하되 사유를 남긴다. 주소 · 호스트는 남기지 않는다.
+     * 링크를 받는다. 원문에 접근할 수 없으면 내용 없이 링크만 저장하는 결과(BLOCKED, 수집 수준 LINK_MEMO)로 바꾸고, 그 밖의 누락은 본문 없이
+     * 진행한다. 둘 다 사유를 남긴다. 주소 · 호스트는 남기지 않는다.
      */
     private fun fetch(job: ProcessingJob, item: SavedItem): FetchedLink {
-        val fetched = linkErrorAsJobFailure { fetcher.fetch(checkNotNull(item.originalUrl)) }
+        val url = checkNotNull(item.originalUrl)
+        val fetched = linkErrorAsJobFailure {
+            try {
+                fetcher.fetch(url)
+            } catch (e: AppException) {
+                if (e.errorCode !in ACCESS_DENIED_ERRORS) throw e
+                log.info(
+                    "원문에 접근할 수 없어 링크만 저장한다: jobId={}, savedItemId={}, cause={}, detail={}",
+                    job.id,
+                    item.id,
+                    causeName(e),
+                    e.detail,
+                )
+                return linkOnly(url, item.platform)
+            }
+        }
         val miss = fetched.miss ?: return fetched
-        if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.asJobError())
         log.info("링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}", job.id, item.id, miss)
-        return fetched
+        return if (miss == FetchMiss.BLOCKED) linkOnly(fetched.finalUrl, fetched.platform) else fetched
     }
+
+    /** 원문에 접근할 수 없는 링크의 수집 결과. 제목도 없이 링크만 남는다(PRD 4-1 '플랫폼별 정리 결과'의 노션 비공개 페이지). */
+    private fun linkOnly(url: String, platform: Platform) = FetchedLink(
+        finalUrl = url,
+        platform = platform,
+        collectLevel = CollectLevel.LINK_MEMO,
+        title = null,
+        author = null,
+        description = null,
+        body = null,
+        ogImageUrl = null,
+        miss = FetchMiss.BLOCKED,
+    )
 
     /**
      * 수집한 텍스트가 없으면(이미지면 [fetched] 가 null) 메모로만 분석하고 요약은 비운다. 메모도 없으면 LLM 을 부르지 않고 null 이다.
@@ -299,6 +340,10 @@ class AnalyzeJobHandler(
         )
     }
 
+    /** 전에 원문을 읽어 정리한 저장물인가. 읽었으면 제목이나 요약이 있다. 링크만 저장된 자료의 제목(사이트 이름)은 읽은 것이 아니다. */
+    private fun SavedItem.hasReadContent() =
+        collectLevel != CollectLevel.LINK_MEMO && (title != null || summary != null)
+
     private fun ProcessingJob.changesScreenStatus() = reason.isProcessing
 
     /** 카테고리가 있는 정리 실패 저장물을 컬렉션에 남긴 채 다시 정리하는 작업인가. 실행할 때의 저장물로 본다. */
@@ -309,13 +354,15 @@ class AnalyzeJobHandler(
     private fun ProcessingJob.classifies() = reason.isAutoClassify
 
     private fun failReasonOf(failure: JobFailure): ItemFailReason = when (failure.errorCode) {
-        LinkError.LINK_NOT_FOUND.name, LinkError.LINK_BLOCKED.name -> ItemFailReason.ACCESS_DENIED
         LlmError.LLM_LIMIT_EXCEEDED.name -> ItemFailReason.DAILY_LIMIT
         else -> ItemFailReason.TEMPORARY
     }
 
     companion object {
         private val log = LoggerFactory.getLogger(AnalyzeJobHandler::class.java)
+
+        /** 다시 해도 원문에 접근할 수 없는 링크의 오류. 정리 실패로 보지 않는다. */
+        private val ACCESS_DENIED_ERRORS = setOf(LinkError.LINK_NOT_FOUND, LinkError.LINK_BLOCKED)
 
         /** LLM 을 부르지 않은 결과의 프롬프트 버전. */
         const val NO_LLM_VERSION = "none"
