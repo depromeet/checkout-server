@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemInsertResult
@@ -77,9 +78,11 @@ class ItemCollectionSnapshotTest : StorageTest() {
                     filter: ItemFilter,
                     after: ItemCursor?,
                     limit: Int,
-                    includeUnfinished: Boolean,
-                ): List<ItemCard> = savedItemRepository.findCards(memberId, filter, after, limit, includeUnfinished)
-                    .also { afterCards() }
+                    condition: ItemListCondition,
+                    fallenToEtc: Set<Long>,
+                ): List<ItemCard> =
+                    savedItemRepository.findCards(memberId, filter, after, limit, condition, fallenToEtc)
+                        .also { afterCards() }
             },
             members = memberRepository,
             jobs = jobRepository,

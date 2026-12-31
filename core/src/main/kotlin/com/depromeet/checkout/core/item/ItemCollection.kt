@@ -120,5 +120,33 @@ data class ItemCollectionProgress(
     val count: Int get() = (classifying + retrying).size
 }
 
-/** 목록 한 페이지(S-2). [count] 는 첫 페이지에만 있다. [nextCursor] 가 null 이면 끝이다. */
-data class ItemCardPage(val count: Long?, val items: List<ItemCard>, val nextCursor: ItemCursor?)
+/**
+ * 목록(S-2)에서 [ItemFilter] 와 함께 쓰는 조건. null 이면 거르지 않는다. 커서에도 들어가 같은 조건으로만 이어 받는다([ItemCursor]).
+ */
+data class ItemListCondition(
+    /** 정리가 끝나지 않은 저장물도 본다. */
+    val includeUnfinished: Boolean = false,
+    /** 현황의 카테고리별 개수([ItemCollectionSummary.categories])와 같은 기준이다. 정리 전 · 정리 중 저장물은 카테고리가 있어도 넣지 않는다. */
+    val category: Category? = null,
+    val itemType: ItemType? = null,
+    /** 참이면 확인한 것만, 거짓이면 미확인만. [ItemFilter.UNCONFIRMED] 와 함께면 둘 다 만족하는 것만이다. */
+    val confirmed: Boolean? = null,
+)
+
+/** 목록의 탭과 "미확인만 보기"가 쓰는 개수(S-2). 저마다 그 화면 요소가 바꾸는 조건을 빼고 센다. */
+data class ItemListCounts(
+    /** 필터와 카테고리를 만족하는 링크. */
+    val link: Long,
+    /** 필터와 카테고리를 만족하는 이미지. */
+    val image: Long,
+    /** 필터와 카테고리와 종류를 만족하는 미확인. */
+    val unconfirmed: Long,
+)
+
+/** 목록 한 페이지(S-2). [count] 와 [counts] 는 첫 페이지에만 있다. [nextCursor] 가 null 이면 끝이다. */
+data class ItemCardPage(
+    val count: Long?,
+    val items: List<ItemCard>,
+    val nextCursor: ItemCursor?,
+    val counts: ItemListCounts? = null,
+)
