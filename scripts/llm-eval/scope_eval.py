@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """채팅 질문에서 범위를 읽는 규칙(scope_rule.py)의 정확도 (#391). 결과 해석은 docs/llm-evaluation.md 12절에 있다.
 
-    python3 scope_eval.py            두 질문 묶음의 표와 틀린 질문을 출력한다. 키와 네트워크를 쓰지 않는다
+    python3 scope_eval.py            세 질문 묶음의 표와 틀린 질문을 출력한다. 키와 네트워크를 쓰지 않는다
     python3 scope_eval.py --all      질문마다 읽은 범위를 모두 출력한다
     python3 scope_eval.py --set tuning   규칙을 맞출 때 본 질문만 잰다
 """
@@ -12,14 +12,15 @@ import argparse
 import csv
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
 import scope_rule as sr
 
 DOCS = Path(__file__).resolve().parents[2] / "docs" / "llm-evaluation"
-SETS = {"tuning": "규칙을 맞출 때 본 질문", "unseen": "처음 보는 질문"}
+SETS = {"tuning": "규칙을 맞출 때 본 질문", "unseen": "첫 규칙 때 처음 보는 질문(기간 기준을 고칠 때는 본 질문)",
+        "unseen2": "처음 보는 질문"}
 TODAY = date(2026, 12, 27)  # 일요일. 질문 묶음의 기대 기간을 이 날 기준으로 적었다
 TYPES = {"clear": "분명한 표현", "indirect": "돌려 말한 것", "typo": "오타 · 띄어쓰기", "topic_word": "낱말이 주제로 쓰인 것",
          "plain": "범위 없는 보통 질문"}
@@ -69,6 +70,10 @@ def judge(q: Question, got: sr.Scope) -> str:
     return RIGHT if read == expected else MISSED
 
 
+def same_period(q: Question, got: sr.Scope) -> bool:
+    return judge(replace(q, category=""), replace(got, category="")) == RIGHT
+
+
 def label(category: str, start, end) -> str:
     return " / ".join(p for p in (category, f"{start}~{end}" if start else "") if p) or "범위 없음"
 
@@ -87,6 +92,10 @@ def report(name: str, show_all: bool) -> str:
         listed = sum(q.listing == got.listing for q, got, _ in part)
         lines.append(f"| {title} | {len(part)} | " + " | ".join(percent(count[v], len(part)) for v in (RIGHT, MISSED, WRONG))
                      + f" | {listed}/{len(part)} |")
+    scoped = [r for r in results if r[0].category or r[0].start]
+    dated = [r for r in results if r[0].start]
+    lines += ["", f"- 범위를 말한 질문 {len(scoped)}개 중 맞게 읽음 {sum(v == RIGHT for _, _, v in scoped)}",
+              f"- 담은 때를 말한 질문 {len(dated)}개 중 기간을 맞게 읽음 {sum(same_period(q, got) for q, got, _ in dated)}"]
     for verdict in (WRONG, MISSED, *((RIGHT,) if show_all else ())):
         lines += ["", f"**{verdict}**", ""]
         lines += [f"- {q.id} [{TYPES[q.type]}] {q.text} → 기대 {label(q.category, q.start, q.end)}, 읽음 "
@@ -99,10 +108,10 @@ def report(name: str, show_all: bool) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--set", choices=[*SETS, "both"], default="both")
+    parser.add_argument("--set", choices=[*SETS, "all"], default="all")
     parser.add_argument("--all", action="store_true")
     args = parser.parse_args(argv)
-    print("\n\n".join(report(n, args.all) for n in (SETS if args.set == "both" else [args.set])))
+    print("\n\n".join(report(n, args.all) for n in (SETS if args.set == "all" else [args.set])))
     return 0
 
 

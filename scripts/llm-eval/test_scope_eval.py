@@ -58,6 +58,45 @@ class PeriodTest(unittest.TestCase):
         self.assert_period("12월 26일에 담은 거", "2026-12-26", "2026-12-26")
         self.assert_period("12월에 담은 거", "2026-12-01", "2026-12-31", date(2027, 1, 5))
 
+    def test_day_before_yesterday_and_last_weekend(self):
+        self.assert_period("그저께 담은 거", "2026-12-25", "2026-12-25")
+        self.assert_period("지난 주말에 저장한 카페", "2026-12-19", "2026-12-20")
+        self.assert_period("지난 주말에 저장한 카페", "2026-12-26", "2026-12-27", date(2026, 12, 28))
+
+    def test_this_year_and_last_year(self):
+        self.assert_period("올해 담은 거", "2026-01-01", "2026-12-31")
+        self.assert_period("작년에 담은 거", "2025-01-01", "2025-12-31")
+        self.assert_period("작년 11월에 담은 거", "2025-11-01", "2025-11-30")
+
+    def test_from_month_to_month(self):
+        self.assert_period("10월부터 11월까지 담은 거", "2026-10-01", "2026-11-30")
+        self.assert_period("11월부터 2월까지 담은 거", "2025-11-01", "2026-02-28")
+        self.assert_period("12월 1일부터 12월 10일까지 담은 거", "2026-12-01", "2026-12-10")
+
+    def test_saved_item_word_after_period(self):
+        self.assert_period("지난주 저장물 보여줘", "2026-12-14", "2026-12-20")
+        self.assertTrue(read("지난주 저장물 보여줘").listing)
+
+    def test_word_that_may_be_the_content_needs_a_bin(self):
+        self.assert_period("이번 달에 쇼핑에 추가한 거", "2026-12-01", "2026-12-31")
+        self.assert_period("쇼핑에 이번 달에 추가한 거", "2026-12-01", "2026-12-31")
+        for text in ("이번 달에 정리한 가계부 양식 저장해둔 거", "어제 넣은 청약 결과 확인하는 글", "오늘 추가된 지하철 노선 글"):
+            self.assertIsNone(read(text).start, text)
+
+    def test_period_without_saved_word_is_not_read(self):
+        for text in ("11월에 올린 영상 찾아줘", "11월에 올린 유튜브 영상 담아둔 거 찾아줘", "올해 유행한 패션 글 담은 거", "작년 거 보여줘",
+                     "10월부터 11월까지 열리는 전시 담아둔 거", "지난 주말에 본 영화 글 저장한 거"):
+            self.assertIsNone(read(text).start, text)
+
+    def test_excluded_period_is_not_read(self):
+        for text in ("지난달에 담은 거 말고 보여줘", "지난달 저장물 빼고 보여줘", "지난달 거 말고 최근 거 보여줘"):
+            self.assertIsNone(read(text).start, text)
+
+    def test_year_or_day_that_rule_does_not_know_is_not_cut_off(self):
+        for text in ("재작년에 담은 거", "재작년 11월에 담은 거", "2024년 11월에 담은 거", "지난주 금요일에 담은 거", "지지난 주말에 담은 거",
+                     "그그저께 담은 거", "엊그제 담은 거", "11월까지 담은 거", "10월부터 담은 거", "작년 10월부터 11월까지 담은 거"):
+            self.assertIsNone(read(text).start, text)
+
     def test_unclear_period_is_not_read(self):
         for text in ("이번 주말 약속인데 담아둔 곳", "지지난주에 담은 거", "12월 1일부터 10일까지 담은 거", "2월 30일에 담은 거",
                      "어제랑 오늘 담은 거", "어제 본 영화 관련해 담은 글", "12월에 가기 좋은 여행지 담아둔 거"):
