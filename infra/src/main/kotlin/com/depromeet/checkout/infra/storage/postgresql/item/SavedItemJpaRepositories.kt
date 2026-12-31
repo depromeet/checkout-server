@@ -307,6 +307,28 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     )
     fun findProcessingIds(limit: Limit): List<Long>
 
+    /** 지우지 않은 정리 전 저장물의 ID. 정리 전인 행은 적어 인덱스를 두지 않았다. */
+    @Query(
+        """
+        select e.id from SavedItemJpaEntity e
+        where e.id > :afterId and e.processStatus = 'PENDING' and e.deletedAt is null
+        order by e.id
+        """,
+    )
+    fun findPendingIdsAfter(@Param("afterId") afterId: Long, limit: Limit): List<Long>
+
+    /** 벡터가 없거나 낡은 정리 완료 저장물의 ID. PK 순서로 모두 훑으므로 자주 부르지 않는다. */
+    @Query(
+        """
+        select e.id from SavedItemJpaEntity e left join SavedItemEmbeddingJpaEntity v on v.savedItemId = e.id
+        where e.id > :afterId and e.processStatus = 'DONE' and e.deletedAt is null
+          and (trim(e.summary) <> '' or trim(e.memo) <> '')
+          and (v.savedItemId is null or v.savedItemVersion < e.version)
+        order by e.id
+        """,
+    )
+    fun findIdsWithoutFreshEmbeddingAfter(@Param("afterId") afterId: Long, limit: Limit): List<Long>
+
     /** 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물만. 카테고리 · version 은 그대로다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(

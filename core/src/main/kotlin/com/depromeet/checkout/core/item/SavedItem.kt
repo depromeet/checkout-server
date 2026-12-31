@@ -133,6 +133,9 @@ data class SavedItem(
      */
     fun classifiesMemoOnFailure(): Boolean = memo != null && category == null
 
+    /** 검색 벡터를 만들 재료(요약이나 메모)가 있는지. 없으면 벡터를 만들지 않는다. */
+    fun hasEmbeddingContent(): Boolean = !summary.isNullOrBlank() || !memo.isNullOrBlank()
+
     /** 상세(S-3) · 다시 정리(I-3)가 보는 정리 실패 원인. 정리 실패가 아니면 null, 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다. */
     fun failReason(): ItemFailReason? =
         if (processStatus == ProcessStatus.FAILED) failCode ?: ItemFailReason.TEMPORARY else null

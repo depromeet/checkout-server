@@ -307,6 +307,12 @@ class JpaSavedItemRepository(
 
     override fun findProcessingIds(limit: Int): List<Long> = savedItemJpaRepository.findProcessingIds(Limit.of(limit))
 
+    override fun findPendingIdsAfter(afterId: Long, limit: Int): List<Long> =
+        savedItemJpaRepository.findPendingIdsAfter(afterId, Limit.of(limit))
+
+    override fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long> =
+        savedItemJpaRepository.findIdsWithoutFreshEmbeddingAfter(afterId, Limit.of(limit))
+
     @Transactional
     override fun failByDeadline(id: Long, now: Instant): Int = savedItemJpaRepository.failByDeadline(id, now)
 

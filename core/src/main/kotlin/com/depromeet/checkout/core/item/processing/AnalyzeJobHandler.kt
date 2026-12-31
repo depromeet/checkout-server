@@ -18,6 +18,7 @@ import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobHandler
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobResult
+import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
@@ -105,6 +106,7 @@ class AnalyzeJobHandler(
             return JobResult.NOTHING
         }
         if (job.reason == JobReason.MEMO_CLASSIFY) return classifyByMemo(job, item)
+        if (keepsCollection && onlyEmbeddingFailed(job)) return embedOnly(job, item)
 
         val fetched = if (item.itemType == ItemType.IMAGE) null else fetch(job, item)
         val analysis = analyze(job, item, fetched)
@@ -197,6 +199,26 @@ class AnalyzeJobHandler(
             log.warn("정리 실패 직후 메모 벡터 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}", job.id, job.savedItemId, cause)
         }
         null
+    }
+
+    /**
+     * 카테고리가 있는 정리 실패 저장물이 벡터 만들기만 실패한 것인가. 이 작업 앞의 처음 정리 · 다시 정리 작업이 끝났으면(DONE) 원문 결과는
+     * 이미 저장돼 있고 실패한 것은 이어진 벡터 작업이다. 메모 자동 분류는 원문을 정리하지 않으므로 보지 않는다.
+     * 외부 AI 로 보낼 수 없어 결과 없이 DONE 이 된 정리 작업은 저장물을 정리 전으로 두고, 이어 갈 때 새 작업이 생겨 여기에 걸리지 않는다.
+     */
+    private fun onlyEmbeddingFailed(job: ProcessingJob): Boolean =
+        jobRepository.findProcessingAnalyzeBefore(job.savedItemId, job.id!!)?.status == JobStatus.DONE
+
+    /**
+     * 수집 · 분석 없이 벡터 작업만 만든다. 다시 정리 횟수 · 요청 시각 · 5분 마감이 모두 다시 정리의 정리 작업을 세므로 정리 작업은 그대로 두고
+     * 할 일만 줄인다. 저장물은 바꾸지 않는다.
+     */
+    private fun embedOnly(job: ProcessingJob, item: SavedItem): JobResult {
+        log.info("벡터 만들기만 실패한 저장물이라 수집 · 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
+        return JobResult {
+            consentService.checkRetryConsent(job, item.memberId, log)
+            jobRepository.create(ProcessingJob.create(item.id!!, JobType.EMBED, job.reason, clock.instant()))?.id
+        }
     }
 
     /**

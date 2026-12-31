@@ -68,6 +68,15 @@ interface ProcessingJobRepository {
      */
     fun findLatestAnalyze(savedItemId: Long): ProcessingJob?
 
+    /**
+     * [jobId] 보다 먼저 만든, 저장물의 가장 최근 처음 정리 · 다시 정리의 정리(ANALYZE) 작업. 끝난 작업도 본다. 재분류 · 메모 자동 분류는
+     * 원문을 정리하는 작업이 아니라 보지 않는다. 없으면 null 이다.
+     */
+    fun findProcessingAnalyzeBefore(savedItemId: Long, jobId: Long): ProcessingJob?
+
+    /** 저장물의 벡터(EMBED) 작업을 나중에 만든 것부터 [limit] 개까지. 사유는 가리지 않고 끝난 작업도 본다. */
+    fun findLatestEmbeds(savedItemId: Long, limit: Int): List<ProcessingJob>
+
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 작업. 종류 · 사유는 가리지 않는다. */
     fun findActive(savedItemId: Long): List<ProcessingJob>
 

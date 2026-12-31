@@ -46,6 +46,7 @@ import com.depromeet.checkout.worker.job.JobWorkerConfig
 import com.depromeet.checkout.worker.schedule.BehaviorEventCleanupScheduler
 import com.depromeet.checkout.worker.schedule.ChatStaleAnswerScheduler
 import com.depromeet.checkout.worker.schedule.ItemImageCleanupScheduler
+import com.depromeet.checkout.worker.schedule.ItemRecoveryScheduler
 import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
 import com.depromeet.checkout.worker.schedule.ProcessingDeadlineScheduler
 import com.depromeet.checkout.worker.schedule.RefreshTokenCleanupScheduler
@@ -177,6 +178,33 @@ class WorkerSwitchTest {
     }
 
     @Test
+    fun `SCHEDULER_ENABLED 가 false 면 멈춘 저장물을 다시 챙기는 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(ItemRecoveryScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 정리 전에 멈춘 저장물의 정리를 주기적으로 이어 간다`() {
+        val itemId = savedItems.put(savedItem(memberId = agreedMemberId(), processStatus = ProcessStatus.PENDING)).id!!
+
+        context("scheduler.enabled" to "true", "item.stalled-item-resume-interval" to "PT0.05S").use {
+            awaitUntil { deadlineJobs.existsActiveAnalyze(itemId) }
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 벡터가 없는 저장물의 벡터를 주기적으로 다시 만든다`() {
+        val itemId = savedItems.put(savedItem(memberId = agreedMemberId(), memo = "카페")).id!!
+
+        context("scheduler.enabled" to "true", "item.embedding-recreate-interval" to "PT0.05S").use {
+            awaitUntil { deadlineJobs.existsActiveEmbed(itemId) }
+        }
+    }
+
+    private fun agreedMemberId(): Long = deadlineMembers.save(agreedMember(now = clock.instant())).id!!
+
+    @Test
     fun `SCHEDULER_ENABLED 가 false 면 만료 토큰 정리 예약 작업이 뜨지 않는다`() {
         context("scheduler.enabled" to "false").use { context ->
             assertTrue(context.getBeansOfType(RefreshTokenCleanupScheduler::class.java).isEmpty())
@@ -268,6 +296,8 @@ class WorkerSwitchTest {
                 "chat.answer-concurrency" to "2",
                 "chat.stale-answer-check-interval" to "PT1H",
                 "item.processing-deadline-check-interval" to "PT1H",
+                "item.stalled-item-resume-interval" to "PT1H",
+                "item.embedding-recreate-interval" to "PT1H",
                 "item.image.cleanup-cron" to "-",
             )
             environment.propertySources.addFirst(MapPropertySource("test", defaults + properties.toMap()))
@@ -288,6 +318,7 @@ class WorkerSwitchTest {
                 BehaviorEventCleanupScheduler::class.java,
                 ProcessingDeadlineScheduler::class.java,
                 ItemImageCleanupScheduler::class.java,
+                ItemRecoveryScheduler::class.java,
                 WithdrawnMemberCleanupScheduler::class.java,
             )
             refresh()
