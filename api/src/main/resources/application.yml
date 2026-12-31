@@ -114,12 +114,12 @@ item:
   # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 확인하는 기본 간격(5초)에 맞춘다.
   processing-deadline-check-interval: PT5S
   limit:
-    # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. 값은 PRD 4-1 하루 한도를 따른다.
-    save-daily: 20
+    # 링크 · 이미지 저장 일주일 한도. 따로 세고 한국 시간 월요일 00:00 에 새로 센다(PRD 4-1 저장 한도).
+    link-weekly: 500
+    image-weekly: 50
+    # 다시 정리 · 재분류 하루 한도. 한국 시간 자정에 새로 센다(PRD 4-1 하루 한도).
     retry-daily: 5
     reclassify-daily: 5
-    # 이미지 담기 일주일 한도. 한국 시간 월요일 00:00 에 새로 센다. PRD 에서 정하기 전의 임시 값이다.
-    image-weekly: 50
   image:
     # 이미지 올리기 · 담기 API(I-10 · I-11)를 연다. 켜기 전에 확인할 것은 docs/deployment.md 5절에 있다.
     enabled: ${ITEM_IMAGE_ENABLED:false}

@@ -54,7 +54,7 @@ class ImportControllerTest {
     fun `I-1 새로 저장하면 201 과 정리 전 카드와 저장 한도를 준다`() {
         given(itemService.save(42, "보기 https://www.coupang.com/vp/1", "메모"))
             .willReturn(
-                ItemSaveResult(alreadySaved = false, card = card(), saveLimit = ItemDailyLimit(4, 20, RESET_AT)),
+                ItemSaveResult(alreadySaved = false, card = card(), saveLimit = ItemDailyLimit(4, 500, NEXT_MONDAY)),
             )
 
         mockMvc.perform(
@@ -76,8 +76,8 @@ class ImportControllerTest {
             .andExpect(jsonPath("$.data.item.requestedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.item.savedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.saveLimit.used").value(4))
-            .andExpect(jsonPath("$.data.saveLimit.limit").value(20))
-            .andExpect(jsonPath("$.data.saveLimit.resetAt").value("2026-12-12T15:00:00Z"))
+            .andExpect(jsonPath("$.data.saveLimit.limit").value(500))
+            .andExpect(jsonPath("$.data.saveLimit.resetAt").value("2026-12-13T15:00:00Z"))
     }
 
     @Test
@@ -87,7 +87,7 @@ class ImportControllerTest {
                 ItemSaveResult(
                     alreadySaved = true,
                     card = card(chip = null, inCollection = true),
-                    saveLimit = ItemDailyLimit(3, 20, RESET_AT),
+                    saveLimit = ItemDailyLimit(3, 500, NEXT_MONDAY),
                 ),
             )
 
@@ -149,10 +149,11 @@ class ImportControllerTest {
     }
 
     @Test
-    fun `I-4 오늘 남은 한도를 준다`() {
+    fun `I-4 이번 주 저장 한도를 링크 · 이미지로 나눠 주고 save 는 링크 한도와 같다`() {
         given(itemService.limits(42)).willReturn(
             ImportLimits(
-                save = ItemDailyLimit(3, 20, RESET_AT),
+                save = ItemDailyLimit(3, 500, NEXT_MONDAY),
+                saveImage = ItemDailyLimit(2, 50, NEXT_MONDAY),
                 retry = ItemDailyLimit(0, 5, RESET_AT),
                 reclassify = ItemDailyLimit(0, 5, RESET_AT),
             ),
@@ -161,10 +162,17 @@ class ImportControllerTest {
         mockMvc.perform(authorized(get("/api/v1/import/limits")))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.save.used").value(3))
-            .andExpect(jsonPath("$.data.save.limit").value(20))
-            .andExpect(jsonPath("$.data.save.resetAt").value("2026-12-12T15:00:00Z"))
+            .andExpect(jsonPath("$.data.save.limit").value(500))
+            .andExpect(jsonPath("$.data.save.resetAt").value("2026-12-13T15:00:00Z"))
+            .andExpect(jsonPath("$.data.saveByType.link.used").value(3))
+            .andExpect(jsonPath("$.data.saveByType.link.limit").value(500))
+            .andExpect(jsonPath("$.data.saveByType.link.resetAt").value("2026-12-13T15:00:00Z"))
+            .andExpect(jsonPath("$.data.saveByType.image.used").value(2))
+            .andExpect(jsonPath("$.data.saveByType.image.limit").value(50))
+            .andExpect(jsonPath("$.data.saveByType.image.resetAt").value("2026-12-13T15:00:00Z"))
             .andExpect(jsonPath("$.data.retry.used").value(0))
             .andExpect(jsonPath("$.data.retry.limit").value(5))
+            .andExpect(jsonPath("$.data.retry.resetAt").value("2026-12-12T15:00:00Z"))
             .andExpect(jsonPath("$.data.reclassify.limit").value(5))
     }
 
@@ -296,5 +304,6 @@ class ImportControllerTest {
     companion object {
         private val SAVED_AT = Instant.parse("2026-12-12T03:00:00Z")
         private val RESET_AT = Instant.parse("2026-12-12T15:00:00Z")
+        private val NEXT_MONDAY = Instant.parse("2026-12-13T15:00:00Z")
     }
 }

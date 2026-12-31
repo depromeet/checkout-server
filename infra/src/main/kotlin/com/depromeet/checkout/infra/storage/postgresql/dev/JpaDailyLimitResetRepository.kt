@@ -8,13 +8,13 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
 /**
- * 개발용. 회원이 [since] 이후 만든 저장물 · 정리 작업 · 채팅 메시지의 생성 시각을 모두 하루 앞으로 옮긴다.
- * 한도로 세는 행만이 아니라 그날 만든 행을 모두 옮겨, 같은 날 만든 행끼리의 순서를 지킨다.
+ * 개발용. 회원이 이번 주 만든 저장물은 일주일, 오늘 만든 정리 작업 · 채팅 메시지는 하루 앞으로 생성 시각을 옮긴다.
+ * 한도로 세는 행만이 아니라 그 기간에 만든 행을 모두 옮겨, 함께 옮긴 행끼리의 순서를 지킨다.
  */
 @Repository
 class JpaDailyLimitResetRepository(private val entityManager: EntityManager) : DailyLimitResetRepository {
     @Transactional
-    override fun reset(memberId: Long, since: Instant): DailyLimitResetResult {
+    override fun reset(memberId: Long, dayStart: Instant, weekStart: Instant): DailyLimitResetResult {
         val jobs = update(
             """
             update processing_job j set created_at = j.created_at - interval '1 day'
@@ -22,15 +22,15 @@ class JpaDailyLimitResetRepository(private val entityManager: EntityManager) : D
             where i.id = j.saved_item_id and i.member_id = :memberId and j.created_at >= :since
             """,
             memberId,
-            since,
+            dayStart,
         )
         val items = update(
             """
-            update saved_item set created_at = created_at - interval '1 day'
+            update saved_item set created_at = created_at - interval '7 days'
             where member_id = :memberId and created_at >= :since
             """,
             memberId,
-            since,
+            weekStart,
         )
         val messages = update(
             """
@@ -39,7 +39,7 @@ class JpaDailyLimitResetRepository(private val entityManager: EntityManager) : D
             where c.id = m.chat_id and c.member_id = :memberId and m.created_at >= :since
             """,
             memberId,
-            since,
+            dayStart,
         )
         return DailyLimitResetResult(savedItems = items, processingJobs = jobs, chatMessages = messages)
     }

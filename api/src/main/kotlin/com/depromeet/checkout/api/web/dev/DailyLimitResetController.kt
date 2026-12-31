@@ -19,10 +19,10 @@ import org.springframework.web.bind.annotation.RestController
 @RequestMapping("/api/v1/dev/members/me/daily-limits")
 class DailyLimitResetController(private val dailyLimitResetService: DailyLimitResetService) {
     @Operation(
-        summary = "하루 한도 초기화 (개발용)",
-        description = "토큰 주인의 오늘 하루 한도(링크 저장 20회 · 다시 정리 5회 · 재분류 5회 · 챗봇 질문 30회)를 처음으로 되돌린다. " +
-            "내가 오늘(한국 시간) 만든 저장물 · 정리 작업 · 채팅 메시지의 생성 시각을 하루 앞으로 옮기는 방식이라, " +
-            "오늘 저장한 카드의 저장 시각도 어제로 보인다. LLM 토큰 사용량 상한은 건드리지 않는다. 운영에는 없다.",
+        summary = "한도 초기화 (개발용)",
+        description = "토큰 주인의 이번 주 저장 한도(링크 · 이미지)와 오늘 하루 한도(다시 정리 · 재분류 · 챗봇 질문)를 처음으로 되돌린다. " +
+            "내가 이번 주(월요일부터, 한국 시간) 만든 저장물은 일주일, 오늘 만든 정리 작업 · 채팅 메시지는 하루 앞으로 생성 시각을 옮기는 방식이라, " +
+            "이번 주에 저장한 카드의 저장 시각이 지난주로 보인다. LLM 토큰 사용량 상한은 건드리지 않는다. 운영에는 없다.",
     )
     @PostMapping("/reset")
     fun reset(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<DailyLimitResetResponse> =

@@ -22,7 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import kotlin.test.assertEquals
 
-/** 개발용 하루 한도 초기화: 오늘 만든 행을 하루 앞으로 옮겨 한도 조회가 0을 센다. */
+/** 개발용 한도 초기화: 이번 주 저장물과 오늘 만든 작업 · 메시지를 앞으로 옮겨 한도 조회가 0을 센다. */
 class JpaDailyLimitResetRepositoryTest : StorageTest() {
     @Autowired
     private lateinit var resetRepository: DailyLimitResetRepository
@@ -49,23 +49,34 @@ class JpaDailyLimitResetRepositoryTest : StorageTest() {
         job(item(OTHER_MEMBER), JobReason.RETRY)
         answer(OTHER_MEMBER)
 
-        val result = resetRepository.reset(MEMBER, TODAY_START)
+        val result = resetRepository.reset(MEMBER, TODAY_START, WEEK_START)
 
         assertEquals(DailyLimitResetResult(savedItems = 2, processingJobs = 2, chatMessages = 1), result)
-        assertEquals(0, savedItemRepository.countCreatedSince(listOf(MEMBER), TODAY_START))
+        assertEquals(0, savedItemRepository.countCreatedSince(listOf(MEMBER), WEEK_START))
         assertEquals(0, jobRepository.countRetrySince(listOf(MEMBER), TODAY_START))
         assertEquals(0, jobRepository.countReclassifySince(listOf(MEMBER), TODAY_START))
         assertEquals(0, messageRepository.countAnswersSince(listOf(MEMBER), TODAY_START))
-        assertEquals(1, savedItemRepository.countCreatedSince(listOf(OTHER_MEMBER), TODAY_START))
+        assertEquals(1, savedItemRepository.countCreatedSince(listOf(OTHER_MEMBER), WEEK_START))
         assertEquals(1, jobRepository.countRetrySince(listOf(OTHER_MEMBER), TODAY_START))
         assertEquals(1, messageRepository.countAnswersSince(listOf(OTHER_MEMBER), TODAY_START))
     }
 
     @Test
-    fun `오늘 전에 만든 행은 옮기지 않는다`() {
+    fun `이번 주에 저장한 것은 오늘 전에 저장했어도 되돌린다`() {
+        item(MEMBER, at = WEEK_START)
         item(MEMBER, at = TODAY_START.minusSeconds(1))
 
-        val result = resetRepository.reset(MEMBER, TODAY_START)
+        val result = resetRepository.reset(MEMBER, TODAY_START, WEEK_START)
+
+        assertEquals(DailyLimitResetResult(savedItems = 2, processingJobs = 0, chatMessages = 0), result)
+        assertEquals(0, savedItemRepository.countCreatedSince(listOf(MEMBER), WEEK_START))
+    }
+
+    @Test
+    fun `지난주에 저장한 것과 오늘 전에 만든 정리 작업은 옮기지 않는다`() {
+        job(item(MEMBER, at = WEEK_START.minusSeconds(1)), JobReason.RETRY, at = TODAY_START.minusSeconds(1))
+
+        val result = resetRepository.reset(MEMBER, TODAY_START, WEEK_START)
 
         assertEquals(DailyLimitResetResult(savedItems = 0, processingJobs = 0, chatMessages = 0), result)
     }
@@ -86,8 +97,8 @@ class JpaDailyLimitResetRepositoryTest : StorageTest() {
         ).id
     }
 
-    private fun job(savedItemId: Long, reason: JobReason) {
-        checkNotNull(jobRepository.create(ProcessingJob.create(savedItemId, JobType.ANALYZE, reason, NOW)))
+    private fun job(savedItemId: Long, reason: JobReason, at: Instant = NOW) {
+        checkNotNull(jobRepository.create(ProcessingJob.create(savedItemId, JobType.ANALYZE, reason, at)))
     }
 
     private fun answer(memberId: Long) {
@@ -103,5 +114,8 @@ class JpaDailyLimitResetRepositoryTest : StorageTest() {
 
         /** [NOW](2026-11-21T03:00Z)의 한국 시간 하루 시작. */
         private val TODAY_START: Instant = Instant.parse("2026-11-20T15:00:00Z")
+
+        /** [NOW](토요일)가 속한 주의 월요일 00:00(한국 시간). */
+        private val WEEK_START: Instant = Instant.parse("2026-11-15T15:00:00Z")
     }
 }

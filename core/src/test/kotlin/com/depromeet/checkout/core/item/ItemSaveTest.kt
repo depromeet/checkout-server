@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -34,7 +35,7 @@ class ItemSaveTest {
     private val items = FakeSavedItemRepository()
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
-    private val settings = ItemLimitSettings(saveDaily = 3, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50)
+    private val settings = ItemLimitSettings(linkWeekly = 3, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
     private val memberId = member(agreed = true)
 
@@ -84,10 +85,10 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `새로 저장하면 오늘 저장 개수에 센다`() {
+    fun `새로 저장하면 이번 주 저장 개수에 세고 다음 월요일 0시에 다시 채워진다`() {
         val result = service.save(memberId, "https://example.com/a", null)
 
-        assertEquals(ItemDailyLimit(1, 3, Instant.parse("2026-12-12T15:00:00Z")), result.saveLimit)
+        assertEquals(ItemDailyLimit(1, 3, NEXT_MONDAY), result.saveLimit)
     }
 
     @Test
@@ -184,7 +185,7 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `오늘 한도를 다 쓰면 새 링크는 저장하지 않는다`() {
+    fun `이번 주 한도를 다 쓰면 새 링크는 저장하지 않는다`() {
         (1..3).forEach { service.save(memberId, "https://example.com/$it", null) }
 
         val e = assertFailsWith<AppException> { service.save(memberId, "https://example.com/4", null) }
@@ -194,7 +195,7 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `탈퇴하고 같은 계정으로 다시 가입해도 오늘 저장 개수를 이어 센다`() {
+    fun `탈퇴하고 같은 계정으로 다시 가입해도 이번 주 저장 개수를 이어 센다`() {
         val before = members.signUpAgreed("kakao-1")
         (1..3).forEach { service.save(before, "https://example.com/$it", null) }
         val after = members.withdrawAndSignUpAgain(before)
@@ -205,7 +206,7 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `탈퇴하고 같은 계정으로 다시 가입한 회원의 오늘 남은 한도는 예전 회원의 저장을 센다`() {
+    fun `탈퇴하고 같은 계정으로 다시 가입한 회원의 이번 주 남은 한도는 예전 회원의 저장을 센다`() {
         val before = members.signUpAgreed("kakao-1")
         service.save(before, "https://example.com/a", null)
         val after = members.withdrawAndSignUpAgain(before)
@@ -216,7 +217,7 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `오늘 한도를 다 써도 이미 저장한 링크는 기존 저장물을 준다`() {
+    fun `이번 주 한도를 다 써도 이미 저장한 링크는 기존 저장물을 준다`() {
         (1..3).forEach { service.save(memberId, "https://example.com/$it", null) }
 
         val result = service.save(memberId, "https://example.com/1", null)
@@ -225,15 +226,23 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `오늘 지운 저장물도 오늘 저장 개수에 센다`() {
-        items.put(
-            savedItem(
-                memberId = memberId,
-                originalUrl = "https://example.com/x",
-                createdAt = TODAY_START,
-                deletedAt = NOW,
-            ),
-        )
+    fun `저장한 뒤 지우거나 정리에 실패해도 이번 주 저장 개수에 센다`() {
+        val deleted = service.save(memberId, "https://example.com/1", null).card.itemId
+        service.delete(memberId, deleted)
+        val failed = service.save(memberId, "https://example.com/2", null).card.itemId
+        items.updateProcessStatus(failed, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+
+        val result = service.save(memberId, "https://example.com/3", null)
+
+        assertEquals(3, result.saveLimit.used)
+        assertEquals(3, service.limits(memberId).save.used)
+    }
+
+    @Test
+    fun `월요일 0시부터 저장한 것만 이번 주 개수에 센다`() {
+        listOf(WEEK_START.minusMillis(1), WEEK_START).forEach {
+            items.put(savedItem(memberId = memberId, originalUrl = "https://example.com/$it", createdAt = it))
+        }
 
         val result = service.save(memberId, "https://example.com/a", null)
 
@@ -241,30 +250,29 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `한국 시간 자정 전에 저장한 것은 오늘 개수에 세지 않는다`() {
-        items.put(
-            savedItem(
-                memberId = memberId,
-                originalUrl = "https://example.com/x",
-                createdAt = TODAY_START.minusMillis(1),
-            ),
-        )
+    fun `일요일 23시 59분까지는 한도가 그대로이고 월요일 0시에 새로 센다`() {
+        (1..3).forEach { service.save(memberId, "https://example.com/$it", null) }
 
-        val result = service.save(memberId, "https://example.com/a", null)
+        clock.advance(Duration.between(NOW, NEXT_MONDAY.minusSeconds(60)))
+        val e = assertFailsWith<AppException> { service.save(memberId, "https://example.com/4", null) }
+        clock.advance(Duration.ofSeconds(60))
+        val result = service.save(memberId, "https://example.com/4", null)
 
-        assertEquals(1, result.saveLimit.used)
+        assertEquals(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, e.errorCode)
+        assertEquals(ItemDailyLimit(1, 3, NEXT_MONDAY.plus(Duration.ofDays(7))), result.saveLimit)
     }
 
     @Test
-    fun `오늘 남은 한도는 저장 개수와 다시 정리 · 재분류 한도를 준다`() {
+    fun `남은 한도는 링크 · 이미지 저장을 이번 주로, 다시 정리 · 재분류를 오늘로 준다`() {
         service.save(memberId, "https://example.com/a", null)
 
         val limits = service.limits(memberId)
 
-        val resetAt = Instant.parse("2026-12-12T15:00:00Z")
-        assertEquals(ItemDailyLimit(1, 3, resetAt), limits.save)
-        assertEquals(ItemDailyLimit(0, 5, resetAt), limits.retry)
-        assertEquals(ItemDailyLimit(0, 5, resetAt), limits.reclassify)
+        val midnight = Instant.parse("2026-12-12T15:00:00Z")
+        assertEquals(ItemDailyLimit(1, 3, NEXT_MONDAY), limits.save)
+        assertEquals(ItemDailyLimit(0, 50, NEXT_MONDAY), limits.saveImage)
+        assertEquals(ItemDailyLimit(0, 5, midnight), limits.retry)
+        assertEquals(ItemDailyLimit(0, 5, midnight), limits.reclassify)
     }
 
     private fun member(agreed: Boolean): Long {
@@ -283,8 +291,11 @@ class ItemSaveTest {
     }
 
     companion object {
-        /** 한국 시간 12/12 12:00. */
+        /** 한국 시간 2026-12-12(토) 12:00. */
         private val NOW = Instant.parse("2026-12-12T03:00:00Z")
-        private val TODAY_START = Instant.parse("2026-12-11T15:00:00Z")
+
+        /** 한국 시간 12/7(월) 00:00. */
+        private val WEEK_START = Instant.parse("2026-12-06T15:00:00Z")
+        private val NEXT_MONDAY = Instant.parse("2026-12-13T15:00:00Z")
     }
 }
