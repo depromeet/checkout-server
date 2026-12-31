@@ -5,9 +5,13 @@ import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemImage
+import com.depromeet.checkout.core.item.ItemListCondition
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
@@ -18,6 +22,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.sql.Timestamp
 import java.time.Instant
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
@@ -369,13 +374,105 @@ class JpaSavedItemCollectionTest : StorageTest() {
         for (includeUnfinished in listOf(false, true)) {
             for (filter in ItemFilter.entries) {
                 val expected = collectedIds(filter, includeUnfinished)
-                val first = savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50, includeUnfinished)
-                val next = savedItemRepository.findCards(MEMBER, filter, beforeAll, limit = 50, includeUnfinished)
+                val condition = ItemListCondition(includeUnfinished)
+                val first = savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50, condition)
+                val next = savedItemRepository.findCards(MEMBER, filter, beforeAll, limit = 50, condition)
                 assertEquals(expected, first.ids())
                 assertEquals(expected, next.ids())
                 assertEquals(
                     expected.size.toLong(),
-                    savedItemRepository.countCards(MEMBER, filter, includeUnfinished),
+                    savedItemRepository.countCards(MEMBER, filter, condition),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `카테고리로 거르면 정리가 끝났거나 실패한 그 카테고리의 저장물만 준다`() {
+        val done = item(category = Category.PLACE)
+        val failed = item(category = Category.PLACE, status = ProcessStatus.FAILED)
+        item(category = Category.PLACE, status = ProcessStatus.PROCESSING)
+        item(category = Category.DESIGN)
+        item(category = null)
+
+        val condition = ItemListCondition(includeUnfinished = true, category = Category.PLACE)
+
+        assertEquals(listOf(failed, done), cards(condition).ids())
+        assertEquals(2, savedItemRepository.countCards(MEMBER, ItemFilter.ALL, condition))
+    }
+
+    @Test
+    fun `종류로 거르면 링크나 이미지만 준다`() {
+        val link = item()
+        val image = item(image = true)
+
+        assertEquals(listOf(link), cards(ItemListCondition(itemType = ItemType.LINK)).ids())
+        assertEquals(listOf(image), cards(ItemListCondition(itemType = ItemType.IMAGE)).ids())
+    }
+
+    @Test
+    fun `확인 여부로 거르면 미확인이나 확인한 것만 준다`() {
+        val unconfirmed = item()
+        val confirmed = item(confirmed = true)
+
+        assertEquals(listOf(unconfirmed), cards(ItemListCondition(confirmed = false)).ids())
+        assertEquals(listOf(confirmed), cards(ItemListCondition(confirmed = true)).ids())
+    }
+
+    @Test
+    fun `기타로 볼 저장물은 저장된 카테고리 목록에서 빠지고 컬렉션에 들어갈 때만 기타 목록에 들어간다`() {
+        val etc = item(category = Category.ETC)
+        val place = item(category = Category.PLACE)
+        val fallenPlace = item(category = Category.PLACE)
+        val fallenFailed = item(category = null, status = ProcessStatus.FAILED)
+        val fallen = setOf(fallenPlace, fallenFailed)
+
+        assertEquals(listOf(place), cards(ItemListCondition(category = Category.PLACE), fallen).ids())
+        assertEquals(listOf(fallenPlace, etc), cards(ItemListCondition(category = Category.ETC), fallen).ids())
+        assertEquals(
+            listOf(fallenFailed, fallenPlace, etc),
+            cards(ItemListCondition(includeUnfinished = true, category = Category.ETC), fallen).ids(),
+        )
+    }
+
+    @Test
+    fun `모든 조건 조합에서 첫 페이지와 이어 받기와 개수가 가짜 구현과 같다`() {
+        val fake = FakeSavedItemRepository()
+        val ids = ProcessStatus.entries.flatMap { status ->
+            listOf(null, Category.PLACE, Category.ETC).flatMap { category ->
+                listOf(false, true).flatMap { image ->
+                    listOf(false, true).flatMap { confirmed ->
+                        listOf(null, NOW).map { bookmarkedAt ->
+                            item(
+                                status = status,
+                                category = category,
+                                image = image,
+                                confirmed = confirmed,
+                                bookmarkedAt = bookmarkedAt,
+                            )
+                        }
+                    }
+                }
+            }
+        } + item(category = Category.PLACE, deleted = true) + item(category = Category.PLACE, memberId = OTHER_MEMBER)
+        ids.forEach { fake.put(savedItemRepository.findById(it)!!) }
+        val fallen = ids.filterIndexed { index, _ -> index % 5 == 0 }.toSet()
+        val middle = ItemCursor(NOW, ids[ids.size / 2])
+
+        for (filter in ItemFilter.entries) {
+            for (condition in conditions()) {
+                val message = "$filter $condition"
+                for (after in listOf(null, middle)) {
+                    assertEquals(
+                        fake.findCards(MEMBER, filter, after, limit = 100, condition, fallen).ids(),
+                        savedItemRepository.findCards(MEMBER, filter, after, limit = 100, condition, fallen).ids(),
+                        message,
+                    )
+                }
+                assertEquals(
+                    fake.countCards(MEMBER, filter, condition, fallen),
+                    savedItemRepository.countCards(MEMBER, filter, condition, fallen),
+                    message,
                 )
             }
         }
@@ -528,6 +625,17 @@ class JpaSavedItemCollectionTest : StorageTest() {
             }
             .map { it.id!! }
 
+    private fun cards(condition: ItemListCondition, fallenToEtc: Set<Long> = emptySet()) =
+        savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50, condition, fallenToEtc)
+
+    private fun conditions(): List<ItemListCondition> = listOf(false, true).flatMap { includeUnfinished ->
+        listOf(null, Category.PLACE, Category.ETC, Category.DESIGN).flatMap { category ->
+            (listOf(null) + ItemType.entries).flatMap { itemType ->
+                listOf(null, false, true).map { ItemListCondition(includeUnfinished, category, itemType, it) }
+            }
+        }
+    }
+
     private fun item(
         memberId: Long = MEMBER,
         savedAt: Instant = NOW,
@@ -540,20 +648,29 @@ class JpaSavedItemCollectionTest : StorageTest() {
         confirmed: Boolean = false,
         bookmarkedAt: Instant? = null,
         deleted: Boolean = false,
+        image: Boolean = false,
     ): Long {
         val number = ++sequence
-        val id = savedItemRepository.insert(
+        val hash = number.toString(16).padStart(64, '0')
+        val new = if (image) {
+            val imageId = UUID.randomUUID()
+            savedItemRepository.insertImage(
+                ItemImage(imageId, memberId, ImageKey.create(ImageFolder.PHOTO), hash, savedAt),
+            )
+            SavedItem.createImage(memberId, imageId, memo, savedAt)
+        } else {
             SavedItem.create(
                 memberId = memberId,
                 originalUrl = "https://blog.example.com/$number",
                 normalizedUrl = "https://blog.example.com/$number",
-                normalizedUrlHash = number.toString(16).padStart(64, '0'),
+                normalizedUrlHash = hash,
                 platform = platform,
                 collectLevel = CollectLevel.AUTO,
                 memo = memo,
                 now = savedAt,
-            ),
-        ).id
+            )
+        }
+        val id = savedItemRepository.insert(new).id
         jdbcTemplate.update(
             """
             update saved_item set process_status = ?, category = ?, category_source = ?, title = ?, og_image_url = ?,

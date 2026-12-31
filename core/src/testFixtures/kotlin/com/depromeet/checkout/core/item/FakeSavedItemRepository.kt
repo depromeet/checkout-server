@@ -150,13 +150,14 @@ class FakeSavedItemRepository : SavedItemRepository {
         recentLimit: Int,
         includeUnfinished: Boolean,
     ): ItemCollectionSummary {
-        val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED, includeUnfinished)
+        val condition = ItemListCondition(includeUnfinished)
+        val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED, condition)
         val thumbnail = unconfirmed.firstOrNull { it.hasThumbnail() }
         return ItemCollectionSummary(
-            totalCount = countCards(memberId, ItemFilter.ALL, includeUnfinished),
+            totalCount = countCards(memberId, ItemFilter.ALL, condition),
             unconfirmedCount = unconfirmed.size.toLong(),
-            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, includeUnfinished),
-            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, includeUnfinished),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, condition),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, condition),
             unconfirmedLastSavedAt = unconfirmed.firstOrNull()?.createdAt,
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
@@ -190,7 +191,7 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     /** 카테고리별로 세는 저장물. 순서는 [collection] 과 같다. */
     private fun categorized(memberId: Long, except: Set<Long>) =
-        collection(memberId, ItemFilter.ALL, includeUnfinished = false)
+        collection(memberId, ItemFilter.ALL, ItemListCondition())
             .filter { it.category != null && it.id !in except }
 
     override fun findCards(
@@ -198,8 +199,9 @@ class FakeSavedItemRepository : SavedItemRepository {
         filter: ItemFilter,
         after: ItemCursor?,
         limit: Int,
-        includeUnfinished: Boolean,
-    ): List<ItemCard> = collection(memberId, filter, includeUnfinished)
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
+    ): List<ItemCard> = collection(memberId, filter, condition, fallenToEtc)
         .filter {
             after == null ||
                 it.createdAt < after.savedAt ||
@@ -208,18 +210,34 @@ class FakeSavedItemRepository : SavedItemRepository {
         .take(limit)
         .map { ItemCard.of(it) }
 
-    override fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean): Long =
-        collection(memberId, filter, includeUnfinished).size.toLong()
+    override fun countCards(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
+    ): Long = collection(memberId, filter, condition, fallenToEtc).size.toLong()
 
-    /** 실제 구현과 같은 컬렉션 기준([SavedItem.isInCollection], 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
-    private fun collection(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean) = items.values
-        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection(includeUnfinished) }
+    /** 실제 구현과 같은 컬렉션 기준([SavedItem.isInCollection], 지우지 않음, 회원) · 고른 조건과 순서(저장 시각, ID 내림차순). */
+    private fun collection(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long> = emptySet(),
+    ) = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection(condition.includeUnfinished) }
         .filter {
             when (filter) {
                 ItemFilter.ALL -> true
                 ItemFilter.UNCONFIRMED -> it.confirmedAt == null
                 ItemFilter.BOOKMARKED -> it.bookmarkedAt != null
             }
+        }
+        .filter { condition.itemType == null || ItemType.of(it.imageId) == condition.itemType }
+        .filter { condition.confirmed == null || (it.confirmedAt != null) == condition.confirmed }
+        .filter {
+            val category = if (it.id in fallenToEtc) Category.ETC else it.category
+            condition.category == null ||
+                (category == condition.category && it.processStatus in SavedItem.COLLECTED_WITH_CATEGORY)
         }
         .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
 

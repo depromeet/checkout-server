@@ -13,7 +13,9 @@ import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemImage
+import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemThumbnail
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.MemberItemState
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
@@ -167,6 +169,7 @@ class JpaSavedItemRepository(
         recentLimit: Int,
         includeUnfinished: Boolean,
     ): ItemCollectionSummary {
+        val condition = ItemListCondition(includeUnfinished)
         val thumbnail = collectionJpaRepository
             .findUnconfirmedWithThumbnail(
                 memberId,
@@ -178,10 +181,10 @@ class JpaSavedItemRepository(
             .firstOrNull()
             ?.toDomain()
         return ItemCollectionSummary(
-            totalCount = countCards(memberId, ItemFilter.ALL, includeUnfinished),
-            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED, includeUnfinished),
-            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, includeUnfinished),
-            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, includeUnfinished),
+            totalCount = countCards(memberId, ItemFilter.ALL, condition),
+            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED, condition),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, condition),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, condition),
             unconfirmedLastSavedAt = collectionJpaRepository
                 .findUnconfirmedSavedAt(
                     memberId,
@@ -200,7 +203,7 @@ class JpaSavedItemRepository(
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> {
-        val excluded = excluded(except)
+        val excluded = except.orNoItem()
         val latest = collectionJpaRepository
             .findLatestWithThumbnailByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY.map { it.name }, excluded)
             .map { it.toDomain() }
@@ -211,7 +214,7 @@ class JpaSavedItemRepository(
 
     override fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long> =
         collectionJpaRepository
-            .countByCategorySince(memberId, SavedItem.COLLECTED_WITH_CATEGORY, excluded(except), since)
+            .countByCategorySince(memberId, SavedItem.COLLECTED_WITH_CATEGORY, except.orNoItem(), since)
             .associate { it.category to it.count }
 
     override fun findRecentWithThumbnail(
@@ -224,58 +227,78 @@ class JpaSavedItemRepository(
         .findRecentWithThumbnail(
             memberId,
             SavedItem.COLLECTED_WITH_CATEGORY,
-            excluded(except),
+            except.orNoItem(),
             since,
             category,
             Limit.of(limit),
         )
         .map { it.toDomain() }
 
-    /** 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 아무것도 빼지 않는다. */
-    private fun excluded(except: Set<Long>): Set<Long> = except.ifEmpty { setOf(0L) }
-
     override fun findCards(
         memberId: Long,
         filter: ItemFilter,
         after: ItemCursor?,
         limit: Int,
-        includeUnfinished: Boolean,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
     ): List<ItemCard> {
         val entities = if (after == null) {
             collectionJpaRepository.findFirstPage(
-                memberId,
-                ProcessStatus.DONE,
-                SavedItem.COLLECTED_WITH_CATEGORY,
-                includeUnfinished,
-                filter.unconfirmedOnly(),
-                filter.bookmarkedOnly(),
-                Limit.of(limit),
+                memberId = memberId,
+                done = ProcessStatus.DONE,
+                collected = SavedItem.COLLECTED_WITH_CATEGORY,
+                includeUnfinished = condition.includeUnfinished,
+                unconfirmedOnly = unconfirmedOnly(filter, condition),
+                bookmarkedOnly = filter == ItemFilter.BOOKMARKED,
+                confirmedOnly = condition.confirmed == true,
+                linksOnly = condition.itemType == ItemType.LINK,
+                imagesOnly = condition.itemType == ItemType.IMAGE,
+                category = condition.category,
+                etcOnly = condition.category == Category.ETC,
+                fallenToEtc = fallenToEtc.orNoItem(),
+                limit = Limit.of(limit),
             )
         } else {
             collectionJpaRepository.findPageAfter(
-                memberId,
-                ProcessStatus.DONE,
-                SavedItem.COLLECTED_WITH_CATEGORY,
-                includeUnfinished,
-                filter.unconfirmedOnly(),
-                filter.bookmarkedOnly(),
-                after.savedAt,
-                after.id,
-                Limit.of(limit),
+                memberId = memberId,
+                done = ProcessStatus.DONE,
+                collected = SavedItem.COLLECTED_WITH_CATEGORY,
+                includeUnfinished = condition.includeUnfinished,
+                unconfirmedOnly = unconfirmedOnly(filter, condition),
+                bookmarkedOnly = filter == ItemFilter.BOOKMARKED,
+                confirmedOnly = condition.confirmed == true,
+                linksOnly = condition.itemType == ItemType.LINK,
+                imagesOnly = condition.itemType == ItemType.IMAGE,
+                category = condition.category,
+                etcOnly = condition.category == Category.ETC,
+                fallenToEtc = fallenToEtc.orNoItem(),
+                afterSavedAt = after.savedAt,
+                afterId = after.id,
+                limit = Limit.of(limit),
             )
         }
         return entities.map { ItemCard.of(it.toDomain()) }
     }
 
-    override fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean): Long =
-        collectionJpaRepository.count(
-            memberId,
-            ProcessStatus.DONE,
-            SavedItem.COLLECTED_WITH_CATEGORY,
-            includeUnfinished,
-            filter.unconfirmedOnly(),
-            filter.bookmarkedOnly(),
-        )
+    override fun countCards(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
+    ): Long = collectionJpaRepository.count(
+        memberId = memberId,
+        done = ProcessStatus.DONE,
+        collected = SavedItem.COLLECTED_WITH_CATEGORY,
+        includeUnfinished = condition.includeUnfinished,
+        unconfirmedOnly = unconfirmedOnly(filter, condition),
+        bookmarkedOnly = filter == ItemFilter.BOOKMARKED,
+        confirmedOnly = condition.confirmed == true,
+        linksOnly = condition.itemType == ItemType.LINK,
+        imagesOnly = condition.itemType == ItemType.IMAGE,
+        category = condition.category,
+        etcOnly = condition.category == Category.ETC,
+        fallenToEtc = fallenToEtc.orNoItem(),
+    )
 
     @Transactional
     override fun confirm(id: Long, now: Instant): Int = savedItemJpaRepository.updateConfirmed(id, now)
@@ -286,9 +309,11 @@ class JpaSavedItemRepository(
     @Transactional
     override fun unbookmark(id: Long): Int = savedItemJpaRepository.updateUnbookmarked(id)
 
-    private fun ItemFilter.unconfirmedOnly() = this == ItemFilter.UNCONFIRMED
+    private fun unconfirmedOnly(filter: ItemFilter, condition: ItemListCondition) =
+        filter == ItemFilter.UNCONFIRMED || condition.confirmed == false
 
-    private fun ItemFilter.bookmarkedOnly() = this == ItemFilter.BOOKMARKED
+    /** 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 어떤 저장물도 아니다. */
+    private fun Set<Long>.orNoItem(): Set<Long> = ifEmpty { setOf(0L) }
 
     /** 삭제 시각을 채우고, 채웠으면 같은 트랜잭션에서 임베딩 행을 지운다. */
     @Transactional
