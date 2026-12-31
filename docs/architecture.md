@@ -964,7 +964,7 @@ sequenceDiagram
   - 서비스는 `AppException(에러 코드, 상세)`를 던진다.
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 실패를 남기는 로그 수준은 `.claude/rules/logging.md`를 따른다. `UPSTREAM_RATE_LIMITED`는 503이어도 ERROR로 남기지 않는다. 호출이 몰려 외부 서비스가 거절한 것이고 우리 장애가 아니라 장애 경보(ERROR 로그 수)에 넣지 않는다. ERROR 건수는 경보 `app-error-spike`가 센다([.claude/rules/logging.md](../.claude/rules/logging.md)).
-- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다. 개발 서버 전용 API(개발용 하루 한도 초기화 `POST /api/v1/dev/members/{memberId}/daily-limits/reset`, `api/web/dev`)는 `develop`에만 있고 `main`에는 없다. `@Profile("!prod")`라 운영에서는 경로가 생기지 않고, Swagger "개발용" 태그에 보인다. develop에만 두는 규칙은 [conventions.md](conventions.md)에 있다.
+- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다. 개발 서버 전용 API(개발용 한도 초기화 `POST /api/v1/dev/members/{memberId}/daily-limits/reset`, `api/web/dev`)는 `develop`에만 있고 `main`에는 없다. `@Profile("!prod")`라 운영에서는 경로가 생기지 않고, Swagger "개발용" 태그에 보인다. develop에만 두는 규칙은 [conventions.md](conventions.md)에 있다.
 - **상태 확인**: actuator의 `/actuator/health`만 바깥에 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 운영은 앱 지표(`/actuator/prometheus`)도 열지만 서버 안 Alloy만 읽는다([deployment.md](deployment.md) 7절 "앱 지표"). 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: 수준, 문구 형식, 키, 남기면 안 되는 것, 경보가 읽는 문구는 `.claude/rules/logging.md`에 둔다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.
