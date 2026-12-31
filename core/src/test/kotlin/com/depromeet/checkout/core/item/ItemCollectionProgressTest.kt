@@ -275,8 +275,13 @@ class ItemCollectionProgressTest {
         assertEquals(0, summary.categories.sumOf { it.count })
     }
 
-    private fun cards() =
-        service.list(memberId, ItemFilter.ALL, cursor = null, size = 20, includeUnfinished = true).items
+    private fun cards() = service.list(
+        memberId,
+        ItemFilter.ALL,
+        cursor = null,
+        size = 20,
+        ItemListCondition(includeUnfinished = true),
+    ).items
 
     private fun summary() = service.summary(memberId, includeUnfinished = true)
 

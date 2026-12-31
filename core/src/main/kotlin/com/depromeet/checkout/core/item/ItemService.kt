@@ -348,25 +348,39 @@ class ItemService(
 
     private fun collectionProgress(memberId: Long) = collectionProgress(unsettledItems(memberId), memberId)
 
-    /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. [includeUnfinished] 와 읽는 시점은 현황([summary])과 같다. */
+    /**
+     * S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. 읽는 시점은 현황([summary])과 같다.
+     * 다른 조건 없이 카테고리로만 거르면 같은 includeUnfinished 로 부른 현황의 그 카테고리 개수가 센 저장물을 준다.
+     */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun list(
         memberId: Long,
         filter: ItemFilter,
         cursor: String?,
         size: Int,
-        includeUnfinished: Boolean = false,
+        condition: ItemListCondition = ItemListCondition(),
     ): ItemCardPage {
         if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
-        val after = cursor?.let { ItemCursor.parse(it, includeUnfinished) }
-        val cards = savedItemRepository.findCards(memberId, filter, after, size + 1, includeUnfinished)
-        val page = cards.take(size)
+        val after = cursor?.let { ItemCursor.parse(it, condition) }
         val progress = collectionProgress(memberId)
+        val cards = savedItemRepository.findCards(memberId, filter, after, size + 1, condition, progress.fallenToEtc)
+        val page = cards.take(size)
+        fun count(condition: ItemListCondition) =
+            savedItemRepository.countCards(memberId, filter, condition, progress.fallenToEtc)
         return ItemCardPage(
-            count = if (after == null) savedItemRepository.countCards(memberId, filter, includeUnfinished) else null,
+            count = if (after == null) count(condition) else null,
             items = withImageUrls(page).map { it.withPlatformName(domains).withProgress(progress) },
             nextCursor = page.lastOrNull()?.takeIf { cards.size > size }
-                ?.let { ItemCursor(it.savedAt, it.itemId, includeUnfinished) },
+                ?.let { ItemCursor(it.savedAt, it.itemId, condition) },
+            counts = if (after == null) {
+                ItemListCounts(
+                    link = count(condition.copy(itemType = ItemType.LINK, confirmed = null)),
+                    image = count(condition.copy(itemType = ItemType.IMAGE, confirmed = null)),
+                    unconfirmed = count(condition.copy(confirmed = false)),
+                )
+            } else {
+                null
+            },
         )
     }
 
