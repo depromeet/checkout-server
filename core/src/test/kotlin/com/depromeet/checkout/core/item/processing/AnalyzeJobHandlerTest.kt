@@ -20,6 +20,7 @@ import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.jobFailure
+import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.FakeLinkContentFetcher
 import com.depromeet.checkout.core.link.FetchMiss
 import com.depromeet.checkout.core.link.LinkError
@@ -563,25 +564,146 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `비공개 페이지는 다시 시도하지 않는 실패다`() {
-        val item = pendingItem(memo = "메모")
-        fetcher.result = { fetchedLink(it, miss = FetchMiss.BLOCKED) }
+    fun `비공개 · 없는 페이지 · 접근이 거절된 링크는 실패가 아니라 링크만 저장된 자료로 정리를 마친다`() {
+        val cases: Map<String, () -> Unit> = mapOf(
+            "비공개" to { fetcher.result = { fetchedLink(it, title = "주소의 제목 조각", miss = FetchMiss.BLOCKED) } },
+            LinkError.LINK_NOT_FOUND.name to {
+                fetcher.failWith = AppException(LinkError.LINK_NOT_FOUND, "status=404")
+            },
+            LinkError.LINK_BLOCKED.name to { fetcher.failWith = AppException(LinkError.LINK_BLOCKED, "status=403") },
+        )
 
-        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+        cases.forEach { (case, deny) ->
+            fetcher.failWith = null
+            deny()
+            val item = pendingItem()
 
-        assertEquals(LinkError.LINK_BLOCKED.name, failure.errorCode)
-        assertFalse(failure.retryable)
+            val nextJobId = handler.handle(jobFor(item)).save()
+
+            val saved = items.findById(item.id!!)!!
+            assertEquals(CollectLevel.LINK_MEMO, saved.collectLevel, case)
+            assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource, case)
+            assertNull(saved.title, case)
+            assertNull(saved.summary, case)
+            assertEquals(item.platform, saved.platform, case)
+            // 정리 완료는 이어지는 벡터 작업이 바꾼다.
+            assertEquals(
+                JobType.EMBED to JobReason.INITIAL,
+                jobs.findById(nextJobId!!)!!.let {
+                    it.jobType to it.reason
+                },
+            )
+        }
+        assertTrue(analyzer.requests.isEmpty())
     }
 
     @Test
-    fun `없는 글은 다시 시도하지 않는 실패다`() {
-        val item = pendingItem()
+    fun `접근할 수 없는 링크에 메모가 있으면 메모로만 분류한다`() {
+        val item = pendingItem(memo = "친구가 추천한 맛집")
         fetcher.failWith = AppException(LinkError.LINK_NOT_FOUND)
 
-        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+        handler.handle(jobFor(item)).save()
 
-        assertEquals(LinkError.LINK_NOT_FOUND.name, failure.errorCode)
-        assertFalse(failure.retryable)
+        val request = analyzer.requests.single()
+        assertEquals("친구가 추천한 맛집" to item.originalUrl, request.memo to request.url)
+        assertNull(request.title)
+        assertNull(request.body)
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.PLACE to CategorySource.AI, saved.category to saved.categorySource)
+        assertEquals(CollectLevel.LINK_MEMO, saved.collectLevel)
+        assertNull(saved.summary)
+    }
+
+    @Test
+    fun `요약까지 만든 뒤 실패한 저장물을 다시 정리할 때 원문에 접근할 수 없으면 전에 만든 요약과 주제어를 지킨다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.TEMPORARY,
+                category = Category.PLACE,
+                title = "전에 받은 제목",
+                summary = "전에 만든 요약",
+                memo = null,
+            ),
+        )
+        items.replaceKeywords(item.id!!, listOf("성수동"), clock.instant())
+        fetcher.failWith = AppException(LinkError.LINK_NOT_FOUND)
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        val saved = items.findById(item.id)!!
+        assertEquals("전에 받은 제목" to "전에 만든 요약", saved.title to saved.summary)
+        assertEquals(CollectLevel.AUTO, saved.collectLevel)
+        assertEquals(Category.PLACE, saved.category)
+        assertEquals(listOf("성수동"), items.findKeywords(item.id).map { it.keyword })
+    }
+
+    @Test
+    fun `정리하다 멈췄던 저장물을 이어서 정리할 때 원문에 접근할 수 없으면 전에 고른 카테고리도 지킨다`() {
+        // 카테고리와 요약을 저장한 뒤 벡터 단계에서 동의를 철회해 정리 전으로 돌아갔고, 다시 동의해 처음 정리가 다시 들어간 저장물이다.
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.PENDING,
+                category = Category.SHOPPING,
+                categorySource = CategorySource.AI,
+                title = "전에 받은 제목",
+                summary = "전에 만든 요약",
+                memo = "나중에 보기",
+            ).copy(categoryData = mapOf("brand" to "전에 고른 정보"), promptVersion = "before"),
+        )
+        fetcher.failWith = AppException(LinkError.LINK_BLOCKED)
+
+        handler.handle(jobFor(item)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.SHOPPING to CategorySource.AI, saved.category to saved.categorySource)
+        assertEquals(item.categoryData, saved.categoryData)
+        assertEquals(item.promptVersion, saved.promptVersion)
+        assertEquals("전에 만든 요약", saved.summary)
+    }
+
+    @Test
+    fun `전에 원문을 읽었으면 요약이 없어도 주제어와 수집 수준을 지킨다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.TEMPORARY,
+                category = Category.PLACE,
+                title = "전에 받은 제목",
+                summary = null,
+                memo = null,
+            ),
+        )
+        items.replaceKeywords(item.id!!, listOf("성수동"), clock.instant())
+        fetcher.failWith = AppException(LinkError.LINK_NOT_FOUND)
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertEquals(CollectLevel.AUTO, items.findById(item.id)!!.collectLevel)
+        assertEquals(listOf("성수동"), items.findKeywords(item.id).map { it.keyword })
+    }
+
+    @Test
+    fun `원문을 읽은 적 없이 메모로만 만든 주제어는 새 메모의 주제어로 바꾼다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.DONE,
+                collectLevel = CollectLevel.LINK_MEMO,
+                category = Category.ETC,
+                categorySource = CategorySource.AI,
+                title = null,
+                summary = null,
+                memo = "고친 메모",
+            ),
+        )
+        items.replaceKeywords(item.id!!, listOf("옛 메모"), clock.instant())
+        fetcher.failWith = AppException(LinkError.LINK_BLOCKED)
+
+        handler.handle(jobFor(item, JobReason.CATEGORY_CHANGED)).save()
+
+        val saved = items.findById(item.id)!!
+        assertEquals(Category.PLACE to CollectLevel.LINK_MEMO, saved.category to saved.collectLevel)
+        assertEquals(analyzer.analysis.keywords, items.findKeywords(item.id).map { it.keyword })
     }
 
     @Test
@@ -623,13 +745,20 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `비공개 페이지는 실패로 끝나므로 수집 누락 로그를 남기지 않는다`(output: CapturedOutput) {
-        val item = pendingItem(memo = "메모")
-        fetcher.result = { fetchedLink(it, miss = FetchMiss.BLOCKED) }
+    fun `접근할 수 없는 링크는 번호와 오류 코드 · 상세를 INFO 로 남기고 주소는 남기지 않는다`(output: CapturedOutput) {
+        val item = pendingItem()
+        val job = jobFor(item)
+        fetcher.failWith = AppException(LinkError.LINK_BLOCKED, "status=403")
 
-        assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+        handler.handle(job).save()
 
-        assertFalse("miss=" in output.out, output.out)
+        val line = output.out.lines().single { "원문에 접근할 수 없어" in it }
+        assertTrue("INFO" in line, line)
+        assertTrue(
+            "링크만 저장한다: jobId=${job.id}, savedItemId=${item.id}, cause=LINK_BLOCKED, detail=status=403" in line,
+            line,
+        )
+        assertFalse(item.originalUrl!! in line, line)
     }
 
     @Test
@@ -656,8 +785,7 @@ class AnalyzeJobHandlerTest {
     @Test
     fun `처음 정리가 실패로 끝나면 원인에 맞는 정리 실패가 된다`() {
         val cases = mapOf(
-            LinkError.LINK_NOT_FOUND.name to ItemFailReason.ACCESS_DENIED,
-            LinkError.LINK_BLOCKED.name to ItemFailReason.ACCESS_DENIED,
+            LinkError.LINK_UNAVAILABLE.name to ItemFailReason.TEMPORARY,
             LlmError.LLM_LIMIT_EXCEEDED.name to ItemFailReason.DAILY_LIMIT,
             LlmError.LLM_UNAVAILABLE.name to ItemFailReason.TEMPORARY,
             "JOB_UNEXPECTED_ERROR" to ItemFailReason.TEMPORARY,
@@ -852,18 +980,16 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `링크 수집 오류는 요청 제한과 연결 실패만 다시 시도한다`() {
-        LinkError.entries.forEach { code ->
+    fun `링크 수집 오류는 접근할 수 없는 링크를 빼고 모두 다시 시도할 실패다`() {
+        val denied = setOf(LinkError.LINK_NOT_FOUND, LinkError.LINK_BLOCKED)
+
+        (LinkError.entries - denied).forEach { code ->
             fetcher.failWith = AppException(code)
 
             val failure = assertThrows<JobFailure> { handler.handle(jobFor(pendingItem())) }
 
             assertEquals(code.name, failure.errorCode)
-            assertEquals(
-                code == LinkError.LINK_RATE_LIMITED || code == LinkError.LINK_UNAVAILABLE,
-                failure.retryable,
-                code.name,
-            )
+            assertTrue(failure.retryable, code.name)
         }
     }
 
@@ -1160,7 +1286,7 @@ class AnalyzeJobHandlerTest {
 
         val nextJobIds = handler.onFailed(
             failedJobFor(item),
-            jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false),
+            jobFailure(LinkError.LINK_UNAVAILABLE.name, retryable = false),
         )
 
         val created = nextJobIds.map { jobs.findById(it)!! }
@@ -1171,7 +1297,7 @@ class AnalyzeJobHandlerTest {
         assertTrue(created.all { it.savedItemId == item.id && it.status == JobStatus.PENDING })
         val saved = items.findById(item.id!!)!!
         assertEquals(ProcessStatus.FAILED, saved.processStatus)
-        assertEquals(ItemFailReason.ACCESS_DENIED, saved.failCode)
+        assertEquals(ItemFailReason.TEMPORARY, saved.failCode)
     }
 
     @Test
@@ -1182,7 +1308,7 @@ class AnalyzeJobHandlerTest {
             if (status == ProcessStatus.FAILED) latestWhenFailed = jobs.findLatestAnalyze(id)
         }
 
-        handler.onFailed(failedJobFor(item), jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
+        handler.onFailed(failedJobFor(item), jobFailure(LinkError.LINK_UNAVAILABLE.name, retryable = false))
 
         assertEquals(JobReason.MEMO_CLASSIFY, latestWhenFailed?.reason)
     }
@@ -1190,7 +1316,7 @@ class AnalyzeJobHandlerTest {
     @Test
     fun `실패 원인과 상관없이 메모 자동 분류를 시작한다`() {
         val codes =
-            listOf(LinkError.LINK_NOT_FOUND.name, LlmError.LLM_LIMIT_EXCEEDED.name, LlmError.LLM_UNAVAILABLE.name)
+            listOf(LinkError.LINK_UNAVAILABLE.name, LlmError.LLM_LIMIT_EXCEEDED.name, LlmError.LLM_UNAVAILABLE.name)
 
         codes.forEach { code ->
             val item = pendingItem(memo = "나트랑 숙소")
@@ -1207,7 +1333,7 @@ class AnalyzeJobHandlerTest {
 
         val nextJobIds = handler.onFailed(
             failedJobFor(item, JobReason.RETRY),
-            jobFailure("LINK_NOT_FOUND", retryable = false),
+            jobFailure("LINK_UNAVAILABLE", retryable = false),
         )
 
         assertEquals(JobReason.MEMO_CLASSIFY, jobs.findById(nextJobIds.first())!!.reason)
@@ -1233,7 +1359,7 @@ class AnalyzeJobHandlerTest {
 
         val nextJobIds = handler.onFailed(
             failedJobFor(item, JobReason.RETRY),
-            jobFailure("LINK_NOT_FOUND", retryable = false),
+            jobFailure("LINK_UNAVAILABLE", retryable = false),
         )
 
         assertEquals(
@@ -1262,7 +1388,7 @@ class AnalyzeJobHandlerTest {
         )
         val before = jobs.all().size
 
-        val nextJobIds = cases.flatMap { handler.onFailed(it, jobFailure("LINK_NOT_FOUND", retryable = false)) }
+        val nextJobIds = cases.flatMap { handler.onFailed(it, jobFailure("LINK_UNAVAILABLE", retryable = false)) }
 
         assertTrue(nextJobIds.isEmpty())
         assertEquals(before, jobs.all().size)
@@ -1276,7 +1402,7 @@ class AnalyzeJobHandlerTest {
         val job = failedJobFor(item)
         jobs.createFailureFor = { if (it.jobType == JobType.EMBED) IllegalStateException("DB 장애") else null }
 
-        val nextJobIds = handler.onFailed(job, jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
+        val nextJobIds = handler.onFailed(job, jobFailure(LinkError.LINK_UNAVAILABLE.name, retryable = false))
 
         assertEquals(listOf(JobReason.MEMO_CLASSIFY), nextJobIds.map { jobs.findById(it)!!.reason })
         assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
@@ -1288,7 +1414,7 @@ class AnalyzeJobHandlerTest {
         val job = failedJobFor(item)
         jobs.createFailureFor = { if (it.jobType == JobType.ANALYZE) IllegalStateException("DB 장애") else null }
 
-        val nextJobIds = handler.onFailed(job, jobFailure(LinkError.LINK_NOT_FOUND.name, retryable = false))
+        val nextJobIds = handler.onFailed(job, jobFailure(LinkError.LINK_UNAVAILABLE.name, retryable = false))
 
         assertEquals(listOf(JobReason.MEMO_CHANGED), nextJobIds.map { jobs.findById(it)!!.reason })
         assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
@@ -1489,7 +1615,7 @@ class AnalyzeJobHandlerTest {
     private fun failedJobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob {
         val job = jobFor(item, reason)
         val attempt = jobs.start(job.id!!, clock.instant(), clock.instant())!!
-        jobs.fail(job.id, attempt, "LINK_NOT_FOUND", null, clock.instant())
+        jobs.fail(job.id, attempt, "LINK_UNAVAILABLE", null, clock.instant())
         return jobs.findById(job.id)!!
     }
 
