@@ -54,7 +54,7 @@ class ImportController(private val itemService: ItemService) {
         description =
         "지운 저장물은 빠진다. 최근 저장순. " +
             "카테고리가 생기면(AI 분류, 메모 자동 분류, 직접 고르기) 두 목록에서 모두 빠진다. " +
-            "정리 실패 저장물도 카테고리가 생기면 빠지고 정리 실패인 채로 컬렉션에 들어간다. " +
+            "정리에 실패한 저장물은 카테고리를 못 정했으면 기타로 저장해 정리 실패인 채로 컬렉션에 들어가므로 두 목록에 없다. " +
             "counts 는 두 목록의 개수이고 첫 페이지에만 준다. " +
             "가져오기 탭을 보는 동안 바뀐 카드는 I-5 로 받는다. 동의를 철회해도 부를 수 있다. " +
             "400 INVALID_INPUT(잘못된 filter · cursor · size).",
@@ -74,9 +74,10 @@ class ImportController(private val itemService: ItemService) {
         summary = "I-3 다시 정리하기",
         description =
         "요청 본문은 없다. 정리 실패 저장물을 처음부터 다시 정리한다. 직접 고른 카테고리와 메모는 바뀌지 않는다. " +
-            "카테고리가 없으면 정리 전(PENDING)으로 되돌려 정리 상태 목록에 보인다. " +
-            "카테고리가 있으면 FAILED 그대로 컬렉션에 남고 정리 상태 목록에는 보이지 않는다. 상세 retry 는 IN_PROGRESS 이고, " +
-            "응답 카드 chip 은 FAILED 다. 성공해도 카테고리는 그대로다(메모 자동 분류 · 기타 포함). " +
+            "정리 실패 저장물은 카테고리가 있어(없던 것은 기타) FAILED 그대로 컬렉션에 남고 정리 상태 목록에는 보이지 않는다. " +
+            "상세 retry 는 IN_PROGRESS 이고, 응답 카드 chip 은 FAILED 다. " +
+            "내용 정리가 끝나면 AI 가 고른 기타만 새로 찾은 카테고리로 바뀌고, 기타가 아닌 카테고리는 그대로다. " +
+            "그 뒤 채팅 검색 데이터를 만들다 실패하면 새 카테고리는 남고 FAILED 다. " +
             "받아들인 요청만 다시 정리 한도에 센다. 요청이 겹치면 하나만 받아들이고 나머지는 409 다. " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
             "409 ITEM_RETRY_NOT_ALLOWED(정리 실패가 아님 · 카테고리가 있는 저장물을 이미 다시 정리하는 중 · 원문 접근 제한 · " +
@@ -103,9 +104,11 @@ class ImportController(private val itemService: ItemService) {
     @Operation(
         summary = "I-5 정리 상태 확인",
         description =
-        "가져오기 탭과 컬렉션(현황 · 전체 · 미확인 목록)에서 정리 전 · 정리 중 카드와 reclassifying 이 참인 카드(메모로 자동 분류하는 중인 정리 실패 카드 포함)의 " +
+        "가져오기 탭과 컬렉션(현황 · 전체 · 미확인 목록)에서 정리 전 · 정리 중 카드와 reclassifying 이 참인 카드의 " +
             "ID 로 부른다. 가져오기 탭에서는 링크 저장 직후 10초 동안 1초마다, 그 뒤에는 5초마다, 컬렉션에서는 5초마다 부른다(PRD IMPORT-03 · INSIGHT-01). " +
-            "아직 I-2 전체 목록에 있으면 items 에 카드로, 빠졌으면 completedItemIds 에 넣는다. 같은 ID 는 한 번만 준다. " +
+            "아직 I-2 전체 목록에 있으면 items 에 카드로, 빠졌으면 completedItemIds 에 넣는다. 정리에 실패해 기타로 컬렉션에 들어간 것도 " +
+            "completedItemIds 에 있다. 그 뒤의 메모 자동 분류는 여기에 나오지 않으므로 끝났는지는 상세(S-3)의 reclassify 로 본다. " +
+            "같은 ID 는 한 번만 준다. " +
             "counts 는 지금 두 목록의 개수다(I-2 와 같음). " +
             "지운 저장물, 다른 회원의 저장물, 없는 ID 는 items · completedItemIds 어디에도 넣지 않고 404 를 주지 않는다. " +
             "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(잘못된 ids).",

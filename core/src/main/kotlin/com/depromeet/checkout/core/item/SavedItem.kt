@@ -91,7 +91,10 @@ data class SavedItem(
      */
     fun canReclassify(): Boolean = processStatus == ProcessStatus.DONE && hasReclassifiableCategory()
 
-    /** 카테고리가 재분류로 바뀔 수 있는지. 미분류이거나 AI 가 고른 기타다. 직접 고른 카테고리는 무엇이든 바뀌지 않는다. */
+    /**
+     * 카테고리가 재분류 · 다시 정리 · 정리 실패 직후 메모 자동 분류로 바뀔 수 있는지. 미분류이거나 AI 가 고른 기타다(정리에 실패해 된 기타 포함).
+     * 직접 고른 카테고리는 무엇이든 바뀌지 않는다.
+     */
     fun hasReclassifiableCategory(): Boolean =
         category == null || (category == Category.ETC && categorySource == CategorySource.AI)
 
@@ -128,10 +131,10 @@ data class SavedItem(
 
     /**
      * 처음 정리 · 다시 정리가 정리 실패로 끝날 때 실패 직후 메모로 자동 분류하는가(PRD PROCESS-02, spec `be/api-import.md` 2절).
-     * 메모가 있고 카테고리가 없으면 실패 원인과 관계없이 그렇다. 직접 고른 카테고리도 카테고리가 있는 것이라 하지 않는다.
-     * 실패로 바꾸기 전(정리 중)의 저장물로 보므로 정리 실패 저장물에만 참인 [startsMemoClassify] 와 따로 둔다.
+     * 메모가 있고 카테고리가 없거나 AI 가 고른 기타면 실패 원인과 관계없이 그렇다. 기타가 아닌 카테고리와 직접 고른 카테고리는 그대로 둔다.
+     * 실패로 바꾸기 전(정리 중)의 저장물로도 보므로 정리 실패 저장물에만 참인 [startsMemoClassify] 와 따로 둔다.
      */
-    fun classifiesMemoOnFailure(): Boolean = memo != null && category == null
+    fun classifiesMemoOnFailure(): Boolean = memo != null && hasReclassifiableCategory()
 
     /** 상세(S-3) · 다시 정리(I-3)가 보는 정리 실패 원인. 정리 실패가 아니면 null, 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다. */
     fun failReason(): ItemFailReason? =
@@ -139,8 +142,10 @@ data class SavedItem(
 
     /**
      * 다시 정리(I-3)하는 동안 정리 실패 그대로 컬렉션에 남는지. 카테고리가 있는 정리 실패 저장물이다(spec `be/api-import.md` I-3).
-     * 정리 전으로 되돌리지 않고, 정리 워커도 정리 중으로 바꾸지 않는다. 성공하면 정리 완료가 되고 카테고리는 그대로다.
-     * 카테고리가 없는 정리 실패는 정리 전으로 되돌려 정리 상태 목록에서 다시 정리한다.
+     * 정리 전으로 되돌리지 않고, 정리 워커도 정리 중으로 바꾸지 않는다. 성공하면 정리 완료가 되고, 카테고리는 AI 가 고른 기타일 때만
+     * 새로 찾은 것으로 바뀐다([hasReclassifiableCategory]).
+     * 정리에 실패하면 카테고리가 기타라도 있어([SavedItemRepository.failProcessing]) 정리 실패는 모두 여기에 든다. 카테고리가 없는 정리 실패는
+     * 배포하는 동안이나 앱을 되돌린 동안 옛 앱이 만든 것뿐이고, 정리 전으로 되돌려 다시 정리한다.
      */
     fun keepsCollectionOnRetry(): Boolean = processStatus == ProcessStatus.FAILED && category != null
 
@@ -149,7 +154,7 @@ data class SavedItem(
 
     /**
      * 컬렉션(S-1 · S-2)에 들어가는지. 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이다(spec `be/api-collection.md` 2절, INSIGHT-01).
-     * 정리 실패 저장물은 메모 자동 분류나 직접 고르기로 카테고리가 생기면 정리 실패인 채로 들어간다. 지웠는지 · 누구 것인지는 보지 않는다.
+     * 정리에 실패하면 카테고리가 없던 저장물도 기타가 되어 정리 실패인 채로 들어간다. 지웠는지 · 누구 것인지는 보지 않는다.
      * [includeUnfinished] 면 정리 전 · 정리 중 · 카테고리가 없는 정리 실패도 들어가 모든 저장물이 들어간다(spec 7절, INSIGHT-01).
      */
     fun isInCollection(includeUnfinished: Boolean = false): Boolean = includeUnfinished ||

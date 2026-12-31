@@ -259,8 +259,11 @@ data class ItemDetailResponse(
     )
     val reclassify: ItemReclassifyState,
     @Schema(
-        description = "마지막 재분류 결과. NOT_FOUND 못 찾음, ERROR 분류 중 오류(작업 실패, 요청하고 5분 안에 끝나지 않음). " +
-            "카테고리가 있거나, 재분류 중이거나, 재분류한 적이 없거나, 동의 철회로 결과 없이 끝났으면 null",
+        description = "마지막 자동 분류(재분류, 정리 실패 저장물의 메모 자동 분류) 결과. " +
+            "ERROR 오류로 끝나 카테고리를 기타로 둠(작업 실패, 요청하고 5분 안에 끝나지 않음), " +
+            "NOT_FOUND 분류할 재료가 없어 미분류로 끝남. " +
+            "카테고리를 찾았거나, 직접 골랐거나, 자동 분류 중이거나, 자동 분류한 적이 없거나, 동의 철회로 결과 없이 끝났거나, " +
+            "메모를 지워 재료 없이 끝났는데 카테고리가 이미 있거나, 자동 분류 뒤에 다시 정리를 요청했으면 null",
     )
     val reclassifyResult: LastReclassifyResult?,
 ) {

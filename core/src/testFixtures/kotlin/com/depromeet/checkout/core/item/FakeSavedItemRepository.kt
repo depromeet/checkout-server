@@ -102,6 +102,18 @@ class FakeSavedItemRepository : SavedItemRepository {
         }
     }
 
+    override fun failProcessing(id: Long, reason: ItemFailReason, now: Instant): Int {
+        beforeUpdateProcessStatus?.invoke(id, ProcessStatus.FAILED)
+        return update(id, { it.deletedAt == null }) { it.failed(reason, now) }
+    }
+
+    /** 정리 실패로 바꾸고, 카테고리가 없으면 AI 가 고른 기타로 둔다. */
+    private fun SavedItem.failed(reason: ItemFailReason, now: Instant): SavedItem {
+        val failed = copy(processStatus = ProcessStatus.FAILED, failCode = reason, updatedAt = now)
+        if (category != null) return failed
+        return failed.copy(category = Category.ETC, categorySource = CategorySource.AI, version = version + 1)
+    }
+
     override fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword> {
         val replaced = keywords.distinct().mapIndexed { index, keyword ->
             SavedItemKeyword(savedItemId, keyword, index, now)
@@ -223,7 +235,7 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun failByDeadline(id: Long, now: Instant): Int =
         update(id, { it.deletedAt == null && it.processStatus != ProcessStatus.DONE }) {
-            it.copy(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, updatedAt = now)
+            it.failed(ItemFailReason.TEMPORARY, now)
         }
 
     private val images = linkedMapOf<UUID, ItemImage>()

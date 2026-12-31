@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController
 @Tag(
     name = "컬렉션",
     description = "현황 · 목록 · 상세, 원문 열기, 북마크, 메모, 카테고리, 재분류, 삭제, 조회 기록. " +
-        "컬렉션에는 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이 들어가고 지운 저장물은 빠진다. " +
+        "컬렉션에는 정리 완료 저장물과 정리 실패 저장물(카테고리를 못 정했으면 기타)이 들어가고 지운 저장물은 빠진다. " +
         "현황 · 목록은 includeUnfinished 가 참이면 정리가 끝나지 않은 저장물도 함께 준다",
 )
 @RestController
@@ -131,7 +131,7 @@ class ItemController(private val itemService: ItemService) {
         description = "지금 메모와 같은 값이면 아무것도 바꾸지 않고 200 이다. 메모를 바꿔도 직접 고른 카테고리는 그대로다. " +
             "정리 실패 · 재분류 중에도 쓸 수 있다. 정리 실패 저장물에 메모를 쓰거나 고치면 실패 원인과 관계없이 메모로 카테고리를 고른다" +
             "(직접 고른 카테고리가 있거나 메모를 지우면 하지 않는다). 하루 재분류 횟수에 세지 않고, 분류 중에 다시 고치면 새 메모로 다시 고른다. " +
-            "5분 안에 끝나지 않거나 실패하면 기타다. 카테고리가 생기면 컬렉션에 들어간다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
+            "5분 안에 끝나지 않거나 실패하면 기타다. 정리 실패 저장물은 분류하기 전에도 컬렉션에 있다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, 409 ITEM_MEMO_NOT_EDITABLE(정리 전 · 정리 중).",
     )
     @PostMapping("/items/{itemId}/memo")
