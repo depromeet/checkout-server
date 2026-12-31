@@ -264,6 +264,15 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         """
+        update SavedItemJpaEntity e set e.viewCount = e.viewCount + 1, e.lastViewedAt = :now
+        where e.id = :id and e.deletedAt is null and (e.lastViewedAt is null or e.lastViewedAt < :countedBefore)
+        """,
+    )
+    fun addView(@Param("id") id: Long, @Param("now") now: Instant, @Param("countedBefore") countedBefore: Instant): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
         update SavedItemJpaEntity e
         set e.category = :etc, e.categorySource = :ai, e.categoryData = null, e.version = e.version + 1, e.updatedAt = :now
         where e.id = :id and e.deletedAt is null

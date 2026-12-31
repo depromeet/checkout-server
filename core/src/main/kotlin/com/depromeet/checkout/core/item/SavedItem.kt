@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -52,6 +53,10 @@ data class SavedItem(
     val saveRoute: SaveRoute = SaveRoute.DIRECT,
     /** 한 번에 가져올 때 고른 곳. 그 밖의 방법이거나 고른 곳을 모르면 null 이다. */
     val importSource: ImportSource? = null,
+    /** 본 횟수. 상세를 연 것과 채팅에서 원문을 바로 연 것을 센다. 아직 화면에 주지 않고 쌓기만 한다. */
+    val viewCount: Int = 0,
+    /** 본 횟수를 마지막으로 센 시각. 센 적이 없으면 null 이다. */
+    val lastViewedAt: Instant? = null,
 ) {
     init {
         if (imageId == null) {
@@ -204,6 +209,9 @@ data class SavedItem(
     }
 
     companion object {
+        /** 마지막으로 센 뒤 이 시간이 지나야 본 횟수를 다시 센다. 연속 클릭과 재전송을 거른다. */
+        val VIEW_COUNT_INTERVAL: Duration = Duration.ofSeconds(3)
+
         const val MEMO_MAX = 200
         const val TITLE_MAX = 500
         const val OG_IMAGE_URL_MAX = 2048

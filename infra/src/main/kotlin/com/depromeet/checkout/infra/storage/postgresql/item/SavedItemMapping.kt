@@ -38,6 +38,8 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     thumbnailKey = thumbnailKey?.let(::ImageKey),
     saveRoute = saveRoute,
     importSource = importSource,
+    viewCount = viewCount,
+    lastViewedAt = lastViewedAt,
 )
 
 internal fun ItemImage.toEntity() = ItemImageJpaEntity(

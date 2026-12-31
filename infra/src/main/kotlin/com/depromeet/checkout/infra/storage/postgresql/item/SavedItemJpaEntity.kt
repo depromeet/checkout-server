@@ -85,4 +85,6 @@ class SavedItemJpaEntity(
     @Enumerated(EnumType.STRING)
     @Column(length = 30)
     val importSource: ImportSource?,
+    val viewCount: Int,
+    val lastViewedAt: Instant?,
 )
