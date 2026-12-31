@@ -212,7 +212,7 @@ worker      com.depromeet.checkout.worker
 
 ## 7. 도메인 모델
 
-테이블 15개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
+테이블 16개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
 
 ### 공통 규칙
 
@@ -517,7 +517,7 @@ erDiagram
 | --- | --- | --- | --- |
 | saved_item_id | bigint | N | PK, 참조 saved_item |
 | process_status, fail_code, category, category_source, collect_level | saved_item과 같음 | saved_item과 같음 | 옮기기 전 값 |
-| version | bigint | N | 옮기기 전 `version`. 저장물의 `version`이 이 값 + 1이면 옮긴 뒤 바뀌지 않은 것이라 되돌릴 수 있다 |
+| version | bigint | N | 옮기기 전 `version`. 저장물을 지우지 않았고 `version`이 이 값 + 1이면 옮긴 뒤 바뀌지 않은 것이라 되돌릴 수 있다(되돌리는 SQL은 `OldItemStatusMigrationTest`) |
 | moved_at | timestamptz | N | 옮긴 시각 |
 
 #### processing_job
