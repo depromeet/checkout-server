@@ -205,14 +205,17 @@ class InstagramPostAnalyzeTest {
     }
 
     @Test
-    fun `글로 정리한 게시물을 다시 읽지 못하면 있던 제목 · 요약 · 주제어 · 썸네일을 지키고 링크만으로 바꾸지 않는다`() {
-        fetcher.result = { linkOnly(it, FetchMiss.POST_UNREADABLE) }
-        val cases = listOf(
-            Triple(JobReason.CATEGORY_CHANGED, ProcessStatus.DONE, "주말에 갈 카페"),
-            Triple(JobReason.RETRY, ProcessStatus.FAILED, null),
-        )
+    fun `글로 정리한 게시물을 다시 읽지 못하거나 글이 없어졌으면 있던 제목 · 요약 · 주제어 · 썸네일을 지키고 링크만으로 바꾸지 않는다`() {
+        val cases = listOf(FetchMiss.POST_UNREADABLE, FetchMiss.POST_WITHOUT_TEXT).flatMap { miss ->
+            listOf(
+                miss to Triple(JobReason.CATEGORY_CHANGED, ProcessStatus.DONE, "주말에 갈 카페"),
+                miss to Triple(JobReason.RETRY, ProcessStatus.FAILED, null),
+            )
+        }
 
-        for ((reason, status, memo) in cases) {
+        for ((miss, case) in cases) {
+            val (reason, status, memo) = case
+            fetcher.result = { linkOnly(it, miss) }
             val before = items.put(
                 savedItem(
                     originalUrl = "https://www.instagram.com/p/DXtnrWFEt1z/",
@@ -236,11 +239,11 @@ class InstagramPostAnalyzeTest {
             assertEquals(
                 listOf(before.title, before.summary, before.collectLevel, before.thumbnailKey),
                 listOf(after.title, after.summary, after.collectLevel, after.thumbnailKey),
-                "$reason",
+                "$miss $reason",
             )
-            assertEquals(CollectLevel.AUTO, after.collectLevel, "$reason")
-            assertEquals(keywords, items.findKeywords(before.id!!).map { it.keyword }, "$reason")
-            assertEquals(JobType.EMBED, jobs.findById(next!!)!!.jobType, "$reason")
+            assertEquals(CollectLevel.AUTO, after.collectLevel, "$miss $reason")
+            assertEquals(keywords, items.findKeywords(before.id!!).map { it.keyword }, "$miss $reason")
+            assertEquals(JobType.EMBED, jobs.findById(next!!)!!.jobType, "$miss $reason")
         }
     }
 
