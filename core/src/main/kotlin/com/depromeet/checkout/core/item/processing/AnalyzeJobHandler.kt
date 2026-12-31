@@ -58,7 +58,7 @@ import java.time.Instant
  * 원문 결과를 저장한다. 카테고리(출처 · 카테고리 정보 포함)는 AI 가 고른 기타일 때만 새로 찾은 것으로 바꾸고 그 밖에는 그대로 둔다.
  * 실패하면 정리 실패 그대로 실패 원인만 바꾼다. 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
  * ([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
- * 이 저장물이 벡터 만들기만 실패했으면 수집 · 분석 없이 벡터 작업만 만든다([onlyEmbeddingFailed]).
+ * 이 저장물이 벡터 만들기만 실패했고 카테고리가 AI 가 고른 기타가 아니면 수집 · 분석 없이 벡터 작업만 만든다([onlyEmbeddingFailed]).
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
  * 바꾸지 않고, 시작한 뒤 철회했으면 작업을 끝낼 때 정리 전(PENDING)으로 되돌린다. 정리 실패로는 바꾸지 않는다.
@@ -119,7 +119,7 @@ class AnalyzeJobHandler(
             return JobResult.NOTHING
         }
         if (job.reason.isMemoClassify) return classifyByMemo(job, item)
-        if (keepsCollection && onlyEmbeddingFailed(job)) return embedOnly(job, item)
+        if (keepsCollection && onlyEmbeddingFailed(job, item)) return embedOnly(job, item)
 
         val fetched = if (item.itemType == ItemType.IMAGE) null else fetch(job, item)
         val analysis = analyze(job, item, fetched)
@@ -193,8 +193,10 @@ class AnalyzeJobHandler(
      * 카테고리가 있는 정리 실패 저장물이 벡터 만들기만 실패한 것인가. 이 작업 앞의 처음 정리 · 다시 정리 작업이 끝났으면(DONE) 원문 결과는
      * 이미 저장돼 있고 실패한 것은 이어진 벡터 작업이다. 메모 자동 분류는 원문을 정리하지 않으므로 보지 않는다.
      * 외부 AI 로 보낼 수 없어 결과 없이 DONE 이 된 정리 작업은 저장물을 정리 전으로 두고, 이어 갈 때 새 작업이 생겨 여기에 걸리지 않는다.
+     *
+     * AI 가 고른 기타([SavedItem.hasReclassifiableCategory])는 아니라고 본다. 다시 정리로 알맞은 카테고리를 찾아야 해 처음부터 다시 한다.
      */
-    private fun onlyEmbeddingFailed(job: ProcessingJob): Boolean =
+    private fun onlyEmbeddingFailed(job: ProcessingJob, item: SavedItem): Boolean = !item.hasReclassifiableCategory() &&
         jobRepository.findProcessingAnalyzeBefore(job.savedItemId, job.id!!)?.status == JobStatus.DONE
 
     /**

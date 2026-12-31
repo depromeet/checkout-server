@@ -1368,6 +1368,31 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `AI 가 고른 기타는 벡터 만들기만 실패했어도 처음부터 다시 정리해 새 카테고리로 바꾼다`() {
+        val item = failedWithCategory(Category.ETC, CategorySource.AI)
+        completeJob(jobFor(item))
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertEquals(1, fetcher.requests.size)
+        assertEquals(1, analyzer.requests.size)
+        val saved = items.findById(item.id!!)!!
+        assertTrue(saved.category != Category.ETC && saved.categorySource == CategorySource.AI)
+    }
+
+    @Test
+    fun `직접 고른 기타는 벡터 만들기만 실패했으면 벡터만 다시 만든다`() {
+        val item = failedWithCategory(Category.ETC, CategorySource.USER)
+        completeJob(jobFor(item))
+
+        val next = handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+        assertEquals(JobType.EMBED, jobs.findById(next!!)!!.jobType)
+        assertEquals(item, items.findById(item.id!!))
+    }
+
+    @Test
     fun `벡터만 다시 만든 다시 정리가 또 벡터에서 실패해도 다음 다시 정리는 벡터만 만든다`() {
         val item = failedWithCategory()
         completeJob(jobFor(item))
