@@ -222,7 +222,7 @@ worker      com.depromeet.checkout.worker
 - 해시 값을 넣는 컬럼은 `_hash`로 끝낸다(`token_hash`, `normalized_url_hash`).
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
-- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`, 순번이 탈퇴 순서를 드러내지 않게 무작위 `uuid`를 쓰는 `analytics.withdrawal_reason`, API로 나가는 번호라 짐작할 수 없게 `uuid`를 쓰는 `item_image`는 예외.
+- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding` · `saved_item_move_backup`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`, 순번이 탈퇴 순서를 드러내지 않게 무작위 `uuid`를 쓰는 `analytics.withdrawal_reason`, API로 나가는 번호라 짐작할 수 없게 `uuid`를 쓰는 `item_image`는 예외.
 - 삭제는 소프트 딜리트(`deleted_at`). 이미지 저장물이면 S3 파일과 `item_image` 행은 바로 지운다. 탈퇴한 회원의 데이터는 30일 보관한 뒤 예약 작업이 행을 지운다(소프트 딜리트한 것 포함, PRD COMMON-04, 8장 "예약 작업").
 
 ### 애그리거트와 테이블
@@ -236,6 +236,7 @@ worker      com.depromeet.checkout.worker
 | 저장물 | item_image | 올린 이미지 한 장. 담기 전에는 저장물이 없다. 파일은 S3에 있다 |
 | 저장물 | saved_item_keyword | 저장물별 주제어 3~5개 |
 | 저장물 | saved_item_embedding | 저장물별 검색 벡터. 1 : 1 |
+| 저장물 | saved_item_move_backup | 이미 저장된 원문 접근 제한 · 미분류를 새 기준으로 옮기기 전의 값. 되돌릴 때만 사람이 쓰고, 앱 코드는 읽지도 쓰지도 않는다. 문제가 없으면 2027-02-05까지 지운다 |
 | 처리 작업 | processing_job | 수집·분석·임베딩 작업 한 건. SQS 메시지는 이 ID만 나른다 |
 | 대화 | chat | 꺼내 쓰기 대화. 지운 대화는 남기고, 살아 있는 대화는 회원당 하나 |
 | 메시지 | chat_message | 질문과 답변. 만드는 중인 답변은 대화당 하나 |
@@ -385,7 +386,7 @@ erDiagram
     }
 ```
 
-모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`, `analytics.withdrawal_reason`, `analytics.excluded_member`는 어떤 테이블도 참조하지 않아 그림에서 뺐다.
+모든 선은 FK 없이 ID 값으로만 잇는다. `analytics.behavior_event`, `analytics.withdrawal_reason`, `analytics.excluded_member`는 어떤 테이블도 참조하지 않아 그림에서 뺐다. 곧 지울 `saved_item_move_backup`도 뺐다.
 
 | 참조하는 쪽 | 대상 | 관계 | 애그리거트 | 대상이 삭제·탈퇴되면 |
 | --- | --- | --- | --- | --- |
@@ -397,6 +398,7 @@ erDiagram
 | saved_item_keyword.saved_item_id | saved_item | N : 1 | 같은 애그리거트 | 재분석 때 교체 |
 | saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | 저장물을 삭제하면 지움. EMBED가 다시 만들고, 요약도 메모도 없는 저장물이면 지움 |
 | saved_item_embedding.member_id | member | N : 1 | 검색 범위용 중복 값 | |
+| saved_item_move_backup.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | 그대로 둠. 표를 지울 때 함께 없어진다 |
 | processing_job.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 진행 중 작업은 `ITEM_DELETED`로 FAILED |
 | chat.member_id | member | N : 1 | 다른 애그리거트 | 탈퇴 30일 뒤 메시지 · 관련 저장물과 함께 지움 |
 | chat_message.chat_id | chat | N : 1 | 다른 애그리거트(메시지는 별도 루트) | 대화를 지워도 메시지는 보관(하루 질문 수에 셈) |
@@ -506,6 +508,17 @@ erDiagram
 | embedding_model | varchar(50) | N | |
 | saved_item_version | bigint | N | 이 벡터를 만들 때 읽은 저장물의 `version`. 같은 저장물의 행이 있으면 이 값이 더 클 때만 덮어쓴다 |
 | created_at | timestamptz | N | 마지막으로 만든 시각 |
+
+#### saved_item_move_backup
+
+옮긴 저장물마다 한 행이다. 회원 번호, 메모, 주소는 넣지 않는다.
+
+| 컬럼 | 타입 | NULL | 설명 |
+| --- | --- | --- | --- |
+| saved_item_id | bigint | N | PK, 참조 saved_item |
+| process_status, fail_code, category, category_source, collect_level | saved_item과 같음 | saved_item과 같음 | 옮기기 전 값 |
+| version | bigint | N | 옮기기 전 `version`. 저장물의 `version`이 이 값 + 1이면 옮긴 뒤 바뀌지 않은 것이라 되돌릴 수 있다 |
+| moved_at | timestamptz | N | 옮긴 시각 |
 
 #### processing_job
 
@@ -947,7 +960,7 @@ sequenceDiagram
 - 회원마다 저장물(이미지 파일 · `item_image` → 처리 작업 → 키워드 · 벡터 → 저장물)과 대화(관련 저장물 → 메시지 → 대화)를 지우고, **회원 행과 로그인 수단은 마지막에** 지운다. 저장물, 대화, 회원은 각각 한 트랜잭션이고, 이미지는 그 전에 한 장씩 지운다.
 - 중간에 실패하면 회원 행이 남아 다음 날 다시 대상이 된다. 그래서 재시도할 일을 따로 저장하지 않는다. 한 회원이 실패해도 다음 회원을 이어서 지운다. 서버가 그 시각에 떠 있지 않았어도 다음 날 함께 지운다.
 - 탈퇴한 지 33일이 지나도 지우지 못하거나, 지울 회원 목록을 읽지 못하면 경보가 울린다([deployment.md](deployment.md) 7절 "운영 서버 관측").
-- 남기는 것: LLM 사용량(`llm_usage`, 통계), 행동 이벤트(90일 뒤 따로 지움), 탈퇴 사유(회원과 연결하지 않음), 집계 제외 회원(사람이 관리). 회원 데이터를 담는 테이블을 새로 만들면 여기에 넣어 지운다. 빠뜨리면 `WithdrawnMemberCleanupStorageTest`가 실패한다.
+- 남기는 것: LLM 사용량(`llm_usage`, 통계), 행동 이벤트(90일 뒤 따로 지움), 탈퇴 사유(회원과 연결하지 않음), 집계 제외 회원(사람이 관리), 옮긴 저장물의 옛 상태값(`saved_item_move_backup`. 저장물 번호와 상태값뿐이고 표를 2027-02-05까지 지움). 회원 데이터를 담는 테이블을 새로 만들면 여기에 넣어 지운다. 빠뜨리면 `WithdrawnMemberCleanupStorageTest`가 실패한다.
 - 이미지 파일처럼 DB 밖에 둔 데이터는 이 테스트가 잡지 못한다. 이미지는 `ItemService`가 파일을 먼저 지우고 `item_image` 행을 나중에 지운다. 파일 이름이 무작위라 행을 먼저 지우면 어떤 파일인지 찾을 수 없다. 파일 삭제는 외부 호출이라 트랜잭션 밖에서 한다. 파일을 지우지 못하면 그 회원은 저장물도 남기고 다음 날 다시 지운다. 저장물에 다른 파일을 붙일 때(#324)도 이렇게 한다.
 
 집계는 설계 기준 규모(회원 100명, 회원당 저장물 수백 건)라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
