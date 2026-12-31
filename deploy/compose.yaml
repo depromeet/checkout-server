@@ -108,7 +108,7 @@ services:
 
   # 앱 컨테이너(app · worker) 로그만 Docker API 로 읽어 Loki 에 넣는다. 지표와 다른 컨테이너 로그는 모으지 않는다.
   alloy:
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.23.0
     command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data", "--disable-reporting"]
     mem_limit: 128m
     volumes:
