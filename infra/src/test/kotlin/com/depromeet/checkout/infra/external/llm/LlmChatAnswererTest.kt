@@ -12,7 +12,7 @@ import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.llm.llmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
 import org.junit.jupiter.api.Test
@@ -36,7 +36,7 @@ class LlmChatAnswererTest {
         FakeEmbeddingClient(),
         usages,
         MemberAccountService(FakeMemberRepository()),
-        LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
+        llmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         FixedClock(Instant.parse("2026-12-04T03:00:00Z")),
     )
     private val answerer = LlmChatAnswerer(llmService, Duration.ofSeconds(25))

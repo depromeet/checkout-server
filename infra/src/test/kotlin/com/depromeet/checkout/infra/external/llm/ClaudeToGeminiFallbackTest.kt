@@ -7,7 +7,7 @@ import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.llm.llmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.infra.external.llm.claude.ClaudeLlmClient
@@ -48,7 +48,7 @@ class ClaudeToGeminiFallbackTest {
             embeddingClient = FakeEmbeddingClient(),
             usageRepository = usageRepository,
             memberAccountService = MemberAccountService(FakeMemberRepository()),
-            settings = LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 1_000_000),
+            settings = llmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 1_000_000),
             clock = Clock.fixed(Instant.parse("2026-12-02T00:00:00Z"), ZoneOffset.UTC),
         )
     }

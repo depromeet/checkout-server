@@ -26,7 +26,7 @@ import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.llm.llmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
@@ -61,7 +61,7 @@ class EmbedJobHandlerTest {
         embeddingClient,
         usages,
         MemberAccountService(FakeMemberRepository()),
-        LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
+        llmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         clock,
     )
     private val members = FakeMemberRepository().apply {

@@ -28,3 +28,18 @@ data class LlmUsage(
 }
 
 enum class LlmPurpose { ANALYZE, EMBED, CHAT }
+
+/** 상한을 따로 세는 묶음. 벡터(EMBED)는 저장물과 채팅 질문이 함께 써서 [LlmPurpose] 가 아니라 답변 메시지 ID 로 가른다. */
+enum class LlmUsageKind {
+    /** 저장물 정리 · 분류 · 벡터 */
+    ITEM,
+
+    /** 채팅 답변과 질문 벡터 */
+    CHAT,
+    ;
+
+    companion object {
+        /** 저장소의 합계 조건(`chatMessageId is null`)과 같은 기준이다. 바꾸면 쿼리도 고친다. */
+        fun of(chatMessageId: Long?): LlmUsageKind = if (chatMessageId == null) ITEM else CHAT
+    }
+}
