@@ -1,13 +1,13 @@
 [versions]
-kotlin = "2.3.21"
-spring-boot = "4.1.4"
+kotlin = "2.5.0"
+spring-boot = "4.2.1"
 ktlint-gradle = "14.2.0"
-archunit = "1.5.0"
-springdoc = "3.2.0"
+archunit = "1.5.1"
+springdoc = "3.3.1"
 # Spring Boot BOM 이 OkHttp 를 관리하지 않아 버전을 적는다. 외부 연동 테스트의 가짜 HTTP 서버로만 쓴다.
 okhttp = "5.5.1"
 # AWS SDK 는 Spring Boot BOM 에 없어 자체 BOM 으로 버전을 맞춘다.
-aws-sdk = "2.59.7"
+aws-sdk = "2.61.7"
 # Spring Boot BOM 이 jsoup 을 관리하지 않아 버전을 적는다. 링크 수집기가 웹 페이지 HTML 에서 제목·설명·본문·대표 이미지와 JSON-LD 를 뽑는 데 쓴다.
 jsoup = "1.24.1"
 # Spring Boot BOM 이 crawler-commons 를 관리하지 않아 버전을 적는다. 링크 수집기가 robots.txt 규칙(RFC 9309)을 읽는 데만 쓴다.
