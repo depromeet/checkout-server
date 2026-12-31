@@ -397,6 +397,21 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `개수나 순서를 묻는 질문은 질문 벡터와 답변기를 부르지 않고 정해진 문구로 답한다`() {
+        searchable(10)
+        val answer = service.ask(memberId, "내가 담아둔 게 모두 몇 개야?").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.DONE, stored.status)
+        assertEquals(ChatAnswer.COUNT_ORDER_CONTENT, stored.content)
+        assertEquals(emptyList(), messageRepository.findReferences(answer.id!!))
+    }
+
+    @Test
     fun `다른 회원의 저장물과 지운 저장물은 답변기에 주지 않는다`() {
         searchable(10, owner = memberId + 100)
         searchable(20)
