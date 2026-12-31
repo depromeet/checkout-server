@@ -1,7 +1,7 @@
 package com.depromeet.checkout.core.metric
 
 /**
- * 저장물을 어디서 열었는지(docs/metrics.md `entryPath`). 값 이름은 아직 spec 의 제안값이다.
+ * 저장물을 어디서 열었는지(docs/metrics.md `entryPath`).
  * 이벤트마다 받는 값이 다르다: 원문 열기는 [DETAIL] · [CHAT], 조회 기록은 [DETAIL] · [CHAT] 을 뺀 나머지이고 이미지면 [CHAT] 도.
  */
 enum class EntryPath {

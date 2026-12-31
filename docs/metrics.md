@@ -74,7 +74,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 | 속성 | 값 |
 | --- | --- |
-| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드의 최근 담아둔 정보), `COLLECTION`(컬렉션 전체 목록), `CATEGORY`(카테고리별 목록), `BOOKMARK`(북마크 목록), `ATTENTION`(확인이 필요한 정보 목록), `DUPLICATE`(이미 담은 것을 다시 담았을 때 안내의 [보러가기]. 웹과 앱 공유 시트가 같은 값), `IMPORT_DETAIL`(가져오기 탭), 이미지면 `CHAT`(채팅에서 연 이미지)도. `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 모르는 값이면 경고 로그를 남긴다. 웹이 새 값을 보내기 전의 기록에는 북마크 · 미확인 목록이 `COLLECTION`에, 중복 안내가 `IMPORT_DETAIL`에 섞여 있어 그 전후를 화면별로 바로 비교하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
+| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드의 최근 담아둔 정보), `COLLECTION`(컬렉션 전체 목록), `CATEGORY`(카테고리별 목록), `BOOKMARK`(북마크 목록), `ATTENTION`(확인이 필요한 정보 목록), `DUPLICATE`(이미 담은 것을 다시 담았을 때 안내의 [보러가기]. 웹과 앱 공유 시트가 같은 값), `IMPORT_DETAIL`(가져오기 탭), 이미지면 `CHAT`(채팅에서 연 이미지)도. `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 모르는 값이면 경고 로그를 남긴다. 웹이 새 값을 보내기 전의 기록에는 북마크 · 미확인 목록이 `COLLECTION`에, 중복 안내가 `IMPORT_DETAIL`에 섞여 있어 그 전후를 화면별로 바로 비교하지 않는다. |
 | `messageId` | 원문이나 이미지를 연 채팅 답변의 메시지 번호. `entryPath`가 `CHAT`이고 웹이 번호를 보냈을 때만 있다. 받은 값을 그대로 남긴다 |
 | `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
 
