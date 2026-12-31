@@ -1,9 +1,11 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.item.AttentionGroup
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
+import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ProcessStatus
@@ -62,7 +64,48 @@ class ItemCollectionSnapshotTest : StorageTest() {
         assertEquals(1L to 1, after.count to after.items.size)
     }
 
-    private fun service(afterSummary: () -> Unit = {}, afterCards: () -> Unit = {}) = beanFactory.transactionalProxy(
+    @Test
+    fun `현황을 읽는 사이 정리에 실패해도 정리 중인 개수와 확인이 필요한 정보 수는 같은 시점의 값이다`() {
+        val itemId = pendingItem()
+        val service = service(afterSummary = { failElsewhere(itemId) })
+
+        val during = service.summary(MEMBER)
+        val after = service.summary(MEMBER)
+
+        assertEquals(1L to 0L, during.inProgressCount to during.attentionCount)
+        assertEquals(0L to 1L, after.inProgressCount to after.attentionCount)
+    }
+
+    @Test
+    fun `정리 상태를 확인하는 사이 정리에 실패해도 카드와 확인이 필요한 정보 수는 같은 시점의 값이다`() {
+        val itemId = pendingItem()
+        val service = service(afterMine = { failElsewhere(itemId) })
+
+        val during = service.cardStatus(MEMBER, listOf(itemId))
+        val after = service.cardStatus(MEMBER, listOf(itemId))
+
+        assertEquals(ProcessStatus.PENDING to 0L, during.items.single().processStatus to during.attentionCount)
+        assertEquals(ProcessStatus.FAILED to 1L, after.items.single().processStatus to after.attentionCount)
+    }
+
+    @Test
+    fun `확인이 필요한 정보를 읽는 사이 정리에 실패해도 목록과 개수는 같은 시점의 값이다`() {
+        val itemId = pendingItem()
+        val service = service(afterAttention = { failElsewhere(itemId) })
+
+        val during = service.attention(MEMBER, AttentionGroup.RETRY, cursor = null, size = 20)
+        val after = service.attention(MEMBER, AttentionGroup.RETRY, cursor = null, size = 20)
+
+        assertEquals(0 to 0L, during.items.size to during.counts?.total)
+        assertEquals(1 to 1L, after.items.size to after.counts?.total)
+    }
+
+    private fun service(
+        afterSummary: () -> Unit = {},
+        afterCards: () -> Unit = {},
+        afterMine: () -> Unit = {},
+        afterAttention: () -> Unit = {},
+    ) = beanFactory.transactionalProxy(
         itemService(
             items = object : SavedItemRepository by savedItemRepository {
                 override fun findCollectionSummary(
@@ -72,6 +115,17 @@ class ItemCollectionSnapshotTest : StorageTest() {
                 ): ItemCollectionSummary =
                     savedItemRepository.findCollectionSummary(memberId, recentLimit, includeUnfinished)
                         .also { afterSummary() }
+
+                override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> =
+                    savedItemRepository.findMineByIds(memberId, ids).also { afterMine() }
+
+                override fun findAttentionItems(
+                    memberId: Long,
+                    group: AttentionGroup,
+                    after: ItemCursor?,
+                    limit: Int,
+                ): List<SavedItem> =
+                    savedItemRepository.findAttentionItems(memberId, group, after, limit).also { afterAttention() }
 
                 override fun findCards(
                     memberId: Long,
@@ -98,6 +152,13 @@ class ItemCollectionSnapshotTest : StorageTest() {
                 Category.PLACE.name,
                 itemId,
             )
+        }.get(10, TimeUnit.SECONDS)
+    }
+
+    /** 다른 스레드(다른 커넥션)에서 정리 실패로 끝내고 커밋한다. */
+    private fun failElsewhere(itemId: Long) {
+        CompletableFuture.runAsync {
+            savedItemRepository.failProcessing(itemId, ItemFailReason.TEMPORARY, NOW)
         }.get(10, TimeUnit.SECONDS)
     }
 

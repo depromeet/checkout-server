@@ -140,6 +140,21 @@ data class SavedItem(
     fun failReason(): ItemFailReason? =
         if (processStatus == ProcessStatus.FAILED) failCode ?: ItemFailReason.TEMPORARY else null
 
+    /** 내용을 읽지 못해 링크만 남은 저장물인지(S-3 `contentUnreadable`). 메모가 있어도 그렇다. 이미지는 수집 수준이 늘 AUTO 라 아니다. */
+    fun isContentUnreadable(): Boolean = isLinkOnly(processStatus, collectLevel)
+
+    /**
+     * 확인이 필요한 정보(S-13)의 어느 묶음에 드는지. 들지 않으면 null 이다(PRD 4-1 '정리가 끝나지 않은 저장물'). 목록, 묶음마다의 개수,
+     * 배너 개수(S-1 · S-12 `attentionCount`)가 모두 이 기준을 쓴다. 지웠는지 · 누구 것인지는 보지 않는다.
+     * 메모가 있거나 카테고리를 직접 골랐으면 들지 않는다. AI 가 고른 기타에 기타를 고르면 출처가 AI 그대로라 계속 든다. 다시 정리하는 동안에도 정리 실패라 그대로 든다.
+     */
+    fun attentionGroup(): AttentionGroup? = when {
+        memo != null || categorySource == CategorySource.USER -> null
+        failReason() in ATTENTION_FAIL_REASONS -> AttentionGroup.RETRY
+        isContentUnreadable() -> AttentionGroup.MEMO
+        else -> null
+    }
+
     /**
      * 다시 정리(I-3)하는 동안 정리 실패 그대로 컬렉션에 남는지. 카테고리가 있는 정리 실패 저장물이다(spec `be/api-import.md` I-3).
      * 정리 전으로 되돌리지 않고, 정리 워커도 정리 중으로 바꾸지 않는다. 성공하면 정리 완료가 되고, 카테고리는 AI 가 고른 기타일 때만
@@ -200,6 +215,9 @@ data class SavedItem(
 
         /** 정리가 끝나지 않은(정리 전 · 정리 중) 처리 상태. 채팅의 "정리 중인 저장물이 있는지"([MemberItemState])와 현황의 정리 중인 개수가 쓴다. */
         val BEING_PROCESSED: Set<ProcessStatus> = setOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING)
+
+        /** "정리하지 못했어요" 묶음([AttentionGroup.RETRY])에 드는 정리 실패 원인. 원문 접근 제한은 다시 정리해도 읽을 수 없어 뺀다. */
+        val ATTENTION_FAIL_REASONS: Set<ItemFailReason> = setOf(ItemFailReason.TEMPORARY, ItemFailReason.DAILY_LIMIT)
 
         /** 저장 요청에서 만든다. 처리 상태는 PENDING, 분석 결과는 비어 있다. 제목은 지원하지 않는 링크의 사이트 이름만 미리 넣는다. */
         fun create(

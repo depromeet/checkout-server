@@ -27,6 +27,8 @@ data class ItemDetail(
     val failReason: ItemFailReason?,
     val retry: ItemRetryState,
     val linkOnly: Boolean,
+    /** 내용을 읽지 못했는지([SavedItem.isContentUnreadable]). 링크는 [linkOnly] 와 같다. */
+    val contentUnreadable: Boolean,
     val reclassify: ItemReclassifyState,
     val reclassifyResult: LastReclassifyResult?,
 ) {
@@ -69,6 +71,7 @@ data class ItemDetail(
                 failReason = failReason,
                 retry = ItemRetryState.of(failReason, retryFailedToday, retryLimitReached, retryInProgress),
                 linkOnly = isLinkOnly(item.processStatus, item.collectLevel),
+                contentUnreadable = item.isContentUnreadable(),
                 reclassify = ItemReclassifyState.of(
                     item,
                     reclassify.inProgress,
