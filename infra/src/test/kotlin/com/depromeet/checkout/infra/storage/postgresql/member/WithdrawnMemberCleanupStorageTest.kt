@@ -289,6 +289,7 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
             "analytics.behavior_event" to "90일이 지나면 다른 예약 작업이 지운다",
             "analytics.withdrawal_reason" to "회원과 연결하지 않고 저장한다",
             "analytics.excluded_member" to "사람이 관리하는 집계 제외 목록",
+            "public.saved_item_move_backup" to "옮긴 저장물의 번호와 옛 상태값뿐이다. 회원 번호 · 메모 · 주소는 없고 표를 곧 지운다",
         )
     }
 }
