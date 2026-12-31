@@ -485,8 +485,8 @@ class ItemImageTest {
         val image = save(upload()).card.itemId
         val link = items.put(savedItem(memberId = memberId)).id!!
 
-        service.view(memberId, image, EntryPath.CHAT, messageId = 7)
-        service.view(memberId, link, EntryPath.CHAT, messageId = 7)
+        service.view(memberId, image, EntryPath.CHAT.name, messageId = 7)
+        service.view(memberId, link, EntryPath.CHAT.name, messageId = 7)
 
         assertNotNull(items.findById(image)!!.confirmedAt)
         assertNull(items.findById(link)!!.confirmedAt)

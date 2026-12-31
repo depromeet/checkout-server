@@ -14,12 +14,18 @@ import com.depromeet.checkout.core.metric.BehaviorEventName
 import com.depromeet.checkout.core.metric.EntryPath
 import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ItemServiceTest {
     private val repository = FakeSavedItemRepository()
     private val memberRepository = FakeMemberRepository()
@@ -419,7 +425,7 @@ class ItemServiceTest {
     fun `미확인 저장물의 원문을 열면 확인으로 바뀐다`() {
         val id = put()
 
-        service.open(MEMBER, id, EntryPath.DETAIL)
+        service.open(MEMBER, id, EntryPath.DETAIL.name)
 
         assertEquals(NOW, repository.findById(id)?.confirmedAt)
     }
@@ -428,7 +434,7 @@ class ItemServiceTest {
     fun `이미 확인한 저장물의 원문을 열면 처음 확인 시각을 그대로 둔다`() {
         val id = put(confirmedAt = BASE)
 
-        service.open(MEMBER, id, EntryPath.DETAIL)
+        service.open(MEMBER, id, EntryPath.DETAIL.name)
 
         assertEquals(BASE, repository.findById(id)?.confirmedAt)
     }
@@ -437,7 +443,7 @@ class ItemServiceTest {
     fun `채팅에서 원문을 열어도 확인으로 바뀐다`() {
         val id = put()
 
-        service.open(MEMBER, id, EntryPath.CHAT)
+        service.open(MEMBER, id, EntryPath.CHAT.name)
 
         assertEquals(NOW, repository.findById(id)?.confirmedAt)
     }
@@ -446,8 +452,8 @@ class ItemServiceTest {
     fun `원문을 열 때마다 원문 열기 기록을 들어온 곳과 함께 남긴다`() {
         val id = put()
 
-        service.open(MEMBER, id, EntryPath.CHAT)
-        service.open(MEMBER, id, EntryPath.DETAIL)
+        service.open(MEMBER, id, EntryPath.CHAT.name)
+        service.open(MEMBER, id, EntryPath.DETAIL.name)
 
         assertEquals(
             listOf(opened(EntryPath.CHAT), opened(EntryPath.DETAIL)),
@@ -459,7 +465,7 @@ class ItemServiceTest {
     fun `채팅에서 원문을 열면 답변 번호를 함께 기록한다`() {
         val id = put()
 
-        service.open(MEMBER, id, EntryPath.CHAT, messageId = 7)
+        service.open(MEMBER, id, EntryPath.CHAT.name, messageId = 7)
 
         assertEquals(
             listOf(mapOf("entryPath" to "CHAT", "messageId" to 7L)),
@@ -471,7 +477,7 @@ class ItemServiceTest {
     fun `상세에서 원문을 열면 답변 번호가 와도 기록하지 않는다`() {
         val id = put()
 
-        service.open(MEMBER, id, EntryPath.DETAIL, messageId = 7)
+        service.open(MEMBER, id, EntryPath.DETAIL.name, messageId = 7)
 
         assertEquals(listOf(opened(EntryPath.DETAIL)), events.all())
     }
@@ -480,8 +486,8 @@ class ItemServiceTest {
     fun `원문 열기에 맞지 않는 들어온 곳이면 확인만 하고 기록은 남기지 않는다`() {
         val ids = listOf(put(), put(savedAt = BASE.plusSeconds(1)))
 
-        service.open(MEMBER, ids[0], null)
-        service.open(MEMBER, ids[1], EntryPath.COLLECTION)
+        service.open(MEMBER, ids[0], "HOME")
+        service.open(MEMBER, ids[1], EntryPath.COLLECTION.name)
 
         assertEquals(listOf(NOW, NOW), ids.map { repository.findById(it)?.confirmedAt })
         assertEquals(emptyList(), events.all())
@@ -492,7 +498,7 @@ class ItemServiceTest {
         val id = put()
         events.failing = true
 
-        service.open(MEMBER, id, EntryPath.DETAIL)
+        service.open(MEMBER, id, EntryPath.DETAIL.name)
 
         assertEquals(NOW, repository.findById(id)?.confirmedAt)
     }
@@ -501,7 +507,7 @@ class ItemServiceTest {
     fun `정리가 끝나지 않았거나 실패한 저장물도 원문을 열면 확인으로 바뀐다`() {
         val ids = unfinishedItems()
 
-        ids.forEach { service.open(MEMBER, it, EntryPath.DETAIL) }
+        ids.forEach { service.open(MEMBER, it, EntryPath.DETAIL.name) }
 
         assertEquals(ids.map { NOW }, ids.map { repository.findById(it)?.confirmedAt })
     }
@@ -519,7 +525,7 @@ class ItemServiceTest {
     fun `정리가 끝나지 않았거나 실패한 저장물도 조회 기록을 남긴다`() {
         val ids = unfinishedItems()
 
-        ids.forEach { service.view(MEMBER, it, EntryPath.COLLECTION) }
+        ids.forEach { service.view(MEMBER, it, EntryPath.COLLECTION.name) }
 
         assertEquals(ids.map { viewed(EntryPath.COLLECTION) }, events.all())
     }
@@ -548,8 +554,8 @@ class ItemServiceTest {
     fun `조회 기록은 부를 때마다 들어온 곳과 함께 남긴다`() {
         val id = put()
 
-        service.view(MEMBER, id, EntryPath.COLLECTION)
-        service.view(MEMBER, id, EntryPath.DASHBOARD)
+        service.view(MEMBER, id, EntryPath.COLLECTION.name)
+        service.view(MEMBER, id, EntryPath.DASHBOARD.name)
 
         assertEquals(listOf(viewed(EntryPath.COLLECTION), viewed(EntryPath.DASHBOARD)), events.all())
     }
@@ -558,17 +564,70 @@ class ItemServiceTest {
     fun `조회 기록에 맞지 않는 들어온 곳이면 기록 없이 끝난다`() {
         val id = put()
 
-        service.view(MEMBER, id, null)
-        service.view(MEMBER, id, EntryPath.DETAIL)
+        service.view(MEMBER, id, "HOME")
+        service.view(MEMBER, id, EntryPath.DETAIL.name)
 
         assertEquals(emptyList(), events.all())
+    }
+
+    @Test
+    fun `새 목록과 중복 안내에서 연 것도 조회 기록으로 남긴다`() {
+        val id = put()
+        val paths = listOf(EntryPath.CATEGORY, EntryPath.BOOKMARK, EntryPath.ATTENTION, EntryPath.DUPLICATE)
+
+        paths.forEach { service.view(MEMBER, id, it.name) }
+
+        assertEquals(paths.map { viewed(it) }, events.all())
+    }
+
+    @Test
+    fun `조회 기록에만 쓰는 들어온 곳은 원문 열기에서 받지 않는다`() {
+        val id = put()
+
+        listOf("CATEGORY", "BOOKMARK", "ATTENTION", "DUPLICATE").forEach { service.open(MEMBER, id, it) }
+
+        assertEquals(emptyList(), events.all())
+    }
+
+    @Test
+    fun `모르는 들어온 곳이면 받은 값과 함께 경고를 남긴다`(output: CapturedOutput) {
+        val id = put()
+
+        service.view(MEMBER, id, "NEW_SCREEN")
+
+        val line = output.out.lines().single { "모르는 들어온 곳" in it }
+        assertTrue("WARN" in line, line)
+        assertTrue(
+            "event=item_viewed, memberId=$MEMBER, savedItemId=$id, entryPath=NEW_SCREEN, length=10" in line,
+            line,
+        )
+    }
+
+    @Test
+    fun `모르는 들어온 곳이 값 이름의 모양이 아니면 원문 없이 길이만 남긴다`(output: CapturedOutput) {
+        val id = put()
+
+        service.open(MEMBER, id, "https://example.com/secret")
+
+        val line = output.out.lines().single { "모르는 들어온 곳" in it }
+        assertTrue("event=item_original_opened" in line && "entryPath=null, length=26" in line, line)
+        assertFalse("secret" in output.out, output.out)
+    }
+
+    @Test
+    fun `아는 들어온 곳이면 경고를 남기지 않는다`(output: CapturedOutput) {
+        val id = put()
+
+        service.view(MEMBER, id, EntryPath.DUPLICATE.name)
+
+        assertFalse("모르는 들어온 곳" in output.out, output.out)
     }
 
     @Test
     fun `조회 기록은 저장물을 확인으로 바꾸지 않는다`() {
         val id = put()
 
-        service.view(MEMBER, id, EntryPath.COLLECTION)
+        service.view(MEMBER, id, EntryPath.COLLECTION.name)
 
         assertNull(repository.findById(id)?.confirmedAt)
     }
@@ -577,10 +636,10 @@ class ItemServiceTest {
     fun `없거나 다른 회원의 것이거나 지운 저장물은 원문 열기 북마크 조회 기록 모두 ITEM_NOT_FOUND 다`() {
         val ids = listOf(999L, put(memberId = OTHER_MEMBER), put(savedAt = BASE.plusSeconds(1), deletedAt = BASE))
         val calls = listOf<(Long) -> Unit>(
-            { service.open(MEMBER, it, EntryPath.DETAIL) },
+            { service.open(MEMBER, it, EntryPath.DETAIL.name) },
             { service.bookmark(MEMBER, it) },
             { service.unbookmark(MEMBER, it) },
-            { service.view(MEMBER, it, EntryPath.COLLECTION) },
+            { service.view(MEMBER, it, EntryPath.COLLECTION.name) },
         )
 
         ids.forEach { id ->

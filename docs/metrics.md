@@ -20,7 +20,7 @@ PRD 1절 성공 지표 네 가지와는 이렇게 이어진다. 서비스 재방
 | 지표 | 보는 것 | 쓰는 이벤트 |
 | --- | --- | --- |
 | 1. 방문 (핵심) | 일·주간 방문자 수. 주간 재방문율: 이번 주 방문자 중 지난주에도 방문한 사람 수 ÷ 이번 주 방문자 수. 회원마다 남는 날짜별 방문 기록으로 센다 | `user_active` |
-| 2. 저장물을 어디서 꺼내 보는지 | 경로별(대시보드, 컬렉션 목록, 채팅, 가져오기 상세) 저장물 열람 수와 비율, 원본 링크로 이동한 비율 | `item_viewed`, `item_original_opened` |
+| 2. 저장물을 어디서 꺼내 보는지 | 경로별(3절 `entryPath`) 저장물 열람 수와 비율, 원본 링크로 이동한 비율 | `item_viewed`, `item_original_opened` |
 | 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율: 관련 저장물이 0개인 답변 수 ÷ 찾아서 답한 답변 수(아래 "결과 없음 비율"), 채팅 탐색 성공률: 원문을 한 번이라도 연 답변 수 ÷ 관련 저장물이 1개 이상인 답변 수(아래 "채팅 탐색 성공률"). 채팅에서 링크를 누르면 상세를 거치지 않고 원문이, 이미지를 누르면 상세가 열린다 | `chat_question_sent`, `item_original_opened` |
 
 ### 결과 없음 비율
@@ -89,7 +89,7 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 | 속성 | 값 |
 | --- | --- |
-| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `IMPORT_DETAIL`(가져오기 상세), 이미지면 `CHAT`(채팅에서 연 이미지)도. `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
+| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드의 최근 담아둔 정보), `COLLECTION`(컬렉션 전체 목록), `CATEGORY`(카테고리별 목록), `BOOKMARK`(북마크 목록), `ATTENTION`(확인이 필요한 정보 목록), `DUPLICATE`(이미 담은 것을 다시 담았을 때 안내의 [보러가기]. 웹과 앱 공유 시트가 같은 값), `IMPORT_DETAIL`(가져오기 탭), 이미지면 `CHAT`(채팅에서 연 이미지)도. `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 모르는 값이면 경고 로그를 남긴다. 웹이 새 값을 보내기 전의 기록에는 북마크 · 미확인 목록이 `COLLECTION`에, 중복 안내가 `IMPORT_DETAIL`에 섞여 있어 그 전후를 화면별로 바로 비교하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
 | `messageId` | 원문이나 이미지를 연 채팅 답변의 메시지 번호. `entryPath`가 `CHAT`이고 웹이 번호를 보냈을 때만 있다. 받은 값을 그대로 남긴다 |
 | `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
 | `unsupported` | 채팅이 답할 수 없어 찾지 않고 정해진 문구로 답한 질문의 종류. `COUNT_ORDER`(담은 정보의 개수 · 순서를 묻는 질문). 찾아서 답했으면 없다. 질문 원문은 남기지 않는다 |
