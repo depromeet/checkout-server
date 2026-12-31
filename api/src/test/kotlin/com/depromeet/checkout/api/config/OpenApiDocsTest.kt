@@ -146,6 +146,8 @@ class OpenApiDocsTest {
             "/api/v1/items/{itemId}/reclassify" to "post", // S-9
             "/api/v1/items/{itemId}" to "delete", // S-10
             "/api/v1/items/{itemId}/view" to "post", // S-11
+            "/api/v1/items/status" to "get", // S-12
+            "/api/v1/items/attention" to "get", // S-13
         )
     }
 }

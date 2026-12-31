@@ -194,6 +194,29 @@ class FakeSavedItemRepository : SavedItemRepository {
         collection(memberId, ItemFilter.ALL, ItemListCondition())
             .filter { it.category != null && it.id !in except }
 
+    override fun findAttentionItems(
+        memberId: Long,
+        group: AttentionGroup,
+        after: ItemCursor?,
+        limit: Int,
+    ): List<SavedItem> = items.values
+        .filter { it.memberId == memberId && it.isAlive() && it.attentionGroup() == group }
+        .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
+        .filter {
+            after == null ||
+                it.createdAt < after.savedAt ||
+                (it.createdAt == after.savedAt && it.id!! < after.id)
+        }
+        .take(limit)
+
+    override fun countAttention(memberId: Long): ItemAttentionCounts {
+        val groups = items.values.filter { it.memberId == memberId && it.isAlive() }.mapNotNull { it.attentionGroup() }
+        return ItemAttentionCounts(
+            retry = groups.count { it == AttentionGroup.RETRY }.toLong(),
+            memo = groups.count { it == AttentionGroup.MEMO }.toLong(),
+        )
+    }
+
     override fun findCards(
         memberId: Long,
         filter: ItemFilter,

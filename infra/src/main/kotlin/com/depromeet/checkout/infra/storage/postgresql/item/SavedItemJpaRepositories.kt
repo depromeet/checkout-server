@@ -412,6 +412,17 @@ private const val HAS_THUMBNAIL =
     "(e.imageId is not null or (e.thumbnailKey is not null and e.title is not null) " +
         "or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))"
 
+/**
+ * 확인이 필요한 정보인([com.depromeet.checkout.core.item.SavedItem.attentionGroup]) 지우지 않은 회원의 저장물.
+ * failed 가 참이면 정리하지 못한 묶음(RETRY)이고 failReasons 는 그 묶음에 드는 실패 원인이다. 원인이 없는 정리 실패는 일시적 오류로 본다.
+ * 거짓이면 메모가 필요한 묶음(MEMO, 정리가 끝난 LINK_MEMO)이다.
+ */
+private const val NEEDS_ATTENTION =
+    "e.memberId = :memberId and e.deletedAt is null and e.memo is null " +
+        "and (e.categorySource is null or e.categorySource <> 'USER') " +
+        "and ((:failed = true and e.processStatus = 'FAILED' and (e.failCode is null or e.failCode in :failReasons)) " +
+        "or (:failed = false and e.processStatus = 'DONE' and e.collectLevel = 'LINK_MEMO'))"
+
 /** 저장한 시각, ID 내림차순에서 커서(afterSavedAt, afterId) 뒤의 저장물. */
 private const val AFTER_CURSOR =
     "(e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))"
@@ -764,4 +775,38 @@ interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
 
     @Query("select e from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null and e.id in :ids")
     fun findMineByIds(@Param("memberId") memberId: Long, @Param("ids") ids: Collection<Long>): List<SavedItemJpaEntity>
+}
+
+/** 확인이 필요한 정보 조회(S-13). 조건은 [NEEDS_ATTENTION], 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다. */
+interface SavedItemAttentionJpaRepository : Repository<SavedItemJpaEntity, Long> {
+    @Query("select e from SavedItemJpaEntity e where $NEEDS_ATTENTION order by e.createdAt desc, e.id desc")
+    fun findFirstPage(
+        @Param("memberId") memberId: Long,
+        @Param("failed") failed: Boolean,
+        @Param("failReasons") failReasons: Collection<ItemFailReason>,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where $NEEDS_ATTENTION and $AFTER_CURSOR
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findPageAfter(
+        @Param("memberId") memberId: Long,
+        @Param("failed") failed: Boolean,
+        @Param("failReasons") failReasons: Collection<ItemFailReason>,
+        @Param("afterSavedAt") afterSavedAt: Instant,
+        @Param("afterId") afterId: Long,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query("select count(e) from SavedItemJpaEntity e where $NEEDS_ATTENTION")
+    fun count(
+        @Param("memberId") memberId: Long,
+        @Param("failed") failed: Boolean,
+        @Param("failReasons") failReasons: Collection<ItemFailReason>,
+    ): Long
 }
