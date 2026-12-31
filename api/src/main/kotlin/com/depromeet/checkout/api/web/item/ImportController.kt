@@ -21,9 +21,9 @@ import org.springframework.web.bind.annotation.RestController
 import io.swagger.v3.oas.annotations.responses.ApiResponse as SwaggerResponse
 
 /**
- * 가져오기 API (spec `be/api-import.md` I-1 ~ I-5).
+ * 가져오기 API (spec `be/api-import.md` I-1 ~ I-6).
  */
-@Tag(name = "가져오기", description = "링크 저장, 정리 상태 목록 · 확인, 다시 정리, 오늘 남은 한도")
+@Tag(name = "가져오기", description = "링크 저장, 이미 담은 링크 확인, 정리 상태 목록 · 확인, 다시 정리, 오늘 남은 한도")
 @RestController
 @RequestMapping("/api/v1")
 class ImportController(private val itemService: ItemService) {
@@ -117,4 +117,20 @@ class ImportController(private val itemService: ItemService) {
         @RequestParam ids: List<Long>,
     ): ApiResponse<ImportStatusResponse> =
         ApiResponse(ImportStatusResponse.from(itemService.importStatus(memberId, ids)))
+
+    @Operation(
+        summary = "I-6 이미 담은 링크 확인",
+        description =
+        "파일에서 찾은 링크를 담기 전에 이미 담은 것과 겹치는 것을 가린다. 저장하지 않고 한도에 세지 않는다. " +
+            "판정 순서: INVALID → ALREADY_SAVED → DUPLICATED → NEW. 이미 담은 링크가 두 번 있으면 둘 다 ALREADY_SAVED 다. " +
+            "같은 링크로 보는 기준은 I-1 과 같다. 동의를 철회해도 부를 수 있다. " +
+            "400 INVALID_INPUT(urls 가 1개보다 적거나 1,000개를 넘음. NUL 문자(U+0000)가 든 주소가 하나라도 있으면 그 링크만 INVALID 가 되지 않고 " +
+            "요청 전체가 400 이라, 보내기 전에 뺀다).",
+    )
+    @PostMapping("/import/links/check")
+    fun checkLinks(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @RequestBody request: LinkCheckRequest,
+    ): ApiResponse<LinkCheckResponse> =
+        ApiResponse(LinkCheckResponse.from(itemService.checkLinks(memberId, request.urls.orEmpty())))
 }

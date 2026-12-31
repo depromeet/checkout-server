@@ -394,6 +394,28 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `링크 1,000개 중 내가 저장했고 지우지 않은 것의 해시만 준다`() {
+        val hashes = (1..1_000).map { it.toString(16).padStart(64, '0') }
+        val deleted = savedItemRepository.insert(newItem(hash = hashes[0])).id
+        savedItemRepository.delete(deleted, NOW)
+        savedItemRepository.insert(newItem(memberId = 2, hash = hashes[1]))
+        savedItemRepository.insert(newItem(hash = hashes[2]))
+        savedItemRepository.insert(newItem(hash = hashes[999]))
+        savedItemRepository.insert(newItem(hash = "a".repeat(64)))
+
+        val found = savedItemRepository.findActiveUrlHashes(1, hashes.toSet())
+
+        assertEquals(setOf(hashes[2], hashes[999]), found)
+    }
+
+    @Test
+    fun `찾을 해시가 없으면 빈 결과다`() {
+        savedItemRepository.insert(newItem())
+
+        assertEquals(emptySet(), savedItemRepository.findActiveUrlHashes(1, emptySet()))
+    }
+
+    @Test
     fun `그 시각 이후 만든 저장물 수는 지운 저장물도 센다`() {
         val deleted = savedItemRepository.insert(newItem(hash = "b".repeat(64))).id
         jdbcTemplate.update("update saved_item set deleted_at = now() where id = ?", deleted)

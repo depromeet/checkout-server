@@ -32,7 +32,7 @@ import java.util.UUID
 /**
  * 가져오기 API(spec `be/api-import.md`)와 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
  *
- * 조회(S-1 · S-2 · S-3 · S-8 · I-2 · I-4 · I-5)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
+ * 조회(S-1 · S-2 · S-3 · S-8 · I-2 · I-4 · I-5 · I-6)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
  */
 @Service
 class ItemService(
@@ -66,6 +66,33 @@ class ItemService(
             card = importCards(listOf(outcome.item)).single(),
             saveLimit = ItemDailyLimit(outcome.used, limitSettings.saveDaily, KoreanDay.nextStart(now)),
         )
+    }
+
+    /**
+     * I-6 이미 담은 링크 확인. 요청한 순서대로 링크마다 판정한다. 같은 링크로 보는 기준은 링크 저장(I-1)과 같다([SavedLink]).
+     * 외부 AI 로 보내지 않아 약관 동의를 검사하지 않고 한도에 세지 않는다. 받은 주소는 저장하지도 로그에 남기지도 않는다.
+     */
+    fun checkLinks(memberId: Long, urls: List<String?>): List<LinkCheckResult> {
+        if (urls.size !in 1..LINK_CHECK_MAX) throw AppException(CommonError.INVALID_INPUT, "size=${urls.size}")
+        val keys = urls.map(::linkKey)
+        val saved = savedItemRepository.findActiveUrlHashes(memberId, keys.filterNotNull().toSet())
+        val seen = mutableSetOf<String>()
+        return keys.mapIndexed { index, key ->
+            val status = when {
+                key == null -> LinkCheckStatus.INVALID
+                key in saved -> LinkCheckStatus.ALREADY_SAVED
+                !seen.add(key) -> LinkCheckStatus.DUPLICATED
+                else -> LinkCheckStatus.NEW
+            }
+            LinkCheckResult(index, status, key)
+        }
+    }
+
+    /** 링크 저장(I-1)이 받지 않는 주소면 null 이다. */
+    private fun linkKey(url: String?): String? = try {
+        SavedLink.of(SaveInput.extractUrl(url)).normalizedUrlHash
+    } catch (_: AppException) {
+        null
     }
 
     /**
@@ -601,6 +628,9 @@ class ItemService(
         const val RECENT_SIZE = 4
         const val PAGE_MAX = 50
         const val STATUS_IDS_MAX = 50
+
+        /** 이미 담은 링크 확인(I-6)에 한 번에 보낼 수 있는 링크 수. */
+        const val LINK_CHECK_MAX = 1_000
 
         /** 정리 5분 마감 예약 작업이 한 번에 보는 후보 수(후보 종류마다). */
         private const val DEADLINE_BATCH_SIZE = 100
