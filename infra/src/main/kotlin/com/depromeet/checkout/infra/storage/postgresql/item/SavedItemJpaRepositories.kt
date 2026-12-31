@@ -320,11 +320,12 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
 
 /**
  * 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물.
- * 파라미터는 memberId, done, collected 다. `or` 가 있어 바깥 괄호까지 상수에 둔다.
+ * 파라미터는 memberId, done, collected, includeUnfinished 다. `or` 가 있어 바깥 괄호까지 상수에 둔다.
  */
 private const val IN_COLLECTION =
     "e.memberId = :memberId and e.deletedAt is null " +
-        "and (e.processStatus = :done or (e.processStatus in :collected and e.category is not null))"
+        "and (:includeUnfinished = true or e.processStatus = :done " +
+        "or (e.processStatus in :collected and e.category is not null))"
 
 /**
  * 가져오기 전체 목록에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInImportList]) 지우지 않은 회원의 저장물.
@@ -340,6 +341,7 @@ private const val AFTER_CURSOR =
 /**
  * 컬렉션 조회(S-1 · S-2). 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물만 본다.
  * 정리가 끝났거나([done]) 카테고리가 있으면 컬렉션에 들어가는 처리 상태([collected])이고 카테고리가 있는 것이다.
+ * [includeUnfinished] 면 정리가 끝나지 않은 것까지 모두다.
  * [unconfirmedOnly] 는 원문을 연 적이 없는 것, [bookmarkedOnly] 는 북마크한 것만 남긴다.
  * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
  */
@@ -357,6 +359,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         limit: Limit,
@@ -376,6 +379,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         @Param("afterSavedAt") afterSavedAt: Instant,
@@ -395,6 +399,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
     ): Long
@@ -412,6 +417,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         limit: Limit,
     ): List<Instant>
 
@@ -432,8 +438,55 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         limit: Limit,
     ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select count(e) from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus in :statuses
+        """,
+    )
+    fun countByStatus(@Param("memberId") memberId: Long, @Param("statuses") statuses: Collection<ProcessStatus>): Long
+
+    /** 카테고리별 저장물 수. 카테고리가 있으면 컬렉션에 들어가는 처리 상태([collected])만 세고 [excluded] 는 뺀다. */
+    @Query(
+        """
+        select e.category as category, count(e) as count from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null
+          and e.category is not null and e.processStatus in :collected and e.id not in :excluded
+        group by e.category
+        """,
+    )
+    fun countByCategory(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("excluded") excluded: Collection<Long>,
+    ): List<CategoryCount>
+
+    /** 카테고리마다 썸네일이 있는 가장 최근 저장물. 조건은 [countByCategory] 에 [findUnconfirmedWithThumbnail] 의 썸네일 조건을 더한 것이다. */
+    @Query(
+        value = """
+            select distinct on (e.category) e.* from saved_item e
+            where e.member_id = :memberId and e.deleted_at is null
+              and e.category is not null and e.process_status in (:collected) and e.id not in (:excluded)
+              and (e.image_id is not null or trim(e.og_image_url) <> '')
+            order by e.category, e.created_at desc, e.id desc
+        """,
+        nativeQuery = true,
+    )
+    fun findLatestWithThumbnailByCategory(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<String>,
+        @Param("excluded") excluded: Collection<Long>,
+    ): List<SavedItemJpaEntity>
+}
+
+/** 카테고리별 저장물 수(조회 결과 모양). */
+interface CategoryCount {
+    val category: Category
+    val count: Long
 }
 
 interface SavedItemKeywordJpaRepository : JpaRepository<SavedItemKeywordJpaEntity, Long> {

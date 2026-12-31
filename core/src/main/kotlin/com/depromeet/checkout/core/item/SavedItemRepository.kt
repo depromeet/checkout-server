@@ -92,14 +92,34 @@ interface SavedItemRepository {
     fun findEmbeddings(memberId: Long): List<SavedItemEmbedding>
 
     // 아래 컬렉션 조회는 컬렉션에 들어가는([SavedItem.isInCollection]) 지우지 않은 [memberId] 의 저장물만 본다. 순서는 저장한 시각, ID 내림차순이다.
+    // includeUnfinished 면 정리가 끝나지 않은 저장물도 함께 본다.
 
-    /** 현황 카드(S-1). 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일을 한 시점(같은 스냅샷)에서 읽는다. */
-    fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary
+    /**
+     * 현황 카드(S-1). 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일, 정리 중인 개수를 한 시점(같은 스냅샷)에서 읽는다.
+     * 정리 중인 개수는 [includeUnfinished] 와 상관없이 정리 전 · 정리 중([SavedItem.BEING_PROCESSED])을 센다.
+     */
+    fun findCollectionSummary(
+        memberId: Long,
+        recentLimit: Int,
+        includeUnfinished: Boolean = false,
+    ): ItemCollectionSummary
 
     /** [after] 보다 뒤(오래된 것)의 카드를 [limit] 개까지. [after] 가 null 이면 처음부터. */
-    fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard>
+    fun findCards(
+        memberId: Long,
+        filter: ItemFilter,
+        after: ItemCursor?,
+        limit: Int,
+        includeUnfinished: Boolean = false,
+    ): List<ItemCard>
 
-    fun countCards(memberId: Long, filter: ItemFilter): Long
+    fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean = false): Long
+
+    /**
+     * 카테고리별 개수와 썸네일이 있는 가장 최근 저장물(S-1). 카테고리가 있고 정리가 끝났거나 실패한 것만 세고 [except] 는 뺀다.
+     * 없는 카테고리는 빠진다. 순서는 정하지 않는다.
+     */
+    fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount>
 
     /**
      * 저장물을 지운다(소프트 딜리트). 삭제 시각만 채우고 version 은 올리지 않는다. 행은 남긴다.

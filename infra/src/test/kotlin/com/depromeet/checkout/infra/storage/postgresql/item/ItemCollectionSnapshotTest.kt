@@ -1,0 +1,118 @@
+package com.depromeet.checkout.infra.storage.postgresql.item
+
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.ItemCard
+import com.depromeet.checkout.core.item.ItemCollectionSummary
+import com.depromeet.checkout.core.item.ItemCursor
+import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SavedItem
+import com.depromeet.checkout.core.item.SavedItemInsertResult
+import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.link.CollectLevel
+import com.depromeet.checkout.core.link.Platform
+import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
+import com.depromeet.checkout.infra.storage.postgresql.transactionalProxy
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+
+/** 현황(S-1)과 목록(S-2)이 저장물과 처리 작업을 여러 번 나눠 읽어도 같은 시점의 값을 주는지. 읽는 사이 다른 커넥션이 정리를 끝낸다. */
+class ItemCollectionSnapshotTest : StorageTest() {
+    @Autowired
+    private lateinit var savedItemRepository: SavedItemRepository
+
+    @Autowired
+    private lateinit var jobRepository: ProcessingJobRepository
+
+    @Autowired
+    private lateinit var memberRepository: MemberRepository
+
+    @Autowired
+    private lateinit var beanFactory: AutowireCapableBeanFactory
+
+    @Test
+    fun `현황을 읽는 사이 정리가 끝나도 정리 중인 개수와 카테고리 개수는 같은 시점의 값이다`() {
+        val itemId = pendingItem()
+        val service = service(afterSummary = { finishElsewhere(itemId) })
+
+        val during = service.summary(MEMBER)
+        val after = service.summary(MEMBER)
+
+        assertEquals(1L to 0L, during.inProgressCount to during.categories.sumOf { it.count })
+        assertEquals(0L to 1L, after.inProgressCount to after.categories.sumOf { it.count })
+    }
+
+    @Test
+    fun `목록을 읽는 사이 정리가 끝나도 카드와 개수는 같은 시점의 값이다`() {
+        val itemId = pendingItem()
+        val service = service(afterCards = { finishElsewhere(itemId) })
+
+        val during = service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20)
+        val after = service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20)
+
+        assertEquals(0L to 0, during.count to during.items.size)
+        assertEquals(1L to 1, after.count to after.items.size)
+    }
+
+    private fun service(afterSummary: () -> Unit = {}, afterCards: () -> Unit = {}) = beanFactory.transactionalProxy(
+        itemService(
+            items = object : SavedItemRepository by savedItemRepository {
+                override fun findCollectionSummary(
+                    memberId: Long,
+                    recentLimit: Int,
+                    includeUnfinished: Boolean,
+                ): ItemCollectionSummary =
+                    savedItemRepository.findCollectionSummary(memberId, recentLimit, includeUnfinished)
+                        .also { afterSummary() }
+
+                override fun findCards(
+                    memberId: Long,
+                    filter: ItemFilter,
+                    after: ItemCursor?,
+                    limit: Int,
+                    includeUnfinished: Boolean,
+                ): List<ItemCard> = savedItemRepository.findCards(memberId, filter, after, limit, includeUnfinished)
+                    .also { afterCards() }
+            },
+            members = memberRepository,
+            jobs = jobRepository,
+        ),
+    )
+
+    /** 다른 스레드(다른 커넥션)에서 정리를 끝내고 커밋한다. */
+    private fun finishElsewhere(itemId: Long) {
+        CompletableFuture.runAsync {
+            jdbcTemplate.update(
+                "update saved_item set process_status = ?, category = ?, category_source = 'AI' where id = ?",
+                ProcessStatus.DONE.name,
+                Category.PLACE.name,
+                itemId,
+            )
+        }.get(10, TimeUnit.SECONDS)
+    }
+
+    private fun pendingItem(): Long {
+        val item = SavedItem.create(
+            memberId = MEMBER,
+            originalUrl = "https://example.com/a",
+            normalizedUrl = "https://example.com/a",
+            normalizedUrlHash = "a".repeat(64),
+            platform = Platform.OTHER,
+            collectLevel = CollectLevel.AUTO,
+            memo = null,
+            now = NOW,
+        )
+        return (savedItemRepository.insert(item) as SavedItemInsertResult.Inserted).id
+    }
+
+    companion object {
+        private const val MEMBER = 1L
+    }
+}
