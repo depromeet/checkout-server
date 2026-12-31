@@ -412,6 +412,18 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `개수나 순서를 묻는 질문도 답변을 만들 때 외부 AI 전송 동의를 철회했으면 ERROR 로 끝낸다`() {
+        val answer = service.ask(memberId, "내가 담아둔 게 모두 몇 개야?").answer.message
+        withdrawAiTransfer()
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
+    @Test
     fun `다른 회원의 저장물과 지운 저장물은 답변기에 주지 않는다`() {
         searchable(10, owner = memberId + 100)
         searchable(20)
