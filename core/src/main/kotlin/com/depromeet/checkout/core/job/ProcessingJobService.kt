@@ -5,6 +5,7 @@ import com.depromeet.checkout.core.common.error.withoutForeignMessages
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.Duration
 
 /**
  * 처리 작업의 발행·수행·재발행. 흐름은 `docs/architecture.md` 8장 "비동기 처리 흐름"이다.
@@ -121,6 +122,36 @@ class ProcessingJobService(
     }
 
     /**
+     * 차례를 기다리는 작업(묶음 · 자동으로 한 번 더 정리, [ProcessingJob.waitsForTurn])을 [ProcessingJobSettings.waitingInFlight] 개까지만
+     * 큐에 올려 둔다. 끝난 만큼 다음 주기에 이어서 올린다. 발행한 작업 수를 돌려준다.
+     *
+     * 하나씩 요청한 작업이 먼저다(spec `be/api-import.md` 7절 '5분'). 그런 작업이 시작을 기다리면 이번 주기는 올리지 않는다.
+     * [SINGLE_FIRST_FOR] 넘게 기다린 작업은 메시지를 잃은 것일 수 있어 보지 않는다. 여기에 막혀 묶음이 멈추면 안 된다.
+     *
+     * 두 스케줄러가 겹쳐 같은 작업을 두 번 발행해도 실행은 한 번만 잡힌다([ProcessingJobRepository.start]).
+     */
+    fun publishWaiting(): Int {
+        val now = clock.instant()
+        if (jobRepository.existsWaitingSingle(since = now.minus(SINGLE_FIRST_FOR))) return 0
+        val room = settings.waitingInFlight - jobRepository.countInFlightAfterWaiting()
+        if (room <= 0) return 0
+        return jobRepository.findNextWaiting(now, room).count { job ->
+            try {
+                publish(job.id!!)
+                true
+            } catch (e: Exception) {
+                log.warn(
+                    "차례가 된 작업을 발행하지 못해 다음에 다시 한다: jobId={}, savedItemId={}, cause={}",
+                    job.id,
+                    job.savedItemId,
+                    causeName(e),
+                )
+                false
+            }
+        }
+    }
+
+    /**
      * 다시 발행한다. 실패해도 나머지 작업은 이어서 발행하고 실패한 작업만 빠진다. 시각을 이미 올린 작업은 [ProcessingJobSettings.republishAfter]
      * 뒤 다음 재발행에서 다시 잡힌다.
      */
@@ -231,6 +262,9 @@ class ProcessingJobService(
     }
 
     companion object {
+        /** 하나씩 요청한 작업이 시작을 기다릴 때 차례를 기다리는 작업이 비켜 주는 시간. */
+        private val SINGLE_FIRST_FOR: Duration = Duration.ofMinutes(1)
+
         /** 재발행 로그에 남기는 작업 번호 수의 상한. */
         private const val LOGGED_JOB_IDS_MAX = 100
 

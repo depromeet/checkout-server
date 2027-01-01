@@ -16,6 +16,7 @@ import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
+import com.depromeet.checkout.core.item.ItemRetryAllResult
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.LastReclassifyResult
@@ -487,3 +488,17 @@ internal const val PLATFORM_NAME_DESCRIPTION =
         "표의 도메인을 흉내 낸 주소는 실제 주인의 이름이다(coupang.com.evil.xyz → \"evil\"). " +
         "이름 부분이 표의 사이트와 같은데 표에 없는 도메인은 접미사까지 준다(coupang.shop → \"coupang.shop\"). " +
         "IP 주소처럼 도메인이 없는 주소는 null 이다"
+
+data class ItemRetryAllResponse(
+    @Schema(description = "이번에 다시 정리하기로 한 개수. 이미 다시 정리하는 중인 것은 넣지 않는다")
+    val acceptedCount: Int,
+    @Schema(description = "다시 정리 한도")
+    val retryLimit: ItemDailyLimitResponse,
+) {
+    companion object {
+        fun from(result: ItemRetryAllResult) = ItemRetryAllResponse(
+            acceptedCount = result.acceptedCount,
+            retryLimit = ItemDailyLimitResponse.from(result.retryLimit),
+        )
+    }
+}

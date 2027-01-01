@@ -1,8 +1,10 @@
 package com.depromeet.checkout.core.item.processing
 
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.item.scheduleAutoRetry
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
@@ -17,6 +19,8 @@ import java.time.Instant
  *
  * 작업을 먼저 만들고 정리 실패로 바꾼다. 상세가 처음 정리 실패로 보일 때 이미 분류 중이게 하려는 것이다. 작업을 만들다 실패해도 정리 실패로는
  * 바꾼다. 돌려준 작업은 서비스가 바로 발행한다. 재발행(10분)에 맡기면 분류 5분 제한에 걸린다.
+ *
+ * 한 번에 담은 것의 첫 일시적 오류면 정리 실패로 끝내지 않고 정리 전으로 두어 30분 뒤에 한 번 더 정리한다([scheduleAutoRetry]).
  */
 internal fun failAndClassifyMemo(
     job: ProcessingJob,
@@ -25,10 +29,39 @@ internal fun failAndClassifyMemo(
     jobRepository: ProcessingJobRepository,
     now: Instant,
     log: Logger,
-): List<Long> = try {
-    startMemoClassify(job, itemRepository, jobRepository, now, log)
-} finally {
-    itemRepository.failProcessing(job.savedItemId, reason, now)
+): List<Long> {
+    if (reason == ItemFailReason.TEMPORARY && autoRetry(job, itemRepository, jobRepository, now, log)) {
+        return emptyList()
+    }
+    return try {
+        startMemoClassify(job, itemRepository, jobRepository, now, log)
+    } finally {
+        itemRepository.failProcessing(job.savedItemId, reason, now)
+    }
+}
+
+/** 한 번 더 정리하기로 했으면 참이다. 작업을 만들지 못하면 남기고 거짓이라 정리 실패로 끝난다. */
+private fun autoRetry(
+    job: ProcessingJob,
+    itemRepository: SavedItemRepository,
+    jobRepository: ProcessingJobRepository,
+    now: Instant,
+    log: Logger,
+): Boolean {
+    val item = itemRepository.findById(job.savedItemId) ?: return false
+    val scheduled = try {
+        jobRepository.scheduleAutoRetry(item, now)
+    } catch (e: Exception) {
+        log.warn(
+            "자동으로 한 번 더 정리하는 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}",
+            job.id,
+            job.savedItemId,
+            e.javaClass.simpleName,
+        )
+        false
+    }
+    if (scheduled) itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PENDING, null, now)
+    return scheduled
 }
 
 /**

@@ -126,7 +126,7 @@ DB 테이블에 이미 남는 것은 이벤트를 만들지 않고, 필요할 �
 | --- | --- |
 | `DIRECT` | 웹에서 링크를 붙여 넣거나 이미지 한 장을 담음. 이 값을 남기기 전에 담은 것도 모두 여기에 들어간다 |
 | `SHARE_SHEET` | 앱 공유 시트. 공유 시트용 액세스 토큰으로 구분한다 |
-| `BATCH` | 한 번에 가져오기. 고른 곳은 `import_source`(`KAKAO_TALK`, `NOTION`, `BROWSER_BOOKMARK`)이고 모르면 비어 있다. 한 번에 가져오기가 아직 없어 지금은 나오지 않는다 |
+| `BATCH` | 한 번에 가져오기. 고른 곳은 `import_source`(`KAKAO_TALK`, `NOTION`, `BROWSER_BOOKMARK`)이고 모르면 비어 있다 |
 
 ```sql
 select save_route, import_source,

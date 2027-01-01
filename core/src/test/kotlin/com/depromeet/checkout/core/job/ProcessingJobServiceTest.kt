@@ -27,6 +27,7 @@ class ProcessingJobServiceTest {
         republishAfter = Duration.ofMinutes(10),
         republishBatchSize = 100,
         retryDelay = Duration.ofSeconds(30),
+        waitingInFlight = 6,
     )
     private val service = ProcessingJobService(
         jobRepository,

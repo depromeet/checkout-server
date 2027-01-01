@@ -976,9 +976,9 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `메모 자동 분류를 요청하고 5분이 지나면 시간 초과로 끝나고 카테고리를 기타로 둔다`() {
+    fun `메모 자동 분류를 시작하고 5분이 지나면 시간 초과로 끝나고 카테고리를 기타로 둔다`() {
         val item = failedWithMemo()
-        val job = jobFor(item, JobReason.MEMO_CLASSIFY)
+        val job = startedJobFor(item, JobReason.MEMO_CLASSIFY)
         clock.advance(Duration.ofMinutes(5))
 
         val failure = assertThrows<JobFailure> { handler.handle(job) }
@@ -987,6 +987,18 @@ class AnalyzeJobHandlerTest {
         assertEquals(ItemJobError.RECLASSIFY_TIME_LIMIT.name, failure.errorCode)
         assertEquals(Category.ETC, items.findById(item.id!!)!!.category)
         assertEquals(ProcessStatus.FAILED, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `메모 자동 분류가 차례를 기다린 시간은 5분에 넣지 않는다`() {
+        val item = failedWithMemo()
+        val waiting = jobFor(item, JobReason.MEMO_CLASSIFY)
+        clock.advance(Duration.ofMinutes(59))
+        jobs.start(waiting.id!!, clock.instant(), clock.instant())
+
+        handler.handle(jobs.findById(waiting.id)!!).save()
+
+        assertEquals(analyzer.analysis.category, items.findById(item.id!!)!!.category)
     }
 
     @Test
@@ -1475,6 +1487,13 @@ class AnalyzeJobHandlerTest {
             memo = memo,
         ),
     )
+
+    /** 워커가 실행을 잡은 작업. */
+    private fun startedJobFor(item: SavedItem, reason: JobReason): ProcessingJob {
+        val job = jobFor(item, reason)
+        jobs.start(job.id!!, clock.instant(), clock.instant())
+        return jobs.findById(job.id)!!
+    }
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, reason, clock.instant()))!!

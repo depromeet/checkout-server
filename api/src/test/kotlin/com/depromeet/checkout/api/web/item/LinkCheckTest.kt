@@ -33,7 +33,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * 이미 담은 링크 확인(I-6). 큰 본문을 받는지는 Tomcat 이 정하므로 MockMvc 가 아니라 실제 HTTP 로 부른다.
+ * 이미 담은 링크 확인(I-6)과 한 번에 담기(I-7). 큰 본문을 받는지는 Tomcat 이 정하므로 MockMvc 가 아니라 실제 HTTP 로 부른다.
  */
 @SpringBootTest(
     webEnvironment = WebEnvironment.RANDOM_PORT,
@@ -114,7 +114,7 @@ class LinkCheckTest {
         val body = ("{\"urls\":[" + "\"a\",".repeat(700_000) + "\"a\"]}").byteInputStream()
         val size = body.available()
 
-        assertFailsWith<TooManyLinksException> { jsonMapper.readValue(body, LinkCheckRequest::class.java) }
+        assertFailsWith<TooManyElementsException> { jsonMapper.readValue(body, LinkCheckRequest::class.java) }
 
         val read = size - body.available()
         assertTrue(read < 20_000, "read=$read, size=$size")
@@ -133,23 +133,53 @@ class LinkCheckTest {
         assertEquals(400, check("""["$url"""").statusCode())
 
         assertContains(output.all, "path=$PATH")
-        assertContains(output.all, "fields=urls:TooManyLinks")
+        assertContains(output.all, "fields=urls:TooManyElements")
         assertFalse(secret in output.all)
     }
 
+    @Test
+    fun `I-7 한 번에 담으면 진행 상황이 보이고 담아도 거절해도 받은 주소를 로그에 남기지 않는다`(output: CapturedOutput) {
+        val secret = "private-page"
+        val url = "https://example.com/$secret"
+
+        val saved = post(BATCH_PATH, batch(url))
+        assertEquals(201, saved.statusCode(), saved.body())
+        assertContains(
+            get("$BATCH_PATH/current").body(),
+            "\"status\":\"PROCESSING\",\"totalCount\":1,\"finishedCount\":0",
+        )
+        assertEquals(200, post(BATCH_PATH, batch(url)).statusCode())
+        assertEquals(409, post(BATCH_PATH, batch("$url/2")).statusCode())
+        assertEquals(400, post(BATCH_PATH, batch("$url/2", secret)).statusCode())
+        assertEquals(400, post(BATCH_PATH, batch("$url/${"a".repeat(2_048)}")).statusCode())
+        assertEquals(400, post(BATCH_PATH, batch("$url\\u0000")).statusCode())
+
+        assertContains(output.all, "path=$BATCH_PATH")
+        assertFalse(secret in output.all)
+    }
+
+    private fun batch(vararg urls: String) = urls.joinToString(
+        ",",
+        """{"requestId":"${UUID.randomUUID()}","type":"LINK","links":[""",
+        "]}",
+    ) { """{"url":"$it"}""" }
+
     private fun check(urls: String): HttpResponse<String> = post(PATH, """{"urls":$urls}""")
 
-    private fun post(path: String, body: String): HttpResponse<String> = client.send(
-        HttpRequest.newBuilder(URI("http://localhost:$port$path"))
-            .header("Authorization", "Bearer ${TestJwt.token(memberId, issuedAt = Instant.now())}")
-            .header("Content-Type", "application/json")
-            .POST(BodyPublishers.ofString(body))
-            .build(),
-        BodyHandlers.ofString(),
-    )
+    private fun post(path: String, body: String): HttpResponse<String> =
+        send(request(path).header("Content-Type", "application/json").POST(BodyPublishers.ofString(body)))
+
+    private fun get(path: String): HttpResponse<String> = send(request(path).GET())
+
+    private fun request(path: String) = HttpRequest.newBuilder(URI("http://localhost:$port$path"))
+        .header("Authorization", "Bearer ${TestJwt.token(memberId, issuedAt = Instant.now())}")
+
+    private fun send(request: HttpRequest.Builder): HttpResponse<String> =
+        client.send(request.build(), BodyHandlers.ofString())
 
     companion object {
         private const val PATH = "/api/v1/import/links/check"
+        private const val BATCH_PATH = "/api/v1/import/batches"
 
         /** [TestJwt.KEY] 와 같은 키. 앱의 실제 토큰 검증기가 [TestJwt.token] 을 받아들이게 한다. */
         @JvmStatic

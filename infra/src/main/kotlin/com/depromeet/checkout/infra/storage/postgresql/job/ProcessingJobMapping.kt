@@ -14,4 +14,6 @@ internal fun ProcessingJobJpaEntity.toDomain() = ProcessingJob(
     statusChangedAt = statusChangedAt,
     createdAt = createdAt,
     completedAt = completedAt,
+    startedAt = startedAt,
+    groupId = groupId,
 )

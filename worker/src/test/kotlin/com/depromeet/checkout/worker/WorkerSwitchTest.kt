@@ -52,6 +52,7 @@ import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
 import com.depromeet.checkout.worker.schedule.ProcessingDeadlineScheduler
 import com.depromeet.checkout.worker.schedule.RefreshTokenCleanupScheduler
 import com.depromeet.checkout.worker.schedule.SchedulingConfig
+import com.depromeet.checkout.worker.schedule.WaitingJobScheduler
 import com.depromeet.checkout.worker.schedule.WithdrawnMemberCleanupScheduler
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
@@ -163,6 +164,24 @@ class WorkerSwitchTest {
     }
 
     @Test
+    fun `SCHEDULER_ENABLED 가 false 면 차례를 기다리는 작업을 발행하는 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(WaitingJobScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 차례를 기다리는 작업을 주기적으로 발행한다`() {
+        val jobs = jobRepository.createGroup(
+            (1L..2L).map { ProcessingJob.create(it, JobType.ANALYZE, JobReason.INITIAL, clock.instant()) },
+        )
+
+        context("scheduler.enabled" to "true", "job.waiting-publish-interval" to "PT0.05S").use {
+            awaitUntil { jobQueue.published.containsAll(jobs.map { it.id }) }
+        }
+    }
+
+    @Test
     fun `SCHEDULER_ENABLED 가 false 면 정리 5분 마감 예약 작업이 뜨지 않는다`() {
         context("scheduler.enabled" to "false").use { context ->
             assertTrue(context.getBeansOfType(ProcessingDeadlineScheduler::class.java).isEmpty())
@@ -175,7 +194,8 @@ class WorkerSwitchTest {
         val item = savedItems.put(
             savedItem(memberId = memberId, processStatus = ProcessStatus.PROCESSING, createdAt = clock.instant()),
         )
-        deadlineJobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.INITIAL, clock.instant()))
+        val job = ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.INITIAL, clock.instant())
+        deadlineJobs.start(deadlineJobs.create(job)!!.id!!, clock.instant(), clock.instant())
         clock.advance(Duration.ofMinutes(5))
 
         context("scheduler.enabled" to "true", "item.processing-deadline-check-interval" to "PT0.05S").use {
@@ -327,6 +347,7 @@ class WorkerSwitchTest {
                 "worker.enabled" to "false",
                 "scheduler.enabled" to "false",
                 "job.republish-interval" to "PT1H",
+                "job.waiting-publish-interval" to "PT1H",
                 "auth.expired-refresh-token-cleanup-interval" to "PT1H",
                 "metric.expired-behavior-event-cleanup-interval" to "PT1H",
                 "member.withdrawn-member-cleanup-cron" to "-",
@@ -356,6 +377,7 @@ class WorkerSwitchTest {
                 JobWorkerConfig::class.java,
                 SchedulingConfig::class.java,
                 JobRepublishScheduler::class.java,
+                WaitingJobScheduler::class.java,
                 RefreshTokenCleanupScheduler::class.java,
                 BehaviorEventCleanupScheduler::class.java,
                 ProcessingDeadlineScheduler::class.java,

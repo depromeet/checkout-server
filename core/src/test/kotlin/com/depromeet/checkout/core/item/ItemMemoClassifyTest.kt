@@ -33,9 +33,10 @@ class ItemMemoClassifyTest {
             members,
             MemberConsentService(members),
             items,
+            FakeImportBatchRepository(),
             jobs,
             settings,
-            ProcessingDeadline(Duration.ofMinutes(5)),
+            ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
             MemberAccountService(members),
         )
     private val memberId = members.save(agreedMember()).id!!
@@ -183,15 +184,27 @@ class ItemMemoClassifyTest {
     }
 
     @Test
-    fun `메모 자동 분류를 요청하고 5분이 지나면 분류 중 오류이고 카테고리를 기타로 보인다`() {
+    fun `메모 자동 분류를 시작하고 5분이 지나면 분류 중 오류이고 카테고리를 기타로 보인다`() {
         val itemId = failed()
         service.writeMemo(memberId, itemId, "메모")
+        startLatestJob(itemId)
         clock.advance(Duration.ofMinutes(5))
 
         val detail = service.detail(memberId, itemId)
 
         assertEquals(LastReclassifyResult.ERROR, detail.reclassifyResult)
         assertEquals(Category.ETC, detail.category)
+    }
+
+    @Test
+    fun `차례를 기다리는 메모 자동 분류는 1시간이 되기 전까지 분류 중이고 1시간이 되면 분류 중 오류다`() {
+        val itemId = failed()
+        service.writeMemo(memberId, itemId, "메모")
+
+        clock.advance(Duration.ofMinutes(59))
+        assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
+        clock.advance(Duration.ofMinutes(1))
+        assertEquals(LastReclassifyResult.ERROR, service.detail(memberId, itemId).reclassifyResult)
     }
 
     @Test
@@ -208,6 +221,7 @@ class ItemMemoClassifyTest {
     fun `AI 가 고른 카테고리가 있는 정리 실패 저장물의 메모 자동 분류가 5분을 넘기면 상세는 기타로 보인다`() {
         val itemId = failed(memo = "처음 메모", category = Category.PLACE)
         service.writeMemo(memberId, itemId, "고친 메모")
+        startLatestJob(itemId)
         clock.advance(Duration.ofMinutes(5))
 
         val detail = service.detail(memberId, itemId)
@@ -449,6 +463,10 @@ class ItemMemoClassifyTest {
 
     private fun analyzeJobs(itemId: Long): List<ProcessingJob> =
         jobs.all().filter { it.savedItemId == itemId && it.jobType == JobType.ANALYZE }.sortedBy { it.id }
+
+    private fun startLatestJob(itemId: Long) {
+        jobs.start(jobs.findLatestAnalyze(itemId)!!.id!!, clock.instant(), clock.instant())
+    }
 
     private fun finishLatestJob(itemId: Long) {
         val jobId = jobs.findLatestAnalyze(itemId)!!.id!!

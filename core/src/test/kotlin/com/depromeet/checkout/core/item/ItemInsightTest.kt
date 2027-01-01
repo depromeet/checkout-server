@@ -125,7 +125,8 @@ class ItemInsightTest {
     fun `분류가 5분을 넘겨 현황이 기타로 세는 저장물은 개수와 썸네일에서 뺀다`() {
         repeat(3) { put(Category.PLACE, "https://a.b/kept") }
         val fallen = put(Category.PLACE, "https://a.b/fallen", NOW, ProcessStatus.FAILED, memo = "메모")
-        jobs.create(ProcessingJob.create(fallen, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
+        val job = jobs.create(ProcessingJob.create(fallen, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))!!
+        jobs.start(job.id!!, NOW, NOW)
         assertEquals(Category.PLACE to 4L, categoryAndCount())
 
         clock.advance(Duration.ofMinutes(5))

@@ -23,6 +23,12 @@ enum class ItemError(override val message: String, override val category: ErrorC
     /** 담을 이미지가 없다. 다른 회원이 올렸거나, 올리고 24시간이 지났거나, 담은 뒤 지운 이미지도 같다. */
     ITEM_IMAGE_NOT_FOUND("이미지를 찾을 수 없습니다. 이미지를 다시 올려 주세요.", ErrorCategory.BAD_REQUEST),
 
+    /** 앞서 한 번에 담은 것의 정리가 끝나지 않았다. 또 담거나(I-7) 결과를 확인할(I-9) 수 없다. */
+    ITEM_BATCH_IN_PROGRESS("앞서 담은 정보를 정리하고 있습니다.", ErrorCategory.CONFLICT),
+
+    /** 한 번에 담은 적이 없는 번호이거나 다른 회원의 것이다. */
+    ITEM_BATCH_NOT_FOUND("한 번에 담은 기록을 찾을 수 없습니다.", ErrorCategory.NOT_FOUND),
+
     /** 정리 실패가 아니거나(정리 중 포함), 원문 접근 제한 실패, 정리 한도로 실패한 날과 같은 날. */
     ITEM_RETRY_NOT_ALLOWED("다시 정리할 수 없는 저장물입니다.", ErrorCategory.CONFLICT),
     ITEM_RETRY_LIMIT_EXCEEDED("오늘 다시 정리할 수 있는 횟수를 모두 썼습니다.", ErrorCategory.TOO_MANY_REQUESTS),

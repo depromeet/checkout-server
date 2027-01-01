@@ -12,8 +12,11 @@ import com.depromeet.checkout.core.chat.ChatWriteService
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.image.ImageFolder
 import com.depromeet.checkout.core.image.ImageKey
+import com.depromeet.checkout.core.item.ImportBatch
+import com.depromeet.checkout.core.item.ImportBatchRepository
 import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.ItemLimitSettings
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.ItemWriteService
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
@@ -57,6 +60,9 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
 
     @Autowired
     private lateinit var savedItemRepository: SavedItemRepository
+
+    @Autowired
+    private lateinit var batchRepository: ImportBatchRepository
 
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
@@ -165,9 +171,10 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
             memberRepository,
             MemberConsentService(memberRepository),
             items,
+            batchRepository,
             jobRepository,
             ItemLimitSettings(linkWeekly = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
-            ProcessingDeadline(Duration.ofMinutes(5)),
+            ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
             MemberAccountService(memberRepository),
         ),
     )
@@ -204,6 +211,7 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
 
         savedItemRepository.insert(SavedItem.createImage(memberId, saveImage(memberId), memo = null, now = NOW))
         saveImage(memberId)
+        batchRepository.insert(ImportBatch(null, memberId, UUID.randomUUID(), ItemType.LINK, 1, 0, NOW))
 
         saveChat(memberId, deletedItemId).let { chatRepository.delete(it, NOW) }
         saveChat(memberId, itemId)
