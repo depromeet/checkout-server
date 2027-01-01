@@ -14,6 +14,9 @@ SKIP_PATTERN="^(Merge |Revert |fixup! |squash! |amend! )"
 # 운영 릴리스 PR(base production)의 head. 이 레포의 main 만 받는다(docs/conventions.md 4절 "릴리스 PR").
 RELEASE_REPO="depromeet/checkout-server"
 RELEASE_BRANCH="main"
+# 규칙 검사에서 빼는 봇. Dependabot 은 브랜치 이름과 제목 끝의 (#이슈번호)를 설정으로 바꿀 수 없다(docs/conventions.md 4절 "Dependabot PR").
+# GitHub 계정 이름의 [bot] 은 GitHub 앱만 가질 수 있어 사람이 흉내 낼 수 없다.
+EXEMPT_BOT="dependabot[bot]"
 
 usage() {
   cat >&2 <<USAGE
@@ -23,6 +26,7 @@ usage() {
   $0 issue-from-branch <브랜치>    브랜치 이름에서 이슈 번호 출력 (없으면 실패)
   $0 needs-issue <메시지 첫 줄>    메시지 끝에 (#번호)가 없으면 성공
   $0 release-head <head 레포> <head 브랜치>   production 대상 PR 의 head 가 이 레포의 main 인지 검사
+  $0 bot-author <계정 이름>        규칙 검사에서 빼는 봇(Dependabot)이면 성공
 USAGE
   exit 2
 }
@@ -89,6 +93,7 @@ case "$1" in
   message) check_message "$2" ;;
   branch) check_branch "$2" ;;
   issue-from-branch) issue_from_branch "$2" ;;
+  bot-author) [[ "$2" == "$EXEMPT_BOT" ]] ;;
   needs-issue) needs_issue "$2" ;;
   *) usage ;;
 esac

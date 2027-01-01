@@ -351,7 +351,7 @@ class ItemSaveStorageTest : StorageTest() {
 
     private fun agreedMember(): Long {
         val member = memberRepository.save(Member.create("회원", null, NOW))
-        val required = TermsType.entries.filter { it.required }.toSet()
+        val required = TermsType.entries.filter { it.required }.associateWith { it.currentVersion }
         memberRepository.appendTermsAgreements(member.id!!, member.newTermsAgreements(required, NOW), NOW)
         return member.id!!
     }

@@ -1,6 +1,8 @@
 package com.depromeet.checkout.api.web.member
 
 import com.depromeet.checkout.core.auth.WithdrawalReason
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.MyInfo
 import com.depromeet.checkout.core.member.TermsAgreementStatus
@@ -13,7 +15,33 @@ data class TermsAgreementRequest(
     @Schema(description = "동의한 약관 종류. 아직 동의하지 않은 필수 약관이 모두 있어야 한다")
     @NotEmpty
     val termsTypes: Set<TermsType>,
-)
+    @Schema(
+        description = "약관마다 화면에 보여 준 버전(1~9자리 숫자 문자열). A-6 의 version 이 아니라 화면이 보여 준 전문의 버전을 보낸다. " +
+            "versions 가 없거나 약관이 빠지면 버전 1 로 본다. 값이 null 이면 400 이다",
+        example = """{"AI_TRANSFER": "1"}""",
+    )
+    val versions: Map<TermsType, String?>? = null,
+) {
+    /** 동의한 약관마다 화면에 보여 준 버전. 버전이 숫자가 아니면 400 으로 거절한다. */
+    fun shownVersions(): Map<TermsType, Int> {
+        val sent = versions.orEmpty().mapValues { (type, version) -> parseVersion(type, version) }
+        return termsTypes.associateWith { sent[it] ?: UNSENT_VERSION }
+    }
+
+    private fun parseVersion(type: TermsType, version: String?): Int = version?.takeIf(VERSION_FORMAT::matches)?.toInt()
+        ?: throw AppException(
+            CommonError.INVALID_INPUT,
+            "약관 버전이 숫자가 아니다: type=$type, length=${version?.length}",
+        )
+
+    companion object {
+        /** 버전을 보내지 않는 옛 웹 · 앱이 보여 주는 전문의 버전. 지금 버전을 올려도 바꾸지 않는다. */
+        private const val UNSENT_VERSION = 1
+
+        /** [Int] 로 읽을 수 있는 길이까지만 받는다. */
+        private val VERSION_FORMAT = Regex("[0-9]{1,9}")
+    }
+}
 
 data class MyInfoResponse(
     val memberId: Long,
@@ -59,16 +87,16 @@ data class TermsAgreementStatusResponse(
     val required: Boolean,
     @Schema(description = "지금 받는 약관 버전")
     val version: String,
-    @Schema(description = "지금 버전에 동의한 상태인지. 동의 기록이 없거나 철회했으면 거짓이다")
+    @Schema(description = "지금 버전 이상에 동의한 상태인지. 동의 기록이 없거나 철회했으면 거짓이다")
     val agreed: Boolean,
-    @Schema(description = "지금 버전에 마지막으로 동의한 시각. 동의 기록이 없으면 null")
+    @Schema(description = "지금 버전 이상에 마지막으로 동의한 시각. 동의 기록이 없으면 null")
     val agreedAt: Instant?,
 ) {
     companion object {
         fun from(status: TermsAgreementStatus) = TermsAgreementStatusResponse(
             type = status.type,
             required = status.required,
-            version = status.version,
+            version = status.version.toString(),
             agreed = status.agreed,
             agreedAt = status.agreedAt,
         )

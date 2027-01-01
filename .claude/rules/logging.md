@@ -111,6 +111,7 @@ paths:
 | `state`, `failReason` | 다시 정리할 수 있는지의 상태(`ItemRetryState` 이름), 정리 실패 사유(`ItemFailReason` 이름, 정리 실패가 아니면 null). 다시 정리 거절에 쓴다 |
 | `reason`, `missing` | 외부 AI 로 보낼 수 없는 이유(enum 이름), 동의가 남은 필수 약관을 `,`로 이은 것(`SERVICE,PRIVACY`). 없으면 비운다 |
 | `type` | 약관 종류(enum 이름) |
+| `shownVersion` | 동의할 때 화면이 보여 준 약관 버전. 보내지 않았으면 1 |
 | `model` | LLM 모델 이름 |
 | `scope` | 걸린 LLM 사용량 상한이 회원별(`MEMBER`)인지 전체(`GLOBAL`)인지 |
 | `sinceRevokedSeconds`, `graceSeconds` | 폐기된 리프레시 토큰이 폐기 뒤 몇 초 지나 다시 왔는지, 재사용 유예 초 |
@@ -168,6 +169,7 @@ paths:
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
 | | 로그아웃으로 로그인 묶음을 지움. 공유 시트 로그인이 풀린 이유를 DB 로는 알 수 없어서다 | INFO | `memberId`, `count` |
 | | 공유 시트 세션을 다시 발급해 이전 세션을 지움(지운 것이 1건 이상일 때). 이전 세션이 풀린 이유를 DB 로는 알 수 없어서다 | INFO | `memberId`, 지운 토큰 `count` |
+| 약관 동의 | 옛 버전의 약관을 본 동의라 기록하지 않음(이미 지금 버전 이상에 동의한 약관은 남기지 않음). 204 로 답하고 DB 에도 남지 않아 동의 화면이 다시 뜨는 이유를 알 수 없어서다 | INFO | `memberId`, `type`, `shownVersion` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
 | 탈퇴 사유 | 기록 실패 | WARN(스택 없음) | `cause`만. 사유와 `memberId`를 남기지 않는다 |

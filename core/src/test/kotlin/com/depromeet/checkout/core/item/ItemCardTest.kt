@@ -33,5 +33,7 @@ class ItemCardTest {
         bookmarked = false,
         originalUrl = originalUrl,
         platformName = null,
+        category = null,
+        processStatus = ProcessStatus.DONE,
     )
 }
