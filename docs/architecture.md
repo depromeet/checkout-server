@@ -708,7 +708,7 @@ stateDiagram-v2
 - 답변을 만드는 동안에는 새 질문을 보내거나 새 대화를 시작할 수 없다(409). 새 대화 시작이 동시에 두 번 오면 뒤의 요청은 지울 대화가 없어 그대로 성공한다.
 - 답변은 커밋 뒤 같은 프로세스에서 비동기로 만든다(`ChatAnswerRunner`, 작업 큐를 거치지 않는다). 동시에 만드는 수는 `chat.answer-concurrency`를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다. 실행기는 `WORKER_ENABLED`와 상관없이 켠다(4장). 웹은 답변을 폴링한다.
 - 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemSearchService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 관련 저장물 없음 문구(`ChatAnswer.NOT_FOUND_CONTENT`, PRD 4-4 확정 문구)로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
-- 담은 정보의 개수 · 순서를 묻는 질문("몇 개 담았어?", "가장 최근에 담은 거")은 질문 벡터와 LLM을 부르지 않고 정해진 문구(`ChatAnswer.COUNT_ORDER_CONTENT`)로 답한다. 내용이 비슷한 저장물 최대 5개만 보는 방식으로는 맞는 답을 줄 수 없어서다. 판정은 문장 규칙(`ChatCountOrderQuestion.kt`)이고, 애매하면 지금처럼 찾아서 답한다. 다른 답변처럼 하루 질문 한도에 센다.
+- 담은 정보의 개수 · 순서를 묻는 질문("몇 개 담았어?", "가장 최근에 담은 거")은 질문 벡터와 LLM을 부르지 않고 정해진 문구(`ChatAnswer.COUNT_ORDER_CONTENT`)로 답한다. 내용이 비슷한 저장물 최대 5개만 보는 방식으로는 맞는 답을 줄 수 없어서다. 판정은 문장 규칙(`ChatCountOrderQuestion.kt`)이고, 애매하면 다른 질문처럼 찾아서 답한다. 다른 답변처럼 하루 질문 한도에 센다.
 - 검색은 회원의 지우지 않은 저장물의 벡터만 읽고(`SavedItemRepository.findEmbeddings`, 저장물 행과 조인) 코사인 유사도를 앱에서 계산한다. 다른 회원의 저장물과 지운 저장물은 나오지 않는다.
 - 하루 질문 한도를 넘었거나 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)에 걸린 답변은 `LIMIT_EXCEEDED`, 그 밖의 실패는 `ERROR`로 끝낸다. 결과 저장(`complete`)이 예외를 내도 `ERROR`로 끝낸다. 실행기가 멈출 때 칸을 기다리던 답변도 30초를 기다리지 않고 `ERROR`로 끝낸다(`ChatAnswerService.abandon`). 만들던 답변을 최대 10초 기다린 뒤라, 그 전에 프로세스가 내려가면 30초 실패 처리로 끝난다.
 - 질문 벡터를 받은 뒤 답변기를 부르기 전에 그 대화에 30초 실패 처리를 돌리고 답변이 아직 `GENERATING`이고 같은 시도인지 다시 본다. 아니면 답변기를 부르지 않는다.
