@@ -101,11 +101,16 @@ data class ImportCard(
     }
 }
 
-/** 하루 한도 (`DailyLimit`). 이미지 저장은 같은 모양의 일주일 한도다. */
+/** 한도 (`DailyLimit`). 다시 정리 · 재분류는 하루 한도, 링크 · 이미지 저장은 같은 모양의 일주일 한도다. */
 data class ItemDailyLimit(val used: Int, val limit: Int, val resetAt: Instant)
 
-/** 오늘 남은 한도(I-4). */
-data class ImportLimits(val save: ItemDailyLimit, val retry: ItemDailyLimit, val reclassify: ItemDailyLimit)
+/** 남은 한도(I-4). [save] 는 이번 주 링크, [saveImage] 는 이번 주 이미지 저장 한도이고 [retry] · [reclassify] 는 하루 한도다. */
+data class ImportLimits(
+    val save: ItemDailyLimit,
+    val saveImage: ItemDailyLimit,
+    val retry: ItemDailyLimit,
+    val reclassify: ItemDailyLimit,
+)
 
 /** 링크 저장(I-1) 결과. */
 data class ItemSaveResult(val alreadySaved: Boolean, val card: ImportCard, val saveLimit: ItemDailyLimit)
@@ -114,7 +119,7 @@ data class ItemSaveResult(val alreadySaved: Boolean, val card: ImportCard, val s
 sealed interface ItemSaveOutcome {
     val item: SavedItem
 
-    /** 오늘 저장 개수. */
+    /** 이번 주에 저장한 링크 수. */
     val used: Int
 
     data class Saved(override val item: SavedItem, val jobId: Long, override val used: Int) : ItemSaveOutcome

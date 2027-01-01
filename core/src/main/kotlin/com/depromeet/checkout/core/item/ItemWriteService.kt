@@ -19,7 +19,7 @@ import java.util.UUID
 /**
  * 저장물 변경과 그에 따른 작업을 한 트랜잭션으로 만든다. 저장(I-1)의 저장물과 첫 정리 작업, 재분류(S-9)와 다시 정리(I-3)의 작업,
  * 메모 변경(S-6)의 임베딩 · 메모 자동 분류 작업이다. [ItemService] 와 따로 둔 것은 작업 발행을 커밋 뒤에 하기 위해서다.
- * 저장 · 재분류 · 다시 정리는 회원 행의 잠금(`for update`)으로 같은 회원의 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
+ * 저장 · 재분류 · 다시 정리는 회원 행의 잠금(`for update`)으로 같은 회원의 요청을 차례대로 처리해, 동시에 와도 한도를 넘지 않는다.
  */
 @Service
 class ItemWriteService(
@@ -31,7 +31,7 @@ class ItemWriteService(
     private val deadline: ProcessingDeadline,
     private val memberAccountService: MemberAccountService,
 ) {
-    /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). */
+    /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 일주일 한도(429) → 저장(201). */
     @Transactional
     fun save(
         memberId: Long,
@@ -44,10 +44,10 @@ class ItemWriteService(
         val link = SavedLink.of(SaveInput.extractUrl(url))
         val itemMemo = SaveInput.memo(memo)
 
-        val used = savedItemRepository.countCreatedSince(sameAccount(memberId), KoreanDay.start(now)).toInt()
+        val used = linksSavedThisWeek(memberId, now)
         savedItemRepository.findActiveByUrlHash(memberId, link.normalizedUrlHash)
             ?.let { return ItemSaveOutcome.AlreadySaved(it, used) }
-        if (used >= settings.saveDaily) {
+        if (used >= settings.linkWeekly) {
             throw AppException(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, "memberId=$memberId, used=$used")
         }
 
@@ -89,7 +89,7 @@ class ItemWriteService(
         val image = imageId?.let { savedItemRepository.findImage(it) }?.takeIf { it.memberId == memberId }
             ?: throw imageNotFound(memberId, imageId)
 
-        val used = savedItemRepository.countImagesCreatedSince(sameAccount(memberId), KoreanWeek.start(now)).toInt()
+        val used = imagesSavedThisWeek(memberId, now)
         savedItemRepository.findActiveByImageHash(memberId, image.contentHash)
             ?.let { return ImageSaveOutcome(it, alreadySaved = true, used) }
         // 담은 뒤 지운 이미지는 파일을 곧 지우므로 다시 담지 않는다.
@@ -109,6 +109,14 @@ class ItemWriteService(
         }
         return ImageSaveOutcome(item, alreadySaved = false, used + 1, jobId)
     }
+
+    /** 이번 주(한국 시간 월요일 00:00부터)에 저장한 링크 수. 저장할 때의 한도 판정과 남은 한도(I-4)가 함께 쓴다. */
+    fun linksSavedThisWeek(memberId: Long, now: Instant): Int =
+        savedItemRepository.countCreatedSince(sameAccount(memberId), KoreanWeek.start(now)).toInt()
+
+    /** 이번 주에 담은 이미지 수. [linksSavedThisWeek] 와 같은 기준이고 따로 센다. */
+    fun imagesSavedThisWeek(memberId: Long, now: Instant): Int =
+        savedItemRepository.countImagesCreatedSince(sameAccount(memberId), KoreanWeek.start(now)).toInt()
 
     private fun imageNotFound(memberId: Long, imageId: UUID?) =
         AppException(ItemError.ITEM_IMAGE_NOT_FOUND, "memberId=$memberId, imageId=$imageId")
@@ -237,7 +245,7 @@ class ItemWriteService(
         return ItemRetryOutcome(jobId, used + 1)
     }
 
-    /** 하루 한도를 셀 회원들. 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 기록도 센다([MemberAccountService]). */
+    /** 한도를 셀 회원들. 탈퇴 뒤 같은 제공자 계정으로 다시 가입한 회원은 예전 회원의 기록도 센다([MemberAccountService]). */
     private fun sameAccount(memberId: Long): Set<Long> = memberAccountService.sameAccountMemberIds(memberId)
 
     /** 정리(ANALYZE) 작업을 만든다. 같은 저장물에 진행 중인 정리 작업이 있으면 null 이다. 발행은 [ItemService.enqueueAnalyze] 가 한다. */

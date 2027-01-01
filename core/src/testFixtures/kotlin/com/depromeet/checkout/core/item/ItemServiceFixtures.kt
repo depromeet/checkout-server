@@ -35,7 +35,7 @@ fun itemService(
     jobs: ProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
     queue: FakeJobQueue = FakeJobQueue(),
     settings: ItemLimitSettings =
-        ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
+        ItemLimitSettings(linkWeekly = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
     domains: RegistrableDomains = FakeRegistrableDomains(),
     behaviorEvents: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
     deadline: ProcessingDeadline = ProcessingDeadline(Duration.ofMinutes(5)),
