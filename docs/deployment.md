@@ -666,7 +666,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 앱 에러 로그 급증 | 5분 동안 앱(app · worker) ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
-| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
+| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`, `MEMO_CLASSIFY_NO_RESULT`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
 | Claude 크레딧·지출 한도 소진 | 5분 안에 앱 로그 `Claude 크레딧·지출 한도 소진` 1건 이상 |
 | 하루 전체 토큰 상한 도달 | 5분 안에 앱 로그 `하루 전체 토큰 상한에 걸렸다` 1건 이상 |
 | 탈퇴 회원 삭제가 밀림 | 5분 안에 앱 로그 `보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다` 또는 `탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다` 1건 이상. 삭제는 하루 한 번(02:30 KST)이라 그때만 울리고, 못 지우면 다음 날 다시 울린다. 삭제 작업이 아예 돌지 않으면 울리지 않는다(워커가 죽은 것은 "워커 상태 검사 실패"가 알린다) |

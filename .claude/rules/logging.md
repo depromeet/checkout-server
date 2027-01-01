@@ -145,7 +145,7 @@ paths:
 | | 작업 큐(SQS)가 오류 코드로 답한 호출 실패(발행 · 받기 · 재발행 등 모두 `SqsJobQueue`가 남긴다. 부른 쪽 WARN 은 따로 남는다. 삭제 실패는 예외가 `JobReceiver`까지 올라가 오류 코드와 상관없이 ERROR 로도 남는다) | 권한 · 인증 · 설정 오류(`MISCONFIGURED_CODES`)는 ERROR(스택 없음), 그 밖(5xx · 호출 한도)은 WARN. SQS 권한 오류면 앱 SQS 키 · IP 조건 확인 | `step`, `status`, `vendorCode` |
 | | 작업 큐(SQS)의 응답을 받지 못한 호출 실패. 앱이 멈추면서 끊은 호출은 남기지 않는다 | 네트워크 실패는 WARN, 자격 증명이 없으면 ERROR(스택 없음) | `step`, `cause` |
 | | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
-| | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림) | INFO | `jobId`, `savedItemId` |
+| | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림). 메모를 써서 시작한 분류(`MEMO_WRITTEN`)가 대상이 아니게 된 것은 실패로 끝내므로 `작업 실패로 끝낸다`(WARN, `MEMO_CLASSIFY_NO_RESULT`)로 남는다 | INFO | `jobId`, `savedItemId` |
 | | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss`, `detail` |
 | | 상태 갱신이 0건(차례가 지난 실행) | INFO | `jobId`, `savedItemId`, `attempt` |
 | | 재시도 · 실패로 끝냄 | WARN | `jobId`, `savedItemId`, `attempt`, `code`, `cause`, `detail` |
@@ -208,7 +208,7 @@ paths:
 | 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
 | 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 다섯 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
 
-- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
+- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`, `MEMO_CLASSIFY_NO_RESULT`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
 - 채팅 답변 실패와 행동 이벤트 · 탈퇴 사유 기록 실패에는 경보를 두지 않는다. 사용자가 다시 묻거나 요청이 그대로 성공해, 받아도 할 일이 없기 때문이다.
 - 문구 경보는 `noDataState: OK`라 문구가 사라지면 오류 없이 울리지 않는다. 그래서 경보가 조회하는 로그 줄은
   - 출력 캡처 테스트(`OutputCaptureExtension`)로 문구와 형식을 고정하고,
