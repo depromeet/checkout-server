@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
@@ -22,6 +23,28 @@ import kotlin.test.assertTrue
 class JpaProcessingJobRepositoryTest : StorageTest() {
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
+
+    /** 다음 릴리스가 만든 작업이다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
+    @Test
+    fun `메모를 써서 시작한 분류 작업을 읽는다`() {
+        val savedItemId = 987_654L
+        jdbcTemplate.update(
+            """
+            insert into processing_job
+                (saved_item_id, job_type, reason, status, attempt_count, status_changed_at, created_at)
+            values (?, 'ANALYZE', 'MEMO_WRITTEN', 'PENDING', 0, ?, ?)
+            """,
+            savedItemId,
+            Timestamp.from(NOW),
+            Timestamp.from(NOW),
+        )
+
+        val latest = jobRepository.findLatestAnalyze(savedItemId)
+        val stale = jobRepository.findStale(NOW.plusSeconds(1), NOW.plusSeconds(1), 10)
+
+        assertEquals("MEMO_WRITTEN", latest?.reason?.name)
+        assertEquals(listOf(latest?.id), stale.filter { it.savedItemId == savedItemId }.map { it.id })
+    }
 
     @Test
     fun `진행 중인 ANALYZE 작업이 없으면 PENDING 으로 만든다`() {
@@ -320,7 +343,10 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
         val itemId = SAVED_ITEM_ID + 20
         val first = jobRepository.create(analyze(savedItemId = itemId, now = NOW))!!.id!!
         jobRepository.failUnfinished(first, "TEST", null, NOW)
-        jobRepository.create(analyze(JobReason.MEMO_CLASSIFY, savedItemId = itemId, now = NOW.plusSeconds(60)))
+        listOf(JobReason.MEMO_CLASSIFY, JobReason.MEMO_WRITTEN).forEach { reason ->
+            val id = jobRepository.create(analyze(reason, savedItemId = itemId, now = NOW.plusSeconds(60)))!!.id!!
+            jobRepository.failUnfinished(id, "TEST", null, NOW.plusSeconds(60))
+        }
 
         val latest = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
 

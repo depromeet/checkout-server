@@ -1,6 +1,5 @@
 package com.depromeet.checkout.core.item
 
-import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.member.Member
@@ -19,7 +18,7 @@ object ReclassifyTimeLimit {
 
     /** [job] 이 끝나야 하는 시각. 아직 시작하지 않은 메모 자동 분류면 시작해야 하는 시각이다. */
     fun endsAt(job: ProcessingJob): Instant = when {
-        job.reason != JobReason.MEMO_CLASSIFY -> job.createdAt.plus(LIMIT)
+        !job.reason.isMemoClassify -> job.createdAt.plus(LIMIT)
         else -> job.countedFrom?.plus(LIMIT) ?: job.createdAt.plus(START_LIMIT)
     }
 
@@ -49,11 +48,13 @@ object ReclassifyTimeLimit {
      * 정리 작업이 없으면 null 이다.
      *
      * 동의 철회로 결과 없이 끝난 재분류는 분류로 세지 않고 null 이다. 그 재분류를 받아들일 때 이미 앞 분류 뒤에 쓴 메모가 있었으므로,
-     * 앞 분류 시각을 다시 읽지 않아도 메모가 남아 있으면 고친 것으로 볼 수 있다.
+     * 앞 분류 시각을 다시 읽지 않아도 메모가 남아 있으면 고친 것으로 볼 수 있다. 메모를 써서 시작한 분류가 대상이 아니게 되어 결과 없이
+     * 끝난 것([ItemJobError.MEMO_CLASSIFY_NO_RESULT])도 같다.
      */
     fun lastClassifiedAt(latestAnalyze: ProcessingJob?, member: Member?, now: Instant): Instant? {
         val job = latestAnalyze ?: return null
         if (job.reason.isAutoClassify && endedByWithdrawal(job, member, now)) return null
+        if (job.lastErrorCode == ItemJobError.MEMO_CLASSIFY_NO_RESULT.name) return null
         val endedAt = if (job.status.isActive) endsAt(job) else job.completedAt ?: job.statusChangedAt
         // 자동 분류는 시간을 넘기면 끝난 것이다. 워커가 그 뒤에 실패로 끝내도 그때를 넘기지 않는다(spec S-9).
         return if (job.reason.isAutoClassify) minOf(endedAt, endsAt(job)) else endedAt
@@ -95,7 +96,7 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                 return NONE
             }
             // 메모를 지워 메모 자동 분류할 재료가 없다. 워커가 결과 없이 끝내고(`AnalyzeJobHandler`) 기타로 두지 않는다.
-            val memoGone = latestJob.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)
+            val memoGone = latestJob.reason.isMemoClassify && !item.startsMemoClassify(item.memo)
             return when {
                 latestJob.status.isActive -> when {
                     // 워커는 메모를 시간 초과 · 철회보다 먼저 본다.
@@ -108,6 +109,9 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                     // 새 메모 · 다시 정리로 대신해 끝낸 작업은 결과 없이 끝난 것이다.
                     if (latestJob.lastErrorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name) {
                         NONE
+                    } else if (latestJob.lastErrorCode == ItemJobError.MEMO_CLASSIFY_NO_RESULT.name) {
+                        // 메모를 지우는 등 대상이 아니게 되어 끝낸 작업이다. 끝나기 전과 같은 결과를 준다.
+                        noMaterial(item)
                     } else if (latestJob.lastErrorCode == ItemJobError.RECLASSIFY_WITHDRAWN.name ||
                         ReclassifyTimeLimit.withdrewBefore(
                             member,

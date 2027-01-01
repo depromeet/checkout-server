@@ -346,6 +346,6 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         private val WAITING = setOf(JobStatus.PENDING, JobStatus.QUEUED)
 
         /** 사용자가 정리를 요청한 것이 아닌 정리 작업의 사유. */
-        private val NOT_REQUESTED = setOf(JobReason.MEMO_CLASSIFY, JobReason.AUTO_RETRY)
+        private val NOT_REQUESTED = setOf(JobReason.MEMO_CLASSIFY, JobReason.MEMO_WRITTEN, JobReason.AUTO_RETRY)
     }
 }

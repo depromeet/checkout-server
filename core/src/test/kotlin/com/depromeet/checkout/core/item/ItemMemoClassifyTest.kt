@@ -373,15 +373,100 @@ class ItemMemoClassifyTest {
         assertEquals(created.id, jobs.findLatestAnalyze(itemId)!!.id)
     }
 
+    // 다음 릴리스가 만든 MEMO_WRITTEN 작업이 남은 채 운영을 이 앱으로 되돌려도 같은 메모 자동 분류로 다룬다.
+
+    @Test
+    fun `다음 릴리스가 만든 메모 자동 분류 중에도 다시 정리를 받아들이고 그 분류는 끝낸다`() {
+        val itemId = failed(memo = "메모", failCode = ItemFailReason.TEMPORARY)
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))
+
+        service.retry(memberId, itemId)
+
+        val (classify, retry) = analyzeJobs(itemId)
+        assertEquals(ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, classify.lastErrorCode)
+        assertEquals(JobReason.RETRY, retry.reason)
+    }
+
+    @Test
+    fun `다음 릴리스가 만든 메모 자동 분류 중에 메모를 고치면 그 분류를 끝내고 새 메모로 다시 분류한다`() {
+        val itemId = failed(memo = "처음 메모")
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))
+
+        service.writeMemo(memberId, itemId, "고친 메모")
+
+        val (old, new) = analyzeJobs(itemId)
+        assertEquals(ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, old.lastErrorCode)
+        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+    }
+
+    @Test
+    fun `다음 릴리스가 만든 메모 자동 분류도 기다린 시간은 세지 않고 시작하고 5분이 지나야 오류다`() {
+        val itemId = failed(memo = "메모")
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))
+        clock.advance(Duration.ofMinutes(6))
+        assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
+
+        startLatestJob(itemId)
+        clock.advance(Duration.ofMinutes(5))
+
+        assertEquals(LastReclassifyResult.ERROR, service.detail(memberId, itemId).reclassifyResult)
+    }
+
+    @Test
+    fun `다음 릴리스가 만든 메모 자동 분류도 메모를 지우면 분류 중으로 보이지 않는다`() {
+        val itemId = failed(memo = "메모")
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))
+        assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
+
+        service.writeMemo(memberId, itemId, null)
+
+        assertEquals(ItemReclassifyState.HIDDEN, service.detail(memberId, itemId).reclassify)
+    }
+
+    @Test
+    fun `다음 릴리스가 만든 메모 자동 분류 중에 메모를 지우면 그 분류가 끝난 뒤에도 결과는 못 찾음이다`() {
+        val itemId = failed(memo = "메모")
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))!!
+        service.writeMemo(memberId, itemId, null)
+        assertEquals(LastReclassifyResult.NOT_FOUND, service.detail(memberId, itemId).reclassifyResult)
+
+        jobs.failUnfinished(job.id!!, ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, null, clock.instant())
+
+        assertEquals(LastReclassifyResult.NOT_FOUND, service.detail(memberId, itemId).reclassifyResult)
+    }
+
+    @Test
+    fun `다음 릴리스가 정리 완료 저장물에 만든 메모 자동 분류가 결과 없이 끝났으면 그 메모로 재분류할 수 있다`() {
+        val itemId = items.put(
+            savedItem(
+                memberId = memberId,
+                category = Category.ETC,
+                categorySource = CategorySource.AI,
+                memo = "메모",
+                memoWrittenAt = NOW,
+                createdAt = SAVED_AT,
+            ),
+        ).id!!
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))!!
+        clock.advance(Duration.ofSeconds(10))
+        jobs.failUnfinished(job.id!!, ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, null, clock.instant())
+
+        assertEquals(ItemReclassifyState.AVAILABLE, service.detail(memberId, itemId).reclassify)
+        service.reclassify(memberId, itemId)
+
+        assertEquals(JobReason.CATEGORY_CHANGED, jobs.findLatestAnalyze(itemId)!!.reason)
+    }
+
     private fun failed(
         memo: String? = null,
         category: Category? = null,
         categorySource: CategorySource? = category?.let { CategorySource.AI },
+        failCode: ItemFailReason = ItemFailReason.ACCESS_DENIED,
     ): Long = items.put(
         savedItem(
             memberId = memberId,
             processStatus = ProcessStatus.FAILED,
-            failCode = ItemFailReason.ACCESS_DENIED,
+            failCode = failCode,
             category = category,
             categorySource = categorySource,
             memo = memo,
