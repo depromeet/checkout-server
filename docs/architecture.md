@@ -513,7 +513,7 @@ erDiagram
 | --- | --- | --- | --- |
 | saved_item_id | bigint | N | 참조 saved_item |
 | job_type | varchar(20) | N | `ANALYZE`(수집 + LLM 분석), `EMBED`(임베딩 생성) |
-| reason | varchar(20) | N | `INITIAL`, `CATEGORY_CHANGED`(재분류), `RETRY`, `MEMO_CHANGED`(메모를 바꿔 만든 EMBED 작업. 정리 실패 직후 저장된 메모로 만든 것도 같다), `MEMO_CLASSIFY`(정리 실패 저장물의 메모 자동 분류 ANALYZE 작업. 메모를 쓰거나 고칠 때와 정리 실패 직후에 만든다), `MEMO_WRITTEN`(사용자가 메모를 써서 시작한 메모 자동 분류. 아직 만들지 않고, 있으면 정리 실패 저장물은 `MEMO_CLASSIFY`와 같게 분류한다. 정리 완료 저장물은 이 앱의 메모 자동 분류 대상이 아니라 분류하지 않는다. 정리 완료 저장물이거나 메모를 지웠거나 카테고리를 직접 골랐으면 실패(`MEMO_CLASSIFY_NO_RESULT`)로 끝낸다. 이 사유의 DONE은 다음 릴리스가 한 번 쓴 것으로 세기 때문이다. 이 사유를 만드는 릴리스에서 되돌렸을 때를 위한 것이라, 이 값을 다루는 앱이 앞선 릴리스로 운영에 나간 뒤의 릴리스에서만 만든다) |
+| reason | varchar(20) | N | `INITIAL`, `CATEGORY_CHANGED`(재분류), `RETRY`, `AUTO_RETRY`(한 번에 담은 것이 일시적 오류로 실패해 30분 뒤 자동으로 한 번 더 하는 정리. 아직 만들지 않고, 있으면 처음 정리와 같게 끝낸다. 이 사유를 만드는 릴리스에서 되돌렸을 때를 위한 것이라, 이 값을 다루는 앱이 앞선 릴리스로 운영에 나간 뒤의 릴리스에서만 만든다), `MEMO_CHANGED`(메모를 바꿔 만든 EMBED 작업. 정리 실패 직후 저장된 메모로 만든 것도 같다), `MEMO_CLASSIFY`(정리 실패 저장물의 메모 자동 분류 ANALYZE 작업. 메모를 쓰거나 고칠 때와 정리 실패 직후에 만든다), `MEMO_WRITTEN`(사용자가 메모를 써서 시작한 메모 자동 분류. 아직 만들지 않고, 있으면 정리 실패 저장물은 `MEMO_CLASSIFY`와 같게 분류한다. 정리 완료 저장물은 이 앱의 메모 자동 분류 대상이 아니라 분류하지 않는다. 정리 완료 저장물이거나 메모를 지웠거나 카테고리를 직접 골랐으면 실패(`MEMO_CLASSIFY_NO_RESULT`)로 끝낸다. 이 사유의 DONE은 다음 릴리스가 한 번 쓴 것으로 세기 때문이다. 이 사유를 만드는 릴리스에서 되돌렸을 때를 위한 것이라, 이 값을 다루는 앱이 앞선 릴리스로 운영에 나간 뒤의 릴리스에서만 만든다) |
 | status | varchar(20) | N | `PENDING`, `QUEUED`, `RUNNING`, `DONE`, `FAILED` |
 | attempt_count | int | N | 워커가 실행을 시작한 횟수 |
 | last_error_code | varchar(30) | Y | 워커의 자세한 실패 사유. 저장물 `fail_code`보다 자세하다 |

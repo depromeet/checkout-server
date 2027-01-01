@@ -72,6 +72,13 @@ enum class JobReason(
     CATEGORY_CHANGED(isProcessing = false, isAutoClassify = true, isMemoClassify = false),
     RETRY(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
 
+    /**
+     * 한 번에 담은 것이 일시적 오류로 실패해 30분 뒤 자동으로 한 번 더 하는 정리(PRD IMPORT-03). 생성 시각은 정리할 때로 둔 앞날일 수 있다.
+     * 이 앱은 만들지 않고, 남은 작업을 처음 정리와 같게 끝낸다. 다시 정리 횟수에 세지 않는다.
+     * 이 사유를 만드는 다음 릴리스에서 운영을 이 앱으로 되돌려도 작업을 읽고 끝낼 수 있게 하려는 것이라, 이 앱이 먼저 운영에 나가야 한다.
+     */
+    AUTO_RETRY(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
+
     /** 사용자가 메모를 바꿨다(S-6). 정리 실패 직후 저장된 메모로 만든 것도 같다. EMBED 작업만 이 사유로 만든다. */
     MEMO_CHANGED(isProcessing = false, isAutoClassify = false, isMemoClassify = false),
 

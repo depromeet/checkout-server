@@ -163,14 +163,14 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         value = """
             select c.saved_item_id from (
                 select j.saved_item_id,
-                    case when j.job_type = 'EMBED' and j.reason in ('INITIAL', 'RETRY') then coalesce(
+                    case when j.job_type = 'EMBED' and j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') then coalesce(
                         (select max(a.created_at) from processing_job a
                          where a.saved_item_id = j.saved_item_id and a.job_type = 'ANALYZE'),
                         j.created_at
                     ) else j.created_at end as requested_at
                 from processing_job j
                 where j.status in ('PENDING', 'QUEUED', 'RUNNING')
-                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY'))
+                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY'))
             ) c
             where c.requested_at <= :requestedUntil
             group by c.saved_item_id

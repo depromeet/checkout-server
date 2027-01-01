@@ -7,6 +7,8 @@ import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import java.sql.Timestamp
 import java.time.Duration
@@ -25,16 +27,18 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     private lateinit var jobRepository: ProcessingJobRepository
 
     /** 다음 릴리스가 만든 작업이다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
-    @Test
-    fun `메모를 써서 시작한 분류 작업을 읽는다`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["MEMO_WRITTEN", "AUTO_RETRY"])
+    fun `다음 릴리스가 만든 사유의 작업을 읽는다`(reason: String) {
         val savedItemId = 987_654L
         jdbcTemplate.update(
             """
             insert into processing_job
                 (saved_item_id, job_type, reason, status, attempt_count, status_changed_at, created_at)
-            values (?, 'ANALYZE', 'MEMO_WRITTEN', 'PENDING', 0, ?, ?)
+            values (?, 'ANALYZE', ?, 'PENDING', 0, ?, ?)
             """,
             savedItemId,
+            reason,
             Timestamp.from(NOW),
             Timestamp.from(NOW),
         )
@@ -42,7 +46,7 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
         val latest = jobRepository.findLatestAnalyze(savedItemId)
         val stale = jobRepository.findStale(NOW.plusSeconds(1), NOW.plusSeconds(1), 10)
 
-        assertEquals("MEMO_WRITTEN", latest?.reason?.name)
+        assertEquals(reason, latest?.reason?.name)
         assertEquals(listOf(latest?.id), stale.filter { it.savedItemId == savedItemId }.map { it.id })
     }
 
