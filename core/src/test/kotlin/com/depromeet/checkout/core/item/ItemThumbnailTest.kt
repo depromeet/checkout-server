@@ -77,6 +77,31 @@ class ItemThumbnailTest {
     }
 
     @Test
+    fun `현황의 카테고리 썸네일도 복사해 둔 썸네일을 여는 주소를 준다`() {
+        val item = itemWithThumbnail(category = Category.PLACE, ogImageUrl = "https://example.com/expired.jpg")
+        itemWithThumbnail(processStatus = ProcessStatus.FAILED, title = null, category = Category.CONTENT)
+
+        val thumbnails = service.summary(memberId).categories.associate { it.category to it.thumbnailUrl }
+
+        assertEquals(images.viewUrl(item.thumbnailKey!!), thumbnails[Category.PLACE])
+        assertNull(thumbnails[Category.CONTENT])
+    }
+
+    @Test
+    fun `인사이트도 복사해 둔 썸네일을 여는 주소를 준다`() {
+        val withAddress = itemWithThumbnail(ogImageUrl = "https://example.com/expired.jpg")
+        val withoutAddress = itemWithThumbnail()
+        itemWithThumbnail(processStatus = ProcessStatus.FAILED, title = null)
+
+        val thumbnails = service.insight(memberId)!!.thumbnailUrls
+
+        assertEquals(
+            setOf(withAddress, withoutAddress).map { images.viewUrl(it.thumbnailKey!!) }.toSet(),
+            thumbnails.toSet(),
+        )
+    }
+
+    @Test
     fun `저장물을 지우면 썸네일 파일도 지운다`() {
         val item = itemWithThumbnail()
 
@@ -134,6 +159,8 @@ class ItemThumbnailTest {
         processStatus: ProcessStatus = ProcessStatus.DONE,
         deletedAt: Instant? = null,
         title: String? = "홍길동의 성수동 카페 게시물",
+        category: Category? = Category.PLACE,
+        ogImageUrl: String? = null,
     ): SavedItem {
         val key = ImageKey.create(ImageFolder.THUMBNAIL)
         images.files[key] = ImageFile(pngBytes(), "image/png")
@@ -142,7 +169,8 @@ class ItemThumbnailTest {
                 memberId = memberId,
                 originalUrl = "https://www.instagram.com/p/DXtnrWFEt1z/",
                 title = title,
-                ogImageUrl = null,
+                ogImageUrl = ogImageUrl,
+                category = category,
                 processStatus = processStatus,
                 deletedAt = deletedAt,
                 thumbnailKey = key,

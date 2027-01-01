@@ -306,6 +306,28 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
+    fun `자동으로 한 번 더 하는 정리는 기다린 시간을 세지 않고 시작한 때부터 5분을 센다`() {
+        val itemId = item(ProcessStatus.PENDING)
+        fail(job(itemId, JobType.ANALYZE, JobReason.INITIAL))
+        val at = clock.instant().plus(Duration.ofMinutes(30))
+        val auto = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.AUTO_RETRY, at))!!
+
+        clock.advance(Duration.ofMinutes(40))
+        service.failOverdueProcessing()
+        assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+
+        jobs.start(auto.id!!, clock.instant(), clock.instant())
+        clock.advance(LIMIT.minusSeconds(1))
+        service.failOverdueProcessing()
+        assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+
+        clock.advance(Duration.ofSeconds(1))
+        service.failOverdueProcessing()
+        assertFailedTemporary(itemId)
+        assertEquals(JobStatus.FAILED, jobs.findById(auto.id!!)!!.status)
+    }
+
+    @Test
     fun `카테고리가 있는 정리 실패 저장물의 다시 정리도 5분이 지나면 남은 작업을 끝내고 일시적 오류로 둔다`() {
         val itemId = failedWithCategory(ItemFailReason.DAILY_LIMIT)
         clock.advance(Duration.ofDays(1))

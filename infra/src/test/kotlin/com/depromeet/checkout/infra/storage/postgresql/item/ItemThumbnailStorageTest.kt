@@ -111,6 +111,36 @@ class ItemThumbnailStorageTest : StorageTest() {
         assertNull(summary.unconfirmedThumbnailKey)
     }
 
+    @Test
+    fun `카테고리의 썸네일은 글로 정리한 저장물의 복사한 썸네일도 고르고 글 정리 결과가 없으면 고르지 않는다`() {
+        val organized = withThumbnail("A")
+        saveResult(organized.savedItemId)
+        repository.updateProcessStatus(organized.savedItemId, ProcessStatus.DONE, null, NOW)
+        val failed = withThumbnail("B")
+        repository.updateProcessStatus(failed.savedItemId, ProcessStatus.FAILED, null, NOW)
+        repository.changeCategory(failed.savedItemId, Category.PLACE, NOW)
+
+        val found = repository.findCategoryCounts(MEMBER, except = emptySet()).single()
+
+        assertEquals(Category.PLACE to 2L, found.category to found.count)
+        assertEquals(organized.key, found.latestWithThumbnail?.shownThumbnailKey)
+    }
+
+    @Test
+    fun `인사이트의 썸네일도 글로 정리한 저장물의 복사한 썸네일을 고르고 글 정리 결과가 없으면 고르지 않는다`() {
+        val organized = withThumbnail("A")
+        saveResult(organized.savedItemId)
+        repository.updateProcessStatus(organized.savedItemId, ProcessStatus.DONE, null, NOW)
+        val failed = withThumbnail("B")
+        repository.updateProcessStatus(failed.savedItemId, ProcessStatus.FAILED, null, NOW)
+        repository.changeCategory(failed.savedItemId, Category.PLACE, NOW)
+
+        val found =
+            repository.findRecentWithThumbnail(MEMBER, Category.PLACE, since = NOW, except = emptySet(), limit = 3)
+
+        assertEquals(listOf(organized.key), found.map { it.shownThumbnailKey })
+    }
+
     private fun saveResult(id: Long) {
         val item = repository.findById(id)!!
         val result = AnalysisResult(

@@ -147,7 +147,10 @@ data class InsightResponse(
     val category: CategoryResponse,
     @Schema(description = "이 카테고리에 최근 30일 동안 담은 개수")
     val count: Long,
-    @Schema(description = "count 에 센 저장물 중 썸네일이 있는 것을 최근 저장순으로 최대 3개. 없으면 []. 이미지 저장물의 주소는 기한이 있다")
+    @Schema(
+        description = "count 에 센 저장물 중 썸네일이 있는 것을 최근 저장순으로 최대 3개. 없으면 []. " +
+            "이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다",
+    )
     val thumbnailUrls: List<String>,
 ) {
     companion object {

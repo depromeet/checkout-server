@@ -343,6 +343,32 @@ class ItemRecoveryTest {
         assertEquals(listOf(itemId), items.lockedIds)
     }
 
+    @Test
+    fun `정리에 실패해 기타가 된 저장물은 이어 가지도 벡터를 다시 만들지도 않는다`() {
+        val itemId = item(ProcessStatus.PROCESSING, memo = "카페", category = null, summary = "요약")
+        items.failProcessing(itemId, ItemFailReason.TEMPORARY, clock.instant())
+        clock.advance(Duration.ofHours(2))
+
+        assertEquals(0, service.resumeStalledItems())
+        assertEquals(0, service.recreateEmbeddings())
+
+        assertEquals(Category.ETC, items.findById(itemId)!!.category)
+        assertTrue(jobs.all().isEmpty())
+    }
+
+    @Test
+    fun `자동으로 한 번 더 하는 정리나 메모를 써서 시작한 분류가 기다리고 있으면 작업을 더 만들지 않는다`() {
+        val scheduledAt = clock.instant().plus(Duration.ofMinutes(30))
+        val waiting = item(ProcessStatus.PENDING)
+        jobs.create(ProcessingJob.create(waiting, JobType.ANALYZE, JobReason.AUTO_RETRY, scheduledAt))
+        create(item(ProcessStatus.DONE, memo = "카페"), JobType.ANALYZE, JobReason.MEMO_WRITTEN)
+
+        assertEquals(0, service.resumeStalledItems())
+        assertEquals(0, service.recreateEmbeddings())
+
+        assertEquals(2, jobs.all().size)
+    }
+
     /** 예약 작업을 열 번 돌리고 그때마다 워커가 끝까지 처리한다. 다시 만든 작업 수를 돌려준다. */
     private fun recreateUntilStopped(): Int = (1..10).sumOf {
         clock.advance(Duration.ofHours(1))

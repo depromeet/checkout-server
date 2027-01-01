@@ -74,6 +74,19 @@ class ItemImportRequestedAtTest {
     }
 
     @Test
+    fun `자동으로 한 번 더 하는 정리의 벡터 작업만 다시 넣어도 이어진 시각이고 메모를 써서 시작한 분류는 세지 않는다`() {
+        val itemId = processingItem()
+        complete(JobType.ANALYZE, itemId, JobReason.AUTO_RETRY)
+        complete(JobType.EMBED, itemId, JobReason.AUTO_RETRY)
+        val resumedAt = SAVED_AT.plus(Duration.ofMinutes(20))
+        jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.AUTO_RETRY, resumedAt))
+        val memoWrittenAt = resumedAt.plus(Duration.ofMinutes(1))
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, memoWrittenAt))
+
+        assertEquals(resumedAt, cardOf(itemId).requestedAt)
+    }
+
+    @Test
     fun `정리 작업에 이어진 벡터 작업은 요청 시각을 바꾸지 않는다`() {
         val itemId = processingItem()
         complete(JobType.ANALYZE, itemId, JobReason.INITIAL)

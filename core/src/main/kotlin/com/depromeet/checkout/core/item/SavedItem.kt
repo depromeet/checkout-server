@@ -198,7 +198,10 @@ data class SavedItem(
         processStatus == ProcessStatus.DONE ||
         (category != null && processStatus in COLLECTED_WITH_CATEGORY)
 
-    /** 카드에 보여 줄 썸네일이 있는가. 이미지이거나 복사해 둔 썸네일([shownThumbnailKey])이나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. */
+    /**
+     * 카드에 보여 줄 썸네일이 있는가. 이미지이거나, 보여 줄 복사한 썸네일([shownThumbnailKey])이나
+     * 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다.
+     */
     fun hasThumbnail(): Boolean = imageId != null || shownThumbnailKey != null || !ogImageUrl?.trim(' ').isNullOrEmpty()
 
     /**

@@ -70,6 +70,19 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `자동으로 한 번 더 하는 정리도 처음 정리처럼 정리 중이 되고 벡터 작업에 넘긴다`() {
+        val item = pendingItem()
+        val job = jobFor(item, JobReason.AUTO_RETRY)
+
+        handler.onStart(job)
+        val nextJobId = handler.handle(job).save()
+
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+        val embed = jobs.findById(nextJobId!!)!!
+        assertEquals(JobType.EMBED to JobReason.AUTO_RETRY, embed.jobType to embed.reason)
+    }
+
+    @Test
     fun `이미지의 처음 정리는 원문을 받지 않고 메모로 카테고리를 고른 뒤 벡터 작업에 넘긴다`() {
         val item = items.put(imageItem(memo = "맛집"))
         val job = jobFor(item)

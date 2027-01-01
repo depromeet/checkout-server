@@ -674,7 +674,8 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
             select distinct on (e.category) e.* from saved_item e
             where e.member_id = :memberId and e.deleted_at is null
               and e.category is not null and e.process_status in (:collected) and e.id not in (:excluded)
-              and (e.image_id is not null or (e.thumbnail_key is not null and e.title is not null)
+              and (e.image_id is not null
+                or (e.thumbnail_key is not null and e.title is not null)
                 or trim(e.og_image_url) <> '')
             order by e.category, e.created_at desc, e.id desc
         """,

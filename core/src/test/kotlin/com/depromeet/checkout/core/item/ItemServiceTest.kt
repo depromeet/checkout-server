@@ -644,7 +644,7 @@ class ItemServiceTest {
     fun `들어온 곳을 몰라도 상세를 열었으면 센다`() {
         val id = put()
 
-        service.view(MEMBER, id, "UNKNOWN_SCREEN")
+        service.view(MEMBER, id, "UNKNOWN")
 
         assertEquals(1 to NOW, viewsOf(id))
     }
@@ -663,7 +663,7 @@ class ItemServiceTest {
         val id = put()
 
         service.open(MEMBER, id, EntryPath.DETAIL.name)
-        service.open(MEMBER, id, "UNKNOWN_SCREEN")
+        service.open(MEMBER, id, "UNKNOWN")
 
         assertEquals(0 to null, viewsOf(id))
     }
