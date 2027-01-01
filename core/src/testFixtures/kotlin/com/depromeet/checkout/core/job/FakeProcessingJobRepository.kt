@@ -145,6 +145,19 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     override fun findActive(savedItemId: Long): List<ProcessingJob> =
         jobs.values.filter { it.savedItemId == savedItemId && it.status.isActive }.sortedBy { it.id }
 
+    /** 지운 저장물인지는 몰라 그 작업도 준다. 부르는 쪽이 저장물을 읽으며 뺀다. */
+    @Synchronized
+    override fun findUnsettledByMember(memberId: Long): List<ProcessingJob> = jobs.values.filter { job ->
+        memberOf(job.savedItemId) == memberId &&
+            (
+                job.status.isActive ||
+                    (job.jobType == JobType.ANALYZE && job.status == JobStatus.FAILED && job.reason.isAutoClassify) &&
+                    jobs.values.none {
+                        it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE && it.id!! > job.id!!
+                    }
+                )
+    }
+
     @Synchronized
     override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> = jobs.values
         .filter {
