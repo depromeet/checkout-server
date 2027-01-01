@@ -3,8 +3,10 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.ImportSource
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SaveRoute
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.SavedItemInsertResult
@@ -842,6 +844,39 @@ class JpaSavedItemRepositoryTest : StorageTest() {
 
         assertEquals(0, updated)
         assertEquals(ProcessStatus.FAILED, savedItemRepository.findById(id)?.processStatus)
+    }
+
+    @Test
+    fun `담은 경로와 가져온 곳을 저장하고 그대로 읽는다`() {
+        val direct = savedItemRepository.insert(newItem()).id
+        val batch = savedItemRepository.insert(
+            newItem(hash = "b".repeat(64)).copy(saveRoute = SaveRoute.BATCH, importSource = ImportSource.KAKAO_TALK),
+        ).id
+
+        val items = listOf(direct, batch).map { assertNotNull(savedItemRepository.findById(it)) }
+        assertEquals(listOf(SaveRoute.DIRECT, SaveRoute.BATCH), items.map { it.saveRoute })
+        assertEquals(listOf(null, ImportSource.KAKAO_TALK), items.map { it.importSource })
+    }
+
+    @Test
+    fun `담은 경로를 넣지 않는 이전 앱의 저장은 직접 담기로 남는다`() {
+        val id = assertNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                insert into saved_item (
+                    member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level,
+                    process_status, version, created_at, updated_at
+                ) values (1, 'https://example.com/a', 'https://example.com/a', repeat('c', 64), 'OTHER', 'AUTO',
+                    'PENDING', 0, now(), now())
+                returning id
+                """,
+                Long::class.java,
+            ),
+        )
+
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(SaveRoute.DIRECT, item.saveRoute)
+        assertNull(item.importSource)
     }
 
     private fun newItem(
