@@ -35,6 +35,8 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     updatedAt = updatedAt,
     deletedAt = deletedAt,
     imageId = imageId,
+    viewCount = viewCount,
+    lastViewedAt = lastViewedAt,
 )
 
 internal fun ItemImage.toEntity() = ItemImageJpaEntity(

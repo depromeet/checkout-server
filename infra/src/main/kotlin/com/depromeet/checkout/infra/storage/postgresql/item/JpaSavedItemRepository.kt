@@ -255,6 +255,10 @@ class JpaSavedItemRepository(
     @Transactional
     override fun unbookmark(id: Long): Int = savedItemJpaRepository.updateUnbookmarked(id)
 
+    @Transactional
+    override fun addView(id: Long, now: Instant): Int =
+        savedItemJpaRepository.addView(id, now, countedBefore = now.minus(SavedItem.VIEW_COUNT_INTERVAL))
+
     private fun ItemFilter.unconfirmedOnly() = this == ItemFilter.UNCONFIRMED
 
     private fun ItemFilter.bookmarkedOnly() = this == ItemFilter.BOOKMARKED

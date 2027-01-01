@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.sql.Timestamp
 import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -363,6 +365,59 @@ class JpaSavedItemRepositoryTest : StorageTest() {
 
         assertEquals(0, updated)
         assertNull(savedItemRepository.findById(id)?.bookmarkedAt)
+    }
+
+    @Test
+    fun `본 횟수를 세면 1 오르고 version 과 수정 시각은 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        val before = assertNotNull(savedItemRepository.findById(id))
+
+        val updated = savedItemRepository.addView(id, NOW.plusSeconds(10))
+
+        assertEquals(1, updated)
+        assertEquals(0 to null, before.viewCount to before.lastViewedAt)
+        assertEquals(
+            before.copy(viewCount = 1, lastViewedAt = NOW.plusSeconds(10)),
+            savedItemRepository.findById(id),
+        )
+    }
+
+    @Test
+    fun `마지막으로 센 지 3초가 지나야 본 횟수를 다시 센다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.addView(id, NOW)
+
+        val within = savedItemRepository.addView(id, NOW.plusSeconds(3))
+        val after = savedItemRepository.addView(id, NOW.plusMillis(3001))
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(0 to 1, within to after)
+        assertEquals(2 to NOW.plusMillis(3001), found.viewCount to found.lastViewedAt)
+    }
+
+    @Test
+    fun `동시에 여러 번 열어도 본 횟수는 한 번만 오른다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val executor = Executors.newFixedThreadPool(8)
+        val updated = try {
+            executor.invokeAll(List(8) { Callable { savedItemRepository.addView(id, NOW) } }).map { it.get() }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(1, updated.sum())
+        assertEquals(1, savedItemRepository.findById(id)?.viewCount)
+    }
+
+    @Test
+    fun `지운 저장물은 본 횟수를 세지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        jdbcTemplate.update("update saved_item set deleted_at = ? where id = ?", Timestamp.from(NOW), id)
+
+        val updated = savedItemRepository.addView(id, NOW.plusSeconds(10))
+
+        assertEquals(0 to 0, updated to savedItemRepository.findById(id)?.viewCount)
     }
 
     @Test

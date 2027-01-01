@@ -141,6 +141,12 @@ interface SavedItemRepository {
     fun unbookmark(id: Long): Int
 
     /**
+     * 본 횟수를 1 올리고 마지막으로 센 시각을 [now] 로 바꾼다. 마지막으로 센 지 [SavedItem.VIEW_COUNT_INTERVAL] 이 지나지 않았으면 세지 않는다.
+     * 확인 · 북마크처럼 version · 수정 시각은 그대로 두고, 지운 저장물은 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
+     */
+    fun addView(id: Long, now: Instant): Int
+
+    /**
      * 사용자가 메모를 쓰고 고치고 지운다(S-6). 처리 상태가 DONE·FAILED 이고 삭제되지 않았고 지금 메모와 다를 때만 바꾼다.
      * 메모와 수정 시각만 바꾸고 version 을 올린다. 메모를 쓰거나 고치면 메모 시각([SavedItem.memoWrittenAt])도 채우고, 지우면 그대로 둔다.
      * 카테고리는 건드리지 않는다. 갱신한 행 수를 돌려준다.

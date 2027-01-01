@@ -486,7 +486,8 @@ class ItemService(
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
-    // 트랜잭션을 걸지 않는다. 확인 · 북마크는 저장소 UPDATE 한 번이고, 기록이 실패해도 확인을 되돌리지 않는다.
+    // 트랜잭션을 걸지 않는다. 확인 · 북마크 · 본 횟수는 저마다 저장소 UPDATE 한 번이고,
+    // 본 횟수를 세지 못하거나 기록이 실패해도 확인을 되돌리지 않는다.
 
     /**
      * S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다.
@@ -495,6 +496,8 @@ class ItemService(
     fun open(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
         savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.confirm(itemId, clock.instant())
+        // 상세 안에서 연 원문은 상세를 열 때 이미 셌다.
+        if (entryPath == EntryPath.CHAT) savedItemRepository.addView(itemId, clock.instant())
         recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS, messageId)
     }
 
@@ -511,13 +514,16 @@ class ItemService(
     }
 
     /**
-     * S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 이미지는 열 원문이 없어 상세를 열면 확인으로 바꾼다. 링크는 바꾸지 않는다.
+     * S-11 조회 기록. 들어온 곳과 상관없이 본 횟수를 센다([SavedItemRepository.addView]).
+     * 조회 기록은 부를 때마다 남기고, 들어온 곳이 모르는 값이거나 여기에 맞지 않는 값이면 남기지 않는다.
+     * 이미지는 열 원문이 없어 상세를 열면 확인으로 바꾼다. 링크는 바꾸지 않는다.
      * 채팅에서 여는 것([EntryPath.CHAT], [messageId])은 이미지만 받는다. 링크는 채팅에서 원문(S-4)이 열린다.
      */
     fun view(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
         val item = savedItemRepository.getMine(memberId, itemId)
         val isImage = item.itemType == ItemType.IMAGE
         if (isImage) savedItemRepository.confirm(itemId, clock.instant())
+        savedItemRepository.addView(itemId, clock.instant())
         val accepted = if (isImage) VIEW_ENTRY_PATHS + EntryPath.CHAT else VIEW_ENTRY_PATHS
         recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, accepted, messageId)
     }

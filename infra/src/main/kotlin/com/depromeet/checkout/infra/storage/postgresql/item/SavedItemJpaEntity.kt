@@ -75,4 +75,6 @@ class SavedItemJpaEntity(
     val updatedAt: Instant,
     val deletedAt: Instant?,
     val imageId: UUID?,
+    val viewCount: Int,
+    val lastViewedAt: Instant?,
 )
