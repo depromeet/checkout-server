@@ -27,6 +27,13 @@ enum class ItemJobError(override val retryable: Boolean) : JobErrorCode {
     MEMO_CLASSIFY_SUPERSEDED(retryable = false),
 
     /**
+     * 메모를 써서 시작한 분류([com.depromeet.checkout.core.job.JobReason.MEMO_WRITTEN])의 대상이 아닌 것. 메모를 지웠거나, 직접 골랐거나,
+     * 이 앱이 메모로 분류하지 않는 정리 완료 저장물이다.
+     * 결과 없이 끝난 것이고 오류가 아니다. 이 사유의 끝난(DONE) 작업은 다음 릴리스가 한 번 쓴 것으로 세므로 실패로 끝낸다.
+     */
+    MEMO_CLASSIFY_NO_RESULT(retryable = false),
+
+    /**
      * 카테고리가 있는 정리 실패 저장물의 다시 정리를 요청한 뒤 외부 AI 전송 동의를 철회해 결과 없이 끝낸 정리 · 벡터 작업.
      * 저장물은 정리 실패 그대로 두고 다시 동의해도 이어 가지 않는다(PRD COMMON-03).
      */

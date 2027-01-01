@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import java.time.Instant
@@ -28,6 +29,7 @@ fun savedItem(
     createdAt: Instant = Instant.parse("2026-12-01T00:00:00Z"),
     deletedAt: Instant? = null,
     imageId: UUID? = null,
+    thumbnailKey: ImageKey? = null,
 ): SavedItem = SavedItem(
     id = id,
     memberId = memberId,
@@ -55,4 +57,5 @@ fun savedItem(
     updatedAt = createdAt,
     deletedAt = deletedAt,
     imageId = imageId,
+    thumbnailKey = thumbnailKey,
 )

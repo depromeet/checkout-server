@@ -148,7 +148,7 @@ class ChatAnswerWritingEvalTest {
         appendLine("- 화면에 나갈 답변: ${if (notFound) "결과 없음 고정 문구, 관련 저장물 없음" else "모델 답변"}")
         if (!notFound) {
             val sources = answer.sources.joinToString(", ") {
-                "${it.savedItemId}(${if (it.cited) "답변에 씀" else "관련자료"})"
+                "${it.savedItemId}(${if (it.cited) "답변에 씀" else "답변에 안 씀"})"
             }
             appendLine("- 관련 저장물 순서: $sources")
         }
