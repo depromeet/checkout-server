@@ -30,11 +30,11 @@ data class MyInfo(
     }
 }
 
-/** 약관 한 종류의 동의 상태(spec be/api-auth.md A-6). [agreedAt] 은 지금 버전에 마지막으로 동의한 시각이다. */
+/** 약관 한 종류의 동의 상태(spec be/api-auth.md A-6). [agreedAt] 은 지금 버전 이상에 마지막으로 동의한 시각이다. */
 data class TermsAgreementStatus(
     val type: TermsType,
     val required: Boolean,
-    val version: String,
+    val version: Int,
     val agreed: Boolean,
     val agreedAt: Instant?,
 )
