@@ -20,6 +20,7 @@ import com.depromeet.checkout.core.member.SignUpResult
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.currentVersions
 import com.depromeet.checkout.core.member.signedUpMember
 import com.depromeet.checkout.core.metric.BehaviorEvent
 import com.depromeet.checkout.core.metric.BehaviorEventName
@@ -228,7 +229,8 @@ class AuthServiceTest {
     fun `동의하지 않은 필수 약관이 빠져 있으면 거절하고 아무것도 기록하지 않는다`() {
         val memberId = signedUpMemberId()
 
-        val error = assertFailsWith<AppException> { termsService.agreeToTerms(memberId, setOf(TermsType.SERVICE)) }
+        val error =
+            assertFailsWith<AppException> { termsService.agreeToTerms(memberId, currentVersions(TermsType.SERVICE)) }
 
         assertEquals(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, error.errorCode)
         assertEquals("memberId=$memberId, missing=PRIVACY,AI_TRANSFER", error.detail)
@@ -242,7 +244,7 @@ class AuthServiceTest {
         val memberId = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("first", REDIRECT_URI)).memberId
 
         val error = assertFailsWith<AppException> {
-            termsService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+            termsService.agreeToTerms(memberId, currentVersions(TermsType.SERVICE, TermsType.PRIVACY))
         }
         val result = authService.login(AuthProvider.KAKAO, OAuthAuthorization.Web("second", REDIRECT_URI))
 
@@ -271,7 +273,7 @@ class AuthServiceTest {
 
         termsService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
         val error = assertFailsWith<AppException> {
-            termsService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+            termsService.agreeToTerms(memberId, currentVersions(TermsType.SERVICE, TermsType.PRIVACY))
         }
 
         assertEquals(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, error.errorCode)
@@ -339,7 +341,7 @@ class AuthServiceTest {
         termsService.agreeToTerms(memberId, ALL_TERMS)
         memberRepository.appendTermsAgreements(
             memberId,
-            listOf(TermsAgreement(TermsType.PRIVACY, "1", TermsAction.WITHDRAWN, NOW)),
+            listOf(TermsAgreement(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, TermsAction.WITHDRAWN, NOW)),
             NOW,
         )
 
@@ -410,7 +412,7 @@ class AuthServiceTest {
         termsService.agreeToTerms(memberId, ALL_TERMS)
         termsService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
 
-        termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
+        termsService.agreeToTerms(memberId, currentVersions(TermsType.AI_TRANSFER))
 
         assertEquals(TermsAction.AGREED, termsAgreements(memberId).last().action)
         assertTrue(consentService.isAiTransferAllowed(memberId))
@@ -638,6 +640,6 @@ class AuthServiceTest {
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")
         private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
-        private val ALL_TERMS = TermsType.entries.toSet()
+        private val ALL_TERMS = currentVersions(*TermsType.entries.toTypedArray())
     }
 }

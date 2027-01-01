@@ -72,6 +72,12 @@ interface ProcessingJobRepository {
     fun findActive(savedItemId: Long): List<ProcessingJob>
 
     /**
+     * [memberId] 의 지우지 않은 저장물에서 진행 상태나 카테고리가 저장된 값과 다르게 보일 수 있는 작업(컬렉션 카드 · 현황).
+     * 진행 중(PENDING·QUEUED·RUNNING)인 모든 작업과, 가장 최근 정리(ANALYZE) 작업이 실패한 자동 분류(재분류 · 메모 자동 분류)인 것이다.
+     */
+    fun findUnsettledByMember(memberId: Long): List<ProcessingJob>
+
+    /**
      * 정리 5분 마감 후보([com.depromeet.checkout.core.item.ProcessingDeadline]). [requestedUntil] 까지(같은 시각 포함) 요청한 진행 중인 작업이 있는 저장물.
      * 처음 정리 · 다시 정리 작업과 벡터 작업(사유를 가리지 않는다. 다시 정리를 마무리하는 메모 벡터가 있다)만 본다. 오래된 요청 순서로 [limit] 개까지.
      * 요청 시각은 그 작업을 만든 때다. 다만 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때(없으면 벡터 작업을

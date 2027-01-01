@@ -12,6 +12,8 @@ import com.depromeet.checkout.core.image.ImageStorage
 import com.depromeet.checkout.core.image.ImageUpload
 import com.depromeet.checkout.core.image.ImageUploadMemory
 import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.link.RegistrableDomains
@@ -25,6 +27,8 @@ import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.EntryPath
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -115,36 +119,25 @@ class ItemService(
             ?: throw AppException(ItemError.ITEM_IMAGE_NOT_FOUND, "memberId=$memberId, imageId=$id")
         return ImageSaveResult(
             alreadySaved = outcome.alreadySaved,
-            card = card,
+            card = card.withProgress(collectionProgress(memberId)),
             limit = ItemDailyLimit(outcome.used, limitSettings.imageWeekly, KoreanWeek.nextStart(now)),
         )
     }
 
     /**
-     * 정리 예약 작업. 지운 저장물의 이미지와 업로드만 하고 저장하지 않은 이미지를 지운다. 지운 수를 돌려준다. 실패한 것은 다음에 다시 한다.
+     * 정리 예약 작업. 지운 저장물의 이미지 · 썸네일과 업로드만 하고 저장하지 않은 이미지를 지운다. 지운 수를 돌려준다. 실패한 것은 다음에 다시 한다.
      * 여기서도 못 지우면 개인 사진이 남으므로 ERROR 다. 저장소가 멈췄으면 남은 것도 실패하므로 [IMAGE_REMOVE_MAX_FAILURES] 번 실패하면 그만한다.
      */
     fun removeImages(): Int {
         val uploadedBefore = clock.instant().minus(ItemImage.REMOVE_UNSAVED_AFTER)
-        var removed = 0
-        var failed = 0
-        var lastFailure: Exception? = null
-        do {
-            val images = savedItemRepository.findRemovableImages(uploadedBefore, IMAGE_REMOVE_BATCH_SIZE)
-            for (image in images) {
-                try {
-                    removeImage(image)
-                    removed++
-                } catch (e: Exception) {
-                    lastFailure = e
-                    if (++failed == IMAGE_REMOVE_MAX_FAILURES) break
-                }
-            }
-        } while (images.size == IMAGE_REMOVE_BATCH_SIZE && failed < IMAGE_REMOVE_MAX_FAILURES)
-        lastFailure?.let {
+        val failures = mutableListOf<Exception>()
+        val removed =
+            removeEach(failures, { savedItemRepository.findRemovableImages(uploadedBefore, it) }, ::removeImage) +
+                removeEach(failures, savedItemRepository::findRemovableThumbnails, ::removeThumbnail)
+        failures.lastOrNull()?.let {
             log.error(
                 "쓰지 않는 이미지를 지우지 못했다: count={}, cause={}, detail={}",
-                failed,
+                failures.size,
                 causeName(it),
                 (it as? AppException)?.detail,
                 it.withoutForeignMessages(),
@@ -153,20 +146,49 @@ class ItemService(
         return removed
     }
 
-    /** 저장물을 지울 때 파일도 지운다. 실패해도 정리 예약 작업이 다시 지우므로 삭제는 성공이다. */
-    private fun removeImageOrLeave(image: ItemImage) {
+    /** [find] 가 주는 것을 다 지울 때까지 이어서 지운다. 실패는 [failures] 에 더하고, 앞선 실패까지 합쳐 상한에 이르면 멈춘다. */
+    private fun <T> removeEach(
+        failures: MutableList<Exception>,
+        find: (limit: Int) -> List<T>,
+        remove: (T) -> Unit,
+    ): Int {
+        var removed = 0
+        while (failures.size < IMAGE_REMOVE_MAX_FAILURES) {
+            val targets = find(IMAGE_REMOVE_BATCH_SIZE)
+            for (target in targets) {
+                try {
+                    remove(target)
+                    removed++
+                } catch (e: Exception) {
+                    failures += e
+                    if (failures.size == IMAGE_REMOVE_MAX_FAILURES) break
+                }
+            }
+            if (targets.size < IMAGE_REMOVE_BATCH_SIZE) break
+        }
+        return removed
+    }
+
+    /** 저장물을 지울 때 파일도 지운다. 실패해도 정리 예약 작업이 다시 지우므로 삭제는 성공이다. [idName] · [id] 는 로그에 남길 번호다. */
+    private fun removeOrLeave(idName: String, id: Any, remove: () -> Unit) {
         try {
-            removeImage(image)
+            remove()
         } catch (e: AppException) {
             log.warn(
-                "이미지를 지우지 못해 정리 예약 작업에 맡긴다: imageId={}, cause={}, detail={}",
-                image.id,
+                "이미지를 지우지 못해 정리 예약 작업에 맡긴다: {}={}, cause={}, detail={}",
+                idName,
+                id,
                 causeName(e),
                 e.detail,
             )
         } catch (e: Exception) {
-            log.error("이미지를 지우지 못해 정리 예약 작업에 맡긴다: imageId={}", image.id, e.withoutForeignMessages())
+            log.error("이미지를 지우지 못해 정리 예약 작업에 맡긴다: {}={}", idName, id, e.withoutForeignMessages())
         }
+    }
+
+    private fun removeThumbnail(thumbnail: ItemThumbnail) {
+        imageStorage.delete(thumbnail.key)
+        savedItemRepository.clearThumbnailKey(thumbnail.savedItemId)
     }
 
     private fun removeImage(image: ItemImage) {
@@ -181,11 +203,15 @@ class ItemService(
         savedItemRepository.findImageKeys(ids).mapValues { (_, key) -> imageStorage.viewUrl(key) }
     }
 
-    /** 이미지 카드에 주소를 채운다. 읽는 사이 지운 이미지의 카드는 뺀다. */
+    /** 이미지 카드와 복사해 둔 썸네일이 있는 카드에 주소를 채운다. 읽는 사이 지운 이미지의 카드는 뺀다. */
     private fun withImageUrls(cards: List<ItemCard>): List<ItemCard> {
         val urls = imageUrls(cards.mapNotNull { it.imageId })
         return cards.mapNotNull { card ->
-            if (card.imageId == null) card else urls[card.imageId]?.let { card.withImageUrl(it) }
+            when {
+                card.imageId != null -> urls[card.imageId]?.let { card.withImageUrl(it) }
+                card.thumbnailKey != null -> card.copy(thumbnailUrl = imageStorage.viewUrl(card.thumbnailKey))
+                else -> card
+            }
         }
     }
 
@@ -263,27 +289,111 @@ class ItemService(
         }
     }
 
-    /** S-1 현황 카드. */
-    fun summary(memberId: Long): ItemCollectionSummary {
-        val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE)
+    /**
+     * S-1 현황 카드. [includeUnfinished] 면 정리가 끝나지 않은 저장물도 함께 센다.
+     *
+     * 모든 값은 같은 시점의 것이어야 한다. 저장물과 처리 작업은 저장소가 달라 한 저장소의 트랜잭션으로 묶을 수 없어 여기서 묶는다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun summary(memberId: Long, includeUnfinished: Boolean = false): ItemCollectionSummary {
+        val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE, includeUnfinished)
+        val unsettled = unsettledItems(memberId)
+        val progress = collectionProgress(unsettled, memberId)
         return summary.copy(
-            recent = withImageUrls(summary.recent).map { it.withPlatformName(domains) },
+            recent = withImageUrls(summary.recent).map { it.withPlatformName(domains).withProgress(progress) },
             unconfirmedThumbnailUrl = summary.unconfirmedThumbnailImageId
                 ?.let { imageUrls(listOf(it))[it] }
+                ?: summary.unconfirmedThumbnailKey?.let(imageStorage::viewUrl)
                 ?: summary.unconfirmedThumbnailUrl,
+            inProgressCount = summary.inProgressCount + progress.count,
+            categories = categorySummaries(
+                memberId,
+                fallenToEtc = unsettled.keys.filter { it.id in progress.fallenToEtc },
+                includeUnfinished,
+            ),
         )
     }
 
-    /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. */
-    fun list(memberId: Long, filter: ItemFilter, cursor: String?, size: Int): ItemCardPage {
+    /** 카테고리마다 개수와 썸네일. [fallenToEtc] 는 저장된 카테고리 대신 기타로 세고, 컬렉션에 들어갈 때만 센다. */
+    private fun categorySummaries(
+        memberId: Long,
+        fallenToEtc: List<SavedItem>,
+        includeUnfinished: Boolean,
+    ): List<ItemCategorySummary> {
+        val found = savedItemRepository.findCategoryCounts(memberId, except = fallenToEtc.mapNotNull { it.id }.toSet())
+            .associateBy { it.category }
+        val counts = categories().map { category ->
+            val count = found[category] ?: ItemCategoryCount(category, count = 0, latestWithThumbnail = null)
+            if (category == Category.ETC) {
+                count.plus(fallenToEtc.filter { it.isInCollection(includeUnfinished) })
+            } else {
+                count
+            }
+        }
+        val urls = imageUrls(counts.mapNotNull { it.latestWithThumbnail?.imageId })
+        return counts.map { (category, count, latest) ->
+            val thumbnailUrl = latest?.let {
+                urls[it.imageId] ?: it.shownThumbnailKey?.let(imageStorage::viewUrl) ?: it.ogImageUrl
+            }
+            ItemCategorySummary(category, count, thumbnailUrl)
+        }
+    }
+
+    /** 작업 때문에 저장된 값과 다르게 보일 수 있는 지우지 않은 내 저장물과 그 작업. */
+    private fun unsettledItems(memberId: Long): Map<SavedItem, List<ProcessingJob>> {
+        val jobs = jobRepository.findUnsettledByMember(memberId).groupBy { it.savedItemId }
+        if (jobs.isEmpty()) return emptyMap()
+        return savedItemRepository.findAllMine(memberId, jobs.keys.toList()).associateWith { jobs.getValue(it.id!!) }
+    }
+
+    /** 카드와 현황의 분류 중 · 다시 정리 중 · 기타로 볼 저장물. 상세(S-3)와 같은 판정([ReclassifyProgress], [RetryProgress])을 쓴다. */
+    private fun collectionProgress(
+        unsettled: Map<SavedItem, List<ProcessingJob>>,
+        memberId: Long,
+    ): ItemCollectionProgress {
+        val now = clock.instant()
+        val member = if (unsettled.isEmpty()) null else memberRepository.findById(memberId)
+        // 진행 중인 정리 작업은 저장물마다 하나이고, 있으면 그것이 가장 최근 정리 작업이다.
+        val reclassify = unsettled.entries.associate { (item, jobs) ->
+            val latestAnalyze = jobs.filter { it.jobType == JobType.ANALYZE }.maxByOrNull { it.id!! }
+            item.id!! to ReclassifyProgress.of(item, latestAnalyze, member, now)
+        }
+        return ItemCollectionProgress(
+            classifying = reclassify.filterValues { it.inProgress }.keys,
+            // 다시 정리는 끝날 때까지 진행 중인 작업이 있다. 정리 작업이 끝나는 트랜잭션에서 벡터 작업을 만든다.
+            retrying = unsettled.filter { (item, jobs) ->
+                item.keepsCollectionOnRetry() &&
+                    jobs.any { it.status.isActive } &&
+                    jobRepository.isRetryInProgress(item, deadline, now) { member }
+            }.keys.mapNotNull { it.id }.toSet(),
+            fallenToEtc = unsettled.keys
+                .filter { it.category != Category.ETC && reclassify[it.id]?.result == LastReclassifyResult.ERROR }
+                .mapNotNull { it.id }
+                .toSet(),
+        )
+    }
+
+    private fun collectionProgress(memberId: Long) = collectionProgress(unsettledItems(memberId), memberId)
+
+    /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. [includeUnfinished] 와 읽는 시점은 현황([summary])과 같다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun list(
+        memberId: Long,
+        filter: ItemFilter,
+        cursor: String?,
+        size: Int,
+        includeUnfinished: Boolean = false,
+    ): ItemCardPage {
         if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
-        val after = cursor?.let { ItemCursor.parse(it) }
-        val cards = savedItemRepository.findCards(memberId, filter, after, size + 1)
+        val after = cursor?.let { ItemCursor.parse(it, includeUnfinished) }
+        val cards = savedItemRepository.findCards(memberId, filter, after, size + 1, includeUnfinished)
         val page = cards.take(size)
+        val progress = collectionProgress(memberId)
         return ItemCardPage(
-            count = if (after == null) savedItemRepository.countCards(memberId, filter) else null,
-            items = withImageUrls(page).map { it.withPlatformName(domains) },
-            nextCursor = if (cards.size > size) page.last().let { ItemCursor(it.savedAt, it.itemId) } else null,
+            count = if (after == null) savedItemRepository.countCards(memberId, filter, includeUnfinished) else null,
+            items = withImageUrls(page).map { it.withPlatformName(domains).withProgress(progress) },
+            nextCursor = page.lastOrNull()?.takeIf { cards.size > size }
+                ?.let { ItemCursor(it.savedAt, it.itemId, includeUnfinished) },
         )
     }
 
@@ -323,6 +433,7 @@ class ItemService(
             // 위에서 읽은 가장 최근 정리 작업은 쓰지 않는다. 다시 정리 판정은 재료를 정해진 순서로 다시 읽는다([isRetryInProgress]).
             retryInProgress = keepsCollection && jobRepository.isRetryInProgress(item, deadline, now) { member },
             imageUrl = imageUrl,
+            thumbnailUrl = item.shownThumbnailKey?.let(imageStorage::viewUrl),
         )
     }
 
@@ -370,7 +481,7 @@ class ItemService(
 
     /**
      * S-10 저장물 삭제. 행은 남기고 삭제 시각만 채운다. 정리 중이어도 지우고, 동의를 철회해도 지운다(외부 AI 로 보내지 않음).
-     * 이미지면 파일도 바로 지운다. 파일을 지우지 못해도 삭제는 성공이고 정리 예약 작업([removeImages])이 다시 지운다.
+     * 담은 이미지와 복사해 둔 썸네일 파일도 바로 지운다. 파일을 지우지 못해도 삭제는 성공이고 정리 예약 작업([removeImages])이 다시 지운다.
      * 이미 지운 내 저장물이면 아무것도 하지 않는다. 진행 중인 처리 작업을 끝내는 일은 워커(E4-6)가 한다.
      */
     fun delete(memberId: Long, itemId: Long) {
@@ -378,8 +489,10 @@ class ItemService(
         if (!item.isAlive()) return
         // 0 이면 그 사이 다른 요청이 먼저 지웠다. 결과는 같다.
         savedItemRepository.delete(itemId, clock.instant())
-        val imageId = item.imageId ?: return
-        savedItemRepository.findImage(imageId)?.let { removeImageOrLeave(it) }
+        item.imageId?.let(savedItemRepository::findImage)?.let { removeOrLeave("imageId", it.id) { removeImage(it) } }
+        // 정리 작업이 그사이 썸네일을 적었을 수 있어 지운 뒤에 다시 읽는다.
+        savedItemRepository.findById(itemId)?.thumbnailKey
+            ?.let { removeOrLeave("savedItemId", itemId) { removeThumbnail(ItemThumbnail(itemId, it)) } }
     }
 
     /**
@@ -403,7 +516,8 @@ class ItemService(
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
-    // 트랜잭션을 걸지 않는다. 확인 · 북마크는 저장소 UPDATE 한 번이고, 기록이 실패해도 확인을 되돌리지 않는다.
+    // 트랜잭션을 걸지 않는다. 확인 · 북마크 · 본 횟수는 저마다 저장소 UPDATE 한 번이고,
+    // 본 횟수를 세지 못하거나 기록이 실패해도 확인을 되돌리지 않는다.
 
     /**
      * S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다.
@@ -412,6 +526,8 @@ class ItemService(
     fun open(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
         savedItemRepository.getMine(memberId, itemId)
         savedItemRepository.confirm(itemId, clock.instant())
+        // 상세 안에서 연 원문은 상세를 열 때 이미 셌다.
+        if (entryPath == EntryPath.CHAT) savedItemRepository.addView(itemId, clock.instant())
         recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS, messageId)
     }
 
@@ -428,13 +544,16 @@ class ItemService(
     }
 
     /**
-     * S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 이미지는 열 원문이 없어 상세를 열면 확인으로 바꾼다. 링크는 바꾸지 않는다.
+     * S-11 조회 기록. 들어온 곳과 상관없이 본 횟수를 센다([SavedItemRepository.addView]).
+     * 조회 기록은 부를 때마다 남기고, 들어온 곳이 모르는 값이거나 여기에 맞지 않는 값이면 남기지 않는다.
+     * 이미지는 열 원문이 없어 상세를 열면 확인으로 바꾼다. 링크는 바꾸지 않는다.
      * 채팅에서 여는 것([EntryPath.CHAT], [messageId])은 이미지만 받는다. 링크는 채팅에서 원문(S-4)이 열린다.
      */
     fun view(memberId: Long, itemId: Long, entryPath: EntryPath?, messageId: Long? = null) {
         val item = savedItemRepository.getMine(memberId, itemId)
         val isImage = item.itemType == ItemType.IMAGE
         if (isImage) savedItemRepository.confirm(itemId, clock.instant())
+        savedItemRepository.addView(itemId, clock.instant())
         val accepted = if (isImage) VIEW_ENTRY_PATHS + EntryPath.CHAT else VIEW_ENTRY_PATHS
         recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, accepted, messageId)
     }
@@ -572,10 +691,11 @@ class ItemService(
 
     /**
      * 탈퇴한 회원의 보관 기간이 끝나면 이미지, 저장물, 처리 작업을 모두 없앤다(PRD COMMON-04).
-     * 이미지 파일을 먼저 지운다. 실패하면 예외를 그대로 던져 저장물을 남기고, 다음 날 다시 지운다.
+     * 이미지 · 썸네일 파일을 먼저 지운다. 실패하면 예외를 그대로 던져 저장물을 남기고, 다음 날 다시 지운다.
      */
     override fun onMemberRetentionExpired(memberId: Long) {
         savedItemRepository.findImagesOf(memberId).forEach { removeImage(it) }
+        savedItemRepository.findThumbnailsOf(memberId).forEach { removeThumbnail(it) }
         writeService.purge(memberId)
     }
 

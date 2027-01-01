@@ -35,6 +35,9 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     updatedAt = updatedAt,
     deletedAt = deletedAt,
     imageId = imageId,
+    thumbnailKey = thumbnailKey?.let(::ImageKey),
+    viewCount = viewCount,
+    lastViewedAt = lastViewedAt,
     saveRoute = saveRoute,
     importSource = importSource,
 )
