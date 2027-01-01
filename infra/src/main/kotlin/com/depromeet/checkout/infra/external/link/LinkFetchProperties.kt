@@ -14,7 +14,7 @@ data class LinkFetchProperties(
     val userAgent: String = "TeamOneLinkBot/0.1",
     val connectTimeout: Duration = Duration.ofSeconds(3),
     val readTimeout: Duration = Duration.ofSeconds(10),
-    /** 한 링크에 쓰는 전체 시간(robots.txt, 리다이렉트, 연결 풀 대기 포함). LLM 타임아웃과 합쳐도 작업 가시성 제한보다 짧게 둔다. */
+    /** 한 링크에 쓰는 전체 시간(robots.txt, 리다이렉트, 연결 풀 대기 포함). 인스타그램 대표 이미지를 받을 때도 따로 이만큼 쓴다. */
     val totalTimeout: Duration = Duration.ofSeconds(20),
     /** 웹 페이지 연결 풀 크기. 동시에 수집하는 링크 수는 워커 동시성을 넘지 않아 같은 값을 쓴다. */
     val maxConnections: Int = 4,

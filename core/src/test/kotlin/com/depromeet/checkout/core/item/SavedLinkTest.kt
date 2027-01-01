@@ -156,7 +156,7 @@ class SavedLinkTest {
         )
         assertEquals(
             Platform.OTHER to CollectLevel.LINK_MEMO,
-            SavedLink.of("https://www.instagram.com/p/1").let {
+            SavedLink.of("https://www.instagram.com/someone/").let {
                 it.platform to
                     it.collectLevel
             },
@@ -175,6 +175,37 @@ class SavedLinkTest {
                     it.collectLevel
             },
         )
+    }
+
+    @Test
+    fun `인스타그램 게시물 · 릴스는 원문을 받아 정리한다`() {
+        val post = SavedLink.of("https://www.instagram.com/p/DXtnrWFEt1z/")
+        val reel = SavedLink.of("https://www.instagram.com/reel/DXtnrWFEt1z/")
+
+        assertEquals(
+            List(2) { Platform.OTHER to CollectLevel.AUTO },
+            listOf(post, reel).map {
+                it.platform to
+                    it.collectLevel
+            },
+        )
+        assertNull(post.title)
+    }
+
+    @Test
+    fun `같은 인스타그램 게시물의 주소는 모양이 달라도 같은 링크다`() {
+        val post = "https://www.instagram.com/p/DXtnrWFEt1z/"
+
+        assertEquals("https://instagram.com/p/DXtnrWFEt1z", normalized(post))
+        assertSameLink(post, "https://www.instagram.com/reel/DXtnrWFEt1z/")
+        assertSameLink(post, "https://www.instagram.com/reels/DXtnrWFEt1z")
+        assertSameLink(post, "https://www.instagram.com/p/DXtnrWFEt1z/?img_index=3&igsh=abc")
+        assertSameLink(post, "https://www.instagram.com/someone/p/DXtnrWFEt1z/")
+    }
+
+    @Test
+    fun `게시물 코드의 대소문자가 다르면 다른 링크다`() {
+        assertDifferentLink("https://www.instagram.com/p/DXtnrWFEt1z/", "https://www.instagram.com/p/dxtnrwfet1z/")
     }
 
     @Test

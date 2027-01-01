@@ -195,6 +195,35 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("now") now: Instant,
     ): Int
 
+    // 썸네일 파일 이름은 그 컬럼만 바꾼다. version 을 올리면 같은 작업이 이어서 하는 결과 저장이 어긋난다.
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.thumbnailKey = :key
+        where e.id = :id and e.deletedAt is null and e.thumbnailKey is null
+        """,
+    )
+    fun updateThumbnailKeyIfAbsent(@Param("id") id: Long, @Param("key") key: String): Int
+
+    @Query("select e.thumbnailKey from SavedItemJpaEntity e where e.id = :id and e.deletedAt is null")
+    fun findAliveThumbnailKey(@Param("id") id: Long): String?
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update SavedItemJpaEntity e set e.thumbnailKey = null where e.id = :id")
+    fun clearThumbnailKey(@Param("id") id: Long): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update SavedItemJpaEntity e set e.thumbnailKey = :key where e.id = :id and e.deletedAt is not null")
+    fun updateDeletedThumbnailKey(@Param("id") id: Long, @Param("key") key: String): Int
+
+    @Query(
+        "select e from SavedItemJpaEntity e where e.deletedAt is not null and e.thumbnailKey is not null order by e.id",
+    )
+    fun findDeletedWithThumbnail(limit: Limit): List<SavedItemJpaEntity>
+
+    fun findByMemberIdAndThumbnailKeyIsNotNull(memberId: Long): List<SavedItemJpaEntity>
+
     /** 삭제 시각만 채운다. version · 수정 시각은 그대로 둔다. 이미 지운 행은 바꾸지 않는다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update SavedItemJpaEntity e set e.deletedAt = :now where e.id = :id and e.deletedAt is null")
@@ -431,7 +460,8 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     ): List<Instant>
 
     /**
-     * 썸네일이 있는 미확인 저장물, 최근 것부터. 이미지이거나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. 현황(S-1)은 첫 값만 쓴다.
+     * 썸네일이 있는 미확인 저장물, 최근 것부터. 이미지이거나, 글로 정리했고 복사해 둔 썸네일이 있거나(`SavedItem.shownThumbnailKey`),
+     * 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. 현황(S-1)은 첫 값만 쓴다.
      * 최근순으로 읽다가 조건에 맞는 첫 행에서 멈춘다.
      */
     @Query(
@@ -439,7 +469,9 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         select e from SavedItemJpaEntity e
         where $IN_COLLECTION
           and e.confirmedAt is null
-          and (e.imageId is not null or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))
+          and (e.imageId is not null
+            or (e.thumbnailKey is not null and e.title is not null)
+            or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))
         order by e.createdAt desc, e.id desc
         """,
     )
@@ -480,7 +512,9 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
             select distinct on (e.category) e.* from saved_item e
             where e.member_id = :memberId and e.deleted_at is null
               and e.category is not null and e.process_status in (:collected) and e.id not in (:excluded)
-              and (e.image_id is not null or trim(e.og_image_url) <> '')
+              and (e.image_id is not null
+                or (e.thumbnail_key is not null and e.title is not null)
+                or trim(e.og_image_url) <> '')
             order by e.category, e.created_at desc, e.id desc
         """,
         nativeQuery = true,
