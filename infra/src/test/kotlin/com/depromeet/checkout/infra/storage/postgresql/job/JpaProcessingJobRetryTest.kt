@@ -82,6 +82,7 @@ class JpaProcessingJobRetryTest : StorageTest() {
         val expected = listOf(
             create(memoClassified, JobReason.MEMO_CLASSIFY),
             create(item(), JobReason.CATEGORY_CHANGED),
+            create(item(), JobReason.MEMO_WRITTEN),
         ).onEach { failed(it, NOW) }
         failed(create(classifiedAgain, JobReason.CATEGORY_CHANGED), NOW)
         failed(create(classifiedAgain, JobReason.RETRY), NOW)
@@ -156,6 +157,7 @@ class JpaProcessingJobRetryTest : StorageTest() {
         val reclassified = item()
         failed(create(memoClassified, JobReason.INITIAL), EARLIER)
         failed(create(memoClassified, JobReason.MEMO_CLASSIFY), NOW)
+        failed(create(memoClassified, JobReason.MEMO_WRITTEN), NOW)
         failed(create(reclassified, JobReason.CATEGORY_CHANGED), NOW)
 
         val failedAt = jobRepository.findLatestLlmLimitFailedAt(listOf(memoClassified, reclassified))

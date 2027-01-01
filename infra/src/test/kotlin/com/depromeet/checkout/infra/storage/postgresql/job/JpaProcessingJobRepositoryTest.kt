@@ -7,7 +7,10 @@ import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
@@ -22,6 +25,30 @@ import kotlin.test.assertTrue
 class JpaProcessingJobRepositoryTest : StorageTest() {
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
+
+    /** 다음 릴리스가 만든 작업이다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["MEMO_WRITTEN", "AUTO_RETRY"])
+    fun `다음 릴리스가 만든 사유의 작업을 읽는다`(reason: String) {
+        val savedItemId = 987_654L
+        jdbcTemplate.update(
+            """
+            insert into processing_job
+                (saved_item_id, job_type, reason, status, attempt_count, status_changed_at, created_at)
+            values (?, 'ANALYZE', ?, 'PENDING', 0, ?, ?)
+            """,
+            savedItemId,
+            reason,
+            Timestamp.from(NOW),
+            Timestamp.from(NOW),
+        )
+
+        val latest = jobRepository.findLatestAnalyze(savedItemId)
+        val stale = jobRepository.findStale(NOW.plusSeconds(1), NOW.plusSeconds(1), 10)
+
+        assertEquals(reason, latest?.reason?.name)
+        assertEquals(listOf(latest?.id), stale.filter { it.savedItemId == savedItemId }.map { it.id })
+    }
 
     @Test
     fun `진행 중인 ANALYZE 작업이 없으면 PENDING 으로 만든다`() {
@@ -320,11 +347,46 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
         val itemId = SAVED_ITEM_ID + 20
         val first = jobRepository.create(analyze(savedItemId = itemId, now = NOW))!!.id!!
         jobRepository.failUnfinished(first, "TEST", null, NOW)
-        jobRepository.create(analyze(JobReason.MEMO_CLASSIFY, savedItemId = itemId, now = NOW.plusSeconds(60)))
+        listOf(JobReason.MEMO_CLASSIFY, JobReason.MEMO_WRITTEN).forEach { reason ->
+            val id = jobRepository.create(analyze(reason, savedItemId = itemId, now = NOW.plusSeconds(60)))!!.id!!
+            jobRepository.failUnfinished(id, "TEST", null, NOW.plusSeconds(60))
+        }
 
         val latest = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
 
         assertEquals(mapOf(itemId to NOW), latest)
+    }
+
+    @Test
+    fun `다시 동의해 벡터 작업만 다시 넣었으면 정리 작업 시각은 그 벡터 작업을 만든 시각이다`() {
+        val itemId = SAVED_ITEM_ID + 22
+        listOf(JobType.ANALYZE to NOW, JobType.EMBED to NOW.plusSeconds(10)).forEach { (type, at) ->
+            val job = jobRepository.create(ProcessingJob.create(itemId, type, JobReason.INITIAL, at))!!
+            jobRepository.complete(job.id!!, jobRepository.start(job.id!!, at, at)!!, at)
+        }
+        val beforeResume = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+        jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.INITIAL, NOW.plusSeconds(60)))
+
+        val resumed = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+
+        assertEquals(mapOf(itemId to NOW), beforeResume)
+        assertEquals(mapOf(itemId to NOW.plusSeconds(60)), resumed)
+    }
+
+    @Test
+    fun `자동으로 한 번 더 하는 정리의 벡터 작업만 다시 넣었어도 정리 작업 시각은 그 벡터 작업을 만든 시각이다`() {
+        val itemId = SAVED_ITEM_ID + 23
+        listOf(JobType.ANALYZE to NOW, JobType.EMBED to NOW.plusSeconds(10)).forEach { (type, at) ->
+            val job = jobRepository.create(ProcessingJob.create(itemId, type, JobReason.AUTO_RETRY, at))!!
+            jobRepository.complete(job.id!!, jobRepository.start(job.id!!, at, at)!!, at)
+        }
+        val beforeResume = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+        jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.AUTO_RETRY, NOW.plusSeconds(60)))
+
+        val resumed = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+
+        assertEquals(mapOf(itemId to NOW), beforeResume)
+        assertEquals(mapOf(itemId to NOW.plusSeconds(60)), resumed)
     }
 
     @Test

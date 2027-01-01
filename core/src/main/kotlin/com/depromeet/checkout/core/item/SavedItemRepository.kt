@@ -61,9 +61,16 @@ interface SavedItemRepository {
 
     /**
      * 화면 처리 상태를 바꾼다. version 은 올리지 않는다. 삭제된 저장물은 바꾸지 않는다. 갱신한 행 수를 돌려준다.
-     * 지금 상태는 검사하지 않는다. 처리 작업 전이(3, 4, 6)가 성공한 뒤에만 부른다.
+     * 지금 상태는 검사하지 않는다. 처리 작업 전이(3, 4, 6)가 성공한 뒤에만 부른다. 정리 실패로 끝낼 때는 [failProcessing] 을 쓴다.
      */
     fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int
+
+    /**
+     * 처음 정리 · 다시 정리를 정리 실패로 끝낸다. 카테고리가 없으면 같은 UPDATE 에서 AI 가 고른 기타로 두고 version 을 올려, 정리 실패인 채로
+     * 컬렉션에 들어가게 한다(PRD PROCESS-02). 카테고리가 있으면 카테고리 · version 은 그대로다. 메모는 바꾸지 않는다.
+     * 삭제된 저장물은 바꾸지 않는다. 갱신한 행 수를 돌려준다.
+     */
+    fun failProcessing(id: Long, reason: ItemFailReason, now: Instant): Int
 
     /** 주제어를 [keywords] 로 바꾼다. 중복은 앞의 것만 남기고, 순서는 목록 순서다. */
     fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword>
@@ -76,7 +83,7 @@ interface SavedItemRepository {
      */
     fun saveEmbedding(embedding: SavedItemEmbedding): Boolean
 
-    /** 저장물 하나의 임베딩. main 코드에서는 부르지 않고 테스트가 저장된 임베딩을 확인할 때만 쓴다. */
+    /** 저장물 하나의 임베딩. 없으면 null 이다. */
     fun findEmbedding(savedItemId: Long): SavedItemEmbedding?
 
     /**
@@ -104,22 +111,55 @@ interface SavedItemRepository {
         includeUnfinished: Boolean = false,
     ): ItemCollectionSummary
 
-    /** [after] 보다 뒤(오래된 것)의 카드를 [limit] 개까지. [after] 가 null 이면 처음부터. */
+    /**
+     * [filter] 와 [condition] 을 모두 만족하는 카드를 [after] 보다 뒤(오래된 것)부터 [limit] 개까지. [after] 가 null 이면 처음부터.
+     * 카테고리로 거를 때 [fallenToEtc]([ItemCollectionProgress.fallenToEtc])는 저장된 카테고리 대신 기타로 본다. 카드의 카테고리는 저장된 값 그대로 준다.
+     */
     fun findCards(
         memberId: Long,
         filter: ItemFilter,
         after: ItemCursor?,
         limit: Int,
-        includeUnfinished: Boolean = false,
+        condition: ItemListCondition = ItemListCondition(),
+        fallenToEtc: Set<Long> = emptySet(),
     ): List<ItemCard>
 
-    fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean = false): Long
+    /** [findCards] 와 같은 기준의 전체 개수. */
+    fun countCards(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition = ItemListCondition(),
+        fallenToEtc: Set<Long> = emptySet(),
+    ): Long
 
     /**
      * 카테고리별 개수와 썸네일이 있는 가장 최근 저장물(S-1). 카테고리가 있고 정리가 끝났거나 실패한 것만 세고 [except] 는 뺀다.
      * 없는 카테고리는 빠진다. 순서는 정하지 않는다.
      */
     fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount>
+
+    /** [since] 이후(같은 시각 포함)에 저장한 것만 센 카테고리별 개수(S-15). 세는 기준은 [findCategoryCounts] 와 같다. 없는 카테고리는 빠진다. */
+    fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long>
+
+    /**
+     * [countByCategorySince] 가 [category] 로 센 저장물 중 썸네일이 있는([SavedItem.hasThumbnail]) 것을 저장한 시각, ID 내림차순으로
+     * [limit] 개까지(S-15).
+     */
+    fun findRecentWithThumbnail(
+        memberId: Long,
+        category: Category,
+        since: Instant,
+        except: Set<Long>,
+        limit: Int,
+    ): List<SavedItem>
+
+    // 아래 둘은 확인이 필요한 정보([SavedItem.attentionGroup])인, 지우지 않은 [memberId] 의 저장물만 본다.
+
+    /** [group] 에 드는 저장물을 저장한 시각, ID 내림차순으로 [after] 보다 뒤(오래된 것)부터 [limit] 개까지. [after] 가 null 이면 처음부터. */
+    fun findAttentionItems(memberId: Long, group: AttentionGroup, after: ItemCursor?, limit: Int): List<SavedItem>
+
+    /** 묶음마다의 개수. [findAttentionItems] 와 같은 기준이다. 두 개수는 한 시점(같은 스냅샷)에서 센다. */
+    fun countAttention(memberId: Long): ItemAttentionCounts
 
     /**
      * 저장물을 지운다(소프트 딜리트). 삭제 시각만 채우고 version 은 올리지 않는다. 행은 남긴다.
@@ -139,6 +179,12 @@ interface SavedItemRepository {
 
     /** 북마크를 끈다. */
     fun unbookmark(id: Long): Int
+
+    /**
+     * 본 횟수를 1 올리고 마지막으로 센 시각을 [now] 로 바꾼다. 마지막으로 센 지 [SavedItem.VIEW_COUNT_INTERVAL] 이 지나지 않았으면 세지 않는다.
+     * 확인 · 북마크처럼 version · 수정 시각은 그대로 두고, 지운 저장물은 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
+     */
+    fun addView(id: Long, now: Instant): Int
 
     /**
      * 사용자가 메모를 쓰고 고치고 지운다(S-6). 처리 상태가 DONE·FAILED 이고 삭제되지 않았고 지금 메모와 다를 때만 바꾼다.
@@ -176,10 +222,22 @@ interface SavedItemRepository {
     fun findProcessingIds(limit: Int): List<Long>
 
     /**
-     * 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물을 정리 실패(일시적 오류)로 바꾼다. 카테고리 · version 은 그대로다.
+     * 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물을 정리 실패(일시적 오류)로 바꾼다. 카테고리는 [failProcessing] 과 같게 둔다.
      * 그사이 정리 완료가 됐으면 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
      */
     fun failByDeadline(id: Long, now: Instant): Int
+
+    // 아래 둘은 멈춘 저장물을 다시 챙기는 예약 작업의 후보다. 회원을 가리지 않는다. 지우지 않은 저장물을 ID 순서로 [afterId] 보다 큰 것부터
+    // [limit] 개까지 준다. 다시 챙기지 않을 저장물이 앞을 채워도 뒤의 것까지 이어서 읽게 하려고 ID 로 끊는다.
+
+    /** 정리 전(PENDING) 저장물. 정리 작업이 진행 중인지는 보지 않는다. */
+    fun findPendingIdsAfter(afterId: Long, limit: Int): List<Long>
+
+    /**
+     * 정리가 끝난 저장물 중 벡터로 만들 내용([SavedItem.hasEmbeddingContent])이 있는데 벡터가 없거나, 벡터를 만든 version 이 지금보다 낮은 것.
+     * 넓게 고른 후보다. 카테고리만 바뀐 것도 들어 있어, 정말 다시 만들지는 부르는 쪽이 정한다([EmbeddingRecreation]).
+     */
+    fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long>
 
     // 아래는 올린 이미지(I-10 · I-11)다. 담은 뒤에는 저장물이 [SavedItem.imageId] 로 가리킨다.
 
@@ -205,10 +263,30 @@ interface SavedItemRepository {
     /** 이미지 기록을 지운다. 파일을 먼저 지우고 부른다. 없으면 아무것도 하지 않는다. */
     fun deleteImage(id: UUID)
 
-    // 아래 셋은 탈퇴한 회원의 보관 기간이 끝나 데이터를 지울 때만 부른다.
+    // 아래는 원문의 대표 이미지를 복사한 썸네일 파일이다. 처리 상태 · version · 수정 시각은 바꾸지 않는다.
+
+    /**
+     * 썸네일 파일 이름을 적고 저장물이 쓰는 이름을 돌려준다. 이미 있으면 [key] 대신 있던 이름이다. 다시 실행한 작업이 같은 파일에 덮어쓰게 해
+     * 아무도 모르는 파일을 남기지 않는다. 지운 저장물이면 적지 않고 null 이다.
+     */
+    fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey?
+
+    /** 썸네일 파일 이름을 비운다. 지운 저장물도 비운다. */
+    fun clearThumbnailKey(id: Long)
+
+    /** 지운 저장물에 지우지 못한 파일 이름을 다시 적어 [findRemovableThumbnails] 가 찾게 한다. 지우지 않은 저장물은 바꾸지 않는다. */
+    fun restoreRemovableThumbnailKey(id: Long, key: ImageKey)
+
+    /** 지운 저장물에 남은 썸네일. ID 순서로 [limit] 개까지. */
+    fun findRemovableThumbnails(limit: Int): List<ItemThumbnail>
+
+    // 아래 넷은 탈퇴한 회원의 보관 기간이 끝나 데이터를 지울 때만 부른다.
 
     /** [memberId] 가 올린 모든 이미지. 업로드만 하고 저장하지 않은 것도 들어 있다. */
     fun findImagesOf(memberId: Long): List<ItemImage>
+
+    /** [memberId] 의 모든 썸네일. 지운 저장물의 것도 들어 있다. */
+    fun findThumbnailsOf(memberId: Long): List<ItemThumbnail>
 
     /** [memberId] 의 모든 저장물 ID. 지운 것도 들어 있다. */
     fun findIdsIncludingDeleted(memberId: Long): List<Long>

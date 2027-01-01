@@ -19,11 +19,49 @@ class ItemCursorTest {
 
     @Test
     fun `정리가 끝나지 않은 저장물까지 본 목록의 커서는 같은 조건으로만 읽힌다`() {
-        val cursor = ItemCursor(SAVED_AT, 55, includeUnfinished = true)
+        val cursor = ItemCursor(SAVED_AT, 55, ItemListCondition(includeUnfinished = true))
 
-        assertEquals(cursor, ItemCursor.parse(cursor.encode(), includeUnfinished = true))
-        assertInvalid { ItemCursor.parse(cursor.encode(), includeUnfinished = false) }
-        assertInvalid { ItemCursor.parse(ItemCursor(SAVED_AT, 55).encode(), includeUnfinished = true) }
+        assertEquals(cursor, ItemCursor.parse(cursor.encode(), ItemListCondition(includeUnfinished = true)))
+        assertInvalid { ItemCursor.parse(cursor.encode(), ItemListCondition(includeUnfinished = false)) }
+        assertInvalid {
+            ItemCursor.parse(ItemCursor(SAVED_AT, 55).encode(), ItemListCondition(includeUnfinished = true))
+        }
+    }
+
+    @Test
+    fun `조건이 있는 커서는 모든 조건이 같을 때만 읽힌다`() {
+        val conditions = listOf(false, true).flatMap { includeUnfinished ->
+            listOf(null, Category.PLACE, Category.DESIGN).flatMap { category ->
+                (listOf(null) + ItemType.entries).flatMap { itemType ->
+                    listOf(null, false, true).map { ItemListCondition(includeUnfinished, category, itemType, it) }
+                }
+            }
+        }
+
+        for (given in conditions) {
+            val cursor = ItemCursor(SAVED_AT, 55, given)
+            assertEquals(cursor, ItemCursor.parse(cursor.encode(), given))
+            (conditions - given).forEach { other -> assertInvalid { ItemCursor.parse(cursor.encode(), other) } }
+        }
+    }
+
+    @Test
+    fun `새 조건 없이 정리가 끝나지 않은 저장물까지 본 커서는 지금까지 준 모양 그대로다`() {
+        val before = base64("2026-12-12T03:00:00.123456Z|55|includeUnfinished")
+        val condition = ItemListCondition(includeUnfinished = true)
+
+        assertEquals(before, ItemCursor(SAVED_AT, 55, condition).encode())
+        assertEquals(ItemCursor(SAVED_AT, 55, condition), ItemCursor.parse(before, condition))
+    }
+
+    @Test
+    fun `조건 값이 모르는 값인 커서는 INVALID_INPUT 이다`() {
+        listOf("category=UNKNOWN", "itemType=VIDEO", "confirmed=maybe", "category=PLACE|other=1").forEach {
+            val encoded = base64("2026-12-12T03:00:00.123456Z|55|$it")
+
+            assertInvalid { ItemCursor.parse(encoded) }
+            assertInvalid { ItemCursor.parse(encoded, ItemListCondition(category = Category.PLACE)) }
+        }
     }
 
     @Test
@@ -39,8 +77,8 @@ class ItemCursorTest {
         listOf("", "true", "includeUnfinished|includeUnfinished").forEach { condition ->
             val encoded = base64("2026-12-12T03:00:00.123456Z|55|$condition")
 
-            assertInvalid { ItemCursor.parse(encoded, includeUnfinished = false) }
-            assertInvalid { ItemCursor.parse(encoded, includeUnfinished = true) }
+            assertInvalid { ItemCursor.parse(encoded, ItemListCondition(includeUnfinished = false)) }
+            assertInvalid { ItemCursor.parse(encoded, ItemListCondition(includeUnfinished = true)) }
         }
     }
 

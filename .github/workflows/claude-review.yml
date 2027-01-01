@@ -156,7 +156,7 @@ jobs:
           path: ${{ runner.temp }}/input
 
       # 기본 브랜치(main)를 받는다. 리뷰 지시문, 레포 규칙, 스크립트는 여기 것을 쓴다.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -167,7 +167,7 @@ jobs:
           NUMBER: ${{ needs.target.outputs.number }}
         run: git fetch --no-tags origin "+refs/pull/$NUMBER/head:refs/remotes/pr/head"
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -176,7 +176,7 @@ jobs:
 
       # 토큰은 리뷰 직전에 받는다. 파일에만 쓰고 로그에는 가린다. 서명이 없는 claim 일부는 rule 확인용으로 남긴다.
       - name: OIDC 토큰
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
@@ -217,7 +217,7 @@ jobs:
       # 첫 토큰은 리뷰가 끝나면 지웠고, 교환한 Anthropic 토큰은 10분짜리라 새로 받는다.
       - name: OIDC 토큰 (다시 리뷰)
         if: steps.recheck.outputs.changed == 'true'
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');

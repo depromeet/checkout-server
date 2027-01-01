@@ -3,7 +3,6 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.LinkSites
-import com.depromeet.checkout.core.link.LinkSites.isUnder
 import com.depromeet.checkout.core.link.LinkUrl
 import com.depromeet.checkout.core.link.Platform
 
@@ -30,10 +29,11 @@ data class SavedLink(
         /** 호스트를 읽을 수 없는 주소는 `ITEM_INVALID_URL` 이다. */
         fun of(url: String): SavedLink {
             val link = LinkUrl.parse(url) ?: throw AppException(ItemError.ITEM_INVALID_URL, "호스트를 읽을 수 없다")
-            val notRequested = link.host.isUnder(LinkSites.NOT_REQUESTED_DOMAINS)
+            val postCode = LinkSites.instagramPostCode(url)
+            val notRequested = postCode == null && LinkSites.isNotRequested(link.host)
             val platform = if (notRequested) Platform.OTHER else LinkSites.platformOf(link.host)
             val videoId = if (platform == Platform.YOUTUBE) LinkSites.youtubeVideoId(url) else null
-            val normalized = normalize(link, url, videoId)
+            val normalized = normalize(link, url, videoId, postCode)
             return SavedLink(
                 originalUrl = url,
                 normalizedUrl = normalized,
@@ -53,12 +53,14 @@ data class SavedLink(
         /**
          * 같은 링크면 같은 값이 되게 다듬는다.
          * - 유튜브 영상은 영상 ID 만 남긴다(짧은 주소 · 모바일 주소 · 시작 시점 · 공유 값이 달라도 같다)
+         * - 인스타그램 게시물 · 릴스는 게시물 코드만 남긴다(`/p/` · `/reel/` · `/reels/`, 아이디, `?` 뒤 값이 달라도 같다)
          * - 네이버 블로그 글은 PC 글 주소로 바꾼다(모바일 · 글 보기 화면 주소가 같다)
          * - 그 밖에는 스킴(https), `www.`, 기본 포트, 끝 `/`, `#` 뒤, 추적용 쿼리 값을 뗀다. 경로와 다른 쿼리 값은 그대로 둔다
          * - 단축 링크는 풀지 않는다
          */
-        private fun normalize(link: LinkUrl, url: String, videoId: String?): String {
+        private fun normalize(link: LinkUrl, url: String, videoId: String?, postCode: String?): String {
             if (videoId != null) return "https://youtube.com/watch?v=$videoId"
+            if (postCode != null) return "https://instagram.com/p/$postCode"
             LinkSites.naverBlogMobileUrl(url)?.let { mobile ->
                 return "https://${LinkSites.NAVER_BLOG_HOST}${LinkUrl.parse(mobile)!!.path}"
             }

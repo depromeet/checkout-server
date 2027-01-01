@@ -2,10 +2,12 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.AnalysisResult
+import com.depromeet.checkout.core.item.AttentionGroup
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportFilter
+import com.depromeet.checkout.core.item.ItemAttentionCounts
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCategoryCount
 import com.depromeet.checkout.core.item.ItemCollectionSummary
@@ -13,6 +15,9 @@ import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemImage
+import com.depromeet.checkout.core.item.ItemListCondition
+import com.depromeet.checkout.core.item.ItemThumbnail
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.MemberItemState
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
@@ -34,6 +39,7 @@ class JpaSavedItemRepository(
     private val embeddingJpaRepository: SavedItemEmbeddingJpaRepository,
     private val collectionJpaRepository: SavedItemCollectionJpaRepository,
     private val importJpaRepository: SavedItemImportJpaRepository,
+    private val attentionJpaRepository: SavedItemAttentionJpaRepository,
     private val imageJpaRepository: ItemImageJpaRepository,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
@@ -55,6 +61,8 @@ class JpaSavedItemRepository(
             processStatus = item.processStatus.name,
             now = item.createdAt,
             imageId = item.imageId,
+            saveRoute = item.saveRoute.name,
+            importSource = item.importSource?.name,
         )
         if (insertedId != null) return SavedItemInsertResult.Inserted(insertedId)
 
@@ -120,6 +128,10 @@ class JpaSavedItemRepository(
         savedItemJpaRepository.updateProcessStatus(id, status, failCode, now)
 
     @Transactional
+    override fun failProcessing(id: Long, reason: ItemFailReason, now: Instant): Int =
+        savedItemJpaRepository.failProcessing(id, reason, Category.ETC, CategorySource.AI, now)
+
+    @Transactional
     override fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword> {
         val replacements = keywords.distinct().mapIndexed { index, keyword ->
             SavedItemKeyword(savedItemId, keyword, index, now)
@@ -162,6 +174,7 @@ class JpaSavedItemRepository(
         recentLimit: Int,
         includeUnfinished: Boolean,
     ): ItemCollectionSummary {
+        val condition = ItemListCondition(includeUnfinished)
         val thumbnail = collectionJpaRepository
             .findUnconfirmedWithThumbnail(
                 memberId,
@@ -171,11 +184,12 @@ class JpaSavedItemRepository(
                 Limit.of(1),
             )
             .firstOrNull()
+            ?.toDomain()
         return ItemCollectionSummary(
-            totalCount = countCards(memberId, ItemFilter.ALL, includeUnfinished),
-            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED, includeUnfinished),
-            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, includeUnfinished),
-            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, includeUnfinished),
+            totalCount = countCards(memberId, ItemFilter.ALL, condition),
+            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED, condition),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, condition),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, condition),
             unconfirmedLastSavedAt = collectionJpaRepository
                 .findUnconfirmedSavedAt(
                     memberId,
@@ -187,14 +201,14 @@ class JpaSavedItemRepository(
                 .firstOrNull(),
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
+            unconfirmedThumbnailKey = thumbnail?.shownThumbnailKey,
             inProgressCount = collectionJpaRepository.countByStatus(memberId, SavedItem.BEING_PROCESSED),
         )
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> {
-        // 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 아무것도 빼지 않는다.
-        val excluded = except.ifEmpty { setOf(0L) }
+        val excluded = except.orNoItem()
         val latest = collectionJpaRepository
             .findLatestWithThumbnailByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY.map { it.name }, excluded)
             .map { it.toDomain() }
@@ -203,48 +217,126 @@ class JpaSavedItemRepository(
             .map { ItemCategoryCount(it.category, it.count, latest[it.category]) }
     }
 
-    override fun findCards(
+    override fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long> =
+        collectionJpaRepository
+            .countByCategorySince(memberId, SavedItem.COLLECTED_WITH_CATEGORY, except.orNoItem(), since)
+            .associate { it.category to it.count }
+
+    override fun findRecentWithThumbnail(
         memberId: Long,
-        filter: ItemFilter,
+        category: Category,
+        since: Instant,
+        except: Set<Long>,
+        limit: Int,
+    ): List<SavedItem> = collectionJpaRepository
+        .findRecentWithThumbnail(
+            memberId,
+            SavedItem.COLLECTED_WITH_CATEGORY,
+            except.orNoItem(),
+            since,
+            category,
+            Limit.of(limit),
+        )
+        .map { it.toDomain() }
+
+    override fun findAttentionItems(
+        memberId: Long,
+        group: AttentionGroup,
         after: ItemCursor?,
         limit: Int,
-        includeUnfinished: Boolean,
-    ): List<ItemCard> {
+    ): List<SavedItem> {
         val entities = if (after == null) {
-            collectionJpaRepository.findFirstPage(
+            attentionJpaRepository.findFirstPage(
                 memberId,
-                ProcessStatus.DONE,
-                SavedItem.COLLECTED_WITH_CATEGORY,
-                includeUnfinished,
-                filter.unconfirmedOnly(),
-                filter.bookmarkedOnly(),
+                group == AttentionGroup.RETRY,
+                SavedItem.ATTENTION_FAIL_REASONS,
                 Limit.of(limit),
             )
         } else {
-            collectionJpaRepository.findPageAfter(
+            attentionJpaRepository.findPageAfter(
                 memberId,
-                ProcessStatus.DONE,
-                SavedItem.COLLECTED_WITH_CATEGORY,
-                includeUnfinished,
-                filter.unconfirmedOnly(),
-                filter.bookmarkedOnly(),
+                group == AttentionGroup.RETRY,
+                SavedItem.ATTENTION_FAIL_REASONS,
                 after.savedAt,
                 after.id,
                 Limit.of(limit),
             )
         }
+        return entities.map { it.toDomain() }
+    }
+
+    /** 두 개수를 REPEATABLE READ 한 트랜잭션에서 세어 같은 스냅샷을 본다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    override fun countAttention(memberId: Long): ItemAttentionCounts = ItemAttentionCounts(
+        retry = attentionJpaRepository.count(memberId, failed = true, SavedItem.ATTENTION_FAIL_REASONS),
+        memo = attentionJpaRepository.count(memberId, failed = false, SavedItem.ATTENTION_FAIL_REASONS),
+    )
+
+    override fun findCards(
+        memberId: Long,
+        filter: ItemFilter,
+        after: ItemCursor?,
+        limit: Int,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
+    ): List<ItemCard> {
+        val entities = if (after == null) {
+            collectionJpaRepository.findFirstPage(
+                memberId = memberId,
+                done = ProcessStatus.DONE,
+                collected = SavedItem.COLLECTED_WITH_CATEGORY,
+                includeUnfinished = condition.includeUnfinished,
+                unconfirmedOnly = unconfirmedOnly(filter, condition),
+                bookmarkedOnly = filter == ItemFilter.BOOKMARKED,
+                confirmedOnly = condition.confirmed == true,
+                linksOnly = condition.itemType == ItemType.LINK,
+                imagesOnly = condition.itemType == ItemType.IMAGE,
+                category = condition.category,
+                etcOnly = condition.category == Category.ETC,
+                fallenToEtc = fallenToEtc.orNoItem(),
+                limit = Limit.of(limit),
+            )
+        } else {
+            collectionJpaRepository.findPageAfter(
+                memberId = memberId,
+                done = ProcessStatus.DONE,
+                collected = SavedItem.COLLECTED_WITH_CATEGORY,
+                includeUnfinished = condition.includeUnfinished,
+                unconfirmedOnly = unconfirmedOnly(filter, condition),
+                bookmarkedOnly = filter == ItemFilter.BOOKMARKED,
+                confirmedOnly = condition.confirmed == true,
+                linksOnly = condition.itemType == ItemType.LINK,
+                imagesOnly = condition.itemType == ItemType.IMAGE,
+                category = condition.category,
+                etcOnly = condition.category == Category.ETC,
+                fallenToEtc = fallenToEtc.orNoItem(),
+                afterSavedAt = after.savedAt,
+                afterId = after.id,
+                limit = Limit.of(limit),
+            )
+        }
         return entities.map { ItemCard.of(it.toDomain()) }
     }
 
-    override fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean): Long =
-        collectionJpaRepository.count(
-            memberId,
-            ProcessStatus.DONE,
-            SavedItem.COLLECTED_WITH_CATEGORY,
-            includeUnfinished,
-            filter.unconfirmedOnly(),
-            filter.bookmarkedOnly(),
-        )
+    override fun countCards(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
+    ): Long = collectionJpaRepository.count(
+        memberId = memberId,
+        done = ProcessStatus.DONE,
+        collected = SavedItem.COLLECTED_WITH_CATEGORY,
+        includeUnfinished = condition.includeUnfinished,
+        unconfirmedOnly = unconfirmedOnly(filter, condition),
+        bookmarkedOnly = filter == ItemFilter.BOOKMARKED,
+        confirmedOnly = condition.confirmed == true,
+        linksOnly = condition.itemType == ItemType.LINK,
+        imagesOnly = condition.itemType == ItemType.IMAGE,
+        category = condition.category,
+        etcOnly = condition.category == Category.ETC,
+        fallenToEtc = fallenToEtc.orNoItem(),
+    )
 
     @Transactional
     override fun confirm(id: Long, now: Instant): Int = savedItemJpaRepository.updateConfirmed(id, now)
@@ -255,9 +347,15 @@ class JpaSavedItemRepository(
     @Transactional
     override fun unbookmark(id: Long): Int = savedItemJpaRepository.updateUnbookmarked(id)
 
-    private fun ItemFilter.unconfirmedOnly() = this == ItemFilter.UNCONFIRMED
+    @Transactional
+    override fun addView(id: Long, now: Instant): Int =
+        savedItemJpaRepository.addView(id, now, countedBefore = now.minus(SavedItem.VIEW_COUNT_INTERVAL))
 
-    private fun ItemFilter.bookmarkedOnly() = this == ItemFilter.BOOKMARKED
+    private fun unconfirmedOnly(filter: ItemFilter, condition: ItemListCondition) =
+        filter == ItemFilter.UNCONFIRMED || condition.confirmed == false
+
+    /** 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 어떤 저장물도 아니다. */
+    private fun Set<Long>.orNoItem(): Set<Long> = ifEmpty { setOf(0L) }
 
     /** 삭제 시각을 채우고, 채웠으면 같은 트랜잭션에서 임베딩 행을 지운다. */
     @Transactional
@@ -347,8 +445,15 @@ class JpaSavedItemRepository(
 
     override fun findProcessingIds(limit: Int): List<Long> = savedItemJpaRepository.findProcessingIds(Limit.of(limit))
 
+    override fun findPendingIdsAfter(afterId: Long, limit: Int): List<Long> =
+        savedItemJpaRepository.findPendingIdsAfter(afterId, Limit.of(limit))
+
+    override fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long> =
+        savedItemJpaRepository.findIdsWithoutFreshEmbeddingAfter(afterId, Limit.of(limit))
+
     @Transactional
-    override fun failByDeadline(id: Long, now: Instant): Int = savedItemJpaRepository.failByDeadline(id, now)
+    override fun failByDeadline(id: Long, now: Instant): Int =
+        savedItemJpaRepository.failByDeadline(id, ItemFailReason.TEMPORARY, Category.ETC, CategorySource.AI, now)
 
     @Transactional
     override fun insertImage(image: ItemImage) {
@@ -377,6 +482,31 @@ class JpaSavedItemRepository(
     override fun deleteImage(id: UUID) {
         imageJpaRepository.deleteRow(id)
     }
+
+    @Transactional
+    override fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey? {
+        savedItemJpaRepository.updateThumbnailKeyIfAbsent(id, key.value)
+        return savedItemJpaRepository.findAliveThumbnailKey(id)?.let(::ImageKey)
+    }
+
+    @Transactional
+    override fun clearThumbnailKey(id: Long) {
+        savedItemJpaRepository.clearThumbnailKey(id)
+    }
+
+    @Transactional
+    override fun restoreRemovableThumbnailKey(id: Long, key: ImageKey) {
+        savedItemJpaRepository.updateDeletedThumbnailKey(id, key.value)
+    }
+
+    override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
+        savedItemJpaRepository.findDeletedWithThumbnail(Limit.of(limit)).mapNotNull { it.toThumbnail() }
+
+    override fun findThumbnailsOf(memberId: Long): List<ItemThumbnail> =
+        savedItemJpaRepository.findByMemberIdAndThumbnailKeyIsNotNull(memberId).mapNotNull { it.toThumbnail() }
+
+    private fun SavedItemJpaEntity.toThumbnail(): ItemThumbnail? =
+        thumbnailKey?.let { ItemThumbnail(checkNotNull(id), ImageKey(it)) }
 
     override fun findImagesOf(memberId: Long): List<ItemImage> =
         imageJpaRepository.findByMemberId(memberId).map { it.toDomain() }

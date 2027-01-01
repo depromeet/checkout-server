@@ -173,4 +173,18 @@ class ItemDetailTest {
     companion object {
         private val AT = Instant.parse("2026-12-02T00:00:00Z")
     }
+
+    @Test
+    fun `내용을 읽지 못했는지는 링크만 저장됐는지와 같고 메모가 있어도 참이다`() {
+        val linkOnly = savedItem(id = 1, collectLevel = CollectLevel.LINK_MEMO, memo = "메모")
+        val others = listOf(
+            savedItem(id = 1),
+            savedItem(id = 1, collectLevel = CollectLevel.LINK_MEMO, processStatus = ProcessStatus.PENDING),
+            savedItem(id = 1, collectLevel = CollectLevel.LINK_MEMO, processStatus = ProcessStatus.FAILED),
+        )
+
+        assertTrue(detailOf(linkOnly).contentUnreadable)
+        assertTrue(detailOf(linkOnly).linkOnly)
+        assertTrue(others.map { detailOf(it) }.none { it.contentUnreadable || it.linkOnly })
+    }
 }

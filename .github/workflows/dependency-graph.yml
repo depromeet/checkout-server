@@ -22,7 +22,7 @@ jobs:
       # 의존성 제출 API 가 contents: write 를 요구한다. 코드는 바꾸지 않는다.
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
