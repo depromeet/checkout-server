@@ -1,11 +1,13 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.item.processing.pauseForAiTransferWithdrawal
 import com.depromeet.checkout.core.job.FakeProcessingJobRepository
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -17,6 +19,7 @@ import kotlin.test.assertTrue
 /**
  * 정리 상태 카드의 `requestedAt`(spec `be/api-import.md` 2절). 저장 · 다시 정리 · 재분류를 요청한 시각과
  * 멈춘 정리가 다시 이어진 시각 중 가장 최근이다. 넷 모두 정리(ANALYZE) 작업을 만들므로 가장 최근 정리 작업을 만든 시각이다.
+ * 벡터 단계에서 멈췄다가 벡터 작업만 다시 넣었으면 그 벡터 작업을 만든 시각이다.
  * 정리 실패 저장물의 메모 자동 분류 작업은 세지 않는다.
  */
 class ItemImportRequestedAtTest {
@@ -55,6 +58,56 @@ class ItemImportRequestedAtTest {
         service.resumePendingItems(memberId)
 
         assertEquals(SAVED_AT.plus(Duration.ofHours(1)), cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `철회로 건너뛴 벡터 작업만 다시 넣어 정리가 이어지면 이어진 시각이다`() {
+        val itemId = processingItem()
+        complete(JobType.ANALYZE, itemId, JobReason.INITIAL)
+        val skipped = complete(JobType.EMBED, itemId, JobReason.INITIAL)
+        clock.advance(Duration.ofMinutes(20))
+
+        pauseForAiTransferWithdrawal(skipped, items, jobs, MemberConsentService(members), clock.instant())
+
+        assertEquals(JobType.EMBED, jobs.findActive(itemId).single().jobType)
+        assertEquals(SAVED_AT.plus(Duration.ofMinutes(20)), cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `자동으로 한 번 더 하는 정리의 벡터 작업만 다시 넣어도 이어진 시각이고 메모를 써서 시작한 분류는 세지 않는다`() {
+        val itemId = processingItem()
+        complete(JobType.ANALYZE, itemId, JobReason.AUTO_RETRY)
+        complete(JobType.EMBED, itemId, JobReason.AUTO_RETRY)
+        val resumedAt = SAVED_AT.plus(Duration.ofMinutes(20))
+        jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.AUTO_RETRY, resumedAt))
+        val memoWrittenAt = resumedAt.plus(Duration.ofMinutes(1))
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, memoWrittenAt))
+
+        assertEquals(resumedAt, cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `정리 작업에 이어진 벡터 작업은 요청 시각을 바꾸지 않는다`() {
+        val itemId = processingItem()
+        complete(JobType.ANALYZE, itemId, JobReason.INITIAL)
+        clock.advance(Duration.ofMinutes(1))
+
+        jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.INITIAL, clock.instant()))
+
+        assertEquals(SAVED_AT, cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `메모 변경 · 재분류의 벡터 작업은 앞선 벡터 작업이 있어도 요청 시각을 바꾸지 않는다`() {
+        listOf(JobReason.MEMO_CHANGED, JobReason.CATEGORY_CHANGED).forEach { reason ->
+            val itemId = processingItem()
+            complete(JobType.ANALYZE, itemId, JobReason.INITIAL)
+            complete(JobType.EMBED, itemId, JobReason.INITIAL)
+
+            jobs.create(ProcessingJob.create(itemId, JobType.EMBED, reason, SAVED_AT.plus(Duration.ofMinutes(1))))
+
+            assertEquals(SAVED_AT, cardOf(itemId).requestedAt, "$reason")
+        }
     }
 
     @Test
@@ -152,6 +205,22 @@ class ItemImportRequestedAtTest {
 
         assertTrue(card.reclassifying)
         assertEquals(SAVED_AT.plus(Duration.ofMinutes(10)), card.requestedAt)
+    }
+
+    private fun processingItem(): Long = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.PROCESSING,
+            category = null,
+            createdAt = SAVED_AT,
+        ),
+    ).id!!
+
+    /** 작업을 만들어 끝낸다. */
+    private fun complete(type: JobType, itemId: Long, reason: JobReason): ProcessingJob {
+        val job = jobs.create(ProcessingJob.create(itemId, type, reason, clock.instant()))!!
+        jobs.complete(job.id!!, jobs.start(job.id, clock.instant(), clock.instant())!!, clock.instant())
+        return jobs.findById(job.id)!!
     }
 
     private fun cardOf(itemId: Long): ImportCard =

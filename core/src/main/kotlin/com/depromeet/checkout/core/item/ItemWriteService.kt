@@ -400,7 +400,7 @@ class ItemWriteService(
             ProcessStatus.DONE -> null
         }
 
-    /** 정리 상태 카드의 `requestedAt` 과 같은 기준이다(가장 최근 정리 작업을 만든 때, 없으면 저장한 때). */
+    /** 정리 상태 카드의 `requestedAt` 과 같은 기준이다(가장 최근 정리 작업이나 다시 동의해 다시 넣은 벡터 작업을 만든 때, 없으면 저장한 때). */
     private fun latestRequestedAt(item: SavedItem): Instant =
         jobRepository.findLatestAnalyzeCreatedAt(listOf(item.id!!))[item.id] ?: item.createdAt
 
