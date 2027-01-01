@@ -25,7 +25,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse as SwaggerResponse
 /**
  * 가져오기 API (spec `be/api-import.md` I-1 ~ I-5).
  */
-@Tag(name = "가져오기", description = "링크 저장, 정리 상태 목록 · 확인, 다시 정리, 오늘 남은 한도")
+@Tag(name = "가져오기", description = "링크 저장, 정리 상태 목록 · 확인, 다시 정리, 남은 한도")
 @RestController
 @RequestMapping("/api/v1")
 class ImportController(private val itemService: ItemService) {
@@ -33,7 +33,7 @@ class ImportController(private val itemService: ItemService) {
         summary = "I-1 링크 저장",
         description =
         "새로 저장하면 201, 이미 저장한 링크면 200 alreadySaved 다(저장 개수에 세지 않는다). 지운 저장물의 링크면 새로 저장한다(201). " +
-            "판정 순서: 동의 철회(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). " +
+            "판정 순서: 동의 철회(403) → 입력값(400) → 이미 저장한 링크(200) → 일주일 한도(429) → 저장(201). " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 400 ITEM_INVALID_URL · ITEM_URL_TOO_LONG · ITEM_MEMO_TOO_LONG, " +
             "429 ITEM_SAVE_LIMIT_EXCEEDED.",
     )
@@ -99,9 +99,11 @@ class ImportController(private val itemService: ItemService) {
     ): ApiResponse<ItemRetryResponse> = ApiResponse(ItemRetryResponse.from(itemService.retry(memberId, itemId)))
 
     @Operation(
-        summary = "I-4 오늘 남은 한도",
+        summary = "I-4 이번 주 남은 한도",
         description =
-        "입력 영역 · 저장 시트를 열 때 부른다. save.used 가 save.limit 이면 입력과 저장 버튼을 끄고, resetAt 이 지나면 다시 부른다.",
+        "입력 영역 · 저장 시트를 열 때 부르고, resetAt 이 지나면 다시 부른다. used 가 limit 이면 한도를 다 쓴 것이고, 그때의 화면은 PRD 4-1 을 따른다. " +
+            "새 화면은 saveByType 을 쓴다. 링크 한도는 saveByType.link(save 와 같은 값), 이미지 한도는 saveByType.image 다. " +
+            "저장 한도(save · saveByType)는 매주 월요일 00:00(한국 시간)에, 다시 정리 · 재분류 한도는 자정에 새로 센다.",
     )
     @GetMapping("/import/limits")
     fun limits(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ImportLimitsResponse> =

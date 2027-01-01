@@ -29,7 +29,7 @@ interface SavedItemRepository {
     /** 회원이 저장한, 지우지 않은 같은 링크(URL 해시). 없으면 null. */
     fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem?
 
-    /** [memberIds] 회원들이 [since] 이후에 만든 링크 저장물 수. 지운 저장물도 센다(하루 저장 한도). 이미지는 세지 않는다. */
+    /** [memberIds] 회원들이 [since] 이후에 만든 링크 저장물 수. 지운 저장물도 센다(일주일 저장 한도). 이미지는 세지 않는다. */
     fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long
 
     /**
