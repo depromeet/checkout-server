@@ -111,16 +111,26 @@ interface SavedItemRepository {
         includeUnfinished: Boolean = false,
     ): ItemCollectionSummary
 
-    /** [after] 보다 뒤(오래된 것)의 카드를 [limit] 개까지. [after] 가 null 이면 처음부터. */
+    /**
+     * [filter] 와 [condition] 을 모두 만족하는 카드를 [after] 보다 뒤(오래된 것)부터 [limit] 개까지. [after] 가 null 이면 처음부터.
+     * 카테고리로 거를 때 [fallenToEtc]([ItemCollectionProgress.fallenToEtc])는 저장된 카테고리 대신 기타로 본다. 카드의 카테고리는 저장된 값 그대로 준다.
+     */
     fun findCards(
         memberId: Long,
         filter: ItemFilter,
         after: ItemCursor?,
         limit: Int,
-        includeUnfinished: Boolean = false,
+        condition: ItemListCondition = ItemListCondition(),
+        fallenToEtc: Set<Long> = emptySet(),
     ): List<ItemCard>
 
-    fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean = false): Long
+    /** [findCards] 와 같은 기준의 전체 개수. */
+    fun countCards(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition = ItemListCondition(),
+        fallenToEtc: Set<Long> = emptySet(),
+    ): Long
 
     /**
      * 카테고리별 개수와 썸네일이 있는 가장 최근 저장물(S-1). 카테고리가 있고 정리가 끝났거나 실패한 것만 세고 [except] 는 뺀다.

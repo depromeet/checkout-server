@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.item.ItemCategorySummary
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -162,11 +163,30 @@ data class ItemUnconfirmedSummaryResponse(
 
 data class ItemCountResponse(val count: Long)
 
+@Schema(description = "목록의 탭과 \"미확인만 보기\"가 쓰는 개수. includeUnfinished 를 따른다")
+data class ItemListCountsResponse(
+    @Schema(description = "filter 와 category 를 만족하는 링크 수. itemType 과 confirmed 는 보지 않는다", example = "36")
+    val link: Long,
+    @Schema(description = "filter 와 category 를 만족하는 이미지 수. itemType 과 confirmed 는 보지 않는다", example = "12")
+    val image: Long,
+    @Schema(description = "filter 와 category 와 itemType 을 만족하는 미확인 수. confirmed 는 보지 않는다", example = "5")
+    val unconfirmed: Long,
+) {
+    companion object {
+        fun from(counts: ItemListCounts) = ItemListCountsResponse(counts.link, counts.image, counts.unconfirmed)
+    }
+}
+
 data class ItemCardPageResponse(
     @Schema(
-        description = "이 필터의 전체 개수. 첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다",
+        description = "고른 조건을 모두 만족하는 전체 개수. 첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다",
     )
     val count: Long?,
+    @Schema(
+        description = "첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다",
+        types = ["object", "null"],
+    )
+    val counts: ItemListCountsResponse?,
     @Schema(description = "최근 저장순")
     val items: List<ItemCardResponse>,
     @Schema(description = "다음 페이지 커서. null 이면 끝이다. 웹은 해석하지 않고 그대로 돌려보낸다")
@@ -175,6 +195,7 @@ data class ItemCardPageResponse(
     companion object {
         fun from(page: ItemCardPage) = ItemCardPageResponse(
             count = page.count,
+            counts = page.counts?.let(ItemListCountsResponse::from),
             items = page.items.map(ItemCardResponse::from),
             nextCursor = page.nextCursor?.encode(),
         )
