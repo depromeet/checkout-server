@@ -156,7 +156,13 @@ class ItemServiceTest {
         val expected = (listOf(done) + unfinished).reversed()
 
         val summary = service.summary(MEMBER, includeUnfinished = true)
-        val page = service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20, includeUnfinished = true)
+        val page = service.list(
+            MEMBER,
+            ItemFilter.ALL,
+            cursor = null,
+            size = 20,
+            ItemListCondition(includeUnfinished = true),
+        )
 
         assertEquals(4, summary.totalCount)
         assertEquals(expected, summary.recent.map { it.itemId })
@@ -167,10 +173,16 @@ class ItemServiceTest {
     @Test
     fun `정리가 끝나지 않은 저장물까지 본 목록은 같은 조건으로만 이어 받는다`() {
         val ids = (0L..2).map { put(savedAt = BASE.plusSeconds(it), status = ProcessStatus.PENDING, category = null) }
-        val first = service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 2, includeUnfinished = true)
+        val first = service.list(
+            MEMBER,
+            ItemFilter.ALL,
+            cursor = null,
+            size = 2,
+            ItemListCondition(includeUnfinished = true),
+        )
         val cursor = assertNotNull(first.nextCursor).encode()
 
-        val last = service.list(MEMBER, ItemFilter.ALL, cursor, size = 2, includeUnfinished = true)
+        val last = service.list(MEMBER, ItemFilter.ALL, cursor, size = 2, ItemListCondition(includeUnfinished = true))
 
         assertEquals(listOf(ids[0]), last.items.map { it.itemId })
         listOf(

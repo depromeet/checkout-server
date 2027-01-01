@@ -32,6 +32,7 @@ class JpaProcessingDeadlineTest : StorageTest() {
         val waiting = item().also { create(it, JobReason.INITIAL, at = EARLIER) }
         val retryAtCutoff = item().also { create(it, JobReason.RETRY, at = CUTOFF) }
         val memoEmbedding = item().also { create(it, JobReason.MEMO_CHANGED, at = EARLIER, type = JobType.EMBED) }
+        val autoRetry = item().also { create(it, JobReason.AUTO_RETRY, at = EARLIER) }
         val recent = item().also { create(it, JobReason.INITIAL, at = CUTOFF.plusMillis(1)) }
         val finished = item().also { failed(create(it, JobReason.INITIAL, at = EARLIER)) }
         val reclassifying = item().also { create(it, JobReason.CATEGORY_CHANGED, at = EARLIER) }
@@ -39,7 +40,7 @@ class JpaProcessingDeadlineTest : StorageTest() {
 
         val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
 
-        assertEquals(listOf(waiting, memoEmbedding, retryAtCutoff), found)
+        assertEquals(listOf(waiting, memoEmbedding, autoRetry, retryAtCutoff), found)
         listOf(recent, finished, reclassifying, memoClassifying).forEach { assertEquals(false, it in found) }
     }
 
@@ -65,6 +66,10 @@ class JpaProcessingDeadlineTest : StorageTest() {
             failed(create(it, JobReason.RETRY, at = CUTOFF.plusMillis(1)))
             create(it, JobReason.RETRY, at = EARLIER, type = JobType.EMBED)
         }
+        val recentAutoRetry = item().also {
+            failed(create(it, JobReason.AUTO_RETRY, at = CUTOFF.plusMillis(1)))
+            create(it, JobReason.AUTO_RETRY, at = EARLIER, type = JobType.EMBED)
+        }
         val memoEditAfterRetry = item().also {
             failed(create(it, JobReason.RETRY, at = EARLIER))
             create(it, JobReason.MEMO_CHANGED, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
@@ -74,6 +79,7 @@ class JpaProcessingDeadlineTest : StorageTest() {
 
         assertEquals(true, lateEmbed in found)
         assertEquals(false, recentRequest in found)
+        assertEquals(false, recentAutoRetry in found)
         assertEquals(false, memoEditAfterRetry in found)
     }
 
