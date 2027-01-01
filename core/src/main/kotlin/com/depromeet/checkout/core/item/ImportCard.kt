@@ -44,7 +44,7 @@ data class ImportCard(
     val memoNeeded: Boolean,
     val reclassifying: Boolean,
     /**
-     * 컬렉션(S-1 · S-2)에 들어가 있는지. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다.
+     * `includeUnfinished` 를 보내지 않은 컬렉션 조회(S-1 · S-2)에 들어가 있는지. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다.
      * 이미 저장한 링크(I-1)의 [보러 가기]가 상세와 가져오기 탭 정리 상태 목록 중 갈 곳을 이 값으로 고른다(PRD 4-1).
      */
     val inCollection: Boolean,
@@ -57,7 +57,7 @@ data class ImportCard(
 ) {
     companion object {
         /**
-         * [reclassifyJobActive] 는 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
+         * [reclassifyJobActive] 는 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 정리를 마지막으로 요청했거나 이어 간 시각이다.
          * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다. [retryFailedToday] · [retryLimitReached] 는 [ItemRetryState.of] 에 넘긴다.
          * [isAiTransferAllowed] 는 저장물 주인이 외부 AI 로 보낼 수 있는지다. 보낼 수 없으면 정리 중을 정리 전으로 보인다.
          * [retryInProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다([RetryProgress]). 그동안은 다시 정리할 수 없다.
@@ -139,7 +139,7 @@ data class ImportStatus(
     val counts: ImportCounts,
     /** 아직 정리 상태 목록에 있는 저장물의 카드. 요청한 ID 순서다. */
     val items: List<ImportCard>,
-    /** 카테고리가 정해져 정리 상태 목록에서 빠진 저장물(메모로 분류된 정리 실패 저장물 포함). 요청한 ID 순서다. */
+    /** 카테고리가 정해져 정리 상태 목록에서 빠진 저장물(정리에 실패해 기타가 된 저장물 포함). 요청한 ID 순서다. */
     val completedItemIds: List<Long>,
 )
 

@@ -19,6 +19,7 @@ import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.ItemType
+import com.depromeet.checkout.core.item.SaveRoute
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import org.junit.jupiter.api.Test
@@ -52,7 +53,7 @@ class ImportControllerTest {
 
     @Test
     fun `I-1 새로 저장하면 201 과 정리 전 카드와 저장 한도를 준다`() {
-        given(itemService.save(42, "보기 https://www.coupang.com/vp/1", "메모"))
+        given(itemService.save(42, "보기 https://www.coupang.com/vp/1", "메모", SaveRoute.DIRECT))
             .willReturn(
                 ItemSaveResult(alreadySaved = false, card = card(), saveLimit = ItemDailyLimit(4, 500, NEXT_MONDAY)),
             )
@@ -81,8 +82,24 @@ class ImportControllerTest {
     }
 
     @Test
+    fun `I-1 공유 시트 토큰으로 저장하면 담은 경로를 공유 시트로 넘긴다`() {
+        given(itemService.save(42, "https://www.coupang.com/vp/1", null, SaveRoute.SHARE_SHEET))
+            .willReturn(
+                ItemSaveResult(alreadySaved = false, card = card(), saveLimit = ItemDailyLimit(4, 20, RESET_AT)),
+            )
+        val token = TestJwt.token(42, shareSession = true)
+
+        mockMvc.perform(
+            post("/api/v1/items").header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                .json("""{"url":"https://www.coupang.com/vp/1"}"""),
+        )
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.item.itemId").value(41))
+    }
+
+    @Test
     fun `I-1 이미 저장한 링크면 200 과 기존 저장물의 카드를 준다`() {
-        given(itemService.save(42, "https://www.coupang.com/vp/1", null))
+        given(itemService.save(42, "https://www.coupang.com/vp/1", null, SaveRoute.DIRECT))
             .willReturn(
                 ItemSaveResult(
                     alreadySaved = true,

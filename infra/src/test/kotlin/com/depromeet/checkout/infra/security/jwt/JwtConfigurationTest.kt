@@ -44,7 +44,9 @@ class JwtConfigurationTest {
             .withPropertyValues("jwt.secret=${Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}")
             .run { context ->
                 assertNull(context.startupFailure)
-                val token = context.getBean(AccessTokenIssuer::class.java).issue(7, Clock.systemUTC().instant())
+                val token = context.getBean(
+                    AccessTokenIssuer::class.java,
+                ).issue(7, Clock.systemUTC().instant(), shareSession = false)
                 assertEquals("7", context.getBean(JwtDecoder::class.java).decode(token.value).subject)
             }
     }
@@ -55,7 +57,9 @@ class JwtConfigurationTest {
             .withInitializer { it.environment.setActiveProfiles("local") }
             .run { context ->
                 assertNull(context.startupFailure)
-                val token = context.getBean(AccessTokenIssuer::class.java).issue(7, Clock.systemUTC().instant())
+                val token = context.getBean(
+                    AccessTokenIssuer::class.java,
+                ).issue(7, Clock.systemUTC().instant(), shareSession = false)
                 assertEquals("7", context.getBean(JwtDecoder::class.java).decode(token.value).subject)
             }
 
