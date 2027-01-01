@@ -707,7 +707,7 @@ class ProcessingJobServiceTest {
         /** 경보 job-failed(`user-features.yaml`)의 제외 조건. 경보를 고치면 여기도 고친다. */
         private val JOB_FAILED_EXCLUDED =
             Regex(
-                "code=(ITEM_DELETED|LINK_NOT_FOUND|LINK_BLOCKED|RECLASSIFY_WITHDRAWN|RETRY_WITHDRAWN|LLM_LIMIT_EXCEEDED),",
+                "code=(ITEM_DELETED|LINK_NOT_FOUND|LINK_BLOCKED|RECLASSIFY_WITHDRAWN|RETRY_WITHDRAWN|MEMO_CLASSIFY_NO_RESULT|LLM_LIMIT_EXCEEDED),",
             )
     }
 }

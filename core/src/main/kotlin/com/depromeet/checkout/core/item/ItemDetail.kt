@@ -38,7 +38,7 @@ data class ItemDetail(
          * ([ReclassifyTimeLimit.lastClassifiedAt]), [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
          * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지,
          * [retryInProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다([ItemRetryState.of], [RetryProgress]).
-         * [imageUrl] 은 이미지 저장물의 이미지를 여는 주소다. 링크면 null 이다.
+         * [imageUrl] 은 이미지 저장물의 이미지를 여는 주소다. 링크면 null 이다. [thumbnailUrl] 은 복사해 둔 썸네일을 여는 주소다.
          */
         fun of(
             item: SavedItem,
@@ -50,6 +50,7 @@ data class ItemDetail(
             retryLimitReached: Boolean,
             retryInProgress: Boolean,
             imageUrl: String? = null,
+            thumbnailUrl: String? = null,
         ): ItemDetail {
             val failReason = item.failReason()
             return ItemDetail(
@@ -57,7 +58,7 @@ data class ItemDetail(
                 itemType = item.itemType,
                 title = item.displayTitle,
                 summary = item.summary,
-                thumbnailUrl = imageUrl ?: item.ogImageUrl,
+                thumbnailUrl = imageUrl ?: thumbnailUrl ?: item.ogImageUrl,
                 platform = item.platform,
                 platformName = item.originalUrl?.let { LinkSites.platformName(it, domains) },
                 savedAt = item.createdAt,

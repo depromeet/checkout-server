@@ -112,7 +112,7 @@ data class ChatReferenceResponse(
     val savedAt: Instant,
     @Schema(description = "바로 열 수 있는 원문 주소. 이미지면 기한이 있는 이미지 주소다. 지운 저장물은 null")
     val originalUrl: String?,
-    @Schema(description = "참이면 답변에 쓴 저장물, 거짓이면 관련 자료")
+    @Schema(description = "참이면 답변에 쓴 저장물, 거짓이면 찾았지만 답변에 쓰지 않은 저장물(화면에 보여 주지 않는다)")
     val cited: Boolean,
     @Schema(description = "참이면 메모 뱃지")
     val memoOnly: Boolean,

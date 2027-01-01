@@ -1,7 +1,9 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -45,6 +47,16 @@ data class SavedItem(
     val deletedAt: Instant?,
     /** 담은 이미지([ItemImage.id]). 링크 저장물이면 null 이다. */
     val imageId: UUID? = null,
+    /** 원문의 대표 이미지를 복사해 둔 파일. 주소가 며칠 뒤 만료되는 인스타그램 게시물만 있다. 화면에는 [shownThumbnailKey] 를 준다. */
+    val thumbnailKey: ImageKey? = null,
+    /** 본 횟수. 상세를 연 것과 채팅에서 원문을 바로 연 것을 센다. 아직 화면에 주지 않고 쌓기만 한다. */
+    val viewCount: Int = 0,
+    /** 본 횟수를 마지막으로 센 시각. 센 적이 없으면 null 이다. */
+    val lastViewedAt: Instant? = null,
+    /** 어떻게 담았는지. 처음 담을 때 정하고, 같은 것을 다시 담아도 바꾸지 않는다. */
+    val saveRoute: SaveRoute = SaveRoute.DIRECT,
+    /** 한 번에 가져올 때 고른 곳. 그 밖의 방법이거나 고른 곳을 모르면 null 이다. */
+    val importSource: ImportSource? = null,
 ) {
     init {
         if (imageId == null) {
@@ -65,6 +77,7 @@ data class SavedItem(
         require((category == null) == (categorySource == null)) { "카테고리와 카테고리 출처는 함께 채운다" }
         require(videoStartSeconds == null || videoStartSeconds >= 0) { "영상 시작 시점은 0초 이상이다" }
         require(version >= 0) { "version 은 0 이상이다" }
+        require(importSource == null || saveRoute == SaveRoute.BATCH) { "가져온 곳은 한 번에 가져온 저장물에만 있다" }
     }
 
     val itemType: ItemType get() = ItemType.of(imageId)
@@ -75,6 +88,12 @@ data class SavedItem(
      */
     val displayTitle: String?
         get() = if (itemType == ItemType.IMAGE) title ?: memo?.lines()?.first()?.trim() ?: IMAGE_TITLE else title
+
+    /**
+     * 화면에 보일 썸네일 파일. 이름을 먼저 적고 파일을 올리므로, 파일이 아직 없을 수 있는 동안에는 주지 않는다.
+     * 게시물의 제목은 파일을 복사한 뒤 글 정리 결과와 함께 저장돼, 제목이 있으면 복사가 끝난 것이다. 벡터를 만들다 정리 실패가 돼도 보인다.
+     */
+    val shownThumbnailKey: ImageKey? get() = thumbnailKey?.takeIf { title != null }
 
     /** [memberId] 회원의 저장물인지. 지웠는지는 보지 않는다. */
     fun isOwnedBy(memberId: Long): Boolean = this.memberId == memberId
@@ -176,8 +195,11 @@ data class SavedItem(
         processStatus == ProcessStatus.DONE ||
         (category != null && processStatus in COLLECTED_WITH_CATEGORY)
 
-    /** 카드에 보여 줄 썸네일이 있는가. 이미지이거나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. */
-    fun hasThumbnail(): Boolean = imageId != null || !ogImageUrl?.trim(' ').isNullOrEmpty()
+    /**
+     * 카드에 보여 줄 썸네일이 있는가. 이미지이거나, 보여 줄 복사한 썸네일([shownThumbnailKey])이나
+     * 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다.
+     */
+    fun hasThumbnail(): Boolean = imageId != null || shownThumbnailKey != null || !ogImageUrl?.trim(' ').isNullOrEmpty()
 
     /**
      * 가져오기 정리 상태 목록(I-2)의 [filter] 에 들어가는지. 지웠는지 · 누구 것인지는 보지 않는다.
@@ -190,6 +212,9 @@ data class SavedItem(
     }
 
     companion object {
+        /** 마지막으로 센 뒤 이 시간이 지나야 본 횟수를 다시 센다. 연속 클릭과 재전송을 거른다. */
+        val VIEW_COUNT_INTERVAL: Duration = Duration.ofSeconds(3)
+
         const val MEMO_MAX = 200
         const val TITLE_MAX = 500
         const val OG_IMAGE_URL_MAX = 2048
@@ -231,6 +256,8 @@ data class SavedItem(
             now: Instant,
             title: String? = null,
             videoStartSeconds: Int? = null,
+            saveRoute: SaveRoute = SaveRoute.DIRECT,
+            importSource: ImportSource? = null,
         ): SavedItem = SavedItem(
             id = null,
             memberId = memberId,
@@ -257,6 +284,8 @@ data class SavedItem(
             createdAt = now,
             updatedAt = now,
             deletedAt = null,
+            saveRoute = saveRoute,
+            importSource = importSource,
         )
 
         /**
@@ -264,7 +293,13 @@ data class SavedItem(
          * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 메모 벡터를 못 만들었을 때 다시 정리하거나 이어 갈 길이 없어,
          * 채팅에서 계속 찾지 못한다.
          */
-        fun createImage(memberId: Long, imageId: UUID, memo: String?, now: Instant): SavedItem = SavedItem(
+        fun createImage(
+            memberId: Long,
+            imageId: UUID,
+            memo: String?,
+            now: Instant,
+            saveRoute: SaveRoute = SaveRoute.DIRECT,
+        ): SavedItem = SavedItem(
             id = null,
             memberId = memberId,
             originalUrl = null,
@@ -291,6 +326,7 @@ data class SavedItem(
             updatedAt = now,
             deletedAt = null,
             imageId = imageId,
+            saveRoute = saveRoute,
         )
     }
 }

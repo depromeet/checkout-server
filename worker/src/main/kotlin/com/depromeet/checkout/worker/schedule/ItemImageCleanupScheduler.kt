@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Conditional
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
-/** 업로드만 하고 저장하지 않은 이미지와 지운 저장물의 이미지를 매일 새벽에 지운다. 지우지 못한 것은 다음 날 다시 한다. */
+/** 업로드만 하고 저장하지 않은 이미지와 지운 저장물의 이미지 · 썸네일을 매일 새벽에 지운다. 지우지 못한 것은 다음 날 다시 한다. */
 @Component
 @Conditional(SchedulerEnabledCondition::class)
 class ItemImageCleanupScheduler(private val itemService: ItemService) {

@@ -21,6 +21,7 @@ import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
@@ -33,7 +34,6 @@ import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberStatusService
-import com.depromeet.checkout.core.metric.EntryPath
 import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
@@ -262,6 +262,30 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value(null as Any?))
             .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.recent").isEmpty)
+    }
+
+    @Test
+    fun `S-15 인사이트는 카테고리와 개수와 썸네일을 준다`() {
+        given(itemService.insight(42)).willReturn(
+            ItemInsight(Category.PLACE, 5, listOf("https://img.example.com/1.png", "https://img.example.com/2.png")),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.insight.category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.insight.count").value(5))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls.length()").value(2))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls[0]").value("https://img.example.com/1.png"))
+    }
+
+    @Test
+    fun `S-15 보여 줄 인사이트가 없으면 404 가 아니라 200 이고 insight 는 null 이다`() {
+        given(itemService.insight(42)).willReturn(null)
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight").value(nullValue()))
     }
 
     @Test
@@ -765,7 +789,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, EntryPath.CHAT)
+        verify(itemService).open(42, 55, "CHAT")
     }
 
     @Test
@@ -773,7 +797,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":7}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, EntryPath.CHAT, 7)
+        verify(itemService).open(42, 55, "CHAT", 7)
     }
 
     @Test
@@ -781,7 +805,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":null}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, EntryPath.CHAT, null)
+        verify(itemService).open(42, 55, "CHAT", null)
     }
 
     @Test
@@ -792,16 +816,16 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-4 모르는 entryPath 는 들어온 곳 없이 넘긴다`() {
+    fun `S-4 모르는 entryPath 도 받은 그대로 넘긴다`() {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, null)
+        verify(itemService).open(42, 55, "HOME")
     }
 
     @Test
     fun `S-4 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
-        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).open(42, 55, EntryPath.DETAIL)
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).open(42, 55, "DETAIL")
 
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"DETAIL"}"""))
             .andExpect(status().isNotFound)
@@ -838,7 +862,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).view(42, 55, EntryPath.COLLECTION, null)
+        verify(itemService).view(42, 55, "COLLECTION", null)
     }
 
     @Test
@@ -846,12 +870,12 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"CHAT","messageId":7}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).view(42, 55, EntryPath.CHAT, 7)
+        verify(itemService).view(42, 55, "CHAT", 7)
     }
 
     @Test
     fun `S-11 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
-        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).view(42, 55, EntryPath.COLLECTION)
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).view(42, 55, "COLLECTION")
 
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
             .andExpect(status().isNotFound)

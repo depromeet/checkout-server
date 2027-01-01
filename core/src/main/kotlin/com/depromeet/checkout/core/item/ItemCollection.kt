@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.link.LinkSites
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.link.RegistrableDomains
@@ -32,6 +33,8 @@ data class ItemCard(
     val processStatus: ProcessStatus,
     /** 이미지 저장물이면 담은 이미지([ItemImage.id]). */
     val imageId: UUID? = null,
+    /** 복사해 둔 썸네일. 있으면 서비스가 여는 주소를 만들어 [thumbnailUrl] 에 채운다. */
+    val thumbnailKey: ImageKey? = null,
     /** 자동 분류(재분류 · 메모 자동 분류) 중이다. 상세 `reclassify` 의 `IN_PROGRESS` 와 같다. */
     val classifying: Boolean = false,
     /** 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이다. 상세 `retry` 의 `IN_PROGRESS` 와 같다. */
@@ -73,6 +76,7 @@ data class ItemCard(
             category = item.category,
             processStatus = item.processStatus,
             imageId = item.imageId,
+            thumbnailKey = item.shownThumbnailKey,
         )
     }
 }
@@ -86,10 +90,12 @@ data class ItemCollectionSummary(
     val recent: List<ItemCard>,
     /** 미확인 저장물 중 가장 최근에 저장한 시각. 썸네일 여부와 상관없다. 미확인이 없으면 null. */
     val unconfirmedLastSavedAt: Instant?,
-    /** 이미지이거나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 미확인 저장물 중 가장 최근에 저장한 것의 썸네일. 그런 저장물이 없으면 null. */
+    /** 이미지이거나 썸네일(주소나 복사한 파일. 빈 문자열 · 스페이스뿐인 주소 제외)이 있는 미확인 저장물 중 가장 최근에 저장한 것의 썸네일. 그런 저장물이 없으면 null. */
     val unconfirmedThumbnailUrl: String?,
     /** 위 저장물이 이미지면 담은 이미지. 이때 저장소는 [unconfirmedThumbnailUrl] 을 null 로 주고 서비스가 채운다. */
     val unconfirmedThumbnailImageId: UUID? = null,
+    /** 위 저장물의 썸네일이 복사해 둔 파일이면 그 파일. 서비스가 [unconfirmedThumbnailUrl] 을 채운다. */
+    val unconfirmedThumbnailKey: ImageKey? = null,
     /** 정리 중인 저장물 수. 저장소는 정리 전 · 정리 중만 세고, 서비스가 분류 중 · 다시 정리 중을 더한다. */
     val inProgressCount: Long = 0,
     /** 카테고리마다 하나, [Category] 순서. 0개인 것도 있다. 저장소는 비워 주고 서비스가 [ItemCategoryCount] 로 채운다. */
