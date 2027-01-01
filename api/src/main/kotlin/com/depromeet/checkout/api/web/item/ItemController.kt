@@ -25,25 +25,32 @@ import org.springframework.web.bind.annotation.RestController
 @Tag(
     name = "컬렉션",
     description = "현황 · 목록 · 상세, 원문 열기, 북마크, 메모, 카테고리, 재분류, 삭제, 조회 기록. " +
-        "컬렉션에는 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이 들어가고 지운 저장물은 빠진다",
+        "컬렉션에는 정리 완료 저장물과 카테고리가 있는 정리 실패 저장물이 들어가고 지운 저장물은 빠진다. " +
+        "현황 · 목록은 includeUnfinished 가 참이면 정리가 끝나지 않은 저장물도 함께 준다",
 )
 @RestController
 @RequestMapping("/api/v1")
 class ItemController(private val itemService: ItemService) {
     @Operation(
         summary = "S-1 현황 카드",
-        description = "저장물이 0개면 개수는 모두 0, recent 는 [], lastSavedAt 은 null 이다. 네 값은 같은 시점에 읽는다. " +
-            "정리가 끝나지 않은 저장물만 있어도 0개다.",
+        description = "저장물이 0개면 개수는 모두 0, recent 는 [], lastSavedAt 은 null 이고 categories 는 모든 카테고리를 0개로 준다. " +
+            "모든 값은 같은 시점에 읽는다. 정리가 끝나지 않은 저장물만 있어도 같다. 다만 inProgressCount 는 그중 정리 전 · 정리 중이거나 " +
+            "분류 중 · 다시 정리 중인 것을 센다. " +
+            "includeUnfinished 가 참이면 그 저장물도 개수와 recent 에 넣는다. 400 INVALID_INPUT(잘못된 includeUnfinished).",
     )
     @GetMapping("/items/summary")
-    fun summary(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ItemSummaryResponse> =
-        ApiResponse(ItemSummaryResponse.from(itemService.summary(memberId)))
+    fun summary(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Parameter(description = INCLUDE_UNFINISHED_DESCRIPTION)
+        @RequestParam(defaultValue = "false") includeUnfinished: Boolean,
+    ): ApiResponse<ItemSummaryResponse> =
+        ApiResponse(ItemSummaryResponse.from(itemService.summary(memberId, includeUnfinished)))
 
     @Operation(
         summary = "S-2 목록",
         description = "세 목록 모두 최근 저장순이다(북마크 목록도 저장한 시각 순). 확인되면 미확인 목록에서만 빠진다. " +
             "스크롤하는 사이에 저장 · 삭제 · 확인 · 북마크 해제가 있어도 같은 카드가 두 번 오거나 건너뛰지 않는다. " +
-            "400 INVALID_INPUT(잘못된 filter · cursor · size).",
+            "400 INVALID_INPUT(잘못된 filter · cursor · size · includeUnfinished, 앞 응답과 다른 includeUnfinished).",
     )
     @GetMapping("/items")
     fun list(
@@ -53,8 +60,10 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
         @RequestParam(required = false) cursor: String?,
         @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
+        @Parameter(description = INCLUDE_UNFINISHED_DESCRIPTION)
+        @RequestParam(defaultValue = "false") includeUnfinished: Boolean,
     ): ApiResponse<ItemCardPageResponse> =
-        ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size)))
+        ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size, includeUnfinished)))
 
     @Operation(
         summary = "S-3 저장물 상세",

@@ -133,38 +133,57 @@ class FakeSavedItemRepository : SavedItemRepository {
             items[it.savedItemId]?.let { item -> item.memberId == memberId && item.deletedAt == null } == true
     }.also { afterFindEmbeddings?.invoke() }
 
-    override fun findCollectionSummary(memberId: Long, recentLimit: Int): ItemCollectionSummary {
-        val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED)
-        val thumbnail = unconfirmed.firstOrNull {
-            it.imageId != null || it.shownThumbnailKey != null || !it.ogImageUrl?.trim(' ').isNullOrEmpty()
-        }
+    override fun findCollectionSummary(
+        memberId: Long,
+        recentLimit: Int,
+        includeUnfinished: Boolean,
+    ): ItemCollectionSummary {
+        val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED, includeUnfinished)
+        val thumbnail = unconfirmed.firstOrNull { it.hasThumbnail() }
         return ItemCollectionSummary(
-            totalCount = countCards(memberId, ItemFilter.ALL),
+            totalCount = countCards(memberId, ItemFilter.ALL, includeUnfinished),
             unconfirmedCount = unconfirmed.size.toLong(),
-            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
-            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, includeUnfinished),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, includeUnfinished),
             unconfirmedLastSavedAt = unconfirmed.firstOrNull()?.createdAt,
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
             unconfirmedThumbnailKey = thumbnail?.shownThumbnailKey,
+            inProgressCount = items.values.count {
+                it.memberId == memberId && it.isAlive() && it.processStatus in SavedItem.BEING_PROCESSED
+            }.toLong(),
         )
     }
 
-    override fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard> =
-        collection(memberId, filter)
-            .filter {
-                after == null ||
-                    it.createdAt < after.savedAt ||
-                    (it.createdAt == after.savedAt && it.id!! < after.id)
+    override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> =
+        collection(memberId, ItemFilter.ALL, includeUnfinished = false)
+            .filter { it.category != null && it.id !in except }
+            .groupBy { it.category!! }
+            .map { (category, items) ->
+                ItemCategoryCount(category, items.size.toLong(), items.firstOrNull { it.hasThumbnail() })
             }
-            .take(limit)
-            .map { ItemCard.of(it) }
 
-    override fun countCards(memberId: Long, filter: ItemFilter): Long = collection(memberId, filter).size.toLong()
+    override fun findCards(
+        memberId: Long,
+        filter: ItemFilter,
+        after: ItemCursor?,
+        limit: Int,
+        includeUnfinished: Boolean,
+    ): List<ItemCard> = collection(memberId, filter, includeUnfinished)
+        .filter {
+            after == null ||
+                it.createdAt < after.savedAt ||
+                (it.createdAt == after.savedAt && it.id!! < after.id)
+        }
+        .take(limit)
+        .map { ItemCard.of(it) }
+
+    override fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean): Long =
+        collection(memberId, filter, includeUnfinished).size.toLong()
 
     /** 실제 구현과 같은 컬렉션 기준([SavedItem.isInCollection], 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
-    private fun collection(memberId: Long, filter: ItemFilter): List<SavedItem> = items.values
-        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection() }
+    private fun collection(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean) = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection(includeUnfinished) }
         .filter {
             when (filter) {
                 ItemFilter.ALL -> true

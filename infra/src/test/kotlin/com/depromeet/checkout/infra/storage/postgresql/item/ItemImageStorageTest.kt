@@ -2,6 +2,7 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.image.ImageFolder
 import com.depromeet.checkout.core.image.ImageKey
+import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ImageSaveOutcome
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemImage
@@ -128,6 +129,9 @@ class ItemImageStorageTest : StorageTest() {
 
         assertEquals(id to image.id, card.itemId to card.imageId)
         assertEquals(null to image.id, summary.unconfirmedThumbnailUrl to summary.unconfirmedThumbnailImageId)
+        savedItemRepository.changeCategory(id, Category.PLACE, NOW)
+        val category = savedItemRepository.findCategoryCounts(MEMBER, except = emptySet()).single()
+        assertEquals(id, category.latestWithThumbnail?.id)
     }
 
     @Test
