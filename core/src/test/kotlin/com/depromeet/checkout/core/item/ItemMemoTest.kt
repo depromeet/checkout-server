@@ -292,7 +292,7 @@ class ItemMemoTest {
             member.newTermsAgreements(
                 TermsType.entries.filter {
                     it.required
-                }.toSet(),
+                }.associateWith { it.currentVersion },
                 NOW,
             )
         } else {

@@ -4,9 +4,11 @@ import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -208,6 +210,14 @@ class SavedItemTest {
         assertEquals(listOf(ProcessStatus.DONE, ProcessStatus.FAILED), editable)
     }
 
+    @Test
+    fun `가져온 곳은 한 번에 가져온 저장물에만 넣을 수 있다`() {
+        val batch = newItem().copy(saveRoute = SaveRoute.BATCH, importSource = ImportSource.NOTION)
+
+        assertEquals(ImportSource.NOTION, batch.importSource)
+        assertFailsWith<IllegalArgumentException> { newItem().copy(importSource = ImportSource.NOTION) }
+    }
+
     private fun newItem(hash: String = "0".repeat(64), memo: String? = null) = SavedItem.create(
         memberId = 1,
         originalUrl = "https://example.com",
@@ -347,6 +357,46 @@ class SavedItemTest {
         )
 
         assertTrue(others.none { it.keepsCollectionOnRetry() })
+    }
+
+    @Test
+    fun `일시적 오류나 정리 한도로 정리에 실패한 저장물은 정리하지 못한 묶음에 들고 원문 접근 제한은 들지 않는다`() {
+        fun group(failCode: ItemFailReason?) = savedItem(
+            processStatus = ProcessStatus.FAILED,
+            failCode = failCode,
+            category = Category.ETC,
+        ).attentionGroup()
+
+        assertEquals(AttentionGroup.RETRY, group(ItemFailReason.TEMPORARY))
+        assertEquals(AttentionGroup.RETRY, group(ItemFailReason.DAILY_LIMIT))
+        assertEquals(AttentionGroup.RETRY, group(failCode = null))
+        assertNull(group(ItemFailReason.ACCESS_DENIED))
+    }
+
+    @Test
+    fun `링크만 저장된 저장물은 메모가 필요한 묶음에 들고 내용을 받아 오지 않는 링크와 이미지는 들지 않는다`() {
+        val linkOnly = savedItem(collectLevel = CollectLevel.LINK_MEMO, category = null)
+        val notFetched = savedItem(collectLevel = CollectLevel.AUTO, title = null, category = null)
+        val image = savedItem(imageId = UUID.randomUUID(), category = null)
+
+        assertEquals(AttentionGroup.MEMO, linkOnly.attentionGroup())
+        assertNull(notFetched.attentionGroup())
+        assertNull(image.attentionGroup())
+    }
+
+    @Test
+    fun `메모가 있거나 카테고리를 직접 골랐거나 정리가 끝나지 않은 저장물은 확인이 필요한 정보가 아니다`() {
+        val failed = savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY)
+        val linkOnly = savedItem(collectLevel = CollectLevel.LINK_MEMO)
+
+        for (item in listOf(failed, linkOnly)) {
+            assertNotNull(item.attentionGroup())
+            assertNull(item.copy(memo = "메모").attentionGroup())
+            assertNull(item.copy(categorySource = CategorySource.USER).attentionGroup())
+            for (status in SavedItem.BEING_PROCESSED) {
+                assertNull(item.copy(processStatus = status, failCode = null).attentionGroup())
+            }
+        }
     }
 
     companion object {

@@ -66,16 +66,23 @@ enum class JobReason(
     /** 자동 분류(메모 자동 분류 S-6, 앞 릴리스가 넣은 재분류 S-9)의 사유인가. 이 사유의 ANALYZE 작업은 5분 제한과 철회 규칙을 따른다. */
     val isAutoClassify: Boolean,
     /** 메모로만 카테고리를 고르는 메모 자동 분류인가. [isAutoClassify] 의 일부다. */
-    val isMemoClassify: Boolean = false,
+    val isMemoClassify: Boolean,
 ) {
-    INITIAL(isProcessing = true, isAutoClassify = false),
+    INITIAL(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
 
     /** 재분류 요청(S-9). 이제 만들지 않고, 앞 릴리스가 넣은 작업만 끝낸다. */
-    CATEGORY_CHANGED(isProcessing = false, isAutoClassify = true),
-    RETRY(isProcessing = true, isAutoClassify = false),
+    CATEGORY_CHANGED(isProcessing = false, isAutoClassify = true, isMemoClassify = false),
+    RETRY(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
 
-    /** 사용자가 메모를 바꿨다(S-6). 정리 실패 직후 저장된 메모로 만든 것도 같다. EMBED 작업만 이 사유로 만든다. */
-    MEMO_CHANGED(isProcessing = false, isAutoClassify = false),
+    /**
+     * 한 번에 담은 것이 일시적 오류로 실패해 30분 뒤 자동으로 한 번 더 하는 정리(PRD IMPORT-03). 생성 시각은 정리할 때로 둔 앞날일 수 있다.
+     * 이 앱은 만들지 않고, 남은 작업을 처음 정리와 같게 끝낸다. 다시 정리 횟수에 세지 않는다.
+     * 이 사유를 만드는 다음 릴리스에서 운영을 이 앱으로 되돌려도 작업을 읽고 끝낼 수 있게 하려는 것이라, 이 앱이 먼저 운영에 나가야 한다.
+     */
+    AUTO_RETRY(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
+
+    /** 사용자가 메모를 바꿨다(S-6). 정리 실패 직후 저장된 메모로 만든 것과 예약 작업이 다시 만든 벡터도 같다. EMBED 작업만 이 사유로 만든다. */
+    MEMO_CHANGED(isProcessing = false, isAutoClassify = false, isMemoClassify = false),
 
     /**
      * 정리에 실패한 직후 서버가 저장된 메모로 카테고리를 고른다(PRD PROCESS-02). ANALYZE 작업만 이 사유로 만든다.

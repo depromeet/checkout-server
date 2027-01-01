@@ -22,7 +22,7 @@ import java.time.Duration
 class ItemConfig {
     @Bean
     fun itemLimitSettings(properties: ItemLimitProperties): ItemLimitSettings = ItemLimitSettings(
-        saveDaily = properties.saveDaily,
+        linkWeekly = properties.linkWeekly,
         retryDaily = properties.retryDaily,
         reclassifyDaily = properties.reclassifyDaily,
         imageWeekly = properties.imageWeekly,
@@ -45,8 +45,8 @@ class ItemConfig {
 
 @ConfigurationProperties("item.limit")
 data class ItemLimitProperties(
-    /** 하루(한국 시간 자정 기준)에 새로 저장할 수 있는 개수. 지운 저장물도 센다. */
-    val saveDaily: Int,
+    /** 일주일(한국 시간 월요일 00:00 기준)에 새로 저장할 수 있는 링크 수. 지운 저장물도 센다. */
+    val linkWeekly: Int,
     /** 하루에 다시 정리할 수 있는 횟수. */
     val retryDaily: Int,
     /** 하루에 메모를 써서 분류할 수 있는 횟수. */

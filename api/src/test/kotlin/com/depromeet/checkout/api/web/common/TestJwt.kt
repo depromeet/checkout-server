@@ -1,5 +1,6 @@
 package com.depromeet.checkout.api.web.common
 
+import com.depromeet.checkout.core.auth.AccessTokenIssuer
 import com.depromeet.checkout.core.member.ActiveMember
 import com.depromeet.checkout.core.member.MemberStatusService
 import com.depromeet.checkout.core.metric.UserActiveService
@@ -27,11 +28,12 @@ object TestJwt {
     val NOW: Instant = Instant.parse("2026-11-21T03:00:00Z")
     val KEY: SecretKey = SecretKeySpec(ByteArray(32) { it.toByte() }, "HmacSHA256")
 
-    fun token(memberId: Long, issuedAt: Instant = NOW, key: SecretKey = KEY): String {
+    fun token(memberId: Long, issuedAt: Instant = NOW, key: SecretKey = KEY, shareSession: Boolean = false): String {
         val claims = JwtClaimsSet.builder()
             .subject(memberId.toString())
             .issuedAt(issuedAt)
             .expiresAt(issuedAt.plus(Duration.ofMinutes(30)))
+            .apply { if (shareSession) claim(AccessTokenIssuer.SHARE_SESSION_CLAIM, true) }
             .build()
         return NimbusJwtEncoder(ImmutableSecret(key))
             .encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))

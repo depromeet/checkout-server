@@ -43,7 +43,7 @@ class ItemImageTest {
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
     private val images = FakeImageStorage()
-    private val settings = ItemLimitSettings(saveDaily = 1, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 2)
+    private val settings = ItemLimitSettings(linkWeekly = 1, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 2)
     private val events = FakeBehaviorEventRepository()
     private val service = itemService(
         items,
@@ -177,16 +177,29 @@ class ItemImageTest {
         val error = rejected { service.saveImage(again, imageId.toString(), null) }
 
         assertEquals(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, error)
+        assertEquals(2, service.limits(again).saveImage.used)
     }
 
     @Test
-    fun `이미지와 링크의 저장 한도는 따로 센다`() {
-        save(upload(seed = 1))
+    fun `링크 한도를 다 써도 이미지를 담고 이미지 한도를 다 써도 링크를 담는다`() {
+        service.save(memberId, "https://example.com/a", null)
+        repeat(2) { save(upload(seed = it)) }
+        repeat(2) { service.saveImage(otherId, uploadBy(otherId, seed = it).toString(), null) }
 
-        val link = service.save(memberId, "https://example.com/a", null)
+        val link = service.save(otherId, "https://example.com/a", null)
 
         assertEquals(1, link.saveLimit.used)
-        assertEquals(2, save(upload(seed = 2)).limit.used)
+        listOf(memberId, otherId).map { service.limits(it) }.forEach {
+            assertEquals(ItemDailyLimit(1, 1, NEXT_MONDAY), it.save)
+            assertEquals(ItemDailyLimit(2, 2, NEXT_MONDAY), it.saveImage)
+        }
+    }
+
+    @Test
+    fun `담은 이미지를 지워도 이번 주에 담은 개수는 그대로다`() {
+        service.delete(memberId, save(upload(seed = 1)).card.itemId)
+
+        assertEquals(1, service.limits(memberId).saveImage.used)
     }
 
     @Test
@@ -472,8 +485,8 @@ class ItemImageTest {
         val image = save(upload()).card.itemId
         val link = items.put(savedItem(memberId = memberId)).id!!
 
-        service.view(memberId, image, EntryPath.CHAT, messageId = 7)
-        service.view(memberId, link, EntryPath.CHAT, messageId = 7)
+        service.view(memberId, image, EntryPath.CHAT.name, messageId = 7)
+        service.view(memberId, link, EntryPath.CHAT.name, messageId = 7)
 
         assertNotNull(items.findById(image)!!.confirmedAt)
         assertNull(items.findById(link)!!.confirmedAt)
@@ -495,9 +508,12 @@ class ItemImageTest {
         savedItem(memberId = memberId, imageId = imageId, platform = Platform.OTHER, title = null, category = null),
     ).id!!
 
-    private fun upload(seed: Int = 0, originalHash: String? = null): UUID = assertIs<ImageUploadResult.Uploaded>(
-        service.uploadImage(memberId, pngBytes(seed = seed), originalHash),
-    ).imageId
+    private fun upload(seed: Int = 0, originalHash: String? = null): UUID = uploadBy(memberId, seed, originalHash)
+
+    private fun uploadBy(memberId: Long, seed: Int, originalHash: String? = null): UUID =
+        assertIs<ImageUploadResult.Uploaded>(
+            service.uploadImage(memberId, pngBytes(seed = seed), originalHash),
+        ).imageId
 
     private fun save(imageId: UUID, memo: String? = null) = service.saveImage(memberId, imageId.toString(), memo)
 

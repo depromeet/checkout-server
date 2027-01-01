@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.image.FakeImageStorage
 import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
 import com.depromeet.checkout.core.item.processing.EmbedJobHandler
 import com.depromeet.checkout.core.item.processing.FakeItemAnalyzer
@@ -55,7 +56,7 @@ class ItemMemoWrittenClassifyTest {
         jobs,
         queue,
         listOf(
-            AnalyzeJobHandler(items, jobs, fetcher, analyzer, consent, clock),
+            AnalyzeJobHandler(items, jobs, fetcher, analyzer, consent, FakeImageStorage(), clock),
             EmbedJobHandler(
                 items,
                 jobs,
@@ -82,7 +83,7 @@ class ItemMemoWrittenClassifyTest {
         ),
         clock,
     )
-    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 2, imageWeekly = 50)
+    private val settings = ItemLimitSettings(linkWeekly = 20, retryDaily = 5, reclassifyDaily = 2, imageWeekly = 50)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
     private val memberId = members.signUpAgreed("kakao-1")
 

@@ -65,7 +65,19 @@ class AuthenticationTest {
             .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
             .andExpect(status().isOk)
 
-        verify(userActiveService).record(ActiveMember(42, signupCompleted = true))
+        verify(userActiveService).record(ActiveMember(42, signupCompleted = true), fromShareSheet = false)
+    }
+
+    @Test
+    fun `공유 시트 토큰의 요청도 활성 회원을 확인하고 공유 시트라고 방문 기록에 넘긴다`() {
+        val token = TestJwt.token(42, shareSession = true)
+
+        mockMvc
+            .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+            .andExpect(status().isOk)
+
+        verify(memberStatusService).requireActive(42)
+        verify(userActiveService).record(ActiveMember(42, signupCompleted = true), fromShareSheet = true)
     }
 
     @Test
@@ -76,7 +88,7 @@ class AuthenticationTest {
             .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(55)}"))
             .andExpect(status().isOk)
 
-        verify(userActiveService).record(ActiveMember(55, signupCompleted = false))
+        verify(userActiveService).record(ActiveMember(55, signupCompleted = false), fromShareSheet = false)
     }
 
     @Test
@@ -123,7 +135,7 @@ class AuthenticationTest {
             .perform(get("/sample/without-member").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
             .andExpect(status().isOk)
 
-        verify(userActiveService).record(ActiveMember(42, signupCompleted = true))
+        verify(userActiveService).record(ActiveMember(42, signupCompleted = true), fromShareSheet = false)
     }
 
     @Test

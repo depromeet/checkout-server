@@ -166,7 +166,7 @@ class WithdrawnMemberCleanupStorageTest : StorageTest() {
             MemberConsentService(memberRepository),
             items,
             jobRepository,
-            ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
+            ItemLimitSettings(linkWeekly = 20, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50),
             ProcessingDeadline(Duration.ofMinutes(5)),
             MemberAccountService(memberRepository),
             FixedClock(NOW),

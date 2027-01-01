@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import org.springframework.data.domain.Limit
@@ -136,13 +137,22 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
 
     /**
      * 저장물마다 가장 최근 정리 작업의 생성 시각. 메모 자동 분류 작업은 정리 요청이 아니라 세지 않는다.
+     * 다시 동의해 벡터 작업만 다시 넣었으면 그 벡터 작업도 센다. 바로 앞의 처음 정리 · 다시 정리 작업이 벡터 작업인 것이 그것이다.
      * idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다.
      */
     @Query(
         """
         select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE'
-          and j.reason not in ('MEMO_CLASSIFY', 'MEMO_WRITTEN')
+        where j.savedItemId in :savedItemIds and (
+            (j.jobType = 'ANALYZE' and j.reason not in ('MEMO_CLASSIFY', 'MEMO_WRITTEN'))
+            or (j.jobType = 'EMBED' and j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and exists (
+                select 1 from ProcessingJobJpaEntity p
+                where p.jobType = 'EMBED' and p.id = (
+                    select max(q.id) from ProcessingJobJpaEntity q
+                    where q.savedItemId = j.savedItemId and q.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and q.id < j.id
+                )
+            ))
+        )
         group by j.savedItemId
         """,
     )
@@ -156,21 +166,57 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
 
     /**
      * 정리 5분 마감 후보. [requestedUntil] 까지 요청한 진행 중인 처음 정리 · 다시 정리 · 벡터 작업이 있는 저장물을 오래된 요청 순서로.
-     * 처음 정리 · 다시 정리의 벡터 작업은 요청 시각이 그 저장물의 가장 최근 정리 작업을 만든 때다(없으면 벡터 작업을 만든 때).
+     * 요청 시각은 정리 작업이면 만든 때, 벡터 작업이면 아래와 같다. 해당하는 정리 작업이 없으면 벡터 작업을 만든 때다.
+     * - 처음 정리 · 다시 정리: [findLatestAnalyzeCreatedAt] 과 같다(두 쿼리의 조건을 함께 고친다)
+     * - 메모 변경 · 재분류: 가장 최근 정리 작업이 끝난 처음 정리 · 다시 정리이고 그 뒤 이 작업을 만들기 전에 끝난 벡터 작업이 없으면
+     *   (정리를 이어받음) 그 정리 작업을 만든 때다. 먼저 끝난 벡터 작업이 있으면 이어받은 것으로 보지 않고 만든 때로 잰다
+     *
+     * 마지막 규칙은 `RetryProgress.requestedAt` 과 일부러 다르다. 다시 정리의 벡터가 실패한 뒤 메모를 고친 저장물을 다시 정리 요청 시각으로
+     * 재면, 예약 작업이 실패 원인을 바로 일시적 오류로 바꾼다.
+     * 한계: 저장 없이 끝난(stale) 벡터 작업도 먼저 끝난 것으로 센다. 다시 정리 중 메모를 두 번 고치거나, 다시 정리 전에 만든 메모 벡터 작업이
+     * 정리 뒤에 끝나고 메모를 고치면 후보에 늦게 든다. 그 벡터 작업이 끝나면 `EmbedJobHandler.retryOverDeadline` 이 마무리한다.
+     * 실패한 것만 세면 이미 정리 완료된 저장물의 벡터 작업이 한 번에 100개인 후보 자리를 차지해 이렇게 두었다.
+     *
      * 진행 중인 작업만 담는 idx_processing_job_unfinished 로 고르고, 정리 작업은 idx_processing_job_saved_item 으로 찾는다.
      */
     @Query(
         value = """
             select c.saved_item_id from (
                 select j.saved_item_id,
-                    case when j.job_type = 'EMBED' and j.reason in ('INITIAL', 'RETRY') then coalesce(
-                        (select max(a.created_at) from processing_job a
-                         where a.saved_item_id = j.saved_item_id and a.job_type = 'ANALYZE'),
-                        j.created_at
-                    ) else j.created_at end as requested_at
+                    case
+                        when j.job_type = 'ANALYZE' then j.created_at
+                        when j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') then coalesce(
+                            (select max(a.created_at) from processing_job a
+                             where a.saved_item_id = j.saved_item_id
+                               and a.job_type = 'ANALYZE' and a.reason not in ('MEMO_CLASSIFY', 'MEMO_WRITTEN')
+                               and not exists (
+                                   select 1 from processing_job p
+                                   where p.job_type = 'EMBED' and p.id = (
+                                       select max(q.id) from processing_job q
+                                       where q.saved_item_id = j.saved_item_id
+                                         and q.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and q.id < j.id
+                                   )
+                               )),
+                            j.created_at
+                        )
+                        else coalesce(
+                            (select a.created_at from processing_job a
+                             where a.id = (
+                                 select max(l.id) from processing_job l
+                                 where l.saved_item_id = j.saved_item_id and l.job_type = 'ANALYZE'
+                             )
+                               and a.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and a.status = 'DONE'
+                               and not exists (
+                                   select 1 from processing_job e
+                                   where e.saved_item_id = j.saved_item_id and e.job_type = 'EMBED'
+                                     and e.completed_at between a.completed_at and j.created_at
+                               )),
+                            j.created_at
+                        )
+                    end as requested_at
                 from processing_job j
                 where j.status in ('PENDING', 'QUEUED', 'RUNNING')
-                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY'))
+                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY'))
             ) c
             where c.requested_at <= :requestedUntil
             group by c.saved_item_id
@@ -208,6 +254,17 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
      */
     fun findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId: Long, jobType: JobType): ProcessingJobJpaEntity?
 
+    /** 저장물의 [id] 보다 먼저 만든 작업 중 가장 나중 것. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    fun findFirstBySavedItemIdAndJobTypeAndReasonInAndIdLessThanOrderByIdDesc(
+        savedItemId: Long,
+        jobType: JobType,
+        reasons: Collection<JobReason>,
+        id: Long,
+    ): ProcessingJobJpaEntity?
+
+    /** 저장물의 작업을 나중에 만든 것부터. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    fun findBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId: Long, jobType: JobType): List<ProcessingJobJpaEntity>
+
     /** 진행 중인 자동 분류 작업(재분류 · 메모 자동 분류). uk_processing_job_active_analyze 를 탄다. */
     @Query(
         """
@@ -218,6 +275,31 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         """,
     )
     fun findActiveReclassify(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
+
+    /**
+     * 회원의 지우지 않은 저장물에 진행 중인 작업과, 가장 최근 정리 작업이 실패한 자동 분류인 것. 회원의 저장물(idx_saved_item_member_created)에서
+     * 저장물의 작업(idx_processing_job_saved_item)으로 간다.
+     */
+    @Query(
+        value = """
+            select j.* from processing_job j
+            join saved_item i on i.id = j.saved_item_id
+            where i.member_id = :memberId and i.deleted_at is null
+              and (
+                j.status in ('PENDING', 'QUEUED', 'RUNNING')
+                or (
+                  j.status = 'FAILED' and j.job_type = 'ANALYZE'
+                  and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY', 'MEMO_WRITTEN')
+                  and not exists (
+                    select 1 from processing_job later
+                    where later.saved_item_id = j.saved_item_id and later.job_type = 'ANALYZE' and later.id > j.id
+                  )
+                )
+              )
+        """,
+        nativeQuery = true,
+    )
+    fun findUnsettledByMember(@Param("memberId") memberId: Long): List<ProcessingJobJpaEntity>
 
     /** 진행 중인 다시 정리 작업(정리 · 벡터). idx_processing_job_saved_item 으로 저장물을 좁힌다. */
     @Query(

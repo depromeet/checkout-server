@@ -126,6 +126,7 @@ class OpenApiDocsTest {
             "/api/v1/import/limits" to "get", // I-4
             "/api/v1/import/items/status" to "get", // I-5
             "/api/v1/items/summary" to "get", // S-1
+            "/api/v1/items/insight" to "get", // S-15
             "/api/v1/items" to "get", // S-2
             "/api/v1/items/{itemId}" to "get", // S-3
             "/api/v1/items/{itemId}/open" to "post", // S-4
@@ -137,6 +138,8 @@ class OpenApiDocsTest {
             "/api/v1/items/{itemId}/reclassify" to "post", // S-9
             "/api/v1/items/{itemId}" to "delete", // S-10
             "/api/v1/items/{itemId}/view" to "post", // S-11
+            "/api/v1/items/status" to "get", // S-12
+            "/api/v1/items/attention" to "get", // S-13
         )
     }
 }

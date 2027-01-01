@@ -48,7 +48,7 @@ anthropic:
 
 gemini:
   model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
-  # LLM 응답 타임아웃(Claude·Gemini 공통). job.visibility-timeout 이 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다.
+  # LLM 응답 타임아웃(Claude·Gemini 공통). 아래 job.visibility-timeout 의 합보다 그 값이 길게 남도록 둔다.
   read-timeout: ${LLM_TIMEOUT:PT60S}
   # 저장물 · 질문 벡터 모델(Gemini 만 쓴다). 바꾸면 저장된 벡터와 비교할 수 없어 다시 만들어야 한다. 차원은 768 로 고정이다.
   embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-2}
@@ -68,7 +68,7 @@ llm:
 link-fetch:
   # 요청에 싣는 봇 이름. `이름/버전` 이고 이름은 영문자·`_`·`-` 만 쓴다.
   user-agent: ${LINK_FETCH_USER_AGENT:TeamOneLinkBot/0.1}
-  # 한 링크에 쓰는 전체 시간. LLM 타임아웃과 합쳐도 job.visibility-timeout 보다 짧게 둔다.
+  # 한 링크에 쓰는 전체 시간. 인스타그램 대표 이미지를 받을 때도 따로 이만큼 쓴다. 아래 job.visibility-timeout 의 합보다 그 값이 길게 남도록 둔다.
   total-timeout: ${LINK_FETCH_TIMEOUT:PT20S}
   # 웹 페이지 연결 풀 크기. 동시에 수집하는 링크 수가 워커 동시성을 넘지 않아 같은 값을 쓴다.
   max-connections: ${WORKER_CONCURRENCY:4}
@@ -82,10 +82,12 @@ job:
     endpoint: ${SQS_ENDPOINT:}
   # DB 시도 횟수 상한. 이 횟수째 실행이 실패하면 FAILED 로 끝낸다.
   max-attempts: ${JOB_MAX_ATTEMPTS:3}
-  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 둔다.
+  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간.
+  # 링크 수집 타임아웃 × 2(인스타그램은 대표 이미지도 받는다) + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + S3 올리기의 합보다 길게 둔다.
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
   # 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. 정리 5분(item.processing-deadline) 안에 시도 3번이 모두 끝나게 둔다.
   # 시도 하나는 최대 약 83초(링크 수집 20초 + LLM 연결 3초 + 응답 60초)라 83초 × 3 + 대기 × 2 가 5분보다 짧아야 한다.
+  # 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다(docs/deployment.md JOB_RETRY_DELAY).
   retry-delay: ${JOB_RETRY_DELAY:PT15S}
   # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}
@@ -111,13 +113,17 @@ item:
   processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
   # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 확인하는 기본 간격(5초)에 맞춘다.
   processing-deadline-check-interval: PT5S
+  # 진행 중인 정리 작업 없이 정리 전에 멈춘 저장물(다시 동의한 뒤 작업을 만들지 못한 것 등)의 정리를 이어 가는 시각(한국 시간). 10분마다다.
+  stalled-item-resume-cron: "0 5/10 * * * *"
+  # 벡터가 없거나 낡은 저장물의 벡터를 다시 만드는 시각(한국 시간). 1시간마다다. 새벽 02:30 · 04:00 예약 작업과 겹치지 않게 한다.
+  embedding-recreate-cron: "0 10 * * * *"
   limit:
-    # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. 값은 PRD 4-1 하루 한도를 따른다.
-    save-daily: 20
+    # 링크 · 이미지 저장 일주일 한도. 따로 세고 한국 시간 월요일 00:00 에 새로 센다(PRD 4-1 저장 한도).
+    link-weekly: 500
+    image-weekly: 50
+    # 다시 정리 · 메모 자동 분류 하루 한도. 한국 시간 자정에 새로 센다(PRD 4-1 하루 한도).
     retry-daily: 5
     reclassify-daily: 5
-    # 이미지 담기 일주일 한도. 한국 시간 월요일 00:00 에 새로 센다. PRD 에서 정하기 전의 임시 값이다.
-    image-weekly: 50
   image:
     # 이미지 올리기 · 담기 API(I-10 · I-11)를 연다. 켜기 전에 확인할 것은 docs/deployment.md 5절에 있다.
     enabled: ${ITEM_IMAGE_ENABLED:false}
@@ -140,7 +146,7 @@ chat:
   stale-answer-check-interval: PT10S
 
 scheduler:
-  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
 
 auth:

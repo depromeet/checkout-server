@@ -129,14 +129,34 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
-            it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && !it.reason.isMemoClassify
+            it.savedItemId in savedItemIds &&
+                ((it.jobType == JobType.ANALYZE && !it.reason.isMemoClassify) || isResumedEmbed(it))
         }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
 
+    /** 다시 동의해 벡터 작업만 다시 넣은 것인가. 바로 앞의 처음 정리 · 다시 정리 작업이 정리가 아니라 벡터 작업이다. */
+    private fun isResumedEmbed(job: ProcessingJob): Boolean = job.jobType == JobType.EMBED &&
+        job.reason.isProcessing &&
+        jobs.values.filter { it.savedItemId == job.savedItemId && it.reason.isProcessing && it.id!! < job.id!! }
+            .maxByOrNull { it.id!! }?.jobType == JobType.EMBED
+
     @Synchronized
     override fun findActive(savedItemId: Long): List<ProcessingJob> =
         jobs.values.filter { it.savedItemId == savedItemId && it.status.isActive }.sortedBy { it.id }
+
+    /** 지운 저장물인지는 몰라 그 작업도 준다. 부르는 쪽이 저장물을 읽으며 뺀다. */
+    @Synchronized
+    override fun findUnsettledByMember(memberId: Long): List<ProcessingJob> = jobs.values.filter { job ->
+        memberOf(job.savedItemId) == memberId &&
+            (
+                job.status.isActive ||
+                    (job.jobType == JobType.ANALYZE && job.status == JobStatus.FAILED && job.reason.isAutoClassify) &&
+                    jobs.values.none {
+                        it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE && it.id!! > job.id!!
+                    }
+                )
+    }
 
     @Synchronized
     override fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long> = jobs.values
@@ -151,14 +171,25 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .distinct()
         .take(limit)
 
-    /** 마감 후보의 요청 시각. 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때다. */
-    private fun requestedAt(job: ProcessingJob): Instant = if (job.jobType == JobType.EMBED &&
-        job.reason.isProcessing
-    ) {
-        jobs.values.filter { it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE }
-            .maxOfOrNull { it.createdAt } ?: job.createdAt
-    } else {
-        job.createdAt
+    /** 마감 후보의 요청 시각. 실제 구현의 쿼리와 같은 기준이다. */
+    private fun requestedAt(job: ProcessingJob): Instant = when {
+        job.jobType == JobType.ANALYZE -> job.createdAt
+        job.reason.isProcessing -> findLatestAnalyzeCreatedAt(listOf(job.savedItemId))[job.savedItemId]
+        else -> handedOverAnalyze(job)?.createdAt
+    } ?: job.createdAt
+
+    /** 메모 변경 · 재분류의 벡터 작업이 이어받은 정리 작업. 그 정리 뒤, 이 작업을 만들기 전에 끝난 벡터 작업이 있으면 이어받은 것이 아니다. */
+    private fun handedOverAnalyze(job: ProcessingJob): ProcessingJob? {
+        val ofItem = jobs.values.filter { it.savedItemId == job.savedItemId }
+        val analyze = ofItem.filter { it.jobType == JobType.ANALYZE }.maxByOrNull { it.id!! }
+            ?.takeIf { it.reason.isProcessing && it.status == JobStatus.DONE } ?: return null
+        val alreadyFinished = ofItem.any {
+            val completedAt = it.completedAt
+            it.jobType == JobType.EMBED &&
+                completedAt != null &&
+                completedAt in analyze.completedAt!!..job.createdAt
+        }
+        return analyze.takeUnless { alreadyFinished }
     }
 
     @Synchronized
@@ -186,6 +217,16 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     override fun findLatestAnalyze(savedItemId: Long): ProcessingJob? = jobs.values.filter {
         it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE
     }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
+
+    @Synchronized
+    override fun findProcessingAnalyzeBefore(savedItemId: Long, jobId: Long): ProcessingJob? = jobs.values.filter {
+        it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.reason.isProcessing && it.id!! < jobId
+    }.maxByOrNull { it.id!! }
+
+    @Synchronized
+    override fun findEmbeds(savedItemId: Long): List<ProcessingJob> = jobs.values
+        .filter { it.savedItemId == savedItemId && it.jobType == JobType.EMBED }
+        .sortedByDescending { it.id }
 
     @Synchronized
     override fun existsMemoWrittenResult(savedItemId: Long): Boolean =

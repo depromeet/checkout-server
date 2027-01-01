@@ -26,7 +26,7 @@ class ItemMemoClassifyTest {
     private val members = FakeMemberRepository()
     private val jobs = FakeProcessingJobRepository { items.findById(it)?.memberId }
     private val queue = FakeJobQueue()
-    private val settings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 1, imageWeekly = 50)
+    private val settings = ItemLimitSettings(linkWeekly = 20, retryDaily = 5, reclassifyDaily = 1, imageWeekly = 50)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
     private val writeService =
         ItemWriteService(
@@ -375,6 +375,18 @@ class ItemMemoClassifyTest {
         service.writeMemo(memberId, itemId, null)
 
         assertEquals(ItemReclassifyState.HIDDEN, service.detail(memberId, itemId).reclassify)
+    }
+
+    @Test
+    fun `메모를 써서 시작한 분류 중에 메모를 지우면 그 분류가 끝난 뒤에도 결과는 못 찾음이다`() {
+        val itemId = failed(memo = "메모")
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))!!
+        service.writeMemo(memberId, itemId, null)
+        assertEquals(LastReclassifyResult.NOT_FOUND, service.detail(memberId, itemId).reclassifyResult)
+
+        jobs.failUnfinished(job.id!!, ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, null, clock.instant())
+
+        assertEquals(LastReclassifyResult.NOT_FOUND, service.detail(memberId, itemId).reclassifyResult)
     }
 
     private fun failed(

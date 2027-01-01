@@ -7,6 +7,8 @@ import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import java.sql.Timestamp
 import java.time.Duration
@@ -24,17 +26,19 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
 
-    /** 다음 릴리스가 만든 작업이다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
-    @Test
-    fun `메모를 써서 시작한 분류 작업을 읽는다`() {
+    /** AUTO_RETRY 는 다음 릴리스가 만든다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["MEMO_WRITTEN", "AUTO_RETRY"])
+    fun `메모를 써서 시작한 분류와 다음 릴리스가 만든 사유의 작업을 읽는다`(reason: String) {
         val savedItemId = 987_654L
         jdbcTemplate.update(
             """
             insert into processing_job
                 (saved_item_id, job_type, reason, status, attempt_count, status_changed_at, created_at)
-            values (?, 'ANALYZE', 'MEMO_WRITTEN', 'PENDING', 0, ?, ?)
+            values (?, 'ANALYZE', ?, 'PENDING', 0, ?, ?)
             """,
             savedItemId,
+            reason,
             Timestamp.from(NOW),
             Timestamp.from(NOW),
         )
@@ -42,7 +46,7 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
         val latest = jobRepository.findLatestAnalyze(savedItemId)
         val stale = jobRepository.findStale(NOW.plusSeconds(1), NOW.plusSeconds(1), 10)
 
-        assertEquals("MEMO_WRITTEN", latest?.reason?.name)
+        assertEquals(reason, latest?.reason?.name)
         assertEquals(listOf(latest?.id), stale.filter { it.savedItemId == savedItemId }.map { it.id })
     }
 
@@ -351,6 +355,38 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
         val latest = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
 
         assertEquals(mapOf(itemId to NOW), latest)
+    }
+
+    @Test
+    fun `다시 동의해 벡터 작업만 다시 넣었으면 정리 작업 시각은 그 벡터 작업을 만든 시각이다`() {
+        val itemId = SAVED_ITEM_ID + 22
+        listOf(JobType.ANALYZE to NOW, JobType.EMBED to NOW.plusSeconds(10)).forEach { (type, at) ->
+            val job = jobRepository.create(ProcessingJob.create(itemId, type, JobReason.INITIAL, at))!!
+            jobRepository.complete(job.id!!, jobRepository.start(job.id!!, at, at)!!, at)
+        }
+        val beforeResume = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+        jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.INITIAL, NOW.plusSeconds(60)))
+
+        val resumed = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+
+        assertEquals(mapOf(itemId to NOW), beforeResume)
+        assertEquals(mapOf(itemId to NOW.plusSeconds(60)), resumed)
+    }
+
+    @Test
+    fun `자동으로 한 번 더 하는 정리의 벡터 작업만 다시 넣었어도 정리 작업 시각은 그 벡터 작업을 만든 시각이다`() {
+        val itemId = SAVED_ITEM_ID + 23
+        listOf(JobType.ANALYZE to NOW, JobType.EMBED to NOW.plusSeconds(10)).forEach { (type, at) ->
+            val job = jobRepository.create(ProcessingJob.create(itemId, type, JobReason.AUTO_RETRY, at))!!
+            jobRepository.complete(job.id!!, jobRepository.start(job.id!!, at, at)!!, at)
+        }
+        val beforeResume = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+        jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.AUTO_RETRY, NOW.plusSeconds(60)))
+
+        val resumed = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))
+
+        assertEquals(mapOf(itemId to NOW), beforeResume)
+        assertEquals(mapOf(itemId to NOW.plusSeconds(60)), resumed)
     }
 
     @Test

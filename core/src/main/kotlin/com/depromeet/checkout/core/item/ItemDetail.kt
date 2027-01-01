@@ -10,6 +10,8 @@ data class ItemDetail(
     val itemId: Long,
     val itemType: ItemType,
     val title: String?,
+    /** 정리할 때 AI 가 만든 요약. 없으면 null 이다(원문 내용을 읽지 못한 저장물 등). */
+    val summary: String?,
     val thumbnailUrl: String?,
     val platform: Platform,
     /** 화면에 보이는 플랫폼 이름. 사용자가 넣은 주소의 도메인으로 정한다([LinkSites.platformName], 표에 없으면 등록 도메인). */
@@ -25,6 +27,8 @@ data class ItemDetail(
     val failReason: ItemFailReason?,
     val retry: ItemRetryState,
     val linkOnly: Boolean,
+    /** 내용을 읽지 못했는지([SavedItem.isContentUnreadable]). 링크는 [linkOnly] 와 같다. */
+    val contentUnreadable: Boolean,
     val reclassify: ItemReclassifyState,
     val reclassifyResult: LastReclassifyResult?,
 ) {
@@ -33,7 +37,7 @@ data class ItemDetail(
          * [reclassify] 는 자동 분류 진행 상태다([ReclassifyProgress]).
          * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지,
          * [retryInProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다([ItemRetryState.of], [RetryProgress]).
-         * [imageUrl] 은 이미지 저장물의 이미지를 여는 주소다. 링크면 null 이다.
+         * [imageUrl] 은 이미지 저장물의 이미지를 여는 주소다. 링크면 null 이다. [thumbnailUrl] 은 복사해 둔 썸네일을 여는 주소다.
          */
         fun of(
             item: SavedItem,
@@ -43,13 +47,15 @@ data class ItemDetail(
             retryLimitReached: Boolean,
             retryInProgress: Boolean,
             imageUrl: String? = null,
+            thumbnailUrl: String? = null,
         ): ItemDetail {
             val failReason = item.failReason()
             return ItemDetail(
                 itemId = checkNotNull(item.id) { "저장한 저장물만 상세를 만든다" },
                 itemType = item.itemType,
                 title = item.displayTitle,
-                thumbnailUrl = imageUrl ?: item.ogImageUrl,
+                summary = item.summary,
+                thumbnailUrl = imageUrl ?: thumbnailUrl ?: item.ogImageUrl,
                 platform = item.platform,
                 platformName = item.originalUrl?.let { LinkSites.platformName(it, domains) },
                 savedAt = item.createdAt,
@@ -63,6 +69,7 @@ data class ItemDetail(
                 failReason = failReason,
                 retry = ItemRetryState.of(failReason, retryFailedToday, retryLimitReached, retryInProgress),
                 linkOnly = isLinkOnly(item.processStatus, item.collectLevel),
+                contentUnreadable = item.isContentUnreadable(),
                 reclassify = ItemReclassifyState.of(item, reclassify.inProgress),
                 reclassifyResult = reclassify.result,
             )

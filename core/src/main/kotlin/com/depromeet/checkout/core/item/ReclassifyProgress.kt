@@ -75,11 +75,12 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
                     else -> ReclassifyProgress(inProgress = true, result = null)
                 }
                 latestJob.status == JobStatus.FAILED ->
-                    // 새 메모 · 다시 정리로 대신해 끝냈거나, 메모를 지웠거나 직접 골라 끝낸 작업은 결과 없이 끝난 것이다.
-                    if (latestJob.lastErrorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name ||
-                        latestJob.lastErrorCode == ItemJobError.MEMO_CLASSIFY_NO_RESULT.name
-                    ) {
+                    // 새 메모 · 다시 정리로 대신해 끝낸 작업은 결과 없이 끝난 것이다.
+                    if (latestJob.lastErrorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name) {
                         NONE
+                    } else if (latestJob.lastErrorCode == ItemJobError.MEMO_CLASSIFY_NO_RESULT.name) {
+                        // 메모를 지우는 등 대상이 아니게 되어 끝낸 작업이다. 끝나기 전과 같은 결과를 준다.
+                        noMaterial(item)
                     } else if (latestJob.lastErrorCode == ItemJobError.RECLASSIFY_WITHDRAWN.name ||
                         ReclassifyTimeLimit.withdrewBefore(
                             member,
