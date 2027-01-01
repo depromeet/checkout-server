@@ -123,20 +123,12 @@ class SavedItemTest {
     }
 
     @Test
-    fun `재분류 대상이고 마지막 분류 뒤에 메모를 고쳤으면 재분류를 요청할 수 있다`() {
-        val item = savedItem(category = null, memo = "메모", memoWrittenAt = NOW.plusSeconds(1))
-
-        assertTrue(item.canRequestReclassify(lastClassifiedAt = NOW))
-        assertFalse(item.canRequestReclassify(lastClassifiedAt = NOW.plusSeconds(2)))
-        assertFalse(item.copy(processStatus = ProcessStatus.FAILED).canRequestReclassify(lastClassifiedAt = NOW))
-    }
-
-    @Test
-    fun `자동 분류 대상은 정리가 끝났거나 실패했고 직접 고르지 않은 미분류나 AI 기타다`() {
+    fun `자동 분류 대상은 직접 고르지 않은 자동 기타 · 링크만 저장된 자료 · 정리 실패다`() {
         val allowed = listOf(
             savedItem(processStatus = ProcessStatus.DONE, category = null),
             savedItem(processStatus = ProcessStatus.DONE, category = Category.ETC),
             savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null),
+            savedItem(collectLevel = CollectLevel.LINK_MEMO, category = Category.PLACE),
         )
         val denied = listOf(
             savedItem(processStatus = ProcessStatus.PENDING, category = null),
@@ -145,6 +137,11 @@ class SavedItemTest {
             savedItem(
                 processStatus = ProcessStatus.DONE,
                 category = Category.ETC,
+                categorySource = CategorySource.USER,
+            ),
+            savedItem(
+                collectLevel = CollectLevel.LINK_MEMO,
+                category = Category.PLACE,
                 categorySource = CategorySource.USER,
             ),
         )
@@ -193,15 +190,15 @@ class SavedItemTest {
     }
 
     @Test
-    fun `메모를 지웠거나 직접 고른 카테고리가 있거나 정리 실패가 아니면 메모 자동 분류를 시작하지 않는다`() {
+    fun `메모를 지웠거나 직접 고른 카테고리가 있거나 정리가 끝나지 않았으면 메모 자동 분류를 시작하지 않는다`() {
         val failed =
             savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null)
         val chosen = failed.copy(category = Category.PLACE, categorySource = CategorySource.USER)
-        val done = savedItem(processStatus = ProcessStatus.DONE, category = null)
+        val processing = savedItem(processStatus = ProcessStatus.PROCESSING, category = null)
 
         assertFalse(failed.startsMemoClassify(null))
         assertFalse(chosen.startsMemoClassify("메모"))
-        assertFalse(done.startsMemoClassify("메모"))
+        assertFalse(processing.startsMemoClassify("메모"))
     }
 
     @Test

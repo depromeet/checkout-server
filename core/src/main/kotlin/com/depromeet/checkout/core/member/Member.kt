@@ -94,7 +94,7 @@ data class Member(
     /**
      * [from] 부터 [until] 전까지 외부 AI 전송 동의를 줄곧 유지했는지. [from] 에 동의한 상태였고 그사이 철회한 적이 없어야 한다.
      * [until] 이 null 이면 지금까지이고, 지금 외부 AI 로 보낼 수 있어야 한다([isAiTransferAllowed]).
-     * 재분류는 요청부터 끝날 때까지 한 번이라도 철회하면 다시 동의해도 결과 없이 끝난다(spec `be/api-collection.md` S-9).
+     * 메모 자동 분류는 요청부터 끝날 때까지 한 번이라도 철회하면 다시 동의해도 결과 없이 끝난다(spec `be/api-collection.md` S-9).
      */
     fun keptAiTransferConsent(from: Instant, until: Instant?): Boolean {
         val records = termsAgreements.filter { it.type == TermsType.AI_TRANSFER }

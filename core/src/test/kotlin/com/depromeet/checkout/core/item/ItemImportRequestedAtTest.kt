@@ -81,8 +81,8 @@ class ItemImportRequestedAtTest {
             ),
         ).id!!
         clock.advance(Duration.ofMinutes(10))
-        service.reclassify(memberId, itemId)
-        jobs.failUnfinished(jobs.all().single().id!!, "TEST", null, clock.instant())
+        reclassifying(itemId)
+        jobs.failUnfinished(jobs.findLatestAnalyze(itemId)!!.id!!, "TEST", null, clock.instant())
 
         val card = cardOf(itemId)
 
@@ -132,7 +132,7 @@ class ItemImportRequestedAtTest {
             ),
         ).id!!
         clock.advance(Duration.ofMinutes(10))
-        service.reclassify(memberId, itemId)
+        reclassifying(itemId)
 
         val card = service.importStatus(memberId, listOf(itemId)).items.single()
 
@@ -145,13 +145,17 @@ class ItemImportRequestedAtTest {
         jobs.all().forEach { jobs.failUnfinished(it.id!!, "TEST", null, SAVED_AT) }
         items.updateProcessStatus(itemId, ProcessStatus.DONE, null, SAVED_AT)
         clock.advance(Duration.ofMinutes(10))
-        service.writeMemo(memberId, itemId, "메모")
-        service.reclassify(memberId, itemId)
+        reclassifying(itemId)
 
         val card = service.save(memberId, "https://example.com/a", null).card
 
         assertTrue(card.reclassifying)
         assertEquals(SAVED_AT.plus(Duration.ofMinutes(10)), card.requestedAt)
+    }
+
+    /** 앞 릴리스가 넣은 재분류 작업. 이제 만들지 않지만 남은 것은 끝낸다. */
+    private fun reclassifying(itemId: Long) {
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.CATEGORY_CHANGED, clock.instant()))
     }
 
     private fun cardOf(itemId: Long): ImportCard =

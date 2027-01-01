@@ -582,6 +582,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 - 이 명령은 이미지만 되돌린다. 서버 파일(`compose.yaml` 등)을 `install.sh`로 옛 커밋에 되돌리는 것은 따로다. `worker` 서비스가 없는 `compose.yaml`로 되돌릴 때는 파일을 되돌리기 전에 `worker` 컨테이너를 지운다(`docker compose rm -sf worker`). 파일을 되돌린 뒤에는 이 명령이 서비스를 찾지 못하므로 `docker compose up -d --remove-orphans`로 지운다. 남겨 두면 `app`(플래그 기본값 켬)과 `worker` 양쪽에서 작업 큐 받기와 예약 작업이 돌고, 이후 배포에서 `worker`만 옛 이미지로 남는다.
 - 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
 - 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
+- `processing_job.reason`에 `MEMO_WRITTEN`이 저장된 뒤에는 이 값을 모르는 이미지로 되돌리지 않는다. 옛 앱이 그 행을 읽지 못해 상세 조회와 멈춘 작업 재발행이 실패한다. 그런 이미지밖에 없으면 되돌리지 않고 고친 이미지를 새로 배포한다.
 - 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.
 - 배포 직전 덤프는 DB가 깨졌을 때 복구하는 데만 쓴다. 그때도 복원하기 전에 지금 DB에서 덤프 뒤의 철회·탈퇴(회원의 `terms_agreements`·`status`·`withdrawn_at`, 로그인 수단의 `revoked_at`)와 저장물·대화 삭제(`deleted_at`)를 뽑아 두고, 복원한 뒤 다시 반영하고 탈퇴 회원의 리프레시 토큰을 지운다. 지금 DB를 읽을 수 없으면 덤프 뒤의 철회·탈퇴를 알 수 없어, 복원한 뒤 서비스를 열기 전에 사람에게 확인한다. 덤프 뒤에 보관 기한이 지나 지운 탈퇴 회원도 되살아나지만, 탈퇴 상태와 시각이 그대로라 다음 02:30(KST) 예약 작업이 다시 지운다.
 - 다음 `production` 푸시는 다시 그 커밋을 빌드해 배포한다. 되돌린 원인을 고친 커밋을 `main`에 넣고 릴리스한다.
@@ -658,7 +659,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 앱 에러 로그 급증 | 5분 동안 앱(app · worker) ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
 | 로그 S3 보관 | 1시간 넘게 성공 없음(`metrics/log_archive.prom`). 새 로그가 없어 올리지 않은 실행도 성공으로 친다. 성공 기록이 아직 한 번도 없어도 울린다 |
-| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
+| 작업이 실패로 끝남 | 5분 안에 앱 로그 `작업 실패로 끝낸다` 또는 `정리 5분 마감으로 끝낸다` 1건 이상. 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`, `MEMO_CLASSIFY_NO_RESULT`)와 `LLM_LIMIT_EXCEEDED`는 뺀다 |
 | Claude 크레딧·지출 한도 소진 | 5분 안에 앱 로그 `Claude 크레딧·지출 한도 소진` 1건 이상 |
 | 하루 전체 토큰 상한 도달 | 5분 안에 앱 로그 `하루 전체 토큰 상한에 걸렸다` 1건 이상 |
 | 탈퇴 회원 삭제가 밀림 | 5분 안에 앱 로그 `보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다` 또는 `탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다` 1건 이상. 삭제는 하루 한 번(02:30 KST)이라 그때만 울리고, 못 지우면 다음 날 다시 울린다. 삭제 작업이 아예 돌지 않으면 울리지 않는다(워커가 죽은 것은 "워커 상태 검사 실패"가 알린다) |

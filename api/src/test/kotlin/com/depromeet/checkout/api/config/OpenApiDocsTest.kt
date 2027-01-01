@@ -101,12 +101,19 @@ class OpenApiDocsTest {
     }
 
     @Test
-    fun `S-9 재분류 요청의 응답 reclassify 는 IN_PROGRESS 만 보인다`() {
+    fun `S-6 응답 classification 과 S-3 reclassify 는 정한 값만 보인다`() {
+        val schemas = "$.components.schemas"
         mockMvc.perform(get("/v3/api-docs"))
             .andExpect(
                 jsonPath(
-                    "$.components.schemas.ItemReclassifyResponse.properties.reclassify.enum",
-                    contains("IN_PROGRESS"),
+                    "$schemas.ItemMemoResponse.properties.classification.enum",
+                    contains("STARTED", "LIMIT_REACHED", "NONE"),
+                ),
+            )
+            .andExpect(
+                jsonPath(
+                    "$schemas.ItemDetailResponse.properties.reclassify.enum",
+                    contains("HIDDEN", "NOT_READY", "IN_PROGRESS"),
                 ),
             )
     }

@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.KoreanWeek
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
@@ -11,15 +12,17 @@ import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
 /**
- * 저장물 변경과 그에 따른 작업을 한 트랜잭션으로 만든다. 저장(I-1)의 저장물과 첫 정리 작업, 재분류(S-9)와 다시 정리(I-3)의 작업,
+ * 저장물 변경과 그에 따른 작업을 한 트랜잭션으로 만든다. 저장(I-1)의 저장물과 첫 정리 작업, 다시 정리(I-3)의 작업,
  * 메모 변경(S-6)의 임베딩 · 메모 자동 분류 작업이다. [ItemService] 와 따로 둔 것은 작업 발행을 커밋 뒤에 하기 위해서다.
- * 저장 · 재분류 · 다시 정리는 회원 행의 잠금(`for update`)으로 같은 회원의 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
+ * 저장 · 다시 정리 · 메모 쓰기는 회원 행의 잠금(`for update`)으로 같은 회원의 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
  */
 @Service
 class ItemWriteService(
@@ -30,7 +33,10 @@ class ItemWriteService(
     private val settings: ItemLimitSettings,
     private val deadline: ProcessingDeadline,
     private val memberAccountService: MemberAccountService,
+    private val clock: Clock,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). */
     @Transactional
     fun save(memberId: Long, url: String?, memo: String?, now: Instant): ItemSaveOutcome {
@@ -107,59 +113,6 @@ class ItemWriteService(
         AppException(ItemError.ITEM_IMAGE_NOT_FOUND, "memberId=$memberId, imageId=$imageId")
 
     /**
-     * S-9 재분류 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404) → 재분류 대상이고 마지막 분류 뒤에 메모를 고침(409,
-     * [SavedItem.canRequestReclassify]) → 이미 재분류 중(409, 상세의 재분류 중과 같은 기준)
-     * → 하루 한도(429). 회원 행을 잠가 같은 회원의 재분류 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
-     * 받아들인 요청을 센다. 카테고리를 찾았는지와 관계없다(spec `be/api-import.md` I-4).
-     */
-    @Transactional
-    fun reclassify(memberId: Long, itemId: Long, now: Instant): ItemReclassifyOutcome {
-        val member = consentService.requireAiTransferAllowedLocked(memberId)
-        val item = savedItemRepository.getMine(memberId, itemId)
-        val lastClassifiedAt =
-            ReclassifyTimeLimit.lastClassifiedAt(jobRepository.findLatestAnalyze(itemId), member, now)
-        if (!item.canRequestReclassify(lastClassifiedAt)) {
-            throw AppException(
-                ItemError.ITEM_RECLASSIFY_NOT_ALLOWED,
-                "savedItemId=$itemId, processStatus=${item.processStatus}, category=${item.category}, " +
-                    "memoWrittenAt=${item.memoWrittenAt}, lastClassifiedAt=$lastClassifiedAt",
-            )
-        }
-        // 진행 중인 작업이 상세 · 카드에서 재분류 중이 아니면([ReclassifyProgress]) 끝내고 새 요청을 받는다. 요청한 뒤 철회한 적이 있으면
-        // 결과 없이, 5분이 지났으면 시간 초과로 끝낸다. 늦게 나온 결과는 그 작업이 버린다(`AnalyzeJobHandler`).
-        jobRepository.findActiveReclassify(listOf(itemId)).forEach {
-            val errorCode = when {
-                ReclassifyTimeLimit.endsByWithdrawal(
-                    member,
-                    it.createdAt,
-                    now,
-                ) -> ItemJobError.RECLASSIFY_WITHDRAWN.name
-                ReclassifyTimeLimit.isOver(it.createdAt, now) -> ItemJobError.RECLASSIFY_TIME_LIMIT.name
-                else -> throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "이미 재분류하고 있다: savedItemId=$itemId")
-            }
-            // 0 이면 그사이 워커가 끝냈다(갱신은 워커의 커밋을 기다린다). 앞에서 읽은 저장물이 낡았을 수 있어 다시 읽는다.
-            // 재분류 대상이 아니게 됐으면 409, 아직 대상이면(AI 기타) 그대로 받는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
-            val ended = jobRepository.failUnfinished(it.id!!, errorCode, null, now)
-            if (ended == 0 && savedItemRepository.findById(itemId)?.canReclassify() != true) {
-                throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "그사이 분류가 끝났다: savedItemId=$itemId")
-            }
-            // 시간 초과로 끝낸 재분류는 분류 중 오류라 기타로 둔다(PRD PROCESS-02). 워커의 실패 처리를 거치지 않아 여기서 둔다.
-            // 직접 고른 카테고리는 덮지 않는다(조건부 UPDATE). 새 재분류가 결과를 다시 정한다.
-            if (ended > 0 && errorCode == ItemJobError.RECLASSIFY_TIME_LIMIT.name) {
-                savedItemRepository.fallBackToEtc(itemId, now)
-            }
-        }
-        val used = jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
-        if (used >= settings.reclassifyDaily) {
-            throw AppException(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED, "memberId=$memberId, used=$used")
-        }
-        // 정리 완료 저장물에 다른 진행 중인 ANALYZE 작업이 있으면(유일 인덱스) 만들지 않는다.
-        val jobId = createAnalyzeJob(itemId, JobReason.CATEGORY_CHANGED, now)
-            ?: throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "진행 중인 정리 작업이 있다: savedItemId=$itemId")
-        return ItemReclassifyOutcome(jobId, used + 1)
-    }
-
-    /**
      * I-3 정리 실패 저장물의 다시 정리 작업을 만든다. 카테고리가 없으면 정리 전으로 되돌리고, 카테고리가 있으면
      * ([SavedItem.keepsCollectionOnRetry]) 정리 실패 그대로 두어 컬렉션에 남긴다. 판정 순서: 약관 동의(403) → 내 저장물(404)
      * → 다시 정리할 수 없는 저장물(409, 다시 정리하는 중 포함) → 하루 한도(429). 409 · 429 는 [ItemRetryState] 의 순서를 따라 둘 다 걸리면 409 다.
@@ -209,11 +162,11 @@ class ItemWriteService(
             }
         }
         // 메모 자동 분류 중이면 그 분류를 끝내고 받는다(spec `be/api-import.md` I-3 은 분류 중을 409 로 두지 않는다). 정리 작업은
-        // 저장물마다 하나만 진행하므로 끝낸 메모 자동 분류는 이어 가지 않는다. 고친 메모로 다시 분류하려면 메모를 다시 고친다.
+        // 저장물마다 하나만 진행하므로 끝낸 메모 자동 분류는 이어 가지 않는다. 그 메모로 분류하려면 메모를 다시 저장한다.
         // 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 받지 않는다. 5분 마감은 저장물을 정리 실패로
         // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], `AnalyzeJobHandler`) 마감으로 정리 실패가 된 저장물은 바로 받는다.
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status.isActive }
-        if (active?.reason == JobReason.MEMO_CLASSIFY) {
+        if (active?.reason?.isMemoClassify == true) {
             jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         } else if (active != null) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "진행 중인 정리 작업이 있다: savedItemId=$itemId")
@@ -238,29 +191,47 @@ class ItemWriteService(
         jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, reason, now))?.id
 
     /**
-     * S-6 메모를 바꾸고 임베딩 작업을 한 트랜잭션으로 등록한다. 만든 작업 ID 를 돌려준다. 대기 중인 임베딩 작업이 이미 있으면 새로 만들지 않고,
-     * 그 작업이 실행될 때 최신 메모를 읽는다.
+     * S-6 메모를 바꾸고 임베딩 작업과 메모 자동 분류 작업(PRD PROCESS-02)을 한 트랜잭션으로 등록한다. 만든 작업 ID 와 분류를 시작했는지를 돌려준다.
+     * 대기 중인 임베딩 작업이 이미 있으면 새로 만들지 않고, 그 작업이 실행될 때 최신 메모를 읽는다. 메모가 그대로면 분류만 본다.
      *
-     * 정리 실패 저장물에 메모를 쓰거나 고치면([SavedItem.startsMemoClassify]) 메모 자동 분류 작업도 만든다(PRD PROCESS-02).
-     * 진행 중인 메모 자동 분류가 있으면 끝내고([ItemJobError.MEMO_CLASSIFY_SUPERSEDED]) 새 메모로 다시 분류한다.
-     * 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 만들지 않는다.
-     * 카테고리가 있는 정리 실패 저장물의 다시 정리가 이어지는 벡터 작업을 진행 중일 때도 만들지 않는다.
+     * 분류할지는 [decideMemoClassify] 가 정한다. 진행 중인 메모 자동 분류가 있으면 끝내고([endActiveMemoClassify]) 새 메모로
+     * 다시 분류해, 합쳐서 한 번이다. 새로 시작하지 않으면(하루 한도 · 이미 한 번 씀) 진행 중인 분류를 끊지 않는다. 워커가 새 메모를 읽어 고르므로
+     * 시작했다고 답한다.
      *
-     * 검사는 [ItemService.writeMemo] 가 먼저 한다. 그 사이 바뀌어 메모를 바꾸지 못하면 다시 읽어 판단한다.
-     * 지워졌으면 404, 정리 상태가 바뀌었으면 409, 그 밖은 같은 메모를 먼저 저장한 요청이 있는 것이라 작업 없이 빈 목록이다.
+     * 회원 행을 잠가 같은 회원의 메모 쓰기를 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다. 그다음 작업 행 → 저장물 행 순서로 바꾼다.
+     * 같은 순서로 잠그는 작업 완료 트랜잭션(JobCompletionService → 결과 저장)과 교착되지 않게 한다.
+     *
+     * 검사는 [ItemService.writeMemo] 가 먼저 한다. 그사이 지워졌으면 404, 정리 상태가 바뀌었으면 409 다.
      */
     @Transactional
-    fun changeMemo(itemId: Long, memo: String?, now: Instant): List<Long> {
-        // 진행 중인 메모 자동 분류는 메모(저장물 행)를 바꾸기 전에 끝낸다. 작업 행 → 저장물 행 순서로 잠가, 같은 순서로 잠그는
-        // 작업 완료 트랜잭션(JobCompletionService → 결과 저장)과 교착되지 않게 한다.
-        val before = savedItemRepository.findById(itemId)
-        val ended =
-            before != null &&
-                before.memo != memo &&
-                before.startsMemoClassify(memo) &&
-                endActiveMemoClassify(itemId, now)
+    fun changeMemo(memberId: Long, itemId: Long, memo: String?): ItemMemoOutcome {
+        val member = consentService.requireAiTransferAllowedLocked(memberId)
+        // 앞 요청을 기다린 뒤에 읽는다. 먼저 읽으면 기다리다 자정을 넘긴 요청을 어제 한도로 본다.
+        val now = clock.instant()
+        val before = savedItemRepository.getMine(memberId, itemId)
+        var decision = decideMemoClassify(before, memo, member, now)
+        // 끝내려던 분류를 그사이 워커가 끝냈으면 결과가 나왔을 수 있어 다시 정한다.
+        if (decision == MemoClassifyDecision.START && !endActiveMemoClassify(before, member, now)) {
+            decision = decideMemoClassify(before, memo, member, now)
+        }
+        // 메모 시각은 바꾸기 직전에 다시 읽는다. 앞에서 기다리는 사이 워커가 옛 메모로 끝낸 분류보다 이르면, 다시 저장할 때 이미 분류한 메모로 본다.
+        val embedJobId = if (before.memo == memo) null else updateMemo(itemId, memo, clock.instant())
+        // 그사이 카테고리를 직접 골랐을 수 있어 다시 읽는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
+        val starts = decision == MemoClassifyDecision.START &&
+            savedItemRepository.findById(itemId)?.startsMemoClassify(memo) == true
+        val classifyJobId = if (starts) createAnalyzeJob(itemId, JobReason.MEMO_WRITTEN, now) else null
+        val classification = when {
+            decision == MemoClassifyDecision.LIMIT_REACHED -> MemoClassification.LIMIT_REACHED
+            decision == MemoClassifyDecision.KEEP_RUNNING || classifyJobId != null -> MemoClassification.STARTED
+            else -> MemoClassification.NONE
+        }
+        return ItemMemoOutcome(listOfNotNull(embedJobId, classifyJobId), classification)
+    }
+
+    /** 메모를 바꾸고 임베딩 작업을 만든다. 만든 작업이 없으면 null 이다. */
+    private fun updateMemo(itemId: Long, memo: String?, now: Instant): Long? {
         if (savedItemRepository.updateMemo(itemId, memo, now) == 0) {
-            // 내 저장물인지는 [ItemService.writeMemo] 가 봤다. 그사이 바뀔 수 있는 것은 삭제와 정리 상태다.
+            // 내 저장물인지는 앞에서 봤다. 그사이 바뀔 수 있는 것은 삭제와 정리 상태다.
             val current = savedItemRepository.findById(itemId)?.takeIf { it.deletedAt == null }
                 ?: throw AppException(ItemError.ITEM_NOT_FOUND, "savedItemId=$itemId")
             if (!current.canEditMemo()) {
@@ -269,60 +240,85 @@ class ItemWriteService(
                     "savedItemId=$itemId, processStatus=${current.processStatus}",
                 )
             }
-            // 같은 메모를 먼저 저장한 요청의 분류를 끝냈다면 다시 넣는다.
-            return if (ended &&
-                current.startsMemoClassify(current.memo)
-            ) {
-                listOfNotNull(startMemoClassify(itemId, now))
-            } else {
-                emptyList()
-            }
+            return null
         }
-        val embedJobId = jobRepository.create(
-            ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, now),
-        )?.id
-        // 메모를 바꾼 뒤의 저장물이다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
-        val item = savedItemRepository.findById(itemId)
-        val classifyJobId = if (item != null &&
-            item.startsMemoClassify(item.memo)
-        ) {
-            startMemoClassify(itemId, now)
-        } else {
-            null
-        }
-        return listOfNotNull(embedJobId, classifyJobId)
+        return jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, now))?.id
     }
 
-    /** 진행 중인 메모 자동 분류 작업을 끝낸다. 끝냈으면 참이다. 0 건이면 그사이 워커가 끝낸 것이다. */
-    private fun endActiveMemoClassify(itemId: Long, now: Instant): Boolean {
-        val active = jobRepository.findLatestAnalyze(itemId)
-            ?.takeIf { it.status.isActive && it.reason == JobReason.MEMO_CLASSIFY }
-            ?: return false
-        return jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now) ==
-            1
+    /** 메모를 저장할 때 메모 자동 분류를 어떻게 할지. */
+    private enum class MemoClassifyDecision { START, KEEP_RUNNING, LIMIT_REACHED, SKIP }
+
+    /**
+     * 메모를 [memo] 로 저장할 때 분류를 새로 시작할지 정한다. [item] 은 메모를 바꾸기 전의 저장물이다. 판정 순서:
+     * 분류할 수 있는 저장물인지([SavedItem.startsMemoClassify]) → 처음 정리 · 다시 정리 중이 아닌지 → 메모가 그대로면 이미 그 메모로 분류하는
+     * 중이거나 분류했는지 → 저장물마다 한 번을 썼는지 → 하루 한도가 남았는지.
+     * 뒤의 둘에 걸려도 진행 중인 분류(정리 실패 직후 서버가 시작한 것)가 있으면 그 분류가 새 메모로 고르므로 [MemoClassifyDecision.KEEP_RUNNING] 이다.
+     */
+    private fun decideMemoClassify(item: SavedItem, memo: String?, member: Member, now: Instant): MemoClassifyDecision {
+        if (!item.startsMemoClassify(memo)) return MemoClassifyDecision.SKIP
+        val itemId = item.id!!
+        val latest = jobRepository.findLatestAnalyze(itemId)
+        // 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이면(벡터 단계 포함, [RetryProgress]) 만들지 않는다. 메모 자동 분류가 가장
+        // 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해(`embedFinishesProcessing`) 성공한 다시 정리가 정리 실패에 남는다.
+        // 위의 latest 는 다시 정리 판정에 쓰지 않는다. 판정은 재료를 정해진 순서로 다시 읽고 회원을 마지막에 읽는다([isRetryInProgress]).
+        if (jobRepository.isRetryInProgress(item, deadline, now) { memberRepository.findById(item.memberId) }) {
+            return MemoClassifyDecision.SKIP
+        }
+        val active = latest?.takeIf { it.status.isActive }
+        if (active != null && !active.reason.isMemoClassify) return MemoClassifyDecision.SKIP
+        val running = active != null && ReclassifyTimeLimit.isRunning(member, active.createdAt, now)
+        if (item.memo == memo) {
+            if (running) return MemoClassifyDecision.KEEP_RUNNING
+            // 이 메모를 넣어 끝난 정리 · 분류가 있으면 고친 것이 아니다. 오류로 끝났거나 한도가 차서 못 한 메모는 다시 저장하면 분류한다.
+            if (latest?.status == JobStatus.DONE && !item.memoWrittenAfter(latest.completedAt)) {
+                return MemoClassifyDecision.SKIP
+            }
+        }
+        if (jobRepository.existsMemoWrittenResult(itemId)) {
+            return if (running) MemoClassifyDecision.KEEP_RUNNING else MemoClassifyDecision.SKIP
+        }
+        if (memoClassifySeatsTaken(item, member, now) >= settings.reclassifyDaily) {
+            return if (running) MemoClassifyDecision.KEEP_RUNNING else MemoClassifyDecision.LIMIT_REACHED
+        }
+        return MemoClassifyDecision.START
     }
 
     /**
-     * 메모 자동 분류 작업을 만든다. 처음 정리 · 다시 정리 작업이 진행 중이면 만들지 않는다. 앞에서 끝내지 못한 메모 자동 분류가 남아 있으면
-     * (동시에 온 다른 메모 수정이 만든 것) 끝내고 만든다. 이 경로만 저장물 행 뒤에 작업 행을 잠근다.
+     * [item] 말고 오늘 하루 한도의 자리를 차지한 분류 수. 결과가 나온 것과 결과를 기다리는 것이다. 결과가 나온 것만 세면 한꺼번에 여러 개를
+     * 시작해 한도를 넘는다. [item] 의 것은 새 분류가 대신한다.
+     *
+     * 기다리는 것 중 시간 초과 · 철회 · 직접 고름 · 삭제로 결과가 나올 수 없는 것은 뺀다. 메모를 지운 것은 빼지 않는다. 워커가 끝내기 전에
+     * 메모를 다시 쓰면 그 작업이 결과를 내, 빼 두면 한도를 넘는다.
      */
-    private fun startMemoClassify(itemId: Long, now: Instant): Long? {
-        // 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이면(벡터 단계 포함, [RetryProgress]) 만들지 않는다. 메모 자동 분류가 가장
-        // 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해(`embedFinishesProcessing`) 성공한 다시 정리가 정리 실패에 남는다.
-        val latest = jobRepository.findLatestAnalyze(itemId)
-        val item = savedItemRepository.findById(itemId)
-        // 위의 latest 는 다시 정리 판정에 쓰지 않는다. 판정은 재료를 정해진 순서로 다시 읽고 회원을 마지막에 읽는다([isRetryInProgress]).
-        if (item != null &&
-            jobRepository.isRetryInProgress(item, deadline, now) { memberRepository.findById(item.memberId) }
-        ) {
-            return null
+    private fun memoClassifySeatsTaken(item: SavedItem, member: Member, now: Instant): Int {
+        val (done, waiting) = jobRepository.findMemoWrittenSince(sameAccount(item.memberId), KoreanDay.start(now))
+            .filter { it.savedItemId != item.id }
+            .partition { it.status == JobStatus.DONE }
+        val inTime = waiting.filter { ReclassifyTimeLimit.isRunning(member, it.createdAt, now) }
+        val targets = savedItemRepository.findByIds(inTime.map { it.savedItemId })
+            .count { it.isAlive() && it.isAutoClassifyTarget() }
+        return done.size + targets
+    }
+
+    /**
+     * 진행 중인 메모 자동 분류 작업을 끝낸다. 끝낼 것이 없거나 끝냈으면 참, 그사이 워커가 먼저 끝냈으면 거짓이다. 요청한 뒤 철회한 적이 있으면
+     * 결과 없이, 5분이 지났으면 시간 초과로 끝내고, 그 밖은 새 메모로 대신한 것이다. 늦게 나온 결과는 그 작업이 버린다(`AnalyzeJobHandler`).
+     */
+    private fun endActiveMemoClassify(item: SavedItem, member: Member, now: Instant): Boolean {
+        val active = jobRepository.findLatestAnalyze(item.id!!)
+            ?.takeIf { it.status.isActive && it.reason.isMemoClassify }
+            ?: return true
+        val timedOut = ReclassifyProgress.of(item, active, member, now).result == LastReclassifyResult.ERROR
+        val errorCode = when {
+            timedOut -> ItemJobError.RECLASSIFY_TIME_LIMIT
+            ReclassifyTimeLimit.endsByWithdrawal(member, active.createdAt, now) -> ItemJobError.RECLASSIFY_WITHDRAWN
+            else -> ItemJobError.MEMO_CLASSIFY_SUPERSEDED
         }
-        val active = latest?.takeIf { it.status.isActive }
-        if (active != null) {
-            if (active.reason != JobReason.MEMO_CLASSIFY) return null
-            jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
-        }
-        return createAnalyzeJob(itemId, JobReason.MEMO_CLASSIFY, now)
+        if (jobRepository.failUnfinished(active.id!!, errorCode.name, null, now) == 0) return false
+        log.info("진행 중인 메모 자동 분류를 끝낸다: jobId={}, savedItemId={}, code={}", active.id, item.id, errorCode.name)
+        // 시간 초과는 분류 중 오류라 기타로 둔다(PRD PROCESS-02). 워커의 실패 처리를 거치지 않아 여기서 둔다. 직접 고른 카테고리는 덮지 않는다.
+        if (timedOut) savedItemRepository.fallBackToEtc(item.id, now)
+        return true
     }
 
     /**

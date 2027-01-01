@@ -129,7 +129,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     @Synchronized
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
-            it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY
+            it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE && !it.reason.isMemoClassify
         }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
@@ -188,9 +188,21 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
 
     @Synchronized
-    override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
-        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) in memberIds
-    }.toLong()
+    override fun existsMemoWrittenResult(savedItemId: Long): Boolean =
+        jobs.values.any { it.savedItemId == savedItemId && it.isMemoWritten() && it.status == JobStatus.DONE }
+
+    @Synchronized
+    override fun countMemoWrittenSince(memberIds: Collection<Long>, since: Instant): Long =
+        findMemoWrittenSince(memberIds, since).count { it.status == JobStatus.DONE }.toLong()
+
+    @Synchronized
+    override fun findMemoWrittenSince(memberIds: Collection<Long>, since: Instant): List<ProcessingJob> =
+        jobs.values.filter {
+            it.isMemoWritten() &&
+                (it.status == JobStatus.DONE || it.status.isActive) &&
+                !it.createdAt.isBefore(since) &&
+                memberOf(it.savedItemId) in memberIds
+        }
 
     @Synchronized
     override fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
@@ -218,7 +230,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         return ids.size
     }
 
-    private fun ProcessingJob.isReclassify() = jobType == JobType.ANALYZE && reason == JobReason.CATEGORY_CHANGED
+    private fun ProcessingJob.isMemoWritten() = jobType == JobType.ANALYZE && reason == JobReason.MEMO_WRITTEN
 
     private fun ProcessingJob.isRunningAttempt(attempt: Int) = status == JobStatus.RUNNING && attemptCount == attempt
 

@@ -120,6 +120,20 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `AI 가 고른 것과 같은 카테고리를 고르면 출처만 USER 가 되고 상세 정보는 남는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.saveAnalysisResult(id, 0, analysisResult(), NOW)
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+        val before = assertNotNull(savedItemRepository.findById(id))
+
+        savedItemRepository.changeCategory(id, assertNotNull(before.category), NOW)
+
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(before.category to CategorySource.USER, item.category to item.categorySource)
+        assertEquals(assertNotNull(before.categoryData), item.categoryData)
+    }
+
+    @Test
     fun `처리 중인 저장물은 카테고리를 고칠 수 없다`() {
         val id = savedItemRepository.insert(newItem()).id
         savedItemRepository.updateProcessStatus(id, ProcessStatus.PROCESSING, null, NOW)

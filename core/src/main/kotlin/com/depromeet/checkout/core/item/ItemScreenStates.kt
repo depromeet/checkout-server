@@ -102,55 +102,34 @@ enum class ItemRetryState {
     }
 }
 
-/** S-3 마지막 재분류 결과(`reclassifyResult`). 결과가 없으면 null 이다. */
+/** S-3 마지막 메모 자동 분류 결과(`reclassifyResult`). 결과가 없으면 null 이다. */
 enum class LastReclassifyResult {
     /** 자동 분류가 끝났는데 카테고리가 없음. 카테고리를 정하지 못하면 기타로 두므로 옛 앱이 카테고리 없이 남긴 저장물에만 나온다 */
     NOT_FOUND,
 
-    /** 재분류 작업이 실패했거나 요청하고 5분 안에 끝나지 않음 */
+    /** 분류 작업이 실패했거나 요청하고 5분 안에 끝나지 않음 */
     ERROR,
 }
 
-/** S-3 재분류 버튼 상태(spec `be/api-collection.md` S-3 `reclassify`). */
+/** S-3 메모 자동 분류 상태(spec `be/api-collection.md` 7절 S-3 `reclassify`). 재분류 버튼이 없어져 셋만 준다. */
 enum class ItemReclassifyState {
-    /** 버튼 없음: 카테고리를 직접 고름, AI 가 기타가 아닌 카테고리로 분류함, 정리 실패 */
+    /** 분류 중이 아님 */
     HIDDEN,
 
-    /** 비활성과 안내: 정리 전 · 정리 중 */
+    /** 정리 전 · 정리 중 */
     NOT_READY,
 
-    /** 로딩 "분류 중", 비활성: 재분류 중. 정리 실패 저장물이면 메모 자동 분류 중 */
+    /** 메모로 분류하는 중 */
     IN_PROGRESS,
-
-    /** 비활성과 안내 "메모를 수정하면 다시 분류할 수 있어요.": 마지막 분류 뒤에 메모를 쓰거나 고치지 않음. 메모가 없을 때도 같다 */
-    MEMO_NOT_CHANGED,
-
-    /** 비활성과 이유: 오늘 재분류 5번을 다 씀 */
-    LIMIT_REACHED,
-
-    /** 누를 수 있음: 정리가 끝났고 AI 가 고른 기타인 저장물이고, 마지막 분류 뒤에 메모를 쓰거나 고침 */
-    AVAILABLE,
     ;
 
     companion object {
-        /**
-         * [reclassifying] 은 재분류 · 메모 자동 분류 중인지([ReclassifyProgress]), [lastClassifiedAt] 은 마지막 분류가 끝난 시각,
-         * [limitReached] 는 오늘 재분류를 다 썼는지다. 분류 중에 카테고리를 직접 고르면 고른 값을 따르므로 버튼이 없다.
-         * spec 표의 순서(분류 중 → 버튼 없음 → 준비 전 → 메모 → 한도 → 가능)를 따르되, 직접 고른 카테고리는 분류 중보다 먼저 본다.
-         */
-        fun of(
-            item: SavedItem,
-            reclassifying: Boolean,
-            lastClassifiedAt: Instant?,
-            limitReached: Boolean,
-        ): ItemReclassifyState = when {
+        /** [classifying] 은 자동 분류 중인지다([ReclassifyProgress]). 분류 중에 카테고리를 직접 고르면 고른 값을 따르므로 분류 중이 아니다. */
+        fun of(item: SavedItem, classifying: Boolean): ItemReclassifyState = when {
             !item.hasReclassifiableCategory() && !item.isAutoClassifyTarget() -> HIDDEN
-            reclassifying -> IN_PROGRESS
-            item.processStatus == ProcessStatus.FAILED -> HIDDEN
+            classifying -> IN_PROGRESS
             item.processStatus == ProcessStatus.PENDING || item.processStatus == ProcessStatus.PROCESSING -> NOT_READY
-            !item.memoWrittenAfter(lastClassifiedAt) -> MEMO_NOT_CHANGED
-            limitReached -> LIMIT_REACHED
-            else -> AVAILABLE
+            else -> HIDDEN
         }
     }
 }

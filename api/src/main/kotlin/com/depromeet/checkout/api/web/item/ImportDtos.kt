@@ -46,7 +46,7 @@ data class ImportCardResponse(
     @Schema(description = PLATFORM_NAME_DESCRIPTION)
     val platformName: String?,
     @Schema(
-        description = "PENDING 정리 전, PROCESSING 정리 중(재분류 중 포함), FAILED 정리 실패, null 칩 없음. " +
+        description = "PENDING 정리 전, PROCESSING 정리 중(정리가 끝난 저장물을 메모로 분류하는 중 포함), FAILED 정리 실패, null 칩 없음. " +
             "동의를 철회한 회원의 정리 전 · 정리 중 저장물은 PENDING 이다",
     )
     val chip: ImportChip?,
@@ -59,7 +59,7 @@ data class ImportCardResponse(
     )
     val retryable: Boolean,
     @Schema(
-        description = "정리 시작 시점(\"방금 전\", \"3분 전\")의 기준. 저장 · 다시 정리 · 재분류를 요청한 시각과 " +
+        description = "정리 시작 시점(\"방금 전\", \"3분 전\")의 기준. 저장 · 다시 정리를 요청한 시각과 " +
             "멈춘 정리가 다시 이어진 시각 중 가장 최근이다",
     )
     val requestedAt: Instant,
@@ -71,14 +71,14 @@ data class ImportCardResponse(
     )
     val memoNeeded: Boolean,
     @Schema(
-        description = "참이면 분류 중이다(재분류, 정리 실패 저장물의 메모 자동 분류). 재분류면 chip 은 PROCESSING 이고 " +
-            "처음 정리와는 이 값으로 나눈다. 메모 자동 분류면 chip 은 FAILED 그대로다. " +
-            "S-3 reclassify 가 IN_PROGRESS 일 때와 같다. 재분류 문구가 메모 안내보다 먼저다",
+        description = "참이면 메모로 분류 중이다. 정리가 끝난 저장물이면 chip 은 PROCESSING 이고 " +
+            "처음 정리와는 이 값으로 나눈다. 정리 실패 저장물이면 chip 은 FAILED 그대로다. " +
+            "S-3 reclassify 가 IN_PROGRESS 일 때와 같다. 분류 중 문구가 메모 안내보다 먼저다",
     )
     val reclassifying: Boolean,
     @Schema(
         description = "참이면 컬렉션(S-1 · S-2)에 들어가 있다" +
-            "(재분류 중이라 chip 이 PROCESSING 이어도 같다). 이미 저장한 링크(I-1)의 [보러 가기]는 참이면 상세로, " +
+            "(분류 중이라 chip 이 PROCESSING 이어도 같다). 이미 저장한 링크(I-1)의 [보러 가기]는 참이면 상세로, " +
             "거짓이면 가져오기 탭 정리 상태 목록(전체)으로 간다",
     )
     val inCollection: Boolean,
@@ -107,7 +107,7 @@ data class ImportCardResponse(
 data class ItemDailyLimitResponse(
     @Schema(description = "오늘 쓴 횟수")
     val used: Int,
-    @Schema(description = "하루 한도. 저장 20, 다시 정리 5, 재분류 5")
+    @Schema(description = "하루 한도. 저장 20, 다시 정리 5, 메모 자동 분류 5")
     val limit: Int,
     @Schema(description = "다시 채워지는 시각. 한국 시간 자정이다")
     val resetAt: Instant,
@@ -181,7 +181,7 @@ data class ImportLimitsResponse(
     val save: ItemDailyLimitResponse,
     @Schema(description = "다시 정리 한도(하루 5번)")
     val retry: ItemDailyLimitResponse,
-    @Schema(description = "재분류 한도(하루 5번)")
+    @Schema(description = "메모 자동 분류 한도(하루 5번). used 는 오늘 메모를 써서 분류한 결과가 나온 횟수다")
     val reclassify: ItemDailyLimitResponse,
 ) {
     companion object {

@@ -69,7 +69,7 @@ class ItemImportWithdrawalTest {
     @Test
     fun `철회한 회원의 재분류 중 저장물은 분류 중이 아니고 미분류 목록에 그대로 있다`() {
         val itemId = put(ProcessStatus.DONE)
-        service.reclassify(memberId, itemId)
+        service.writeMemo(memberId, itemId, "고친 메모")
         withdraw()
 
         val card = service.importList(memberId, ImportFilter.UNCLASSIFIED, cursor = null, size = 10).items.single()

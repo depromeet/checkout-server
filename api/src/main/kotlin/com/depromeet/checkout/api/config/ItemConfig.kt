@@ -49,7 +49,7 @@ data class ItemLimitProperties(
     val saveDaily: Int,
     /** 하루에 다시 정리할 수 있는 횟수. */
     val retryDaily: Int,
-    /** 하루에 재분류할 수 있는 횟수. */
+    /** 하루에 메모를 써서 분류할 수 있는 횟수. */
     val reclassifyDaily: Int,
     /** 일주일(한국 시간 월요일 00:00 기준)에 담을 수 있는 이미지 수. 지운 저장물도 센다. */
     val imageWeekly: Int,

@@ -1030,6 +1030,61 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `메모를 써서 시작한 분류도 링크를 다시 받지 않고 메모로만 분류한다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_WRITTEN)
+
+        val nextJobId = handler.handle(job).save()
+
+        assertTrue(fetcher.requests.isEmpty())
+        assertEquals("주말에 갈 카페", analyzer.requests.single().memo)
+        assertEquals(Category.PLACE, items.findById(item.id!!)!!.category)
+        assertNull(nextJobId)
+    }
+
+    @Test
+    fun `메모를 써서 시작한 분류는 그사이 메모를 지우면 분석하지 않고 결과 없이 실패로 끝나고 카테고리를 그대로 둔다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_WRITTEN)
+        items.updateMemo(item.id!!, null, clock.instant())
+
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertEquals(ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, failure.errorCode)
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+        assertNull(items.findById(item.id)!!.category)
+    }
+
+    @Test
+    fun `메모를 써서 시작한 분류에 AI 가 답하는 동안 메모를 지우거나 직접 고르면 결과를 저장하지 않고 다시 실행할 때 결과 없이 끝난다`() {
+        val changes = mapOf<String, (Long) -> Unit>(
+            "메모 지움" to { items.updateMemo(it, null, clock.instant()) },
+            "직접 고름" to { items.changeCategory(it, Category.ETC, clock.instant()) },
+        )
+
+        changes.forEach { (name, change) ->
+            val item = failedWithMemo()
+            val job = jobFor(item, JobReason.MEMO_WRITTEN)
+            val result = handler.handle(job)
+            change(item.id!!)
+            val changed = items.findById(item.id)
+
+            assertEquals(
+                ItemJobError.ITEM_VERSION_CONFLICT.name,
+                assertThrows<JobFailure>(name) { result.save() }.errorCode,
+                name,
+            )
+            assertEquals(
+                ItemJobError.MEMO_CLASSIFY_NO_RESULT.name,
+                assertThrows<JobFailure>(name) { handler.handle(job) }.errorCode,
+                name,
+            )
+            assertEquals(changed, items.findById(item.id), name)
+        }
+    }
+
+    @Test
     fun `메모 자동 분류가 실행될 때 메모가 지워졌으면 분석하지 않고 미분류로 끝난다`() {
         val item = failedWithMemo()
         val job = jobFor(item, JobReason.MEMO_CLASSIFY)

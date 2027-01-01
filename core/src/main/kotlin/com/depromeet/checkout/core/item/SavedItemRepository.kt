@@ -40,16 +40,16 @@ interface SavedItemRepository {
 
     /**
      * 사용자가 카테고리를 직접 고른다(S-7). 처리 상태가 DONE·FAILED 이고 삭제되지 않았을 때만 바꾼다.
-     * 출처는 USER, 상세 정보는 비우고 version 을 올린다. 갱신한 행 수를 돌려준다.
+     * 출처는 USER 로 바꾸고 version 을 올린다. 상세 정보는 그 카테고리의 것이라 카테고리가 바뀔 때만 비운다. 갱신한 행 수를 돌려준다.
      *
-     * 처리 작업을 만들지 않고, 진행 중인 작업(재분류)이 있어도 바꾼다. version 이 올라가므로 나중에 끝난 분석 · 재분류는
+     * 처리 작업을 만들지 않고, 진행 중인 작업(자동 분류)이 있어도 바꾼다. version 이 올라가므로 나중에 끝난 분석 · 분류는
      * [saveAnalysisResult] 에서 0 을 받고, 다시 읽어 USER 카테고리를 빼고 반영한다.
      */
     fun changeCategory(id: Long, category: Category, now: Instant): Int
 
     /**
      * 자동 분류가 오류로 끝나 카테고리를 AI 가 고른 기타로 둔다([SavedItem.isAutoClassifyTarget]). 지우지 않았고 자동 분류 대상일 때만
-     * 바꾼다(정리 완료는 AI 기타, 정리 실패는 직접 고르지 않은 것). 상세 정보는 비우고 version 을 올린다. 처리 상태는 그대로다. 갱신한 행 수를 돌려준다.
+     * 바꾼다. 상세 정보는 비우고 version 을 올린다. 처리 상태는 그대로다. 갱신한 행 수를 돌려준다.
      */
     fun fallBackToEtc(id: Long, now: Instant): Int
 
