@@ -17,6 +17,8 @@ import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemInsight
+import com.depromeet.checkout.core.item.ItemListCondition
+import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -136,7 +138,7 @@ class ItemControllerTest {
 
     @Test
     fun `S-2 카드는 카테고리와 정리 상태를 주고 정리가 끝나지 않은 저장물도 보는 조건을 넘긴다`() {
-        given(itemService.list(42, ItemFilter.ALL, null, 20, includeUnfinished = true)).willReturn(
+        given(itemService.list(42, ItemFilter.ALL, null, 20, ItemListCondition(includeUnfinished = true))).willReturn(
             ItemCardPage(
                 count = 2,
                 items = listOf(
@@ -163,6 +165,77 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.items[1].processStatus").value("DONE"))
             .andExpect(jsonPath("$.data.items[1].classifying").value(true))
             .andExpect(jsonPath("$.data.items[1].retrying").value(false))
+    }
+
+    @Test
+    fun `S-2 카테고리 종류 확인 여부를 필터와 함께 넘긴다`() {
+        val condition = ItemListCondition(
+            includeUnfinished = true,
+            category = Category.PLACE,
+            itemType = ItemType.IMAGE,
+            confirmed = false,
+        )
+        given(itemService.list(42, ItemFilter.BOOKMARKED, null, 20, condition))
+            .willReturn(ItemCardPage(count = 1, items = listOf(card(55)), nextCursor = null))
+
+        mockMvc.perform(
+            authorized(get("/api/v1/items"))
+                .param("filter", "BOOKMARKED")
+                .param("includeUnfinished", "true")
+                .param("category", "PLACE")
+                .param("itemType", "IMAGE")
+                .param("confirmed", "false"),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].itemId").value(55))
+    }
+
+    @Test
+    fun `S-2 첫 페이지에 링크 이미지 미확인 개수를 준다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20)).willReturn(
+            ItemCardPage(
+                count = 48,
+                items = listOf(card(55)),
+                nextCursor = null,
+                counts = ItemListCounts(link = 36, image = 12, unconfirmed = 5),
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.counts.link").value(36))
+            .andExpect(jsonPath("$.data.counts.image").value(12))
+            .andExpect(jsonPath("$.data.counts.unconfirmed").value(5))
+    }
+
+    @Test
+    fun `S-2 카테고리 종류 확인 여부의 빈 값은 고르지 않은 것으로 본다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20))
+            .willReturn(ItemCardPage(count = 1, items = listOf(card(55)), nextCursor = null))
+
+        for (name in listOf("category", "itemType", "confirmed")) {
+            mockMvc.perform(authorized(get("/api/v1/items")).param(name, ""))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.items[0].itemId").value(55))
+        }
+    }
+
+    @Test
+    fun `S-2 카테고리 종류 확인 여부가 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
+        val invalid = listOf(
+            "category" to "UNKNOWN",
+            "category" to "0",
+            "itemType" to "VIDEO",
+            "itemType" to "0",
+            "confirmed" to "abc",
+        )
+
+        for ((name, value) in invalid) {
+            mockMvc.perform(authorized(get("/api/v1/items")).param(name, value))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(itemService)
     }
 
     @Test
@@ -223,6 +296,7 @@ class ItemControllerTest {
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.count").value(null as Any?))
+            .andExpect(jsonPath("$.data.counts").value(nullValue()))
             .andExpect(jsonPath("$.data.items[0].itemId").value(55))
             .andExpect(jsonPath("$.data.items[0].cardType").value("C"))
             .andExpect(jsonPath("$.data.items[0].originalUrl").value("https://www.notion.so/55"))

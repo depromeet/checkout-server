@@ -369,6 +369,21 @@ private const val IN_COLLECTION =
         "or (e.processStatus in :collected and e.category is not null))"
 
 /**
+ * 목록(S-2)에서 고른 필터와 조건([com.depromeet.checkout.core.item.ItemListCondition])을 모두 만족하는 저장물. 고르지 않은 조건은 거르지 않는다.
+ * 카테고리는 현황의 카테고리별 개수(countByCategory)와 같은 기준이다. 정리가 끝났거나 실패한 것(collected)만 보고,
+ * 기타로 볼 저장물(fallenToEtc)은 저장된 카테고리 대신 기타로 본다. etcOnly 는 고른 카테고리가 기타인지다.
+ */
+private const val MATCHES_CONDITION =
+    "(:unconfirmedOnly = false or e.confirmedAt is null) " +
+        "and (:confirmedOnly = false or e.confirmedAt is not null) " +
+        "and (:bookmarkedOnly = false or e.bookmarkedAt is not null) " +
+        "and (:linksOnly = false or e.imageId is null) " +
+        "and (:imagesOnly = false or e.imageId is not null) " +
+        "and (:category is null or (e.processStatus in :collected " +
+        "and ((e.category = :category and e.id not in :fallenToEtc) " +
+        "or (:etcOnly = true and e.id in :fallenToEtc))))"
+
+/**
  * 가져오기 전체 목록에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInImportList]) 지우지 않은 회원의 저장물.
  * 파라미터는 memberId, collected 다. 정리가 끝난 미분류는 컬렉션과 이 목록에 모두 들어가므로 [IN_COLLECTION] 의 반대가 아니다.
  */
@@ -393,7 +408,7 @@ private const val AFTER_CURSOR =
  * 컬렉션 조회(S-1 · S-2). 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물만 본다.
  * 정리가 끝났거나([done]) 카테고리가 있으면 컬렉션에 들어가는 처리 상태([collected])이고 카테고리가 있는 것이다.
  * [includeUnfinished] 면 정리가 끝나지 않은 것까지 모두다.
- * [unconfirmedOnly] 는 원문을 연 적이 없는 것, [bookmarkedOnly] 는 북마크한 것만 남긴다.
+ * 목록과 개수는 고른 필터와 조건([MATCHES_CONDITION])도 만족하는 것만 본다.
  * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
  */
 interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long> {
@@ -401,8 +416,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         """
         select e from SavedItemJpaEntity e
         where $IN_COLLECTION
-          and (:unconfirmedOnly = false or e.confirmedAt is null)
-          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+          and $MATCHES_CONDITION
         order by e.createdAt desc, e.id desc
         """,
     )
@@ -413,6 +427,12 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        @Param("confirmedOnly") confirmedOnly: Boolean,
+        @Param("linksOnly") linksOnly: Boolean,
+        @Param("imagesOnly") imagesOnly: Boolean,
+        @Param("category") category: Category?,
+        @Param("etcOnly") etcOnly: Boolean,
+        @Param("fallenToEtc") fallenToEtc: Collection<Long>,
         limit: Limit,
     ): List<SavedItemJpaEntity>
 
@@ -420,8 +440,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         """
         select e from SavedItemJpaEntity e
         where $IN_COLLECTION
-          and (:unconfirmedOnly = false or e.confirmedAt is null)
-          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+          and $MATCHES_CONDITION
           and $AFTER_CURSOR
         order by e.createdAt desc, e.id desc
         """,
@@ -433,6 +452,12 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        @Param("confirmedOnly") confirmedOnly: Boolean,
+        @Param("linksOnly") linksOnly: Boolean,
+        @Param("imagesOnly") imagesOnly: Boolean,
+        @Param("category") category: Category?,
+        @Param("etcOnly") etcOnly: Boolean,
+        @Param("fallenToEtc") fallenToEtc: Collection<Long>,
         @Param("afterSavedAt") afterSavedAt: Instant,
         @Param("afterId") afterId: Long,
         limit: Limit,
@@ -442,8 +467,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         """
         select count(e) from SavedItemJpaEntity e
         where $IN_COLLECTION
-          and (:unconfirmedOnly = false or e.confirmedAt is null)
-          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+          and $MATCHES_CONDITION
         """,
     )
     fun count(
@@ -453,6 +477,12 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        @Param("confirmedOnly") confirmedOnly: Boolean,
+        @Param("linksOnly") linksOnly: Boolean,
+        @Param("imagesOnly") imagesOnly: Boolean,
+        @Param("category") category: Category?,
+        @Param("etcOnly") etcOnly: Boolean,
+        @Param("fallenToEtc") fallenToEtc: Collection<Long>,
     ): Long
 
     /** 미확인 저장물의 저장 시각, 최근 것부터. 현황(S-1)은 첫 값만 쓴다. */

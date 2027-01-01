@@ -2,8 +2,11 @@ package com.depromeet.checkout.api.web.item
 
 import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.api.web.common.CurrentMemberId
+import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.metric.EntryPath
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -58,9 +61,12 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-2 목록",
-        description = "세 목록 모두 최근 저장순이다(북마크 목록도 저장한 시각 순). 확인되면 미확인 목록에서만 빠진다. " +
+        description = "세 목록 모두 최근 저장순이다(북마크 목록도 저장한 시각 순). 확인되면 미확인만 보는 목록" +
+            "(filter 가 UNCONFIRMED 이거나 confirmed 가 false)에서만 빠진다. " +
             "스크롤하는 사이에 저장 · 삭제 · 확인 · 북마크 해제가 있어도 같은 카드가 두 번 오거나 건너뛰지 않는다. " +
-            "400 INVALID_INPUT(잘못된 filter · cursor · size · includeUnfinished, 앞 응답과 다른 includeUnfinished).",
+            "category · itemType · confirmed 는 filter · includeUnfinished 와 함께 쓸 수 있고, 모두 만족하는 것만 준다. " +
+            "filter 가 앞 응답과 달라졌는지는 검사하지 않으니, filter 를 바꾸면 cursor 없이 처음부터 부른다. " +
+            "400 INVALID_INPUT(잘못된 파라미터, 앞 응답과 다른 includeUnfinished · category · itemType · confirmed).",
     )
     @GetMapping("/items")
     fun list(
@@ -72,8 +78,20 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
         @Parameter(description = INCLUDE_UNFINISHED_DESCRIPTION)
         @RequestParam(defaultValue = "false") includeUnfinished: Boolean,
-    ): ApiResponse<ItemCardPageResponse> =
-        ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size, includeUnfinished)))
+        @Parameter(
+            description = "카테고리 목록(S-8)의 code. 없으면 거르지 않는다. 다른 조건 없이 부르면 같은 includeUnfinished 로 부른 " +
+                "현황(S-1) categories 의 개수가 센 저장물과 같다. " +
+                "processStatus 가 PENDING · PROCESSING 인 저장물은 includeUnfinished 가 참이어도 주지 않는다",
+        )
+        @RequestParam(required = false) category: Category?,
+        @Parameter(description = "LINK 링크만, IMAGE 이미지만. 없으면 둘 다")
+        @RequestParam(required = false) itemType: ItemType?,
+        @Parameter(description = "false 미확인만, true 확인한 것만. 없으면 거르지 않는다. 카드의 confirmed 와 같은 값이다")
+        @RequestParam(required = false) confirmed: Boolean?,
+    ): ApiResponse<ItemCardPageResponse> {
+        val condition = ItemListCondition(includeUnfinished, category, itemType, confirmed)
+        return ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size, condition)))
+    }
 
     @Operation(
         summary = "S-3 저장물 상세",
