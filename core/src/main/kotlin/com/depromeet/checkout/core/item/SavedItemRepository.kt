@@ -156,6 +156,12 @@ interface SavedItemRepository {
     fun unbookmark(id: Long): Int
 
     /**
+     * 본 횟수를 1 올리고 마지막으로 센 시각을 [now] 로 바꾼다. 마지막으로 센 지 [SavedItem.VIEW_COUNT_INTERVAL] 이 지나지 않았으면 세지 않는다.
+     * 확인 · 북마크처럼 version · 수정 시각은 그대로 두고, 지운 저장물은 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
+     */
+    fun addView(id: Long, now: Instant): Int
+
+    /**
      * 사용자가 메모를 쓰고 고치고 지운다(S-6). 처리 상태가 DONE·FAILED 이고 삭제되지 않았고 지금 메모와 다를 때만 바꾼다.
      * 메모와 수정 시각만 바꾸고 version 을 올린다. 메모를 쓰거나 고치면 메모 시각([SavedItem.memoWrittenAt])도 채우고, 지우면 그대로 둔다.
      * 카테고리는 건드리지 않는다. 갱신한 행 수를 돌려준다.
@@ -220,10 +226,30 @@ interface SavedItemRepository {
     /** 이미지 기록을 지운다. 파일을 먼저 지우고 부른다. 없으면 아무것도 하지 않는다. */
     fun deleteImage(id: UUID)
 
-    // 아래 셋은 탈퇴한 회원의 보관 기간이 끝나 데이터를 지울 때만 부른다.
+    // 아래는 원문의 대표 이미지를 복사한 썸네일 파일이다. 처리 상태 · version · 수정 시각은 바꾸지 않는다.
+
+    /**
+     * 썸네일 파일 이름을 적고 저장물이 쓰는 이름을 돌려준다. 이미 있으면 [key] 대신 있던 이름이다. 다시 실행한 작업이 같은 파일에 덮어쓰게 해
+     * 아무도 모르는 파일을 남기지 않는다. 지운 저장물이면 적지 않고 null 이다.
+     */
+    fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey?
+
+    /** 썸네일 파일 이름을 비운다. 지운 저장물도 비운다. */
+    fun clearThumbnailKey(id: Long)
+
+    /** 지운 저장물에 지우지 못한 파일 이름을 다시 적어 [findRemovableThumbnails] 가 찾게 한다. 지우지 않은 저장물은 바꾸지 않는다. */
+    fun restoreRemovableThumbnailKey(id: Long, key: ImageKey)
+
+    /** 지운 저장물에 남은 썸네일. ID 순서로 [limit] 개까지. */
+    fun findRemovableThumbnails(limit: Int): List<ItemThumbnail>
+
+    // 아래 넷은 탈퇴한 회원의 보관 기간이 끝나 데이터를 지울 때만 부른다.
 
     /** [memberId] 가 올린 모든 이미지. 업로드만 하고 저장하지 않은 것도 들어 있다. */
     fun findImagesOf(memberId: Long): List<ItemImage>
+
+    /** [memberId] 의 모든 썸네일. 지운 저장물의 것도 들어 있다. */
+    fun findThumbnailsOf(memberId: Long): List<ItemThumbnail>
 
     /** [memberId] 의 모든 저장물 ID. 지운 것도 들어 있다. */
     fun findIdsIncludingDeleted(memberId: Long): List<Long>

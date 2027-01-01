@@ -1,5 +1,6 @@
 package com.depromeet.checkout.worker.job
 
+import com.depromeet.checkout.core.image.ImageStorage
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
@@ -26,8 +27,10 @@ class JobHandlerConfig {
         fetcher: LinkContentFetcher,
         analyzer: ItemAnalyzer,
         consentService: MemberConsentService,
+        images: ImageStorage,
         clock: Clock,
-    ): AnalyzeJobHandler = AnalyzeJobHandler(itemRepository, jobRepository, fetcher, analyzer, consentService, clock)
+    ): AnalyzeJobHandler =
+        AnalyzeJobHandler(itemRepository, jobRepository, fetcher, analyzer, consentService, images, clock)
 
     @Bean
     fun embedJobHandler(

@@ -148,6 +148,7 @@ class FakeSavedItemRepository : SavedItemRepository {
             unconfirmedLastSavedAt = unconfirmed.firstOrNull()?.createdAt,
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
+            unconfirmedThumbnailKey = thumbnail?.shownThumbnailKey,
             inProgressCount = items.values.count {
                 it.memberId == memberId && it.isAlive() && it.processStatus in SavedItem.BEING_PROCESSED
             }.toLong(),
@@ -258,6 +259,27 @@ class FakeSavedItemRepository : SavedItemRepository {
         images.remove(id)
     }
 
+    override fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey? {
+        update(id, { it.isAlive() && it.thumbnailKey == null }) { it.copy(thumbnailKey = key) }
+        return items[id]?.takeIf { it.isAlive() }?.thumbnailKey
+    }
+
+    override fun clearThumbnailKey(id: Long) {
+        update(id, { true }) { it.copy(thumbnailKey = null) }
+    }
+
+    override fun restoreRemovableThumbnailKey(id: Long, key: ImageKey) {
+        update(id, { !it.isAlive() }) { it.copy(thumbnailKey = key) }
+    }
+
+    override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
+        thumbnails { !it.isAlive() }.sortedBy { it.savedItemId }.take(limit)
+
+    override fun findThumbnailsOf(memberId: Long): List<ItemThumbnail> = thumbnails { it.memberId == memberId }
+
+    private fun thumbnails(condition: (SavedItem) -> Boolean): List<ItemThumbnail> =
+        items.values.filter(condition).mapNotNull { item -> item.thumbnailKey?.let { ItemThumbnail(item.id!!, it) } }
+
     /** 테스트 확인용. 지운 것을 포함한 모든 저장물. */
     fun all(): List<SavedItem> = items.values.toList()
 
@@ -269,6 +291,13 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun unbookmark(id: Long): Int =
         update(id, { it.deletedAt == null && it.bookmarkedAt != null }) { it.copy(bookmarkedAt = null) }
+
+    override fun addView(id: Long, now: Instant): Int {
+        val countedBefore = now.minus(SavedItem.VIEW_COUNT_INTERVAL)
+        return update(id, { it.deletedAt == null && it.lastViewedAt?.isBefore(countedBefore) != false }) {
+            it.copy(viewCount = it.viewCount + 1, lastViewedAt = now)
+        }
+    }
 
     /** 테스트 준비용. 저장소 계약을 거치지 않고 [item] 을 그대로 넣는다. ID 가 없으면 새로 매긴다. */
     fun put(item: SavedItem): SavedItem {

@@ -180,7 +180,7 @@ class ItemController(private val itemService: ItemService) {
         summary = "S-10 저장물 삭제",
         description = "지우면 목록 · 현황 개수 · 가져오기 목록에서 빠지고, 다음 질문부터 채팅에서 찾지 않는다. " +
             "이미 받은 답변의 관련 저장물은 deleted 로 보인다. 정리 중이어도 지울 수 있고 정리는 멈춘다. 하루 저장 개수는 그대로다. 이미 지운 내 저장물을 다시 지우면 204 다. " +
-            "이미지면 파일도 바로 지운다. 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND(없는 저장물, 다른 회원의 저장물).",
+            "이미지와 복사해 둔 썸네일 파일도 바로 지운다. 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND(없는 저장물, 다른 회원의 저장물).",
     )
     @DeleteMapping("/items/{itemId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

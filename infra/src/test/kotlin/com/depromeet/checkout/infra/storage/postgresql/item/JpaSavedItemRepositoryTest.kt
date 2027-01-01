@@ -3,8 +3,10 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.ImportSource
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SaveRoute
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.SavedItemInsertResult
@@ -16,6 +18,8 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.sql.Timestamp
 import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -363,6 +367,59 @@ class JpaSavedItemRepositoryTest : StorageTest() {
 
         assertEquals(0, updated)
         assertNull(savedItemRepository.findById(id)?.bookmarkedAt)
+    }
+
+    @Test
+    fun `본 횟수를 세면 1 오르고 version 과 수정 시각은 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        val before = assertNotNull(savedItemRepository.findById(id))
+
+        val updated = savedItemRepository.addView(id, NOW.plusSeconds(10))
+
+        assertEquals(1, updated)
+        assertEquals(0 to null, before.viewCount to before.lastViewedAt)
+        assertEquals(
+            before.copy(viewCount = 1, lastViewedAt = NOW.plusSeconds(10)),
+            savedItemRepository.findById(id),
+        )
+    }
+
+    @Test
+    fun `마지막으로 센 지 3초가 지나야 본 횟수를 다시 센다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.addView(id, NOW)
+
+        val within = savedItemRepository.addView(id, NOW.plusSeconds(3))
+        val after = savedItemRepository.addView(id, NOW.plusMillis(3001))
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(0 to 1, within to after)
+        assertEquals(2 to NOW.plusMillis(3001), found.viewCount to found.lastViewedAt)
+    }
+
+    @Test
+    fun `동시에 여러 번 열어도 본 횟수는 한 번만 오른다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val executor = Executors.newFixedThreadPool(8)
+        val updated = try {
+            executor.invokeAll(List(8) { Callable { savedItemRepository.addView(id, NOW) } }).map { it.get() }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(1, updated.sum())
+        assertEquals(1, savedItemRepository.findById(id)?.viewCount)
+    }
+
+    @Test
+    fun `지운 저장물은 본 횟수를 세지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        jdbcTemplate.update("update saved_item set deleted_at = ? where id = ?", Timestamp.from(NOW), id)
+
+        val updated = savedItemRepository.addView(id, NOW.plusSeconds(10))
+
+        assertEquals(0 to 0, updated to savedItemRepository.findById(id)?.viewCount)
     }
 
     @Test
@@ -787,6 +844,39 @@ class JpaSavedItemRepositoryTest : StorageTest() {
 
         assertEquals(0, updated)
         assertEquals(ProcessStatus.FAILED, savedItemRepository.findById(id)?.processStatus)
+    }
+
+    @Test
+    fun `담은 경로와 가져온 곳을 저장하고 그대로 읽는다`() {
+        val direct = savedItemRepository.insert(newItem()).id
+        val batch = savedItemRepository.insert(
+            newItem(hash = "b".repeat(64)).copy(saveRoute = SaveRoute.BATCH, importSource = ImportSource.KAKAO_TALK),
+        ).id
+
+        val items = listOf(direct, batch).map { assertNotNull(savedItemRepository.findById(it)) }
+        assertEquals(listOf(SaveRoute.DIRECT, SaveRoute.BATCH), items.map { it.saveRoute })
+        assertEquals(listOf(null, ImportSource.KAKAO_TALK), items.map { it.importSource })
+    }
+
+    @Test
+    fun `담은 경로를 넣지 않는 이전 앱의 저장은 직접 담기로 남는다`() {
+        val id = assertNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                insert into saved_item (
+                    member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level,
+                    process_status, version, created_at, updated_at
+                ) values (1, 'https://example.com/a', 'https://example.com/a', repeat('c', 64), 'OTHER', 'AUTO',
+                    'PENDING', 0, now(), now())
+                returning id
+                """,
+                Long::class.java,
+            ),
+        )
+
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(SaveRoute.DIRECT, item.saveRoute)
+        assertNull(item.importSource)
     }
 
     private fun newItem(

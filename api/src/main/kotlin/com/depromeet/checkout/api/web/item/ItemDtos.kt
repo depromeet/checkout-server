@@ -34,7 +34,7 @@ data class ItemCardResponse(
     val cardType: ItemCardType,
     @Schema(description = "없으면 null")
     val title: String?,
-    @Schema(description = "없으면 null(대체 이미지)")
+    @Schema(description = "없으면 null(대체 이미지). 이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다")
     val thumbnailUrl: String?,
     @Schema(description = "화면에 보이는 이름은 platformName 이다")
     val platform: Platform,
@@ -137,7 +137,10 @@ data class InsightResponse(
     val category: CategoryResponse,
     @Schema(description = "이 카테고리에 최근 30일 동안 담은 개수")
     val count: Long,
-    @Schema(description = "count 에 센 저장물 중 썸네일이 있는 것을 최근 저장순으로 최대 3개. 없으면 []. 이미지 저장물의 주소는 기한이 있다")
+    @Schema(
+        description = "count 에 센 저장물 중 썸네일이 있는 것을 최근 저장순으로 최대 3개. 없으면 []. " +
+            "이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다",
+    )
     val thumbnailUrls: List<String>,
 ) {
     companion object {
@@ -180,7 +183,7 @@ data class ItemUnconfirmedSummaryResponse(
     @Schema(description = "미확인 저장물 중 가장 최근에 저장한 시각. 미확인이 없으면 null")
     val lastSavedAt: Instant?,
     @Schema(
-        description = "미확인 저장물 중 이미지이거나 썸네일 주소가 있는 가장 최근 저장물의 썸네일. " +
+        description = "미확인 저장물 중 이미지이거나 썸네일이 있는 가장 최근 저장물의 썸네일. " +
             "그런 저장물이 없으면(미확인 0개 포함) null(대체 그래픽)",
         types = ["string", "null"],
     )
@@ -226,6 +229,7 @@ data class ItemDetailResponse(
     val title: String?,
     @Schema(description = "정리할 때 AI 가 만든 요약. 없으면 null(원문 내용을 읽지 못한 저장물 등)")
     val summary: String?,
+    @Schema(description = "없으면 null(대체 이미지). 이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다")
     val thumbnailUrl: String?,
     val platform: Platform,
     @Schema(description = PLATFORM_NAME_DESCRIPTION)
@@ -255,8 +259,8 @@ data class ItemDetailResponse(
     )
     val retry: ItemRetryState,
     @Schema(
-        description = "참이면 \"링크만 담아둔 정보예요.\". 정리가 끝났고 원문을 요청하지 않아 링크만 남은 저장물이다" +
-            "(지원하지 않는 링크, 유튜브 채널 · 재생목록, 인스타그램). 지원하지 않는 링크는 사이트 이름이 제목이라 B 카드다. " +
+        description = "참이면 \"링크만 담아둔 정보예요.\". 정리가 끝났고 원문을 읽지 않았거나 읽지 못해 링크만 남은 저장물이다" +
+            "(지원하지 않는 링크, 유튜브 채널 · 재생목록, 인스타그램 프로필 · 스토리, 읽지 못했거나 글이 없는 인스타그램 게시물). 지원하지 않는 링크는 사이트 이름이 제목이라 B 카드다. " +
             "메모가 있어도 참이다. 정리 실패 저장물은 거짓이다",
     )
     val linkOnly: Boolean,
