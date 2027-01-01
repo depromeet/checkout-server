@@ -338,7 +338,7 @@ class ItemWriteService(
      * 바꾼다. 한 트랜잭션이라 정리 실패가 된 저장물의 다시 정리(I-3)는 바로 받는다. 끝낸 작업의 늦은 결과는 차례 확인에 걸려 저장되지 않는다.
      *
      * - 정리 중: 진행 중인 작업이 없어도(작업은 끝났는데 정리 중에 남음) 대상이다
-     * - 정리 전: 진행 중인 정리 작업이 있을 때만 대상이다. 없으면 동의 철회로 멈춘 것이다
+     * - 정리 전: 진행 중인 정리 작업이 있을 때만 대상이다. 없으면 동의 철회로 멈췄거나 이어 가기([resumeStalled])를 기다리는 것이다
      * - 카테고리가 있는 정리 실패: 다시 정리하는 중([RetryProgress])일 때만 대상이다. 실패 원인만 일시적 오류로 바꾸고 컬렉션에 남는다
      *
      * 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)이면 대상이 아니다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 메모로 만든 결과라
@@ -374,6 +374,45 @@ class ItemWriteService(
             emptyList()
         }
         return DeadlineEnded(itemId, item.platform, ProcessingStage.of(active), nextJobIds)
+    }
+
+    /**
+     * 정리 전에 멈춘 저장물 하나의 처음 정리 작업을 만든다([ItemService.resumeStalledItems]). 이어 갈 저장물이 아니거나 진행 중인 정리 작업이
+     * 있으면 null 이다.
+     *
+     * 저장물 행을 잠그고 정리 전인지 다시 본다. 후보를 읽은 뒤 다른 쪽이 만든 작업이 벌써 끝났으면 다시 정리하지 않으려는 것이다.
+     * 진행 중인 작업이 있는지 먼저 보고 넣는다. 바로 넣으면 유일 인덱스가 작업 행을 바꾸는 중인 트랜잭션(5분 마감)을 기다리고,
+     * 그 트랜잭션은 이 저장물 행을 기다려 교착된다.
+     */
+    @Transactional
+    fun resumeStalled(itemId: Long, now: Instant): Long? {
+        val item = savedItemRepository.findByIdLocked(itemId) ?: return null
+        if (!item.isAlive() || item.processStatus != ProcessStatus.PENDING) return null
+        if (!consentService.isAiTransferAllowed(item.memberId) || jobRepository.existsActiveAnalyze(itemId)) return null
+        return createAnalyzeJob(itemId, JobReason.INITIAL, now)
+    }
+
+    /**
+     * 벡터가 없거나 낡은 정리 완료 저장물 하나의 벡터 작업을 만든다([ItemService.recreateEmbeddings]). 만들지 않으면 null 이다.
+     * 만들지는 [EmbeddingRecreation] 이 정한다. 저장물 행을 잠가, 예약 작업이 동시에 두 번 돌아도 뒤의 것은 앞에서 만든 작업을 보고 만들지 않는다.
+     *
+     * 읽는 순서를 바꾸지 않는다: 정리 작업 → 벡터 작업 → 벡터. 정리 작업이 끝나면서 벡터 작업을 만들고 벡터 작업이 끝나면서 벡터를 저장하므로,
+     * 앞 단계부터 읽어야 읽는 사이 넘어가도 놓치지 않는다. 진행 중인 작업을 먼저 보고 넣는 이유는 [resumeStalled] 와 같다.
+     *
+     * 사유는 메모 변경과 같은 [JobReason.MEMO_CHANGED] 로 둔다. 화면 상태도, 정리 상태 카드의 요청 시각도 바꾸지 않는 벡터 작업이라 하는 일이
+     * 같다. 처음 정리 · 다시 정리 사유로 만들면 사용자가 요청한 정리로 셀 수 있다.
+     */
+    @Transactional
+    fun recreateEmbedding(itemId: Long, now: Instant): Long? {
+        val item = savedItemRepository.findByIdLocked(itemId) ?: return null
+        if (!item.isAlive() || item.processStatus != ProcessStatus.DONE) return null
+        if (!consentService.isAiTransferAllowed(item.memberId)) return null
+        if (jobRepository.existsActiveAnalyze(itemId) || jobRepository.existsActiveEmbed(itemId)) return null
+        val embedding = savedItemRepository.findEmbedding(itemId)
+        val embeds = jobRepository.findEmbeds(itemId)
+        if (!EmbeddingRecreation.isNeeded(item, embedding, embeds)) return null
+        if (!EmbeddingRecreation.isAllowed(item, embeds, now)) return null
+        return jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, now))?.id
     }
 
     /** 탈퇴한 회원의 저장물을 지운 것까지 처리 작업과 함께 모두 없앤다. 이미 없앴으면 아무것도 하지 않는다. */

@@ -77,8 +77,8 @@ class EmbedJobHandler(
                 ?: throw JobFailure(ItemJobError.ITEM_DELETED)
             // 벡터를 만든 요약 · 메모가 그사이 바뀌었으면 저장도 정리 마무리도 하지 않는다. 그 변경이 만든 벡터 작업이 맡는다.
             // 버전으로 비교하지 않는다. 카테고리 직접 고르기는 version 을 올리지만 벡터 작업을 만들지 않는다.
-            val stale = hasContent(current) && (current.summary != item.summary || current.memo != item.memo)
-            if (!hasContent(current)) {
+            val stale = current.hasEmbeddingContent() && (current.summary != item.summary || current.memo != item.memo)
+            if (!current.hasEmbeddingContent()) {
                 itemRepository.deleteEmbeddingUpTo(item.id, current.version)
             } else if (!stale) {
                 embedding?.let { itemRepository.saveEmbedding(it) }
@@ -151,7 +151,7 @@ class EmbedJobHandler(
      */
     private fun deleteEmbeddingIfNoContent(savedItemId: Long) {
         val current = itemRepository.findById(savedItemId)?.takeIf { it.deletedAt == null } ?: return
-        if (!hasContent(current)) itemRepository.deleteEmbeddingUpTo(savedItemId, current.version)
+        if (!current.hasEmbeddingContent()) itemRepository.deleteEmbeddingUpTo(savedItemId, current.version)
     }
 
     private fun embed(job: ProcessingJob, item: SavedItem, text: String): SavedItemEmbedding {
@@ -175,14 +175,11 @@ class EmbedJobHandler(
     companion object {
         private val log = LoggerFactory.getLogger(EmbedJobHandler::class.java)
 
-        /** 벡터를 만들 재료(요약이나 메모)가 있는지. */
-        fun hasContent(item: SavedItem): Boolean = !item.summary.isNullOrBlank() || !item.memo.isNullOrBlank()
-
         /** 벡터로 만들 본문. 제목은 따로 넘긴다. 요약도 메모도 없으면 null 이다(실험에서 내용 없는 저장물이 검색을 흐렸다). */
         fun documentText(item: SavedItem, keywords: List<String>): String? {
             val summary = item.summary?.takeIf { it.isNotBlank() }
             val memo = item.memo?.takeIf { it.isNotBlank() }
-            if (!hasContent(item)) return null
+            if (!item.hasEmbeddingContent()) return null
             return listOfNotNull(
                 summary,
                 keywords.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "주제어: $it" },

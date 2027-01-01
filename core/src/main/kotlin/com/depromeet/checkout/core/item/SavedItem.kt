@@ -155,6 +155,9 @@ data class SavedItem(
      */
     fun classifiesMemoOnFailure(): Boolean = memo != null && hasReclassifiableCategory()
 
+    /** 검색 벡터를 만들 재료(요약이나 메모)가 있는지. 없으면 벡터를 만들지 않는다. */
+    fun hasEmbeddingContent(): Boolean = !summary.isNullOrBlank() || !memo.isNullOrBlank()
+
     /** 상세(S-3) · 다시 정리(I-3)가 보는 정리 실패 원인. 정리 실패가 아니면 null, 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다. */
     fun failReason(): ItemFailReason? =
         if (processStatus == ProcessStatus.FAILED) failCode ?: ItemFailReason.TEMPORARY else null
@@ -272,8 +275,8 @@ data class SavedItem(
 
         /**
          * 올린 이미지를 담는다(I-11). 이미지 내용을 AI 로 정리하는 기능이 없어, 메모가 없으면 할 일이 없는 정리가 끝난 미분류로 만든다.
-         * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 메모 벡터를 못 만들었을 때 다시 정리하거나 이어 갈 길이 없어,
-         * 채팅에서 계속 찾지 못한다.
+         * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 카테고리를 고르는 정리를 거치지 않고, 메모 벡터를 못 만들어도
+         * 화면에 드러나지 않아 사용자가 다시 정리할 수 없다.
          */
         fun createImage(
             memberId: Long,

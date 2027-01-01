@@ -79,7 +79,7 @@ enum class JobReason(
      */
     AUTO_RETRY(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
 
-    /** 사용자가 메모를 바꿨다(S-6). 정리 실패 직후 저장된 메모로 만든 것도 같다. EMBED 작업만 이 사유로 만든다. */
+    /** 사용자가 메모를 바꿨다(S-6). 정리 실패 직후 저장된 메모로 만든 것과 예약 작업이 다시 만든 벡터도 같다. EMBED 작업만 이 사유로 만든다. */
     MEMO_CHANGED(isProcessing = false, isAutoClassify = false, isMemoClassify = false),
 
     /**
