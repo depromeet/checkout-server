@@ -84,6 +84,19 @@ class ImageImportTest {
     }
 
     @Test
+    fun `이미지를 담으면 남은 한도에서 이미지만 줄고 링크는 일주일 500개 그대로다`() {
+        val uploaded = upload(pngBytes())
+        save(Regex("\"imageId\":\"([^\"]+)\"").find(uploaded.body())!!.groupValues[1])
+
+        val limits = send(request("/api/v1/import/limits").GET())
+
+        assertEquals(200, limits.statusCode(), limits.body())
+        assertContains(limits.body(), "\"save\":{\"used\":0,\"limit\":500,")
+        assertContains(limits.body(), "\"saveByType\":{\"link\":{\"used\":0,\"limit\":500,")
+        assertContains(limits.body(), "\"image\":{\"used\":1,\"limit\":50,")
+    }
+
+    @Test
     fun `10MB 파일은 받고 넘으면 400, 요청 본문 상한도 넘으면 413 이다`() {
         assertEquals(201, upload(pngBytes().copyOf(ImageUpload.MAX_BYTES)).statusCode())
 

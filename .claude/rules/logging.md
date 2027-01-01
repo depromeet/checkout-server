@@ -87,7 +87,7 @@ paths:
 | `attempt` | 작업 · 답변의 시도 번호 |
 | `code` | 이 줄의 결과로 기록 · 응답하는 코드 이름. API 는 에러 코드, 처리 작업은 작업 실패 코드(`last_error_code`), 채팅 답변은 `ChatMessageFailCode`. `errorCode=`, `failCode=`로 쓰지 않는다. 원인의 에러 코드는 `cause`에 둔다 |
 | `cause` | 원인 예외의 종류. `AppException`이면 에러 코드 이름, 아니면 예외 클래스의 `simpleName`. `core/common/error`의 `causeName`으로 만든다 |
-| `detail` | `AppException.detail` |
+| `detail` | `AppException.detail`. 링크 수집 누락 줄에서는 누락 사유의 상세(`FetchedLink.missDetail`)이고, 지금은 `POST_UNREADABLE`만 있다 |
 | `miss` | 링크 수집 누락 사유(`FetchMiss` 이름) |
 | `platform` | 저장물 플랫폼(`Platform` 이름) |
 | `stage` | 정리 5분 마감 때 정리가 머물던 단계(`ProcessingStage` 이름) |
@@ -95,6 +95,7 @@ paths:
 | `count` | 바꾼 · 지운 건수 |
 | `used`, `limit` | 사용량과 상한 |
 | `bytes`, `width`, `height` | 올린 이미지의 파일 크기 · 가로 · 세로 |
+| `entryPath` | 모르는 들어온 곳의 받은 값. 영문 대문자와 `_`로 된 30자 이하일 때만 적고, 아니면 null 이다(`EntryPath.loggable`) |
 | `size`, `length` | 요청 값의 개수(한 번에 요청한 목록 개수 포함) · 길이 |
 | `fields` | 요청 검증에서 틀린 필드 · 파라미터를 `이름:규칙`으로 적어 `,`로 이은 것(`title:NotBlank,items.url:Size`). 규칙은 어긴 검증 규칙의 이름이다: 검증 오류 코드, 빠진 파라미터는 `missing`, 형식이 틀린 파라미터는 `typeMismatch`, 본문을 읽지 못하면 Jackson 예외 이름에서 `Exception`을 뗀 것(`InvalidFormat`, 문자열에 NUL 문자가 있으면 `NulCharacter`). 규칙을 못 구하면 이름만 남긴다. 거절된 값과 메시지는 남기지 않는다 |
 | `status` | 외부 HTTP 응답 상태 코드 |
@@ -145,8 +146,8 @@ paths:
 | | 작업 큐(SQS)가 오류 코드로 답한 호출 실패(발행 · 받기 · 재발행 등 모두 `SqsJobQueue`가 남긴다. 부른 쪽 WARN 은 따로 남는다. 삭제 실패는 예외가 `JobReceiver`까지 올라가 오류 코드와 상관없이 ERROR 로도 남는다) | 권한 · 인증 · 설정 오류(`MISCONFIGURED_CODES`)는 ERROR(스택 없음), 그 밖(5xx · 호출 한도)은 WARN. SQS 권한 오류면 앱 SQS 키 · IP 조건 확인 | `step`, `status`, `vendorCode` |
 | | 작업 큐(SQS)의 응답을 받지 못한 호출 실패. 앱이 멈추면서 끊은 호출은 남기지 않는다 | 네트워크 실패는 WARN, 자격 증명이 없으면 ERROR(스택 없음) | `step`, `cause` |
 | | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
-| | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림) | INFO | `jobId`, `savedItemId` |
-| | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss` |
+| | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림). 메모를 써서 시작한 분류(`MEMO_WRITTEN`)가 대상이 아니게 된 것은 실패로 끝내므로 `작업 실패로 끝낸다`(WARN, `MEMO_CLASSIFY_NO_RESULT`)로 남는다 | INFO | `jobId`, `savedItemId` |
+| | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss`, `detail` |
 | | 수집기가 오류로 알린 접근할 수 없는 링크(없는 페이지 · 접근 거절. 링크만 저장) | INFO | `jobId`, `savedItemId`, `cause`, `detail` |
 | | 상태 갱신이 0건(차례가 지난 실행) | INFO | `jobId`, `savedItemId`, `attempt` |
 | | 재시도 · 실패로 끝냄 | WARN | `jobId`, `savedItemId`, `attempt`, `code`, `cause`, `detail` |
@@ -154,8 +155,9 @@ paths:
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
 | | 정리 5분 마감으로 정리 실패로 끝냄(예약 작업, 저장물마다) | WARN | `savedItemId`, `platform`, `stage` |
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
-| 이미지 | 저장물을 지울 때 파일을 지우지 못함. 예약 작업이 다시 지운다 | WARN | `imageId`, `cause`, `detail` |
-| | 저장물을 지울 때 예상하지 못한 예외(`AppException`이 아닌 것). 삭제가 성공이라 API 실패 로그가 없다 | ERROR + 메시지를 뺀 스택 | `imageId` |
+| | 인스타그램 썸네일을 복사하지 못해 썸네일 없이(보이던 썸네일이 있으면 그대로 두고) 정리함. 복사하다 만 파일을 지우지 못한 것도 같다 | WARN. 예상하지 못한 예외면 ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `cause`, `detail` |
+| 이미지 | 저장물을 지울 때 파일을 지우지 못함. 예약 작업이 다시 지운다 | WARN | `imageId`(썸네일이면 `savedItemId`), `cause`, `detail` |
+| | 저장물을 지울 때 예상하지 못한 예외(`AppException`이 아닌 것). 삭제가 성공이라 API 실패 로그가 없다 | ERROR + 메시지를 뺀 스택 | `imageId`(썸네일이면 `savedItemId`) |
 | | 예약 작업도 파일을 지우지 못함. 개인 사진이 남아 사람이 봐야 한다. 한 번 돌 때 한 줄 | ERROR + 메시지를 뺀 스택 | 실패한 `count`, `cause`, `detail` |
 | 채팅 답변 | 답변 실패 | WARN | `chatMessageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
@@ -173,9 +175,11 @@ paths:
 | 약관 동의 | 옛 버전의 약관을 본 동의라 기록하지 않음(이미 지금 버전 이상에 동의한 약관은 남기지 않음). 204 로 답하고 DB 에도 남지 않아 동의 화면이 다시 뜨는 이유를 알 수 없어서다 | INFO | `memberId`, `type`, `shownVersion` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
+| | 모르는 들어온 곳(`entryPath`)이라 기록을 건너뜀. 응답이 성공이라 로그가 없으면 웹이 새 값을 먼저 보낸 것을 알 수 없다 | WARN | `event`, `memberId`, `savedItemId`, `entryPath`, `length` |
 | 탈퇴 사유 | 기록 실패 | WARN(스택 없음) | `cause`만. 사유와 `memberId`를 남기지 않는다 |
 | 기동 | 설정이 비어 기능이 꺼지거나 실패함 | WARN | 환경변수 이름(괄호) |
 | 예약 작업 | 바꾼 · 지운 건수(0건이면 남기지 않음) | INFO | `count` |
+| | 멈춘 저장물(정리 전 · 벡터 없음)의 작업을 만들지 못함(저장물마다). 다음에 다시 만든다 | WARN | `savedItemId`, `cause` |
 | | 보관 기간이 지난 탈퇴 회원의 데이터를 지우지 못함(회원마다). 다음 날 다시 지운다. 탈퇴한 지 33일이 지나면 경보가 읽는 문구로 바꿔 남긴다 | ERROR + 메시지를 뺀 스택 | `memberId`, 33일이 지났으면 `withdrawnDays` |
 | | 지울 탈퇴 회원 목록을 읽지 못함. 그날 아무도 지우지 못해 바로 경보가 울린다 | ERROR + 메시지를 뺀 스택 | — |
 
@@ -186,11 +190,11 @@ paths:
 - 비밀값: 토큰(액세스 · 리프레시 · 카카오 · 애플), 인가 코드, API 키, 비밀번호, 접속 문자열. 환경변수는 이름만 남긴다
 - 개인정보: 이메일, 닉네임, 카카오 · 애플 사용자 정보
 - 탈퇴 사유. PRD COMMON-04 가 탈퇴 사유를 계정과 연결하지 않고 따로 저장하라고 정하므로 `memberId`와 함께 남기지 않는다
-- 요청이 보낸 임의 문자열(커서 등)의 원문. 길이(`length`)만 남긴다
+- 요청이 보낸 임의 문자열(커서 등)의 원문. 길이(`length`)만 남긴다. 예외: 들어온 곳(`entryPath`)은 정해진 모양(영문 대문자와 `_`, 30자 이하)일 때만 받은 값을 적는다
 - 직접 만들지 않은 예외의 메시지(`e.message`). 주소나 사용자 데이터가 섞일 수 있어 종류(`cause`)만 남긴다. `AppException.detail`은 남길 수 있고, detail 에도 위 값을 넣지 않는다
 - 메시지에 위 값을 담을 수 있는 예외를 원인(`cause`)으로 붙여 스택 트레이스로 내보내지 않는다. 직접 만들지 않은 예외(DB 제약 오류, HTTP 클라이언트 I/O 오류, 링크 수집 · LLM 예외 등)는 값 · 주소 · 질문이 메시지에 섞일 수 있어, 경로와 상관없이 스택을 남길 때 메시지를 뺀다. 사본은 `core/common/error`의 `withoutForeignMessages()`로 만든다(원인 · suppressed 까지 `MessageRemovedException`으로 바꾸고, `AppException`은 detail 을 남긴다)
 
-남길 수 있는 것: 위 키 표의 번호, 에러 코드, 외부 상태 코드 · 오류 종류 · 오류 코드, 건수 · 길이, 요청 검증에서 틀린 필드 · 파라미터 이름과 어긴 규칙 이름(`fields`), enum 이름(탈퇴 사유는 위에 따라 뺀다).
+남길 수 있는 것: 위 키 표의 번호, 에러 코드, 외부 상태 코드 · 오류 종류 · 오류 코드, 건수 · 길이, 요청 검증에서 틀린 필드 · 파라미터 이름과 어긴 규칙 이름(`fields`), 정해진 모양의 들어온 곳(`entryPath`), enum 이름(탈퇴 사유는 위에 따라 뺀다).
 
 ## 경보 · 대시보드가 읽는 로그
 
@@ -208,7 +212,7 @@ paths:
 | 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
 | 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 다섯 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
 
-- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
+- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`, `MEMO_CLASSIFY_NO_RESULT`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
 - 채팅 답변 실패와 행동 이벤트 · 탈퇴 사유 기록 실패에는 경보를 두지 않는다. 사용자가 다시 묻거나 요청이 그대로 성공해, 받아도 할 일이 없기 때문이다.
 - 문구 경보는 `noDataState: OK`라 문구가 사라지면 오류 없이 울리지 않는다. 그래서 경보가 조회하는 로그 줄은
   - 출력 캡처 테스트(`OutputCaptureExtension`)로 문구와 형식을 고정하고,

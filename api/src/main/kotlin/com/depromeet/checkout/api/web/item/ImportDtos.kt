@@ -103,13 +103,13 @@ data class ImportCardResponse(
     }
 }
 
-@Schema(description = "하루 한도 (DailyLimit). 채팅 하루 한도와 같은 모양이다")
+@Schema(description = "한도 (DailyLimit). 채팅 하루 한도와 같은 모양이다. 저장 한도는 이번 주, 다시 정리 · 재분류 한도는 오늘 기준이다")
 data class ItemDailyLimitResponse(
-    @Schema(description = "오늘 쓴 횟수")
+    @Schema(description = "쓴 횟수")
     val used: Int,
-    @Schema(description = "하루 한도. 저장 20, 다시 정리 5, 재분류 5")
+    @Schema(description = "한도. 링크 저장은 일주일 500, 이미지 저장은 일주일 50, 다시 정리 · 재분류는 하루 5")
     val limit: Int,
-    @Schema(description = "다시 채워지는 시각. 한국 시간 자정이다")
+    @Schema(description = "다시 채워지는 시각. 저장 한도는 다음 월요일 00:00(한국 시간), 나머지는 다음 자정(한국 시간)이다")
     val resetAt: Instant,
 ) {
     companion object {
@@ -122,7 +122,7 @@ data class ItemSaveResponse(
     val alreadySaved: Boolean,
     @Schema(description = "새로 저장했으면 새 카드, 이미 저장한 링크면 기존 저장물의 카드")
     val item: ImportCardResponse,
-    @Schema(description = "저장 한도. '오늘 N개 남음'을 고친다")
+    @Schema(description = "이번 주 링크 저장 한도. 화면의 남은 개수를 고친다")
     val saveLimit: ItemDailyLimitResponse,
 ) {
     companion object {
@@ -177,21 +177,29 @@ data class ItemRetryResponse(
 }
 
 data class ImportLimitsResponse(
-    @Schema(description = "저장 한도. 하루 개수는 limit 이다. '오늘 N개 남음'은 save.limit - save.used")
+    @Schema(description = "이번 주 링크 저장 한도. saveByType.link 와 같다. 남은 개수는 limit - used 다")
     val save: ItemDailyLimitResponse,
     @Schema(description = "다시 정리 한도(하루 5번)")
     val retry: ItemDailyLimitResponse,
     @Schema(description = "재분류 한도(하루 5번)")
     val reclassify: ItemDailyLimitResponse,
+    @Schema(description = "링크 · 이미지의 이번 주 저장 한도. 서로의 한도를 줄이지 않는다")
+    val saveByType: SaveLimitByTypeResponse,
 ) {
     companion object {
         fun from(limits: ImportLimits) = ImportLimitsResponse(
             save = ItemDailyLimitResponse.from(limits.save),
             retry = ItemDailyLimitResponse.from(limits.retry),
             reclassify = ItemDailyLimitResponse.from(limits.reclassify),
+            saveByType = SaveLimitByTypeResponse(
+                link = ItemDailyLimitResponse.from(limits.save),
+                image = ItemDailyLimitResponse.from(limits.saveImage),
+            ),
         )
     }
 }
+
+data class SaveLimitByTypeResponse(val link: ItemDailyLimitResponse, val image: ItemDailyLimitResponse)
 
 data class ImportStatusResponse(
     @Schema(description = "지금 두 목록의 전체 개수. I-2 의 counts 와 같다. 탭의 개수를 이 값으로 바꾼다")

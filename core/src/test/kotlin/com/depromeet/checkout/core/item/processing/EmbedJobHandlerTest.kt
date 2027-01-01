@@ -252,6 +252,15 @@ class EmbedJobHandlerTest {
     }
 
     @Test
+    fun `다음 릴리스가 만든 자동으로 한 번 더 하는 정리의 벡터도 저장하면 정리 완료가 된다`() {
+        val item = items.put(savedItem(memberId = MEMBER, processStatus = ProcessStatus.PROCESSING, summary = "요약"))
+
+        handler.handle(ProcessingJob.create(item.id!!, JobType.EMBED, JobReason.AUTO_RETRY, clock.instant())).save()
+
+        assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
     fun `메모만 있으면 메모로 벡터를 만든다`() {
         val item = analyzedItem(summary = null, memo = "친구가 추천한 맛집")
 

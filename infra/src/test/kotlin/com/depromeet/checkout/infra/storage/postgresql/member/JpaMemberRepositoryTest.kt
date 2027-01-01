@@ -264,6 +264,18 @@ class JpaMemberRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `애플 계정으로 다시 가입한 회원도 함께 찾고 번호가 같은 카카오 계정은 섞지 않는다`() {
+        val before = signUp("same-user-id", AuthProvider.APPLE)
+        memberRepository.withdraw(before.withdraw(LATER))
+        val after = signUp("same-user-id", AuthProvider.APPLE)
+        signUp("same-user-id")
+
+        val ids = memberRepository.findSameAccountMemberIds(after.id!!)
+
+        assertEquals(setOf(before.id, after.id), ids)
+    }
+
+    @Test
     fun `로그인 수단이 없는 회원은 같은 계정 회원이 없다`() {
         val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
 
@@ -427,8 +439,8 @@ class JpaMemberRepositoryTest : StorageTest() {
         assertEquals(emptyList(), memberRepository.findById(member.id!!)!!.termsAgreements)
     }
 
-    private fun signUp(providerUserId: String): Member =
-        memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, providerUserId).signedUpMember()
+    private fun signUp(providerUserId: String, provider: AuthProvider = AuthProvider.KAKAO): Member =
+        memberRepository.signUp(Member.create("나현", null, NOW), provider, providerUserId).signedUpMember()
 
     private fun record(type: TermsType, action: TermsAction, secondsAfter: Long) =
         TermsAgreement(type, type.currentVersion, action, NOW.plusSeconds(secondsAfter))

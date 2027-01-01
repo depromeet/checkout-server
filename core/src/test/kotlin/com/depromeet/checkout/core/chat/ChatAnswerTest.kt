@@ -67,6 +67,14 @@ class ChatAnswerTest {
     }
 
     @Test
+    fun `개수 · 순서 질문의 문구는 디자인에서 정한 문구다`() {
+        assertEquals(
+            "개수를 세거나 순서대로 골라 드리는 건 아직 어려워요. 찾고 싶은 내용을 알려 주시면 찾아볼게요.",
+            ChatAnswer.countOrderUnsupported().content,
+        )
+    }
+
+    @Test
     fun `답변기가 쓴 저장물을 비워 주면 정해진 문구로 답하고 관련 저장물은 없다`() {
         val answer = ChatAnswer.compose(listOf(1, 2), ChatAnswerDraft("찾지 못했어요.", emptyList()))
 

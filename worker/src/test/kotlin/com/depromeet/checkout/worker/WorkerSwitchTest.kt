@@ -20,6 +20,7 @@ import com.depromeet.checkout.core.image.pngBytes
 import com.depromeet.checkout.core.item.FakeSavedItemRepository
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.item.itemSearchService
 import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.item.savedItem
@@ -46,6 +47,7 @@ import com.depromeet.checkout.worker.job.JobWorkerConfig
 import com.depromeet.checkout.worker.schedule.BehaviorEventCleanupScheduler
 import com.depromeet.checkout.worker.schedule.ChatStaleAnswerScheduler
 import com.depromeet.checkout.worker.schedule.ItemImageCleanupScheduler
+import com.depromeet.checkout.worker.schedule.ItemRecoveryScheduler
 import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
 import com.depromeet.checkout.worker.schedule.ProcessingDeadlineScheduler
 import com.depromeet.checkout.worker.schedule.RefreshTokenCleanupScheduler
@@ -54,9 +56,13 @@ import com.depromeet.checkout.worker.schedule.WithdrawnMemberCleanupScheduler
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
+import org.springframework.scheduling.TaskScheduler
+import org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.function.Supplier
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -84,6 +90,7 @@ class WorkerSwitchTest {
     private val images = FakeImageStorage()
     private val deadlineItemService =
         itemService(savedItems, deadlineMembers, deadlineJobs, images = images, clock = clock)
+    private var scheduledItemService = deadlineItemService
     private val chatRepository = FakeChatRepository()
     private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
     private val behaviorEvents = FakeBehaviorEventRepository()
@@ -177,6 +184,64 @@ class WorkerSwitchTest {
     }
 
     @Test
+    fun `SCHEDULER_ENABLED 가 false 면 멈춘 저장물을 다시 챙기는 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(ItemRecoveryScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 정리 전에 멈춘 저장물의 정리를 주기적으로 이어 간다`() {
+        val itemId = savedItems.put(savedItem(memberId = agreedMemberId(), processStatus = ProcessStatus.PENDING)).id!!
+
+        context("scheduler.enabled" to "true", "item.stalled-item-resume-cron" to "* * * * * *").use {
+            awaitUntil { deadlineJobs.existsActiveAnalyze(itemId) }
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 벡터가 없는 저장물의 벡터를 주기적으로 다시 만든다`() {
+        val itemId = savedItems.put(savedItem(memberId = agreedMemberId(), memo = "카페")).id!!
+
+        context("scheduler.enabled" to "true", "item.embedding-recreate-cron" to "* * * * * *").use {
+            awaitUntil { deadlineJobs.existsActiveEmbed(itemId) }
+        }
+    }
+
+    @Test
+    fun `벡터 재생성이 오래 걸려도 멈춘 답변 정리는 밀리지 않는다`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slowItems = object : SavedItemRepository by savedItems {
+            override fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long> {
+                started.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                return emptyList()
+            }
+        }
+        scheduledItemService = itemService(slowItems, deadlineMembers, deadlineJobs, clock = clock)
+
+        context(
+            "scheduler.enabled" to "true",
+            "item.embedding-recreate-cron" to "* * * * * *",
+            "chat.stale-answer-check-interval" to "PT0.05S",
+        ).use {
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                val chatId = chatRepository.save(Chat.create(1, clock.instant())).id!!
+                val answer = chatMessageRepository.save(ChatMessage.answer(chatId, clock.instant()))
+                clock.advance(Duration.ofSeconds(31))
+
+                awaitUntil { chatMessageRepository.findById(answer.id!!)!!.status == ChatMessageStatus.FAILED }
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    private fun agreedMemberId(): Long = deadlineMembers.save(agreedMember(now = clock.instant())).id!!
+
+    @Test
     fun `SCHEDULER_ENABLED 가 false 면 만료 토큰 정리 예약 작업이 뜨지 않는다`() {
         context("scheduler.enabled" to "false").use { context ->
             assertTrue(context.getBeansOfType(RefreshTokenCleanupScheduler::class.java).isEmpty())
@@ -268,6 +333,8 @@ class WorkerSwitchTest {
                 "chat.answer-concurrency" to "2",
                 "chat.stale-answer-check-interval" to "PT1H",
                 "item.processing-deadline-check-interval" to "PT1H",
+                "item.stalled-item-resume-cron" to "-",
+                "item.embedding-recreate-cron" to "-",
                 "item.image.cleanup-cron" to "-",
             )
             environment.propertySources.addFirst(MapPropertySource("test", defaults + properties.toMap()))
@@ -277,7 +344,12 @@ class WorkerSwitchTest {
             registerBean(ChatAnswerService::class.java, Supplier { chatAnswerService })
             registerBean(WithdrawnMemberCleanupService::class.java, Supplier { withdrawnMemberCleanupService })
             registerBean(BehaviorEventService::class.java, Supplier { behaviorEventService })
-            registerBean(ItemService::class.java, Supplier { deadlineItemService })
+            // 앱과 같은 스케줄러. 가상 스레드를 켜면(spring.threads.virtual.enabled) Spring Boot 가 이것을 쓴다.
+            registerBean(
+                TaskScheduler::class.java,
+                Supplier { SimpleAsyncTaskScheduler().apply { setVirtualThreads(true) } },
+            )
+            registerBean(ItemService::class.java, Supplier { scheduledItemService })
             register(
                 ChatAnswerRunnerConfig::class.java,
                 ChatStaleAnswerScheduler::class.java,
@@ -288,6 +360,7 @@ class WorkerSwitchTest {
                 BehaviorEventCleanupScheduler::class.java,
                 ProcessingDeadlineScheduler::class.java,
                 ItemImageCleanupScheduler::class.java,
+                ItemRecoveryScheduler::class.java,
                 WithdrawnMemberCleanupScheduler::class.java,
             )
             refresh()

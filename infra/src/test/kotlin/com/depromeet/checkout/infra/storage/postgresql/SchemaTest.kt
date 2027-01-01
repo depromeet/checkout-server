@@ -1,17 +1,21 @@
 package com.depromeet.checkout.infra.storage.postgresql
 
 import org.junit.jupiter.api.Test
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import kotlin.test.assertEquals
 
 class SchemaTest : StorageTest() {
     @Test
     fun `Flyway 가 모든 마이그레이션을 적용하고 엔티티가 스키마와 맞는다`() {
+        // 개수를 숫자로 적지 않는다. 마이그레이션을 더하는 PR 이 여럿이면 머지할 때마다 숫자가 어긋난다.
+        val migrationFiles = PathMatchingResourcePatternResolver().getResources("classpath:db/migration/V*.sql")
+
         val applied = jdbcTemplate.queryForObject(
             "select count(*) from flyway_schema_history where success",
             Int::class.java,
         )
 
-        assertEquals(17, applied)
+        assertEquals(migrationFiles.size, applied)
     }
 
     @Test
