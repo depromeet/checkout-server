@@ -23,6 +23,7 @@ import java.time.Duration
  * 답변 만들기: 질문 벡터로 내 저장물을 찾고([ItemSearchService.searchRelated]), 기준값을 넘는 것이 없으면 LLM 을 부르지 않고
  * 관련 저장물 없음으로 답한다. 있으면 찾은 저장물만 답변기에 주고, 관련 저장물은 최대 [ChatAnswer.MAX_SOURCES] 개다.
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.requireAiTransferAllowed])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
+ * 담은 정보의 개수 · 순서를 묻는 질문([asksCountOrOrder])도 둘 다 부르지 않고 정해진 문구로 답한다. 동의 확인은 그보다 먼저 한다.
  *
  * 답변이 완료(DONE)로 저장되면 `chat_question_sent` 를 남긴다(docs/metrics.md). 관련 저장물 없음 답변도 남기고, 실패한 답변과
  * 차례가 지나 버린 결과는 남기지 않는다. 남기지 못해도 답변은 완료다.
@@ -81,7 +82,10 @@ class ChatAnswerService(
         behaviorEventService.record(
             BehaviorEventName.CHAT_QUESTION_SENT,
             memberId,
-            mapOf(RESULT_COUNT to completed.sources.size),
+            buildMap {
+                put(RESULT_COUNT, completed.sources.size)
+                completed.unsupported?.let { put(UNSUPPORTED, it.name) }
+            },
         )
     }
 
@@ -121,6 +125,7 @@ class ChatAnswerService(
     private fun answer(memberId: Long, message: ChatMessage, question: String): ChatAnswer? {
         val messageId = message.id!!
         consentService.requireAiTransferAllowed(memberId)
+        if (asksCountOrOrder(question)) return ChatAnswer.countOrderUnsupported()
         val hits = itemSearchService.searchRelated(memberId, question, messageId, ChatAnswer.MAX_SOURCES)
         if (hits.isEmpty()) return ChatAnswer.notFound()
         if (!stillGenerating(message)) {
@@ -169,6 +174,9 @@ class ChatAnswerService(
 
         /** `chat_question_sent` 의 속성: 답변에 보여 준 관련 저장물 수(0 ~ [ChatAnswer.MAX_SOURCES]). */
         private const val RESULT_COUNT = "resultCount"
+
+        /** `chat_question_sent` 의 속성: 찾지 않고 정해진 문구로 답한 질문의 종류([ChatUnsupportedQuestion]). 찾아서 답했으면 없다. */
+        private const val UNSUPPORTED = "unsupported"
         private val log = LoggerFactory.getLogger(ChatAnswerService::class.java)
 
         /**

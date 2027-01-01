@@ -57,8 +57,11 @@ interface ProcessingJobRepository {
 
     /**
      * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
-     * 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기가 모두 정리 작업을 만들므로, 정리를 마지막으로 요청한 시각이다.
-     * 메모 자동 분류(`MEMO_CLASSIFY`) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
+     * 저장 · 다시 정리 · 재분류와, 정리 전(PENDING)으로 멈춘 저장물의 이어 가기(다시 동의 · 예약 작업)가 정리 작업을 만들므로, 정리를 마지막으로 요청하거나 이어 간 시각이다.
+     * 처음 정리 · 다시 정리의 벡터 단계에서 철회로 건너뛰고 다시 동의해 벡터(EMBED) 작업만 다시 넣었으면 그 벡터 작업을 만든 시각이다(멈춘 정리가 이어진 시각).
+     * 처음 정리 · 다시 정리의 벡터 작업 바로 앞의 처음 정리 · 다시 정리 작업이 정리가 아니라 벡터 작업이면 다시 넣은 것이다.
+     * 정리에 바로 이어진 벡터 작업과 메모 변경 · 재분류의 벡터 작업(정리를 이어받아 철회 뒤 다시 넣은 것도)은 세지 않는다.
+     * 메모 자동 분류([JobReason.isMemoClassify]) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 
@@ -67,6 +70,15 @@ interface ProcessingJobRepository {
      * 정리 작업이 없으면 null 이다.
      */
     fun findLatestAnalyze(savedItemId: Long): ProcessingJob?
+
+    /**
+     * [jobId] 보다 먼저 만든, 저장물의 가장 최근 처음 정리 · 다시 정리의 정리(ANALYZE) 작업. 끝난 작업도 본다. 재분류 · 메모 자동 분류는
+     * 원문을 정리하는 작업이 아니라 보지 않는다. 없으면 null 이다.
+     */
+    fun findProcessingAnalyzeBefore(savedItemId: Long, jobId: Long): ProcessingJob?
+
+    /** 저장물의 벡터(EMBED) 작업 전부를 나중에 만든 것부터. 사유는 가리지 않고 끝난 작업도 본다. */
+    fun findEmbeds(savedItemId: Long): List<ProcessingJob>
 
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 작업. 종류 · 사유는 가리지 않는다. */
     fun findActive(savedItemId: Long): List<ProcessingJob>
@@ -80,8 +92,9 @@ interface ProcessingJobRepository {
     /**
      * 정리 5분 마감 후보([com.depromeet.checkout.core.item.ProcessingDeadline]). [requestedUntil] 까지(같은 시각 포함) 요청한 진행 중인 작업이 있는 저장물.
      * 처음 정리 · 다시 정리 작업과 벡터 작업(사유를 가리지 않는다. 다시 정리를 마무리하는 메모 벡터가 있다)만 본다. 오래된 요청 순서로 [limit] 개까지.
-     * 요청 시각은 그 작업을 만든 때다. 다만 처음 정리 · 다시 정리의 벡터 작업은 그 저장물의 가장 최근 정리 작업을 만든 때(없으면 벡터 작업을
-     * 만든 때)다. 이 벡터 작업은 정리가 끝날 때 만들어져, 그 생성 시각으로 재면 마감 직전에 정리가 끝난 저장물이 5분 더 후보에서 빠진다.
+     * 요청 시각은 그 작업을 만든 때다. 다만 처음 정리 · 다시 정리의 벡터 작업은 [findLatestAnalyzeCreatedAt] 과 같고(없으면 벡터 작업을 만든
+     * 때), 끝난 처음 정리 · 다시 정리를 이어받은 메모 변경 · 재분류 벡터 작업은 그 정리 작업을 만든 때다. 벡터 작업은 정리가 끝날 때나 그 뒤에
+     * 만들어져, 그 생성 시각으로 재면 마감이 지난 저장물이 후보에 늦게 든다. 그 정리 뒤 먼저 끝난 벡터 작업이 있으면 이어받은 것으로 보지 않는다.
      */
     fun findSavedItemIdsWithActiveProcessing(requestedUntil: Instant, limit: Int): List<Long>
 
@@ -92,7 +105,7 @@ interface ProcessingJobRepository {
     fun existsActiveEmbed(savedItemId: Long): Boolean
 
     // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
-    // 메모 자동 분류(S-6) 작업은 ANALYZE · MEMO_CLASSIFY 다. 화면의 분류 중은 둘을 함께 보고, 하루 재분류 횟수는 재분류만 센다.
+    // 메모 자동 분류(S-6) 작업은 ANALYZE · MEMO_CLASSIFY(MEMO_WRITTEN) 다. 화면의 분류 중은 둘을 함께 보고, 하루 재분류 횟수는 재분류만 센다.
 
     /**
      * [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 자동 분류 작업(재분류 · 메모 자동 분류). 저장물마다 많아야 하나다
@@ -113,7 +126,7 @@ interface ProcessingJobRepository {
 
     /**
      * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 카테고리만 고르는
-     * 자동 분류 정리 작업(재분류 `CATEGORY_CHANGED` · 메모 자동 분류 `MEMO_CLASSIFY`)은 빼고, 그 밖의 작업 종류 · 사유는 보지 않는다.
+     * 자동 분류 정리 작업(재분류 `CATEGORY_CHANGED` · 메모 자동 분류 `MEMO_CLASSIFY` · `MEMO_WRITTEN`)은 빼고, 그 밖의 작업 종류 · 사유는 보지 않는다.
      * 그런 작업이 없으면 빠진다. 정리 한도로 실패한 날을 정하는 데 쓴다. 정리를 마무리하는 작업이면 무엇이든(메모 변경 벡터 포함)
      * 저장물을 정리 한도 실패로 만들 수 있기 때문이다. 자동 분류 작업은 처리 상태 · 실패 원인을 바꾸지 않는다.
      */

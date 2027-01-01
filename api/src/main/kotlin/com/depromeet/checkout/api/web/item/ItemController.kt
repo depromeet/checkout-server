@@ -2,9 +2,12 @@ package com.depromeet.checkout.api.web.item
 
 import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.api.web.common.CurrentMemberId
+import com.depromeet.checkout.core.item.AttentionGroup
+import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemService
-import com.depromeet.checkout.core.metric.EntryPath
+import com.depromeet.checkout.core.item.ItemType
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -20,11 +23,11 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11).
+ * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-13, S-15).
  */
 @Tag(
     name = "컬렉션",
-    description = "현황 · 목록 · 상세, 원문 열기, 북마크, 메모, 카테고리, 재분류, 삭제, 조회 기록. " +
+    description = "현황 · 인사이트 · 목록 · 상세, 정리 상태 확인, 확인이 필요한 정보, 원문 열기, 북마크, 메모, 카테고리, 재분류, 삭제, 조회 기록. " +
         "컬렉션에는 정리 완료 저장물과 정리 실패 저장물(카테고리를 못 정했으면 기타)이 들어가고 지운 저장물은 빠진다. " +
         "현황 · 목록은 includeUnfinished 가 참이면 정리가 끝나지 않은 저장물도 함께 준다",
 )
@@ -47,10 +50,23 @@ class ItemController(private val itemService: ItemService) {
         ApiResponse(ItemSummaryResponse.from(itemService.summary(memberId, includeUnfinished)))
 
     @Operation(
+        summary = "S-15 인사이트 한 줄",
+        description = "부른 때부터 30일 전까지 저장한 것 중 가장 많이 담은 카테고리를 준다. 기타는 빼고, 개수가 같으면 S-8 순서에서 앞의 것이다. " +
+            "3개 이상 담은 카테고리가 없으면 insight 가 null 이고 이때도 200 이다. " +
+            "세는 기준은 includeUnfinished 를 보내지 않은 S-1 categories 와 같다. 동의를 철회해도 부를 수 있다.",
+    )
+    @GetMapping("/items/insight")
+    fun insight(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ItemInsightResponse> =
+        ApiResponse(ItemInsightResponse.from(itemService.insight(memberId)))
+
+    @Operation(
         summary = "S-2 목록",
-        description = "세 목록 모두 최근 저장순이다(북마크 목록도 저장한 시각 순). 확인되면 미확인 목록에서만 빠진다. " +
+        description = "세 목록 모두 최근 저장순이다(북마크 목록도 저장한 시각 순). 확인되면 미확인만 보는 목록" +
+            "(filter 가 UNCONFIRMED 이거나 confirmed 가 false)에서만 빠진다. " +
             "스크롤하는 사이에 저장 · 삭제 · 확인 · 북마크 해제가 있어도 같은 카드가 두 번 오거나 건너뛰지 않는다. " +
-            "400 INVALID_INPUT(잘못된 filter · cursor · size · includeUnfinished, 앞 응답과 다른 includeUnfinished).",
+            "category · itemType · confirmed 는 filter · includeUnfinished 와 함께 쓸 수 있고, 모두 만족하는 것만 준다. " +
+            "filter 가 앞 응답과 달라졌는지는 검사하지 않으니, filter 를 바꾸면 cursor 없이 처음부터 부른다. " +
+            "400 INVALID_INPUT(잘못된 파라미터, 앞 응답과 다른 includeUnfinished · category · itemType · confirmed).",
     )
     @GetMapping("/items")
     fun list(
@@ -62,8 +78,57 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
         @Parameter(description = INCLUDE_UNFINISHED_DESCRIPTION)
         @RequestParam(defaultValue = "false") includeUnfinished: Boolean,
-    ): ApiResponse<ItemCardPageResponse> =
-        ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size, includeUnfinished)))
+        @Parameter(
+            description = "카테고리 목록(S-8)의 code. 없으면 거르지 않는다. 다른 조건 없이 부르면 같은 includeUnfinished 로 부른 " +
+                "현황(S-1) categories 의 개수가 센 저장물과 같다. " +
+                "processStatus 가 PENDING · PROCESSING 인 저장물은 includeUnfinished 가 참이어도 주지 않는다",
+        )
+        @RequestParam(required = false) category: Category?,
+        @Parameter(description = "LINK 링크만, IMAGE 이미지만. 없으면 둘 다")
+        @RequestParam(required = false) itemType: ItemType?,
+        @Parameter(description = "false 미확인만, true 확인한 것만. 없으면 거르지 않는다. 카드의 confirmed 와 같은 값이다")
+        @RequestParam(required = false) confirmed: Boolean?,
+    ): ApiResponse<ItemCardPageResponse> {
+        val condition = ItemListCondition(includeUnfinished, category, itemType, confirmed)
+        return ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size, condition)))
+    }
+
+    @Operation(
+        summary = "S-12 정리 상태 확인",
+        description = "processStatus 가 PENDING · PROCESSING 이거나 classifying · retrying 이 참인 카드의 ID 로 5초마다 부른다. " +
+            "정리가 끝난 저장물도 바뀐 카드로 준다. 같은 ID 는 한 번만 준다. 카드와 attentionCount 는 같은 시점에 읽는다. " +
+            "지운 저장물, 다른 회원의 저장물, 없는 ID 는 빼고 404 를 주지 않는다. " +
+            "동의를 철회한 동안에는 정리가 멈춰 상태가 바뀌지 않으므로 5초마다 부르지 않는다. 불러도 거절하지는 않는다. " +
+            "400 INVALID_INPUT(ids 없음 · 0개 · 50개 초과 · 숫자가 아님).",
+    )
+    @GetMapping("/items/status")
+    fun status(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Parameter(description = "확인할 저장물 ID. 쉼표로 잇고 1~50개 (예: 41,42,43)")
+        @RequestParam ids: List<Long>,
+    ): ApiResponse<ItemCardStatusResponse> =
+        ApiResponse(ItemCardStatusResponse.from(itemService.cardStatus(memberId, ids)))
+
+    @Operation(
+        summary = "S-13 확인이 필요한 정보",
+        description = "정리하지 못한 것(RETRY)과 메모가 필요한 것(MEMO)을 묶음마다 최근 저장순으로 준다. " +
+            "메모가 있거나 카테고리를 직접 고른 저장물은 어느 묶음에도 없다. " +
+            "다만 자동으로 기타가 된 저장물에 기타를 고르면 직접 고른 것으로 기억하지 않아 그대로 남는다. " +
+            "원문 접근 제한으로 실패한 것과 PDF 처럼 내용을 받아 오지 않는 링크도 없다. " +
+            "[다시 정리하기]를 누른 저장물은 정리하는 동안에도 RETRY 에 남고 retry 가 IN_PROGRESS 다. " +
+            "group 이 앞 응답과 달라졌는지는 검사하지 않으니, group 을 바꾸면 cursor 없이 처음부터 부른다. " +
+            "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(group 없음 · 잘못된 group · cursor · size).",
+    )
+    @GetMapping("/items/attention")
+    fun attention(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Parameter(description = "RETRY 정리하지 못한 것(일시적 오류 · 하루 한도 초과), MEMO 메모가 필요한 것(링크만 저장된 자료)")
+        @RequestParam group: AttentionGroup,
+        @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
+        @RequestParam(required = false) cursor: String?,
+        @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
+    ): ApiResponse<ItemAttentionPageResponse> =
+        ApiResponse(ItemAttentionPageResponse.from(itemService.attention(memberId, group, cursor, size)))
 
     @Operation(
         summary = "S-3 저장물 상세",
@@ -88,7 +153,7 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemOpenRequest,
-    ) = itemService.open(memberId, itemId, EntryPath.from(request.entryPath), request.messageId)
+    ) = itemService.open(memberId, itemId, request.entryPath, request.messageId)
 
     @Operation(
         summary = "S-5 북마크 켜기",
@@ -169,8 +234,8 @@ class ItemController(private val itemService: ItemService) {
     @Operation(
         summary = "S-10 저장물 삭제",
         description = "지우면 목록 · 현황 개수 · 가져오기 목록에서 빠지고, 다음 질문부터 채팅에서 찾지 않는다. " +
-            "이미 받은 답변의 관련 저장물은 deleted 로 보인다. 정리 중이어도 지울 수 있고 정리는 멈춘다. 하루 저장 개수는 그대로다. 이미 지운 내 저장물을 다시 지우면 204 다. " +
-            "이미지면 파일도 바로 지운다. 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND(없는 저장물, 다른 회원의 저장물).",
+            "이미 받은 답변의 관련 저장물은 deleted 로 보인다. 정리 중이어도 지울 수 있고 정리는 멈춘다. 이번 주 저장 개수는 그대로다. 이미 지운 내 저장물을 다시 지우면 204 다. " +
+            "이미지와 복사해 둔 썸네일 파일도 바로 지운다. 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND(없는 저장물, 다른 회원의 저장물).",
     )
     @DeleteMapping("/items/{itemId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -189,5 +254,5 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemViewRequest,
-    ) = itemService.view(memberId, itemId, EntryPath.from(request.entryPath), request.messageId)
+    ) = itemService.view(memberId, itemId, request.entryPath, request.messageId)
 }

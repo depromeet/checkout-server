@@ -150,16 +150,18 @@ class FakeSavedItemRepository : SavedItemRepository {
         recentLimit: Int,
         includeUnfinished: Boolean,
     ): ItemCollectionSummary {
-        val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED, includeUnfinished)
+        val condition = ItemListCondition(includeUnfinished)
+        val unconfirmed = collection(memberId, ItemFilter.UNCONFIRMED, condition)
         val thumbnail = unconfirmed.firstOrNull { it.hasThumbnail() }
         return ItemCollectionSummary(
-            totalCount = countCards(memberId, ItemFilter.ALL, includeUnfinished),
+            totalCount = countCards(memberId, ItemFilter.ALL, condition),
             unconfirmedCount = unconfirmed.size.toLong(),
-            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, includeUnfinished),
-            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, includeUnfinished),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED, condition),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit, condition),
             unconfirmedLastSavedAt = unconfirmed.firstOrNull()?.createdAt,
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
+            unconfirmedThumbnailKey = thumbnail?.shownThumbnailKey,
             inProgressCount = items.values.count {
                 it.memberId == memberId && it.isAlive() && it.processStatus in SavedItem.BEING_PROCESSED
             }.toLong(),
@@ -167,20 +169,62 @@ class FakeSavedItemRepository : SavedItemRepository {
     }
 
     override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> =
-        collection(memberId, ItemFilter.ALL, includeUnfinished = false)
-            .filter { it.category != null && it.id !in except }
+        categorized(memberId, except)
             .groupBy { it.category!! }
             .map { (category, items) ->
                 ItemCategoryCount(category, items.size.toLong(), items.firstOrNull { it.hasThumbnail() })
             }
+
+    override fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long> =
+        categorized(memberId, except).filter { it.createdAt >= since }
+            .groupingBy { it.category!! }.eachCount().mapValues { it.value.toLong() }
+
+    override fun findRecentWithThumbnail(
+        memberId: Long,
+        category: Category,
+        since: Instant,
+        except: Set<Long>,
+        limit: Int,
+    ): List<SavedItem> = categorized(memberId, except)
+        .filter { it.createdAt >= since && it.category == category && it.hasThumbnail() }
+        .take(limit)
+
+    /** 카테고리별로 세는 저장물. 순서는 [collection] 과 같다. */
+    private fun categorized(memberId: Long, except: Set<Long>) =
+        collection(memberId, ItemFilter.ALL, ItemListCondition())
+            .filter { it.category != null && it.id !in except }
+
+    override fun findAttentionItems(
+        memberId: Long,
+        group: AttentionGroup,
+        after: ItemCursor?,
+        limit: Int,
+    ): List<SavedItem> = items.values
+        .filter { it.memberId == memberId && it.isAlive() && it.attentionGroup() == group }
+        .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
+        .filter {
+            after == null ||
+                it.createdAt < after.savedAt ||
+                (it.createdAt == after.savedAt && it.id!! < after.id)
+        }
+        .take(limit)
+
+    override fun countAttention(memberId: Long): ItemAttentionCounts {
+        val groups = items.values.filter { it.memberId == memberId && it.isAlive() }.mapNotNull { it.attentionGroup() }
+        return ItemAttentionCounts(
+            retry = groups.count { it == AttentionGroup.RETRY }.toLong(),
+            memo = groups.count { it == AttentionGroup.MEMO }.toLong(),
+        )
+    }
 
     override fun findCards(
         memberId: Long,
         filter: ItemFilter,
         after: ItemCursor?,
         limit: Int,
-        includeUnfinished: Boolean,
-    ): List<ItemCard> = collection(memberId, filter, includeUnfinished)
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
+    ): List<ItemCard> = collection(memberId, filter, condition, fallenToEtc)
         .filter {
             after == null ||
                 it.createdAt < after.savedAt ||
@@ -189,18 +233,34 @@ class FakeSavedItemRepository : SavedItemRepository {
         .take(limit)
         .map { ItemCard.of(it) }
 
-    override fun countCards(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean): Long =
-        collection(memberId, filter, includeUnfinished).size.toLong()
+    override fun countCards(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long>,
+    ): Long = collection(memberId, filter, condition, fallenToEtc).size.toLong()
 
-    /** 실제 구현과 같은 컬렉션 기준([SavedItem.isInCollection], 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
-    private fun collection(memberId: Long, filter: ItemFilter, includeUnfinished: Boolean) = items.values
-        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection(includeUnfinished) }
+    /** 실제 구현과 같은 컬렉션 기준([SavedItem.isInCollection], 지우지 않음, 회원) · 고른 조건과 순서(저장 시각, ID 내림차순). */
+    private fun collection(
+        memberId: Long,
+        filter: ItemFilter,
+        condition: ItemListCondition,
+        fallenToEtc: Set<Long> = emptySet(),
+    ) = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection(condition.includeUnfinished) }
         .filter {
             when (filter) {
                 ItemFilter.ALL -> true
                 ItemFilter.UNCONFIRMED -> it.confirmedAt == null
                 ItemFilter.BOOKMARKED -> it.bookmarkedAt != null
             }
+        }
+        .filter { condition.itemType == null || ItemType.of(it.imageId) == condition.itemType }
+        .filter { condition.confirmed == null || (it.confirmedAt != null) == condition.confirmed }
+        .filter {
+            val category = if (it.id in fallenToEtc) Category.ETC else it.category
+            condition.category == null ||
+                (category == condition.category && it.processStatus in SavedItem.COLLECTED_WITH_CATEGORY)
         }
         .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
 
@@ -219,6 +279,20 @@ class FakeSavedItemRepository : SavedItemRepository {
         update(id, { it.deletedAt == null && it.processStatus != ProcessStatus.DONE }) {
             it.failed(ItemFailReason.TEMPORARY, now)
         }
+
+    override fun findPendingIdsAfter(afterId: Long, limit: Int): List<Long> =
+        idsAfter(afterId, limit) { it.processStatus == ProcessStatus.PENDING }
+
+    override fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long> = idsAfter(afterId, limit) {
+        it.processStatus == ProcessStatus.DONE &&
+            (embeddings[it.id]?.let { v -> v.savedItemVersion < it.version } ?: it.hasEmbeddingContent())
+    }
+
+    private fun idsAfter(afterId: Long, limit: Int, condition: (SavedItem) -> Boolean): List<Long> = items.values
+        .filter { it.isAlive() && it.id!! > afterId && condition(it) }
+        .mapNotNull { it.id }
+        .sorted()
+        .take(limit)
 
     private val images = linkedMapOf<UUID, ItemImage>()
 
@@ -252,6 +326,27 @@ class FakeSavedItemRepository : SavedItemRepository {
         images.remove(id)
     }
 
+    override fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey? {
+        update(id, { it.isAlive() && it.thumbnailKey == null }) { it.copy(thumbnailKey = key) }
+        return items[id]?.takeIf { it.isAlive() }?.thumbnailKey
+    }
+
+    override fun clearThumbnailKey(id: Long) {
+        update(id, { true }) { it.copy(thumbnailKey = null) }
+    }
+
+    override fun restoreRemovableThumbnailKey(id: Long, key: ImageKey) {
+        update(id, { !it.isAlive() }) { it.copy(thumbnailKey = key) }
+    }
+
+    override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
+        thumbnails { !it.isAlive() }.sortedBy { it.savedItemId }.take(limit)
+
+    override fun findThumbnailsOf(memberId: Long): List<ItemThumbnail> = thumbnails { it.memberId == memberId }
+
+    private fun thumbnails(condition: (SavedItem) -> Boolean): List<ItemThumbnail> =
+        items.values.filter(condition).mapNotNull { item -> item.thumbnailKey?.let { ItemThumbnail(item.id!!, it) } }
+
     /** 테스트 확인용. 지운 것을 포함한 모든 저장물. */
     fun all(): List<SavedItem> = items.values.toList()
 
@@ -263,6 +358,13 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun unbookmark(id: Long): Int =
         update(id, { it.deletedAt == null && it.bookmarkedAt != null }) { it.copy(bookmarkedAt = null) }
+
+    override fun addView(id: Long, now: Instant): Int {
+        val countedBefore = now.minus(SavedItem.VIEW_COUNT_INTERVAL)
+        return update(id, { it.deletedAt == null && it.lastViewedAt?.isBefore(countedBefore) != false }) {
+            it.copy(viewCount = it.viewCount + 1, lastViewedAt = now)
+        }
+    }
 
     /** 테스트 준비용. 저장소 계약을 거치지 않고 [item] 을 그대로 넣는다. ID 가 없으면 새로 매긴다. */
     fun put(item: SavedItem): SavedItem {

@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.item.processing
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.image.FakeImageStorage
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
@@ -40,6 +41,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -55,7 +57,8 @@ class AnalyzeJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), clock)
+    private val handler =
+        AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), FakeImageStorage(), clock)
 
     @Test
     fun `처음 정리를 시작하면 저장물이 정리 중이 된다`() {
@@ -64,6 +67,19 @@ class AnalyzeJobHandlerTest {
         handler.onStart(jobFor(item))
 
         assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `다음 릴리스가 만든 자동으로 한 번 더 하는 정리도 처음 정리처럼 정리 중이 되고 벡터 작업에 넘긴다`() {
+        val item = pendingItem()
+        val job = jobFor(item, JobReason.AUTO_RETRY)
+
+        handler.onStart(job)
+        val nextJobId = handler.handle(job).save()
+
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+        val embed = jobs.findById(nextJobId!!)!!
+        assertEquals(JobType.EMBED to JobReason.AUTO_RETRY, embed.jobType to embed.reason)
     }
 
     @Test
@@ -904,6 +920,50 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `다음 릴리스가 만든 메모 자동 분류도 링크를 다시 받지 않고 메모로만 분류한다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_WRITTEN)
+
+        val nextJobId = handler.handle(job).save()
+
+        assertTrue(fetcher.requests.isEmpty())
+        assertEquals("주말에 갈 카페", analyzer.requests.single().memo)
+        assertEquals(Category.PLACE, items.findById(item.id!!)!!.category)
+        assertNull(nextJobId)
+    }
+
+    @Test
+    fun `다음 릴리스가 만든 메모 자동 분류는 메모가 지워졌으면 세지 않게 실패로 끝내고 기타로 두지 않는다`() {
+        val item = failedWithMemo()
+        val job = jobFor(item, JobReason.MEMO_WRITTEN)
+        items.updateMemo(item.id!!, null, clock.instant())
+
+        val failure = assertFailsWith<JobFailure> { handler.handle(job) }
+        handler.onFailed(job, failure)
+
+        assertEquals(ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, failure.errorCode)
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+        assertNull(items.findById(item.id)!!.category)
+    }
+
+    @Test
+    fun `다음 릴리스가 정리 완료 저장물에 만든 메모 자동 분류는 이 앱의 대상이 아니라 세지 않게 실패로 끝낸다`() {
+        val item = items.put(
+            savedItem(
+                category = Category.ETC,
+                categorySource = CategorySource.AI,
+                processStatus = ProcessStatus.DONE,
+                memo = "메모",
+            ),
+        )
+
+        val failure = assertFailsWith<JobFailure> { handler.handle(jobFor(item, JobReason.MEMO_WRITTEN)) }
+
+        assertEquals(ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, failure.errorCode)
+        assertTrue(analyzer.requests.isEmpty())
+    }
+
+    @Test
     fun `메모 자동 분류가 실행될 때 메모가 지워졌으면 분석하지 않고 미분류로 끝난다`() {
         val item = failedWithMemo()
         val job = jobFor(item, JobReason.MEMO_CLASSIFY)
@@ -984,15 +1044,14 @@ class AnalyzeJobHandlerTest {
 
     @Test
     fun `메모를 지운 저장물의 메모 자동 분류가 실패로 끝나도 기타로 두지 않는다`() {
-        val item = failedWithMemo()
-        items.updateMemo(item.id!!, null, clock.instant())
+        listOf(JobReason.MEMO_CLASSIFY, JobReason.MEMO_WRITTEN).forEach { reason ->
+            val item = failedWithMemo()
+            items.updateMemo(item.id!!, null, clock.instant())
 
-        handler.onFailed(
-            jobFor(item, JobReason.MEMO_CLASSIFY),
-            JobFailure(ItemJobError.ITEM_VERSION_CONFLICT),
-        )
+            handler.onFailed(jobFor(item, reason), JobFailure(ItemJobError.ITEM_VERSION_CONFLICT))
 
-        assertNull(items.findById(item.id)!!.category)
+            assertNull(items.findById(item.id)!!.category, "$reason")
+        }
     }
 
     @Test
@@ -1291,6 +1350,94 @@ class AnalyzeJobHandlerTest {
 
         assertEquals(ItemJobError.RETRY_WITHDRAWN.name, failure.errorCode)
         assertNull(items.findById(item.id!!)!!.summary)
+    }
+
+    @Test
+    fun `벡터 만들기만 실패한 저장물을 다시 정리하면 수집 · 분석 없이 벡터 작업만 만든다`() {
+        val item = failedWithCategory()
+        completeJob(jobFor(item))
+        val job = jobFor(item, JobReason.RETRY)
+
+        handler.onStart(job)
+        val next = handler.handle(job).save()
+
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+        val embed = jobs.findById(next!!)!!
+        assertEquals(JobType.EMBED to JobReason.RETRY, embed.jobType to embed.reason)
+        assertEquals(item, items.findById(item.id!!))
+    }
+
+    @Test
+    fun `AI 가 고른 기타는 벡터 만들기만 실패했어도 처음부터 다시 정리해 새 카테고리로 바꾼다`() {
+        val item = failedWithCategory(Category.ETC, CategorySource.AI)
+        completeJob(jobFor(item))
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertEquals(1, fetcher.requests.size)
+        assertEquals(1, analyzer.requests.size)
+        val saved = items.findById(item.id!!)!!
+        assertTrue(saved.category != Category.ETC && saved.categorySource == CategorySource.AI)
+    }
+
+    @Test
+    fun `직접 고른 기타는 벡터 만들기만 실패했으면 벡터만 다시 만든다`() {
+        val item = failedWithCategory(Category.ETC, CategorySource.USER)
+        completeJob(jobFor(item))
+
+        val next = handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+        assertEquals(JobType.EMBED, jobs.findById(next!!)!!.jobType)
+        assertEquals(item, items.findById(item.id!!))
+    }
+
+    @Test
+    fun `벡터만 다시 만든 다시 정리가 또 벡터에서 실패해도 다음 다시 정리는 벡터만 만든다`() {
+        val item = failedWithCategory()
+        completeJob(jobFor(item))
+        completeJob(jobFor(item, JobReason.RETRY))
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+    }
+
+    @Test
+    fun `정리에 성공한 뒤의 메모 자동 분류는 벡터만 다시 만들지 정할 때 보지 않는다`() {
+        val item = failedWithCategory()
+        completeJob(jobFor(item))
+        failedJobFor(item, JobReason.MEMO_CLASSIFY)
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
+    }
+
+    @Test
+    fun `앞의 정리가 수집 · 분석에서 실패했으면 메모로 분류했어도 처음부터 다시 정리한다`() {
+        val item = failedWithCategory()
+        failedJobFor(item)
+        completeJob(jobFor(item, JobReason.MEMO_CLASSIFY))
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        assertEquals(1, fetcher.requests.size)
+        assertEquals(1, analyzer.requests.size)
+    }
+
+    @Test
+    fun `벡터만 다시 만드는 다시 정리도 끝내기 전에 철회하면 벡터 작업을 만들지 않는다`() {
+        val item = failedWithCategory()
+        completeJob(jobFor(item))
+        val result = handler.handle(jobFor(item, JobReason.RETRY))
+        clock.advance(Duration.ofSeconds(1))
+        withdraw(MEMBER)
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(ItemJobError.RETRY_WITHDRAWN.name, failure.errorCode)
+        assertTrue(jobs.all().none { it.jobType == JobType.EMBED })
     }
 
     /** 카테고리가 있는 정리 실패 저장물. 기본은 AI 가 고른 맛집 · 장소이고, 컬렉션에 들어가 있다. */

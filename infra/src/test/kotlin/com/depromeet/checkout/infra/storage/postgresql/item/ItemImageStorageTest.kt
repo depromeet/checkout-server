@@ -145,6 +145,9 @@ class ItemImageStorageTest : StorageTest() {
         savedItemRepository.changeCategory(id, Category.PLACE, NOW)
         val category = savedItemRepository.findCategoryCounts(MEMBER, except = emptySet()).single()
         assertEquals(id, category.latestWithThumbnail?.id)
+        val recent =
+            savedItemRepository.findRecentWithThumbnail(MEMBER, Category.PLACE, NOW, except = emptySet(), limit = 3)
+        assertEquals(listOf(id), recent.map { it.id })
     }
 
     @Test
@@ -157,7 +160,7 @@ class ItemImageStorageTest : StorageTest() {
                 MemberConsentService(memberRepository),
                 savedItemRepository,
                 jobRepository,
-                ItemLimitSettings(saveDaily = 5, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 5),
+                ItemLimitSettings(linkWeekly = 5, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 5),
                 ProcessingDeadline(Duration.ofMinutes(5)),
                 MemberAccountService(memberRepository),
             ),

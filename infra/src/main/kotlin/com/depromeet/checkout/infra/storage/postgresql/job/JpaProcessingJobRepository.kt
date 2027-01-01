@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
@@ -95,6 +96,17 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
         jobJpaRepository.findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.ANALYZE)
             ?.toDomain()
 
+    override fun findProcessingAnalyzeBefore(savedItemId: Long, jobId: Long): ProcessingJob? =
+        jobJpaRepository.findFirstBySavedItemIdAndJobTypeAndReasonInAndIdLessThanOrderByIdDesc(
+            savedItemId,
+            JobType.ANALYZE,
+            PROCESSING_REASONS,
+            jobId,
+        )?.toDomain()
+
+    override fun findEmbeds(savedItemId: Long): List<ProcessingJob> =
+        jobJpaRepository.findBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.EMBED).map { it.toDomain() }
+
     override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long =
         jobJpaRepository.countReclassifySince(memberIds, since)
 
@@ -114,4 +126,9 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     @Transactional
     override fun purge(savedItemIds: Collection<Long>): Int =
         if (savedItemIds.isEmpty()) 0 else jobJpaRepository.deleteBySavedItemIds(savedItemIds)
+
+    companion object {
+        /** 처음 정리 · 다시 정리의 사유. */
+        private val PROCESSING_REASONS = JobReason.entries.filter { it.isProcessing }
+    }
 }
