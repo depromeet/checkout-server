@@ -239,7 +239,7 @@ worker      com.depromeet.checkout.worker
 | 처리 작업 | processing_job | 수집·분석·임베딩 작업 한 건. SQS 메시지는 이 ID만 나른다 |
 | 대화 | chat | 꺼내 쓰기 대화. 지운 대화는 남기고, 살아 있는 대화는 회원당 하나 |
 | 메시지 | chat_message | 질문과 답변. 만드는 중인 답변은 대화당 하나 |
-| 메시지 | chat_message_reference | 답변의 관련 저장물. 답변에 쓴 것(`cited`)과 관련 자료를 함께 둔다. 메시지 1 : N |
+| 메시지 | chat_message_reference | 답변의 관련 저장물. 답변에 쓴 것(`cited`)과 찾았지만 쓰지 않은 것을 함께 둔다. 메시지 1 : N |
 | LLM 사용량 | llm_usage | LLM 호출 한 건의 토큰 |
 | 행동 이벤트 | analytics.behavior_event | `docs/metrics.md`의 이벤트. 도메인 코드가 읽지 않는다 |
 | 탈퇴 사유 | analytics.withdrawal_reason | 회원과 연결하지 않은 탈퇴 사유와 날짜(`docs/metrics.md` 3절). 도메인 코드가 읽지 않는다 |
@@ -550,8 +550,8 @@ erDiagram
 | --- | --- | --- | --- |
 | chat_message_id | bigint | N | PK(chat_message_id, saved_item_id). 별도 id 없음 |
 | saved_item_id | bigint | N | 참조 saved_item. 삭제된 저장물이면 화면에 "삭제된 저장물" |
-| sort_order | smallint | N | 답변에 쓴 것이 먼저(답변기가 준 순서), 그다음 관련 자료(관련도순) |
-| cited | boolean | N | 답변을 만드는 데 실제로 쓴 저장물이면 true. 기본값 false. false는 화면에서 "관련 자료" |
+| sort_order | smallint | N | 답변에 쓴 것이 먼저(답변기가 준 순서), 그다음 쓰지 않은 것(관련도순) |
+| cited | boolean | N | 답변을 만드는 데 실제로 쓴 저장물이면 true. 기본값 false. false는 화면에 보여 주지 않음 |
 
 #### llm_usage
 
@@ -805,7 +805,7 @@ stateDiagram-v2
 | 16 | 임베딩 bytea, 앱 계산 | 회원당 수백 건. pgvector는 필요할 때 |
 | 17 | `prompt_version` | 옛 기준 행만 골라 재분석 |
 | 18 | `llm_usage` 별도 커밋, 느슨한 상한 | 롤백돼도 쓴 토큰이 남아야 함 |
-| 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 읽을 때 지금 제목 · 저장일 · 원문 주소를 준다. 지운 저장물은 지운 것으로 보인다. 답변에 쓴 것과 관련 자료를 `cited`로 나눔 |
+| 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 읽을 때 지금 제목 · 저장일 · 원문 주소를 준다. 지운 저장물은 지운 것으로 보인다. 답변에 쓴 것과 쓰지 않은 것을 `cited`로 나눔 |
 | 20 | 메시지 `seq` 없음 | id 정렬로 충분 |
 | 21 | 지운 대화는 남기고 살아 있는 대화는 회원당 하나(부분 유일 인덱스) | 새 대화를 시작하면 지금 대화를 지운다. 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 컬럼만 둔다 |
 | 22 | `analytics` 스키마, 이벤트는 [metrics.md](metrics.md) 3절 | 앱 코드가 도메인 테이블과 조인하지 않는다는 규칙을 구조로. 사람이 쓰는 집계 SQL은 analytics와 도메인 테이블을 함께 읽을 수 있다([metrics.md](metrics.md) 4절) |
