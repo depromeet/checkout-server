@@ -154,6 +154,78 @@ class LlmItemAnalyzerTest {
         assertEquals(11, usage.processingJobId)
     }
 
+    @Test
+    fun `인스타그램 게시물은 AI 가 만든 제목을 돌려주고 프롬프트 버전을 따로 남긴다`() {
+        respondWithTitle("홍길동의 성수동 카페 게시물")
+
+        val analysis = analyzer.analyze(post)
+
+        assertEquals("홍길동의 성수동 카페 게시물", analysis.title)
+        assertEquals(LlmItemAnalyzer.POST_PROMPT_VERSION, analysis.promptVersion)
+    }
+
+    @Test
+    fun `인스타그램 게시물이면 제목을 만드는 지시문을 쓰고 글은 게시물 글 칸으로 보낸다`() {
+        respondWithTitle("제목")
+
+        analyzer.analyze(post)
+
+        val sent = llmClient.requests.single()
+        assertContains(sent.prompt, "URL: https://www.instagram.com/p/DXtnrWFEt1z/")
+        assertContains(sent.prompt, "제목: 홍길동 (GILDONG) on Instagram")
+        assertContains(sent.prompt, "게시물 글: 성수동 카페에 다녀왔다.")
+        assertFalse(sent.prompt.contains("본문:"), sent.prompt)
+        val instruction = sent.systemInstruction!!
+        assertContains(instruction, "title: 저장물 목록 카드에 보일 제목 한 줄")
+        assertContains(instruction, "\"title\"")
+        Category.entries.forEach { assertContains(instruction, it.criteria) }
+    }
+
+    @Test
+    fun `다른 링크는 제목을 만들지 않고 지시문에도 제목이 없다`() {
+        respondWithTitle("AI 가 붙인 제목")
+
+        assertNull(analyzer.analyze(request).title)
+        assertFalse(llmClient.requests.single().systemInstruction!!.contains("\"title\""))
+    }
+
+    @Test
+    fun `인스타그램 게시물의 제목은 40자까지 쓰고 넘으면 줄인다`() {
+        val cases = mapOf(
+            "가".repeat(40) to "가".repeat(40),
+            "가".repeat(41) to "가".repeat(39) + "…",
+            // 두 자리를 쓰는 이모지가 잘리는 자리에 걸리면 이모지째 뺀다.
+            "가".repeat(38) + "🐰" + "나" to "가".repeat(38) + "…",
+        )
+
+        for ((given, expected) in cases) {
+            respondWithTitle(given)
+
+            assertEquals(expected, analyzer.analyze(post).title)
+        }
+    }
+
+    @Test
+    fun `인스타그램 게시물에 제목이 없으면 형식 오류다`() {
+        for (title in listOf("", "  ")) {
+            respondWithTitle(title)
+
+            val e = assertFailsWith<AppException> { analyzer.analyze(post) }
+
+            assertEquals(LlmError.LLM_UNAVAILABLE, e.errorCode)
+        }
+    }
+
+    private val post = request.copy(
+        url = "https://www.instagram.com/p/DXtnrWFEt1z/",
+        title = "홍길동 (GILDONG) on Instagram",
+        body = "성수동 카페에 다녀왔다.",
+        instagramPost = true,
+    )
+
+    private fun respondWithTitle(title: String) =
+        respond("""{"title": "$title", "category": "기타", "summary": "", "keywords": [], "details": {}}""")
+
     private fun respond(text: String) {
         llmClient.response =
             LlmResponse(text = text.trimIndent(), model = "fake-model", inputTokens = 10, outputTokens = 5)

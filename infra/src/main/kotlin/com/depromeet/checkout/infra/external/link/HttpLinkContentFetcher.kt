@@ -9,6 +9,7 @@ import com.depromeet.checkout.core.link.FetchedLink
 import com.depromeet.checkout.core.link.LinkContentFetcher
 import com.depromeet.checkout.core.link.LinkError
 import com.depromeet.checkout.core.link.LinkSites
+import com.depromeet.checkout.core.link.LinkSites.isUnder
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.infra.external.ExternalErrors
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
@@ -25,6 +26,7 @@ import org.apache.hc.core5.http.io.EofSensorInputStream
 import org.apache.hc.core5.util.TimeValue
 import org.apache.hc.core5.util.Timeout
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
@@ -124,9 +126,41 @@ class HttpLinkContentFetcher(
      * 조금씩 계속 보내는 서버나 이어지는 리다이렉트·연결 풀 대기는 그것만으로 끊기지 않는다.
      * 넘기면 받던 일을 인터럽트한다. 가상 스레드에서 막혀 있던 소켓 읽기는 인터럽트되면 소켓이 닫히고 끝난다.
      */
-    override fun fetch(url: String): FetchedLink {
-        val task = fetchExecutor.submit<FetchedLink> { fetch(url, requestedBefore = emptyList()) }
-        val link = try {
+    override fun fetch(url: String): FetchedLink =
+        withinTotalTimeout { fetch(url, requestedBefore = emptyList()) }.fitted()
+
+    /**
+     * 게시물의 대표 이미지만 robots.txt 를 확인하지 않고 받는다(팀 결정. 이미지 서버도 모든 봇을 막아 확인하면 썸네일을 둘 수 없다).
+     * 그래서 인스타그램 이미지 서버가 아닌 주소는 요청하지 않고, 다른 주소로 넘겨도 따라가지 않는다.
+     */
+    override fun fetchPostImage(url: String): ByteArray? {
+        val uri = try {
+            URI.create(url)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (!uri.isAllowedForm(localServerPorts) || !uri.host.lowercase().isUnder(INSTAGRAM_IMAGE_DOMAINS)) return null
+        return withinTotalTimeout {
+            try {
+                call(unknownHost = LinkError.LINK_NOT_FOUND) {
+                    webClient.get().uri(uri).exchangeThenDiscard { response, body ->
+                        when {
+                            response.redirectLocation() != null -> null
+                            !response.statusCode.is2xxSuccessful -> throw response.statusCode.asLinkException()
+                            else -> body.value.readNBytes(IMAGE_MAX_BYTES + 1).takeIf { it.size <= IMAGE_MAX_BYTES }
+                        }
+                    }
+                }
+            } catch (e: ResourceAccessException) {
+                if (e.cause !is UnsafeAddressException) throw e
+                null
+            }
+        }
+    }
+
+    private fun <T> withinTotalTimeout(block: () -> T): T {
+        val task = fetchExecutor.submit<T> { block() }
+        return try {
             task.get(properties.totalTimeout.toNanos(), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
             task.cancel(true)
@@ -138,7 +172,6 @@ class HttpLinkContentFetcher(
             Thread.currentThread().interrupt()
             throw errors.unavailable("cause=InterruptedException")
         }
-        return link.fitted()
     }
 
     /**
@@ -156,7 +189,8 @@ class HttpLinkContentFetcher(
         val host = uri.host?.lowercase()?.removeSuffix(".").orEmpty()
         // 도메인 표는 저장과 함께 쓰려고 core 의 [LinkSites] 에 둔다.
         val platform = LinkSites.platformOf(host)
-        if (LinkSites.isNotRequested(host)) return notRequested(url, Platform.OTHER)
+        val postUrl = LinkSites.instagramPostUrl(url)
+        if (postUrl == null && LinkSites.isNotRequested(host)) return notRequested(url, Platform.OTHER)
         // 요청하는 경로(유튜브, 웹 페이지)로 보내기 전에 주소 형태를 검사한다. 쓸 수 없는 글자가 들어 있어 주소로 읽히지 않는 주소도 요청하지 않는다.
         val parsed = try {
             URI.create(url)
@@ -164,6 +198,7 @@ class HttpLinkContentFetcher(
             null
         }
         if (parsed?.isAllowedForm(localServerPorts) != true) return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
+        if (postUrl != null) return fetchInstagramPost(postUrl, requestedBefore)
         if (platform == Platform.YOUTUBE) {
             // 유튜브는 oEmbed 만 쓴다. 영상이 아닌 주소(채널, 재생목록 등)는 페이지를 요청하지 않는다.
             val videoId = LinkSites.youtubeVideoId(url) ?: return notRequested(url, Platform.YOUTUBE)
@@ -194,6 +229,55 @@ class HttpLinkContentFetcher(
         )
     }
 
+    /**
+     * 인스타그램 게시물 · 릴스. 우리 봇 이름으로 로그인 없이 열고, robots.txt 는 확인하지 않는다(팀 결정, `docs/architecture.md` 10장).
+     * 막히면 우회하지 않는다. 읽지 못한 게시물(4xx · 로그인 화면 등 게시물이 아닌 곳으로 넘김 · 미리보기 값 없음)은 오류가 아니라
+     * 링크만 저장하는 결과다(PRD 4-1). 5xx · 시간 초과는 다른 링크처럼 예외로 던져 작업이 다시 시도한다.
+     */
+    private fun fetchInstagramPost(url: String, requestedBefore: List<String>): FetchedLink = try {
+        val uri = URI.create(url)
+        when (val response = requestPage(uri)) {
+            is RawPage -> response.asInstagramPost(url)
+            is ErrorStatus -> if (response.status.is4xxClientError) {
+                unreadablePost(url, "status=${response.status.value()}")
+            } else {
+                throw response.status.asLinkException()
+            }
+            NotHtml -> unreadablePost(url, "HTML 이 아닌 응답이 왔다")
+            is Redirect -> {
+                val requested = requestedBefore + url
+                val location = uri.resolveLocation(response.location)
+                val next = location?.let { LinkSites.instagramPostUrl(it.toString()) }
+                when {
+                    location?.isInstagramLogin() == true -> unreadablePost(url, "로그인 화면으로 넘겼다")
+                    next == null -> unreadablePost(url, "게시물이 아닌 곳으로 넘겼다")
+                    next in requested || requested.size > MAX_REDIRECTS -> unreadablePost(url, "게시물끼리 되풀이해 넘겼다")
+                    else -> fetch(next, requested)
+                }
+            }
+        }
+    } catch (e: ResourceAccessException) {
+        if (e.cause !is UnsafeAddressException) throw e
+        missed(url, Platform.OTHER, FetchMiss.UNSAFE_ADDRESS)
+    }
+
+    private fun RawPage.asInstagramPost(url: String): FetchedLink {
+        val post = InstagramPostPage.of(parse(url)) ?: return unreadablePost(url, "미리보기 값이 없다: status=200")
+        val text = post.text ?: return linkOnlyPost(url, FetchMiss.POST_WITHOUT_TEXT)
+        return FetchedLink(
+            finalUrl = url,
+            platform = Platform.OTHER,
+            collectLevel = CollectLevel.AUTO,
+            title = post.title,
+            author = null,
+            description = null,
+            body = text,
+            ogImageUrl = post.imageUrl,
+            miss = null,
+            instagramPost = true,
+        )
+    }
+
     private fun fetchWebPage(url: String, platform: Platform, requestedBefore: List<String>): FetchedLink {
         // 요청에는 문자열이 아니라 주소 객체를 넘긴다. 문자열을 넘기면 다시 해석돼 검사한 것과 다른 주소가 될 수 있다.
         // 사용자가 붙여 넣은 주소의 한글은 브라우저처럼 UTF-8 퍼센트 인코딩으로 바꾼다. 그대로 두면 Apache 가 `?` 로 깨뜨려 보낸다.
@@ -209,32 +293,7 @@ class HttpLinkContentFetcher(
 
     private fun fetchHtml(uri: URI, platform: Platform, requestedBefore: List<String>): FetchedLink {
         val url = uri.toString()
-        // 응답 변환기를 거치지 않고 바이트로 받는다. 변환기는 Content-Type 의 모르는 charset 에서 예외를 던진다.
-        val outcome = call(unknownHost = LinkError.LINK_NOT_FOUND) {
-            webClient.get().uri(uri).exchangeThenDiscard { response, body ->
-                val location = response.redirectLocation()
-                when {
-                    // 넘어간 주소는 처음 주소와 같은 길(요청 안 함, 주소 형태 검사, 유튜브, 플랫폼, 네이버 모바일 주소, robots.txt)을 다시 거친다.
-                    location != null -> Redirect(location)
-                    // 노션은 봇 UA 로 요청한 비공개 페이지에 404 를 준다. 없는 페이지와 구분되지 않아 둘 다 비공개로 본다.
-                    platform == Platform.NOTION && response.statusCode.value() == 404 -> null
-                    // 오류 응답과 새 주소로 넘기지 않는 3xx 는 받을 페이지가 없다. 3xx 의 본문은 안내 문구라 페이지로 읽지 않는다.
-                    !response.statusCode.is2xxSuccessful -> throw AppException(
-                        linkErrorOf(response.statusCode),
-                        "status=${response.statusCode.value()}",
-                    )
-                    // PDF·이미지 등은 HTML 로 읽으면 깨진 글자가 본문이 된다. 내용을 읽지 않는다.
-                    !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> NotHtml
-                    // 끝없이 보내는 응답에 메모리를 다 쓰지 않게 앞부분만 읽는다. 제목·설명·대표 이미지는 보통 앞쪽 head 에 있다.
-                    // 압축한 응답은 푼 바이트로 센다.
-                    else -> RawPage(
-                        response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
-                        body.value.readNBytes(PAGE_MAX_BYTES),
-                    )
-                }
-            }
-        } ?: return privateNotion(url)
-        val page = when (outcome) {
+        val page = when (val outcome = requestPage(uri)) {
             is Redirect -> {
                 // 더 따라가지 않는다. 최종 주소는 마지막으로 요청한 주소다.
                 if (requestedBefore.size == MAX_REDIRECTS) return missed(url, platform, FetchMiss.TOO_MANY_REDIRECTS)
@@ -243,10 +302,16 @@ class HttpLinkContentFetcher(
                     uri.resolveLocation(outcome.location) ?: return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
                 return fetch(next.toString(), requestedBefore + url)
             }
+            // 노션은 봇 UA 로 요청한 비공개 페이지에 404 를 준다. 없는 페이지와 구분되지 않아 둘 다 비공개로 본다.
+            is ErrorStatus -> if (platform == Platform.NOTION && outcome.status.value() == 404) {
+                return privateNotion(url)
+            } else {
+                throw outcome.status.asLinkException()
+            }
             NotHtml -> return missed(url, platform, FetchMiss.NOT_HTML)
             is RawPage -> outcome
         }
-        val document = Jsoup.parse(ByteArrayInputStream(page.body), page.charset(), url)
+        val document = page.parse(url)
         return FetchedLink(
             finalUrl = url,
             // 목록에 없는 블로그도 페이지가 블로그 글이라고 밝히면 BLOG 다.
@@ -260,6 +325,28 @@ class HttpLinkContentFetcher(
             ogImageUrl = document.selectFirst("meta[property=og:image]")?.absUrl("content")?.ifBlank { null },
             miss = null,
         )
+    }
+
+    /** 페이지를 한 번 요청한다. 다른 주소로 넘기는 응답과 오류 응답도 그대로 돌려줘, 부른 쪽이 어떻게 할지 정한다. */
+    private fun requestPage(uri: URI): WebResponse = call(unknownHost = LinkError.LINK_NOT_FOUND) {
+        // 응답 변환기를 거치지 않고 바이트로 받는다. 변환기는 Content-Type 의 모르는 charset 에서 예외를 던진다.
+        webClient.get().uri(uri).exchangeThenDiscard { response, body ->
+            val location = response.redirectLocation()
+            when {
+                // 넘어간 주소는 처음 주소와 같은 길(요청 안 함, 주소 형태 검사, 유튜브, 플랫폼, 네이버 모바일 주소, robots.txt)을 다시 거친다.
+                location != null -> Redirect(location)
+                // 오류 응답과 새 주소로 넘기지 않는 3xx 는 받을 페이지가 없다. 3xx 의 본문은 안내 문구라 페이지로 읽지 않는다.
+                !response.statusCode.is2xxSuccessful -> ErrorStatus(response.statusCode)
+                // PDF·이미지 등은 HTML 로 읽으면 깨진 글자가 본문이 된다. 내용을 읽지 않는다.
+                !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> NotHtml
+                // 끝없이 보내는 응답에 메모리를 다 쓰지 않게 앞부분만 읽는다. 제목·설명·대표 이미지는 보통 앞쪽 head 에 있다.
+                // 압축한 응답은 푼 바이트로 센다.
+                else -> RawPage(
+                    response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
+                    body.value.readNBytes(PAGE_MAX_BYTES),
+                )
+            }
+        }
     }
 }
 
@@ -316,6 +403,8 @@ internal fun linkErrorOf(status: HttpStatusCode): ErrorCode = when {
     else -> errors.codeOf(status.value())
 }
 
+private fun HttpStatusCode.asLinkException() = AppException(linkErrorOf(this), "status=${value()}")
+
 /** 비공개 노션 페이지의 결과. 주소의 제목 조각만 제목으로 쓴다. */
 private fun privateNotion(url: String) = FetchedLink(
     finalUrl = url,
@@ -341,6 +430,14 @@ private val IDLE_CONNECTION_CHECK_AFTER: TimeValue = TimeValue.ofSeconds(2)
 
 /** 웹 페이지를 읽는 상한. 11/22 측정에서 가장 큰 페이지는 748KB 였다. */
 private const val PAGE_MAX_BYTES = 3 * 1024 * 1024
+
+/** 대표 이미지 파일의 상한. 시험한 게시물 48개는 모두 110KB 아래였다. */
+private const val IMAGE_MAX_BYTES = 10 * 1024 * 1024
+
+private val INSTAGRAM_DOMAINS = setOf("instagram.com")
+
+/** 인스타그램이 이미지를 두는 서버. */
+private val INSTAGRAM_IMAGE_DOMAINS = setOf("cdninstagram.com", "fbcdn.net")
 
 /** 한 링크에서 따라가는 리다이렉트 수. 단축 주소 → https → 최종 주소처럼 이어져도 이 안에 든다. */
 internal const val MAX_REDIRECTS = 5
@@ -374,8 +471,32 @@ private fun notRequested(url: String, platform: Platform) = FetchedLink(
     miss = FetchMiss.NOT_REQUESTED,
 )
 
-/** 웹 페이지 요청의 응답. 받은 페이지이거나 다른 주소로 넘기는 응답이다. */
+/** 링크만 저장하는 인스타그램 게시물의 결과. 요청하는 주소지만 정리할 글이 없어 수집 수준을 LINK_MEMO 로 준다. */
+private fun linkOnlyPost(url: String, miss: FetchMiss) = FetchedLink(
+    finalUrl = url,
+    platform = Platform.OTHER,
+    collectLevel = CollectLevel.LINK_MEMO,
+    title = null,
+    author = null,
+    description = null,
+    body = null,
+    ogImageUrl = null,
+    miss = miss,
+)
+
+/** 읽지 못한 게시물의 결과. 막힌 것인지 없는 게시물인지 로그에서 가르도록 [detail] 에 무엇을 받았는지 적는다. 주소는 넣지 않는다. */
+private fun unreadablePost(url: String, detail: String) =
+    linkOnlyPost(url, FetchMiss.POST_UNREADABLE).copy(missDetail = detail)
+
+/** 인스타그램이 로그인하라고 넘기는 주소인지. */
+private fun URI.isInstagramLogin(): Boolean =
+    host?.lowercase()?.isUnder(INSTAGRAM_DOMAINS) == true && path.orEmpty().startsWith("/accounts/login")
+
+/** 웹 페이지 요청의 응답. 받은 페이지, 다른 주소로 넘기는 응답, 오류 응답, HTML 이 아닌 응답이다. */
 private sealed interface WebResponse
+
+/** 오류 응답이거나 새 주소로 넘기지 않는 3xx. */
+private class ErrorStatus(val status: HttpStatusCode) : WebResponse
 
 /** 다른 주소로 넘기는 응답(3xx)의 Location 값. 상대 주소일 수 있다. */
 internal class Redirect(val location: String) :
@@ -440,9 +561,11 @@ private fun InputStream.decoded(contentEncoding: String?): InputStream {
 private object NotHtml : WebResponse
 
 /** 변환하지 않은 웹 페이지 응답. */
-private class RawPage(private val contentType: String?, val body: ByteArray) : WebResponse {
+private class RawPage(private val contentType: String?, private val body: ByteArray) : WebResponse {
+    fun parse(url: String): Document = Jsoup.parse(ByteArrayInputStream(body), charset(), url)
+
     /** 헤더의 문자 인코딩. 없거나 모르는 값이면 null 로 두어 jsoup 이 페이지의 meta charset 으로 정하게 한다. */
-    fun charset(): String? = try {
+    private fun charset(): String? = try {
         contentType?.let { MediaType.parseMediaType(it).charset?.name() }
     } catch (_: InvalidMediaTypeException) {
         null

@@ -74,7 +74,7 @@ internal class S3ImageStorage(
         val URL_VALID_FOR: Duration = Duration.ofHours(2)
         val DELETE_TIMEOUT: Duration = Duration.ofSeconds(3)
 
-        /** 같은 이름의 파일은 바뀌지 않는다. 공용 캐시에는 남기지 않는다. */
+        /** 화면에 보인 뒤에는 같은 이름의 파일이 바뀌지 않는다. 공용 캐시에는 남기지 않는다. */
         val CACHE_CONTROL = "private, max-age=${URL_VALID_FOR.toSeconds()}, immutable"
     }
 }

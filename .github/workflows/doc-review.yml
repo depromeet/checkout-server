@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           # PR 은 gate 가 읽은 head 커밋을 받는다. 댓글 이벤트는 기본 브랜치에서 돌고, refs/pull/N/head 는 그사이 바뀔 수 있다.
           # develop 푸시는 비워 두어 푸시한 커밋을 받는다.
@@ -138,7 +138,7 @@ jobs:
       - name: spec 받기
         id: spec-checkout
         continue-on-error: true
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: depromeet/checkout-spec
           ref: main
