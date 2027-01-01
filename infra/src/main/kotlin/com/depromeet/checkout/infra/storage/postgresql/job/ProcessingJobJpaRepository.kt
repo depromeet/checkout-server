@@ -402,23 +402,47 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun findActiveRetry(@Param("savedItemIds") savedItemIds: Collection<Long>): List<ProcessingJobJpaEntity>
 
+    /** 메모를 써서 시작한 분류가 결과를 낸 작업이 있는가. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    @Query(
+        """
+        select count(j) > 0 from ProcessingJobJpaEntity j
+        where j.savedItemId = :savedItemId and j.jobType = 'ANALYZE' and j.reason = 'MEMO_WRITTEN' and j.status = 'DONE'
+        """,
+    )
+    fun existsMemoWrittenResult(@Param("savedItemId") savedItemId: Long): Boolean
+
     /**
-     * 회원들의 재분류 작업 수. 회원의 저장물(idx_saved_item_member_created_all)에서 저장물의 작업(idx_processing_job_saved_item)으로 간다.
+     * 회원들이 메모를 써서 시작한 분류 수. 회원의 저장물(idx_saved_item_member_created_all)에서 저장물의 작업(idx_processing_job_saved_item)으로 간다.
      * 지운 저장물도 센다.
      */
     @Query(
         value = """
             select count(*) from processing_job j
             join saved_item i on i.id = j.saved_item_id
-            where i.member_id in (:memberIds) and j.job_type = 'ANALYZE' and j.reason = 'CATEGORY_CHANGED'
-              and j.created_at >= :since
+            where i.member_id in (:memberIds) and j.job_type = 'ANALYZE' and j.reason = 'MEMO_WRITTEN'
+              and j.status = 'DONE' and j.created_at >= :since
         """,
         nativeQuery = true,
     )
-    fun countReclassifySince(@Param("memberIds") memberIds: Collection<Long>, @Param("since") since: Instant): Long
+    fun countMemoWrittenSince(@Param("memberIds") memberIds: Collection<Long>, @Param("since") since: Instant): Long
+
+    /** 회원들이 메모를 써서 시작한 분류 중 결과가 나온 것과 진행 중인 것. [countMemoWrittenSince] 와 같은 길로 간다. */
+    @Query(
+        value = """
+            select j.* from processing_job j
+            join saved_item i on i.id = j.saved_item_id
+            where i.member_id in (:memberIds) and j.job_type = 'ANALYZE' and j.reason = 'MEMO_WRITTEN'
+              and j.status in ('PENDING', 'QUEUED', 'RUNNING', 'DONE') and j.created_at >= :since
+        """,
+        nativeQuery = true,
+    )
+    fun findMemoWrittenSince(
+        @Param("memberIds") memberIds: Collection<Long>,
+        @Param("since") since: Instant,
+    ): List<ProcessingJobJpaEntity>
 
     /**
-     * 회원들의 다시 정리 요청 수. [countReclassifySince] 와 같은 길로 간다. 지운 저장물도 센다.
+     * 회원들의 다시 정리 요청 수. [countMemoWrittenSince] 와 같은 길로 간다. 지운 저장물도 센다.
      * 모두 다시 정리는 요청 하나가 만든 작업의 생성 시각이 같아 시각마다 한 번으로 센다.
      */
     @Query(

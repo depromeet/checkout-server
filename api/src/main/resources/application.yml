@@ -134,7 +134,7 @@ item:
     image-weekly: 50
     # 한 번에 담을 수 있는 이미지 수(I-7).
     image-batch: 20
-    # 다시 정리 · 재분류 하루 한도. 한국 시간 자정에 새로 센다(PRD 4-1 하루 한도).
+    # 다시 정리 · 메모 자동 분류 하루 한도. 한국 시간 자정에 새로 센다(PRD 4-1 하루 한도).
     retry-daily: 5
     reclassify-daily: 5
   image:

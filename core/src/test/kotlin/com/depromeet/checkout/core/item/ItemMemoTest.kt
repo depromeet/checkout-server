@@ -44,6 +44,7 @@ class ItemMemoTest {
             ItemLimitSettings(20, 5, 5, 50, 20),
             ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
             MemberAccountService(members),
+            clock,
         )
     private val memberId = member(agreed = true)
 
@@ -53,7 +54,7 @@ class ItemMemoTest {
 
         val saved = service.writeMemo(memberId, id, "  주말에 갈 곳 \n")
 
-        assertEquals("주말에 갈 곳", saved)
+        assertEquals("주말에 갈 곳", saved.memo)
         val item = assertNotNull(items.findById(id))
         assertEquals("주말에 갈 곳", item.memo)
         assertEquals(1, item.version)
@@ -91,7 +92,7 @@ class ItemMemoTest {
 
             val saved = service.writeMemo(memberId, id, raw)
 
-            assertNull(saved)
+            assertNull(saved.memo)
             assertNull(items.findById(id)?.memo)
         }
     }
@@ -103,7 +104,7 @@ class ItemMemoTest {
 
         val saved = service.writeMemo(memberId, id, " 그대로 ")
 
-        assertEquals("그대로", saved)
+        assertEquals("그대로", saved.memo)
         assertEquals(before, items.findById(id))
         assertEquals(emptyList(), jobs.all())
     }
@@ -139,7 +140,7 @@ class ItemMemoTest {
 
         val saved = service.writeMemo(memberId, id, "메모")
 
-        assertEquals("메모", saved)
+        assertEquals("메모", saved.memo)
         assertEquals("메모", items.findById(id)?.memo)
         assertEquals(JobStatus.PENDING, jobs.all().single().status)
     }
@@ -174,7 +175,7 @@ class ItemMemoTest {
         val id = put(memo = null)
         val memo = "가".repeat(SavedItem.MEMO_MAX)
 
-        assertEquals(memo, service.writeMemo(memberId, id, "  $memo  "))
+        assertEquals(memo, service.writeMemo(memberId, id, "  $memo  ").memo)
     }
 
     @Test
@@ -230,9 +231,9 @@ class ItemMemoTest {
     fun `같은 메모를 동시에 보내 앞단 검사를 함께 지나도 두 번째는 version 을 올리지 않고 작업도 만들지 않는다`() {
         val id = put(memo = "새 메모")
 
-        val jobIds = writeService.changeMemo(id, "새 메모", NOW)
+        val outcome = writeService.changeMemo(memberId, id, "새 메모")
 
-        assertEquals(emptyList(), jobIds)
+        assertEquals(ItemMemoOutcome(emptyList(), MemoClassification.NONE), outcome)
         assertEquals(0, items.findById(id)?.version)
         assertEquals(emptyList(), jobs.all())
     }
@@ -241,9 +242,9 @@ class ItemMemoTest {
     fun `메모 지우기를 동시에 보내 앞단 검사를 함께 지나도 두 번째는 version 을 올리지 않는다`() {
         val id = put(memo = null)
 
-        val jobIds = writeService.changeMemo(id, null, NOW)
+        val outcome = writeService.changeMemo(memberId, id, null)
 
-        assertEquals(emptyList(), jobIds)
+        assertEquals(ItemMemoOutcome(emptyList(), MemoClassification.NONE), outcome)
         assertEquals(0, items.findById(id)?.version)
         assertEquals(emptyList(), jobs.all())
     }
@@ -252,7 +253,7 @@ class ItemMemoTest {
     fun `앞단 검사를 지난 뒤 지워져 메모를 바꾸지 못하면 ITEM_NOT_FOUND 이고 작업을 만들지 않는다`() {
         val id = put(deletedAt = NOW)
 
-        val error = assertFailsWith<AppException> { writeService.changeMemo(id, "새 메모", NOW) }
+        val error = assertFailsWith<AppException> { writeService.changeMemo(memberId, id, "새 메모") }
 
         assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
         assertEquals(emptyList(), jobs.all())
@@ -262,7 +263,7 @@ class ItemMemoTest {
     fun `앞단 검사를 지난 뒤 정리 상태가 바뀌어 메모를 바꾸지 못하면 ITEM_MEMO_NOT_EDITABLE 이고 작업을 만들지 않는다`() {
         val id = put(status = ProcessStatus.PENDING)
 
-        val error = assertFailsWith<AppException> { writeService.changeMemo(id, "새 메모", NOW) }
+        val error = assertFailsWith<AppException> { writeService.changeMemo(memberId, id, "새 메모") }
 
         assertEquals(ItemError.ITEM_MEMO_NOT_EDITABLE, error.errorCode)
         assertEquals(emptyList(), jobs.all())

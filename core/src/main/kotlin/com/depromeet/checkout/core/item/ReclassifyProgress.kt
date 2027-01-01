@@ -32,6 +32,10 @@ object ReclassifyTimeLimit {
     fun endsByWithdrawal(member: Member?, job: ProcessingJob, now: Instant): Boolean =
         member?.keptAiTransferConsent(job.createdAt, consentUntil(job, now)) != true
 
+    /** 진행 중인 분류 [job] 이 아직 결과를 낼 수 있는가. 철회하지 않았고 시간을 넘기지 않았으면 그렇다. */
+    fun isRunning(member: Member?, job: ProcessingJob, now: Instant): Boolean =
+        !endsByWithdrawal(member, job, now) && !isOver(job, now)
+
     /** 동의를 봐야 하는 끝. 시간을 넘겼으면 [endsAt], 아니면 null(지금까지)이다. */
     fun consentUntil(job: ProcessingJob, now: Instant): Instant? = if (isOver(job, now)) endsAt(job) else null
 
@@ -41,38 +45,11 @@ object ReclassifyTimeLimit {
      */
     fun withdrewBefore(member: Member?, job: ProcessingJob, endedAt: Instant): Boolean =
         member?.keptAiTransferConsent(job.createdAt, minOf(endedAt, endsAt(job))) != true
-
-    /**
-     * 마지막 분류가 끝난 시각([SavedItem.memoWrittenAfter] 의 기준). [latestAnalyze] 는 저장물의 가장 최근 정리 작업이다.
-     * 끝난 작업은 끝난 시각, 진행 중인 작업은 [endsAt](그때 오류로 끝난다)이다. 자동 분류 작업은 늦게 끝났어도 [endsAt] 을 넘기지 않는다.
-     * 정리 작업이 없으면 null 이다.
-     *
-     * 동의 철회로 결과 없이 끝난 재분류는 분류로 세지 않고 null 이다. 그 재분류를 받아들일 때 이미 앞 분류 뒤에 쓴 메모가 있었으므로,
-     * 앞 분류 시각을 다시 읽지 않아도 메모가 남아 있으면 고친 것으로 볼 수 있다. 메모를 써서 시작한 분류가 대상이 아니게 되어 결과 없이
-     * 끝난 것([ItemJobError.MEMO_CLASSIFY_NO_RESULT])도 같다.
-     */
-    fun lastClassifiedAt(latestAnalyze: ProcessingJob?, member: Member?, now: Instant): Instant? {
-        val job = latestAnalyze ?: return null
-        if (job.reason.isAutoClassify && endedByWithdrawal(job, member, now)) return null
-        if (job.lastErrorCode == ItemJobError.MEMO_CLASSIFY_NO_RESULT.name) return null
-        val endedAt = if (job.status.isActive) endsAt(job) else job.completedAt ?: job.statusChangedAt
-        // 자동 분류는 시간을 넘기면 끝난 것이다. 워커가 그 뒤에 실패로 끝내도 그때를 넘기지 않는다(spec S-9).
-        return if (job.reason.isAutoClassify) minOf(endedAt, endsAt(job)) else endedAt
-    }
-
-    /** 자동 분류 작업이 동의 철회로 결과 없이 끝났거나 끝날 것인가. [ReclassifyProgress] 와 같은 기준이다. */
-    fun endedByWithdrawal(job: ProcessingJob, member: Member?, now: Instant): Boolean = when {
-        job.status.isActive -> endsByWithdrawal(member, job, now)
-        job.status == JobStatus.FAILED ->
-            job.lastErrorCode == ItemJobError.RECLASSIFY_WITHDRAWN.name ||
-                withdrewBefore(member, job, job.completedAt ?: job.statusChangedAt)
-        else -> false
-    }
 }
 
 /**
- * 저장물의 자동 분류(재분류 · 메모 자동 분류) 진행 상태. 자동 분류 대상([SavedItem.isAutoClassifyTarget], 정리가 끝났거나 실패한
- * AI 기타)만 가장 최근 정리 작업으로 정한다. 그 작업이 자동 분류 작업이 아니거나 대상이 아니면 분류 중도 결과도 아니다.
+ * 저장물의 자동 분류(메모 자동 분류, 앞 릴리스가 넣은 재분류) 진행 상태. 자동 분류 대상([SavedItem.isAutoClassifyTarget])만 가장 최근 정리
+ * 작업으로 정한다. 그 작업이 자동 분류 작업이 아니거나 대상이 아니면 분류 중도 결과도 아니다.
  *
  * - 진행 중인 작업: 요청부터 끝날 때까지 철회했으면([ReclassifyTimeLimit.endsByWithdrawal]) 결과 없이 끝날 작업이라 재분류 중도
  *   결과도 아니다. 철회를 먼저 본다. 그다음 시간을 넘겼으면([ReclassifyTimeLimit.endsAt]) 분류 중 오류다. 그 뒤의 철회는 오류를 바꾸지 않는다

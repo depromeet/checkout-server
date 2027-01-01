@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController
  */
 @Tag(
     name = "컬렉션",
-    description = "현황 · 인사이트 · 목록 · 상세, 정리 상태 확인, 확인이 필요한 정보, 원문 열기, 북마크, 메모, 카테고리, 재분류, 삭제, 조회 기록. " +
+    description = "현황 · 인사이트 · 목록 · 상세, 정리 상태 확인, 확인이 필요한 정보, 원문 열기, 북마크, 메모, 카테고리, 삭제, 조회 기록. " +
         "컬렉션에는 정리 완료 저장물과 정리 실패 저장물(카테고리를 못 정했으면 기타)이 들어가고 지운 저장물은 빠진다. " +
         "현황 · 목록은 includeUnfinished 가 참이면 정리가 끝나지 않은 저장물도 함께 준다",
 )
@@ -113,7 +113,6 @@ class ItemController(private val itemService: ItemService) {
         summary = "S-13 확인이 필요한 정보",
         description = "정리하지 못한 것(RETRY)과 메모가 필요한 것(MEMO)을 묶음마다 최근 저장순으로 준다. " +
             "메모가 있거나 카테고리를 직접 고른 저장물은 어느 묶음에도 없다. " +
-            "다만 자동으로 기타가 된 저장물에 기타를 고르면 직접 고른 것으로 기억하지 않아 그대로 남는다. " +
             "원문 접근 제한으로 실패한 것과 PDF 처럼 내용을 받아 오지 않는 링크도 없다. " +
             "[다시 정리하기]를 누른 저장물은 정리하는 동안에도 RETRY 에 남고 retry 가 IN_PROGRESS 다. " +
             "group 이 앞 응답과 달라졌는지는 검사하지 않으니, group 을 바꾸면 cursor 없이 처음부터 부른다. " +
@@ -192,11 +191,15 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-6 메모 쓰기 · 고치기 · 지우기",
-        description = "지금 메모와 같은 값이면 아무것도 바꾸지 않고 200 이다. 메모를 바꿔도 직접 고른 카테고리는 그대로다. " +
-            "정리 실패 · 재분류 중에도 쓸 수 있다. 정리 실패 저장물에 메모를 쓰거나 고치면 실패 원인과 관계없이 메모로 카테고리를 고른다" +
-            "(직접 고른 카테고리가 있거나 메모를 지우면 하지 않는다). 하루 재분류 횟수에 세지 않고, 분류 중에 다시 고치면 새 메모로 다시 고른다. " +
+        description = "메모를 바꿔도 직접 고른 카테고리는 그대로다. 정리 실패 · 분류 중에도 쓸 수 있다. " +
+            "자동으로 기타가 된 저장물, 링크만 저장된 자료, 정리 실패 저장물에 메모를 쓰면 메모로 카테고리를 고르고 " +
+            "classification 이 STARTED 다. 직접 고른 카테고리가 있거나, 다시 정리하는 중이거나, 메모를 지우면 하지 않는다. " +
+            "저장물마다 한 번, 하루 5번이고 결과가 나왔을 때만 센다. 분류 중에 메모를 고치면 새 메모로 다시 고르고 합쳐서 한 번이다. " +
+            "하루 5번을 다 써서 못 했거나 결과 없이 끝난(오류 · 시간 초과 · 동의 철회) 메모는 고치지 않고 다시 저장해도 분류한다. " +
+            "그 메모로 분류하는 중이면 그대로 두고 STARTED 다. " +
+            "그 밖에 지금 메모와 같은 값이면 아무것도 바꾸지 않는다. " +
             "시작하고 5분 안에 끝나지 않거나, 1시간 안에 시작하지 못하거나, 실패하면 기타다. " +
-            "정리 실패 저장물은 분류하기 전에도 컬렉션에 있다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
+            "400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, 409 ITEM_MEMO_NOT_EDITABLE(정리 전 · 정리 중).",
     )
     @PostMapping("/items/{itemId}/memo")
@@ -205,12 +208,12 @@ class ItemController(private val itemService: ItemService) {
         @PathVariable itemId: Long,
         @RequestBody request: ItemMemoRequest,
     ): ApiResponse<ItemMemoResponse> =
-        ApiResponse(ItemMemoResponse(itemService.writeMemo(memberId, itemId, request.memo)))
+        ApiResponse(ItemMemoResponse.from(itemService.writeMemo(memberId, itemId, request.memo)))
 
     @Operation(
         summary = "S-7 카테고리 직접 고르기",
-        description = "정리 완료 · 정리 실패 저장물만 고를 수 있다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다. " +
-            "고르면 재분류 버튼이 사라진다. 지금 카테고리와 같은 값이면 그대로 200 이다. " +
+        description = "정리 완료 · 정리 실패 저장물만 고를 수 있다. 메모로 분류하는 중에 고르면 고른 값을 따르고 분류 결과는 버린다. " +
+            "자동으로 정한 카테고리와 같은 값을 골라도 직접 고른 것으로 기억해, 나중에 메모를 써도 바꾸지 않는다. " +
             "400 INVALID_INPUT(없는 카테고리), 403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
             "409 ITEM_CATEGORY_NOT_EDITABLE(정리 전 · 정리 중).",
     )
@@ -232,22 +235,14 @@ class ItemController(private val itemService: ItemService) {
         ApiResponse(CategoryListResponse(itemService.categories().map(CategoryResponse::from)))
 
     @Operation(
-        summary = "S-9 재분류 요청",
-        description = "요청 본문은 없다. 정리가 끝났고 AI 가 고른 기타('링크만' 포함)인 저장물의 카테고리를 AI 가 다시 고른다. " +
-            "마지막 분류(처음 정리 · 다시 정리 · 재분류 · 메모 자동 분류가 끝난 때) 뒤에 메모를 쓰거나 고친 저장물만 받는다. 메모를 지운 것은 고친 것이 아니다. " +
-            "재분류 중에도 processStatus 는 DONE 이다. 분류하는 동안 메모를 지워 재료가 없으면 category 는 기타 그대로다. " +
-            "받아들인 요청을 하루 5번까지 센다(찾았는지와 관계없다). 403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
-            "409 ITEM_RECLASSIFY_NOT_ALLOWED(정리 전 · 정리 중, 정리 실패, 직접 고른 카테고리나 기타가 아닌 카테고리가 있음, " +
-            "마지막 분류 뒤에 메모를 쓰거나 고치지 않음, 이미 재분류 중), " +
-            "429 ITEM_RECLASSIFY_LIMIT_EXCEEDED.",
+        summary = "S-9 재분류 요청(없어짐)",
+        description = "[다시 분류하기]가 없어져 언제나 409 ITEM_RECLASSIFY_NOT_ALLOWED 다. 메모를 저장하면(S-6) 자동으로 분류한다. " +
+            "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND.",
+        deprecated = true,
     )
     @PostMapping("/items/{itemId}/reclassify")
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    fun reclassify(
-        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
-        @PathVariable itemId: Long,
-    ): ApiResponse<ItemReclassifyResponse> =
-        ApiResponse(ItemReclassifyResponse.from(itemService.reclassify(memberId, itemId)))
+    fun reclassify(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable itemId: Long) =
+        itemService.reclassify(memberId, itemId)
 
     @Operation(
         summary = "S-10 저장물 삭제",

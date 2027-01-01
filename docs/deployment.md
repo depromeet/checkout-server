@@ -593,6 +593,7 @@ aws ssm get-command-invocation --profile checkout-prod --region ap-northeast-2 -
 - 배포가 서버에서 아직 도는 중이면(잡 요약 "실행 중이라 취소하지 않았다") 되돌리기는 "다른 배포가 진행 중"으로 바로 실패한다. 그 명령이 끝난 뒤(최대 10분) 다시 보낸다.
 - 한 번에 담기(#402)가 나간 배포를 그 앞 앱으로 되돌리기 전에는 `processing_job`에 `reason = 'AUTO_RETRY'`인 행이 있는지 본다. 앞 앱은 이 사유를 몰라, 그 작업이 있는 저장물의 상세 · 정리 상태를 읽을 때 500이 나고 예약 작업도 실패한다. 있으면 되돌리지 않고 고친 앱을 내보낸다.
 - 되돌리기는 DB를 복원하지 않는다. 앱 이미지만 바꾸고, 옛 앱은 새 마이그레이션이 적용된 스키마로 뜬다. 그래서 마이그레이션은 지금 운영에서 돌고 있는 앱(`main`이 아니라 `production`에 나간 것)이 새 스키마에서도 돌게, 호환되지 않는 변경은 넓히기 → 옮기기 → 좁히기(expand/contract)로 나눠 만든다(`.claude/rules/storage.md`). 흔히 쓰는 방식이다([Parallel Change](https://www.martinfowler.com/bliki/ParallelChange.html), [GitLab의 마이그레이션 규칙](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations)).
+- `processing_job.reason`에 `MEMO_WRITTEN`이 저장된 뒤에는 이 값을 모르는 이미지로 되돌리지 않는다. 옛 앱이 그 행을 읽지 못해 상세 조회와 멈춘 작업 재발행이 실패한다. 그런 이미지밖에 없으면 되돌리지 않고 고친 이미지를 새로 배포한다.
 - 덤프로 복원하지 않는 이유: 복원하면 배포 뒤에 쌓인 데이터가 사라지고, 그 사이에 한 외부 AI 전송 동의 철회와 탈퇴가 되살아난다. 되살아난 철회와 탈퇴는 PRD(COMMON-03, COMMON-04)와 어긋난다.
 - 배포 직전 덤프는 DB가 깨졌을 때 복구하는 데만 쓴다. 그때도 복원하기 전에 지금 DB에서 덤프 뒤의 철회·탈퇴(회원의 `terms_agreements`·`status`·`withdrawn_at`, 로그인 수단의 `revoked_at`)와 저장물·대화 삭제(`deleted_at`)를 뽑아 두고, 복원한 뒤 다시 반영하고 탈퇴 회원의 리프레시 토큰을 지운다. 지금 DB를 읽을 수 없으면 덤프 뒤의 철회·탈퇴를 알 수 없어, 복원한 뒤 서비스를 열기 전에 사람에게 확인한다. 덤프 뒤에 보관 기한이 지나 지운 탈퇴 회원도 되살아나지만, 탈퇴 상태와 시각이 그대로라 다음 02:30(KST) 예약 작업이 다시 지운다.
 - 다음 `production` 푸시는 다시 그 커밋을 빌드해 배포한다. 되돌린 원인을 고친 커밋을 `main`에 넣고 릴리스한다.

@@ -68,7 +68,7 @@ class ItemService(
         if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId, savedItemId = checkNotNull(outcome.item.id))
         return ItemSaveResult(
             alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
-            // 이미 저장한 링크면 기존 저장물이 재분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
+            // 이미 저장한 링크면 기존 저장물이 분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
             card = importCards(listOf(outcome.item)).single(),
             saveLimit = linkLimit(outcome.used, now),
         )
@@ -284,7 +284,7 @@ class ItemService(
     private fun thumbnailUrl(item: SavedItem, imageUrls: Map<UUID, String>): String? =
         imageUrls[item.imageId] ?: item.shownThumbnailKey?.let(imageStorage::viewUrl) ?: item.ogImageUrl
 
-    /** I-4 남은 한도. 저장은 이번 주, 다시 정리 · 재분류는 오늘 쓴 수를 센다. */
+    /** I-4 남은 한도. 저장은 이번 주, 다시 정리 · 메모 자동 분류는 오늘 쓴 수를 센다. */
     fun limits(memberId: Long): ImportLimits {
         val now = clock.instant()
         val resetAt = KoreanDay.nextStart(now)
@@ -292,7 +292,7 @@ class ItemService(
             save = linkLimit(writeService.linksSavedThisWeek(memberId, now), now),
             saveImage = imageLimit(writeService.imagesSavedThisWeek(memberId, now), now),
             retry = ItemDailyLimit(retriedToday(memberId, now), limitSettings.retryDaily, resetAt),
-            reclassify = ItemDailyLimit(reclassifiedToday(memberId, now), limitSettings.reclassifyDaily, resetAt),
+            reclassify = ItemDailyLimit(memoClassifiedToday(memberId, now), limitSettings.reclassifyDaily, resetAt),
             imageBatchMax = limitSettings.imageBatch,
         )
     }
@@ -332,8 +332,9 @@ class ItemService(
         resumePendingItems(memberId)
     }
 
-    private fun reclassifiedToday(memberId: Long, now: Instant): Int =
-        jobRepository.countReclassifySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
+    /** 오늘 메모를 써서 분류한 횟수. 결과가 나온 것만 센다(PRD PROCESS-02). */
+    private fun memoClassifiedToday(memberId: Long, now: Instant): Int =
+        jobRepository.countMemoWrittenSince(sameAccount(memberId), KoreanDay.start(now)).toInt()
 
     private fun retriedToday(memberId: Long, now: Instant): Int =
         jobRepository.countRetrySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
@@ -590,10 +591,8 @@ class ItemService(
             imageUrls(listOf(it))[it]
                 ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId, savedItemId=$itemId")
         }
-        // 분류 중 · 결과는 자동 분류 대상(정리가 끝났거나 실패했고 직접 고르지 않은 것)에서만, 재분류 횟수는 재분류 대상에서만,
-        // 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
+        // 분류 중 · 결과는 자동 분류 대상에서만, 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
         val classifiable = item.isAutoClassifyTarget()
-        val reclassifiable = item.canReclassify()
         val failed = item.failReason() != null
         val keepsCollection = item.keepsCollectionOnRetry()
         val member = if (classifiable || keepsCollection) memberRepository.findById(memberId) else null
@@ -602,17 +601,6 @@ class ItemService(
             item,
             domains,
             reclassify = ReclassifyProgress.of(item, latestAnalyze, member, now),
-            lastClassifiedAt = if (reclassifiable) {
-                ReclassifyTimeLimit.lastClassifiedAt(
-                    latestAnalyze,
-                    member,
-                    now,
-                )
-            } else {
-                null
-            },
-            reclassifyLimitReached = reclassifiable &&
-                reclassifiedToday(memberId, now) >= limitSettings.reclassifyDaily,
             retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
             retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
             // 위에서 읽은 가장 최근 정리 작업은 쓰지 않는다. 다시 정리 판정은 재료를 정해진 순서로 다시 읽는다([isRetryInProgress]).
@@ -626,8 +614,9 @@ class ItemService(
     fun categories(): List<Category> = Category.entries
 
     /**
-     * S-7 카테고리 직접 고르기. 처리 작업을 만들지 않고, 재분류 중에도 받는다(PRD PROCESS-02).
-     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 나중에 끝난 분석 · 재분류는 고른 값을 덮지 않는다(`AnalyzeJobHandler`).
+     * S-7 카테고리 직접 고르기. 처리 작업을 만들지 않고, 메모로 분류하는 중에도 받는다(PRD PROCESS-02).
+     * 자동으로 정한 카테고리와 같은 값을 골라도(자동 기타에 기타) 직접 고른 것으로 기억한다. 이미 직접 고른 값과 같으면 아무것도 바꾸지 않는다.
+     * 나중에 끝난 분석 · 분류는 고른 값을 덮지 않는다(`AnalyzeJobHandler`).
      */
     fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
         consentService.requireAiTransferAllowed(memberId)
@@ -638,7 +627,7 @@ class ItemService(
                 "savedItemId=$itemId, processStatus=${item.processStatus}",
             )
         }
-        if (item.category == category) return category
+        if (item.category == category && item.categorySource == CategorySource.USER) return category
         if (savedItemRepository.changeCategory(itemId, category, clock.instant()) == 0) {
             // 읽은 뒤에 지워졌거나(getMine 이 404) 정리 상태가 바뀌었다(409).
             val current = savedItemRepository.getMine(memberId, itemId)
@@ -651,17 +640,13 @@ class ItemService(
     }
 
     /**
-     * S-9 재분류 요청. 재분류 작업을 커밋한 뒤 발행한다. 발행이 실패해도 요청은 받아들인 것이고 재발행에 맡긴다.
-     * 처리 상태는 정리 완료 그대로다. 재분류 작업은 화면 상태를 바꾸지 않는다(`AnalyzeJobHandler`).
+     * S-9 재분류 요청. [다시 분류하기]가 없어져 언제나 409 다(spec `be/api-collection.md` 7절 S-6). 지우기 전까지 부르는 웹이 있을 수 있어 남긴다.
+     * 판정 순서: 약관 동의(403) → 내 저장물(404) → 409.
      */
-    fun reclassify(memberId: Long, itemId: Long): ItemReclassifyResult {
-        val now = clock.instant()
-        val outcome = writeService.reclassify(memberId, itemId, now)
-        publish(outcome.jobId, savedItemId = itemId)
-        return ItemReclassifyResult(
-            reclassify = ItemReclassifyState.IN_PROGRESS,
-            limit = ItemDailyLimit(outcome.used, limitSettings.reclassifyDaily, KoreanDay.nextStart(now)),
-        )
+    fun reclassify(memberId: Long, itemId: Long) {
+        consentService.requireAiTransferAllowed(memberId)
+        savedItemRepository.getMine(memberId, itemId)
+        throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "savedItemId=$itemId")
     }
 
     /**
@@ -681,11 +666,12 @@ class ItemService(
     }
 
     /**
-     * S-6 메모 쓰기 · 고치기 · 지우기. 저장한 메모를 돌려준다(앞뒤 공백을 뺀 값, 지웠으면 null).
-     * 판정 순서: 약관 동의(403) → 내 저장물(404) → 길이(400) → 정리 상태(409) → 같은 값이면 그대로(200).
-     * 바뀌면 메모와 임베딩 작업(정리 실패 저장물이면 메모 자동 분류 작업도, [ItemWriteService.changeMemo])을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
+     * S-6 메모 쓰기 · 고치기 · 지우기. 저장한 메모(앞뒤 공백을 뺀 값, 지웠으면 null)와 메모 자동 분류를 시작했는지를 돌려준다.
+     * 판정 순서: 약관 동의(403) → 내 저장물(404) → 길이(400) → 정리 상태(409). 메모가 그대로여도 분류할 수 있는 저장물이면 분류할지 본다.
+     * 하루 한도를 다 쓴 날 쓴 메모를 다음 날 고치지 않고 다시 저장할 수 있어서다([ItemWriteService.changeMemo]).
+     * 메모와 임베딩 · 메모 자동 분류 작업을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
      */
-    fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
+    fun writeMemo(memberId: Long, itemId: Long, memo: String?): ItemMemoResult {
         consentService.requireAiTransferAllowed(memberId)
         val item = savedItemRepository.getMine(memberId, itemId)
         val newMemo = SaveInput.memo(memo)
@@ -695,9 +681,12 @@ class ItemService(
                 "savedItemId=$itemId, processStatus=${item.processStatus}",
             )
         }
-        if (item.memo == newMemo) return newMemo
-        writeService.changeMemo(itemId, newMemo, clock.instant()).forEach { publish(it, savedItemId = itemId) }
-        return newMemo
+        if (item.memo == newMemo && !item.startsMemoClassify(newMemo)) {
+            return ItemMemoResult(newMemo, MemoClassification.NONE)
+        }
+        val outcome = writeService.changeMemo(memberId, itemId, newMemo)
+        outcome.jobIds.forEach { publish(it, savedItemId = itemId) }
+        return ItemMemoResult(newMemo, outcome.classification)
     }
 
     // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
@@ -811,14 +800,14 @@ class ItemService(
     }
 
     /**
-     * 정리 상태 카드. 재분류 중인지와 정리를 마지막으로 요청한 시각, 정리 한도로 실패한 날은 카드들의 처리 작업을 한 번에 읽어 정한다.
-     * 카드는 모두 한 회원의 것이다. 오늘 다시 정리 횟수는 정리 실패 카드가 있을 때만 센다. 회원은 한 번 읽어, 재분류 중([ReclassifyProgress])과
+     * 정리 상태 카드. 분류 중인지와 정리를 마지막으로 요청한 시각, 정리 한도로 실패한 날은 카드들의 처리 작업을 한 번에 읽어 정한다.
+     * 카드는 모두 한 회원의 것이다. 오늘 다시 정리 횟수는 정리 실패 카드가 있을 때만 센다. 회원은 한 번 읽어, 분류 중([ReclassifyProgress])과
      * 정리 상태 칩(외부 AI 로 보낼 수 있는지, [ImportCard.of])에 쓴다.
      */
     private fun importCards(items: List<SavedItem>): List<ImportCard> {
         val now = clock.instant()
         val ids = items.mapNotNull { it.id }
-        // 재분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 시간을 넘긴 자동 분류는 재분류 중이 아니다([ReclassifyProgress]).
+        // 분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 시간을 넘긴 자동 분류는 분류 중이 아니다([ReclassifyProgress]).
         val activeReclassify = jobRepository.findActiveReclassify(ids).associateBy { it.savedItemId }
         val member = items.firstOrNull()?.let { memberRepository.findById(it.memberId) }
         val reclassifying = items

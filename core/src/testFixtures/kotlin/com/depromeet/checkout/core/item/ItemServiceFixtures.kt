@@ -52,6 +52,7 @@ fun itemService(
         settings,
         deadline,
         MemberAccountService(members),
+        clock,
     ),
 ): ItemService {
     val jobService = ProcessingJobService(

@@ -14,12 +14,13 @@ import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemListCounts
-import com.depromeet.checkout.core.item.ItemReclassifyResult
+import com.depromeet.checkout.core.item.ItemMemoResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryAllResult
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.LastReclassifyResult
+import com.depromeet.checkout.core.item.MemoClassification
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.link.Platform
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -332,7 +333,7 @@ data class ItemDetailResponse(
     @Schema(description = "정리 전 · 정리 중이면 null 일 수 있다. 정리가 끝났거나 실패했으면 null 이 아니다(카테고리를 정하지 못하면 기타)")
     val category: CategoryResponse?,
     @Schema(
-        description = "PENDING 정리 전, PROCESSING 정리 중, DONE 정리 완료(재분류 중 포함), FAILED 정리 실패. " +
+        description = "PENDING 정리 전, PROCESSING 정리 중, DONE 정리 완료(분류 중 포함), FAILED 정리 실패. " +
             "카테고리가 있는 정리 실패 저장물은 다시 정리하는 동안에도 FAILED 다. " +
             "동의를 철회한 동안 정리 중이던 저장물은 PENDING 이다",
     )
@@ -357,15 +358,13 @@ data class ItemDetailResponse(
     )
     val contentUnreadable: Boolean,
     @Schema(
-        description = "재분류 버튼 상태. IN_PROGRESS 분류 중(정리 실패면 메모 자동 분류 중), HIDDEN 없음, NOT_READY 정리 전 · 중, " +
-            "MEMO_NOT_CHANGED 마지막 분류 뒤 메모를 고치지 않음(메모가 없을 때도), LIMIT_REACHED 오늘 5번을 다 씀, AVAILABLE 누를 수 있음. " +
-            "동의를 철회해도 그대로다. 재분류 중에 철회하면 IN_PROGRESS 가 아니다",
+        description = "메모 자동 분류 상태. IN_PROGRESS 메모로 분류하는 중(끝날 때까지 5초마다 다시 부른다), NOT_READY 정리 전 · 정리 중, HIDDEN 그 밖. " +
+            "분류하는 중에 동의를 철회하면 IN_PROGRESS 가 아니다",
     )
     val reclassify: ItemReclassifyState,
     @Schema(
-        description = "마지막 자동 분류(재분류, 정리 실패 저장물의 메모 자동 분류) 결과. " +
-            "ERROR 오류로 끝나 카테고리를 기타로 둠(작업 실패, 시간 안에 끝나지 않음. 재분류는 요청하고 5분, " +
-            "메모 자동 분류는 시작하고 5분이고 1시간 안에 시작하지 못해도 같다), " +
+        description = "마지막 메모 자동 분류 결과. " +
+            "ERROR 오류로 끝나 카테고리를 기타로 둠(작업 실패, 시작하고 5분 안에 끝나지 않음, 1시간 안에 시작하지 못함), " +
             "NOT_FOUND 는 카테고리가 없을 때만 주는 값이라 새로 나오지 않는다. " +
             "카테고리를 찾았거나, 직접 골랐거나, 자동 분류 중이거나, 자동 분류한 적이 없거나, 동의 철회로 결과 없이 끝났거나, " +
             "메모를 지워 재료 없이 끝났거나, 자동 분류 뒤에 다시 정리를 요청했으면 null",
@@ -427,7 +426,17 @@ data class ItemMemoRequest(
 data class ItemMemoResponse(
     @Schema(description = "저장된 메모. 앞뒤 공백을 뺀 값이고, 지웠으면 null")
     val memo: String?,
-)
+    @Schema(
+        description = "이 메모로 분류하는지. STARTED 시작했거나 이미 하는 중(S-3 reclassify 가 IN_PROGRESS), " +
+            "LIMIT_REACHED 하루 한도를 다 써서 메모만 저장함(다음 날 메모를 다시 저장하면 분류한다), " +
+            "NONE 분류하지 않음(직접 고른 카테고리, 이미 한 번 분류함, 메모를 지움, 다시 정리하는 중 등)",
+    )
+    val classification: MemoClassification,
+) {
+    companion object {
+        fun from(result: ItemMemoResult) = ItemMemoResponse(result.memo, result.classification)
+    }
+}
 
 data class ItemCategoryRequest(
     @Schema(
@@ -443,21 +452,6 @@ data class CategoryListResponse(
     @Schema(description = "고정 8개. 이 순서로 보여 준다")
     val categories: List<CategoryResponse>,
 )
-
-data class ItemReclassifyResponse(
-    @Schema(
-        description = "요청을 받아들인 직후라 항상 IN_PROGRESS. 이 값이 아니게 될 때까지 S-3 을 5초마다 다시 부른다",
-        allowableValues = ["IN_PROGRESS"],
-    )
-    val reclassify: ItemReclassifyState,
-    @Schema(description = "재분류 한도(하루 5번). used 는 이 요청까지 센 값이다")
-    val reclassifyLimit: ItemDailyLimitResponse,
-) {
-    companion object {
-        fun from(result: ItemReclassifyResult) =
-            ItemReclassifyResponse(result.reclassify, ItemDailyLimitResponse.from(result.limit))
-    }
-}
 
 data class ItemViewRequest(
     @Schema(

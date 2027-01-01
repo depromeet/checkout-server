@@ -42,7 +42,6 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1033,7 +1032,7 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `다음 릴리스가 만든 메모 자동 분류도 링크를 다시 받지 않고 메모로만 분류한다`() {
+    fun `메모를 써서 시작한 분류도 링크를 다시 받지 않고 메모로만 분류한다`() {
         val item = failedWithMemo()
         val job = jobFor(item, JobReason.MEMO_WRITTEN)
 
@@ -1046,12 +1045,12 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `다음 릴리스가 만든 메모 자동 분류는 메모가 지워졌으면 세지 않게 실패로 끝내고 기타로 두지 않는다`() {
+    fun `메모를 써서 시작한 분류는 그사이 메모를 지우면 분석하지 않고 결과 없이 실패로 끝나고 카테고리를 그대로 둔다`() {
         val item = failedWithMemo()
         val job = jobFor(item, JobReason.MEMO_WRITTEN)
         items.updateMemo(item.id!!, null, clock.instant())
 
-        val failure = assertFailsWith<JobFailure> { handler.handle(job) }
+        val failure = assertThrows<JobFailure> { handler.handle(job) }
         handler.onFailed(job, failure)
 
         assertEquals(ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, failure.errorCode)
@@ -1060,20 +1059,31 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `다음 릴리스가 정리 완료 저장물에 만든 메모 자동 분류는 이 앱의 대상이 아니라 세지 않게 실패로 끝낸다`() {
-        val item = items.put(
-            savedItem(
-                category = Category.ETC,
-                categorySource = CategorySource.AI,
-                processStatus = ProcessStatus.DONE,
-                memo = "메모",
-            ),
+    fun `메모를 써서 시작한 분류에 AI 가 답하는 동안 메모를 지우거나 직접 고르면 결과를 저장하지 않고 다시 실행할 때 결과 없이 끝난다`() {
+        val changes = mapOf<String, (Long) -> Unit>(
+            "메모 지움" to { items.updateMemo(it, null, clock.instant()) },
+            "직접 고름" to { items.changeCategory(it, Category.ETC, clock.instant()) },
         )
 
-        val failure = assertFailsWith<JobFailure> { handler.handle(jobFor(item, JobReason.MEMO_WRITTEN)) }
+        changes.forEach { (name, change) ->
+            val item = failedWithMemo()
+            val job = jobFor(item, JobReason.MEMO_WRITTEN)
+            val result = handler.handle(job)
+            change(item.id!!)
+            val changed = items.findById(item.id)
 
-        assertEquals(ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, failure.errorCode)
-        assertTrue(analyzer.requests.isEmpty())
+            assertEquals(
+                ItemJobError.ITEM_VERSION_CONFLICT.name,
+                assertThrows<JobFailure>(name) { result.save() }.errorCode,
+                name,
+            )
+            assertEquals(
+                ItemJobError.MEMO_CLASSIFY_NO_RESULT.name,
+                assertThrows<JobFailure>(name) { handler.handle(job) }.errorCode,
+                name,
+            )
+            assertEquals(changed, items.findById(item.id), name)
+        }
     }
 
     @Test

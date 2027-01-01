@@ -103,7 +103,7 @@ class ImportController(private val itemService: ItemService) {
         description =
         "입력 영역 · 저장 시트를 열 때 부른다. save.used 가 save.limit 이면 링크 입력과 저장 버튼을 끄고, resetAt 이 지나면 다시 부른다. " +
             "save 는 링크 한도다. 이미지 한도는 saveByType.image 로 본다. " +
-            "저장 한도(save · saveByType)는 매주 월요일 00:00(한국 시간)에, 다시 정리 · 재분류 한도는 자정에 새로 센다.",
+            "저장 한도(save · saveByType)는 매주 월요일 00:00(한국 시간)에, 다시 정리 · 메모 자동 분류 한도는 자정에 새로 센다.",
     )
     @GetMapping("/import/limits")
     fun limits(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ImportLimitsResponse> =

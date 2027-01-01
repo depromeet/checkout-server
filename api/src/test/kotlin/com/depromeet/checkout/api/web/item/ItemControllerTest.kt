@@ -24,13 +24,14 @@ import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemListCounts
-import com.depromeet.checkout.core.item.ItemReclassifyResult
+import com.depromeet.checkout.core.item.ItemMemoResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryAllResult
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.LastReclassifyResult
+import com.depromeet.checkout.core.item.MemoClassification
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
@@ -494,17 +495,17 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-3 재분류가 못 찾음으로 끝났고 메모를 고치지 않았으면 MEMO_NOT_CHANGED 와 NOT_FOUND 다`() {
+    fun `S-3 분류가 못 찾음으로 끝났으면 HIDDEN 과 NOT_FOUND 다`() {
         given(itemService.detail(42, 55)).willReturn(
             detail(category = null).copy(
-                reclassify = ItemReclassifyState.MEMO_NOT_CHANGED,
+                reclassify = ItemReclassifyState.HIDDEN,
                 reclassifyResult = LastReclassifyResult.NOT_FOUND,
             ),
         )
 
         mockMvc.perform(authorized(get("/api/v1/items/55")))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.data.reclassify").value("MEMO_NOT_CHANGED"))
+            .andExpect(jsonPath("$.data.reclassify").value("HIDDEN"))
             .andExpect(jsonPath("$.data.reclassifyResult").value("NOT_FOUND"))
     }
 
@@ -607,6 +608,8 @@ class ItemControllerTest {
 
     @Test
     fun `S-6 memo 가 null 이면 지우기 요청으로 넘기고 null 을 준다`() {
+        given(itemService.writeMemo(42, 55, null)).willReturn(ItemMemoResult(null, MemoClassification.NONE))
+
         mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":null}"""))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.memo").value(nullValue()))
@@ -615,12 +618,14 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-6 메모를 쓰면 저장된 메모를 준다`() {
-        given(itemService.writeMemo(42, 55, "  주말에 갈 곳 ")).willReturn("주말에 갈 곳")
+    fun `S-6 메모를 쓰면 저장된 메모와 분류를 시작했는지를 준다`() {
+        given(itemService.writeMemo(42, 55, "  주말에 갈 곳 "))
+            .willReturn(ItemMemoResult("주말에 갈 곳", MemoClassification.STARTED))
 
         mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"  주말에 갈 곳 "}"""))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.memo").value("주말에 갈 곳"))
+            .andExpect(jsonPath("$.data.classification").value("STARTED"))
     }
 
     @Test
@@ -718,35 +723,12 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-9 재분류를 받아들이면 202 와 재분류 중 · 오늘 재분류 한도를 준다`() {
-        given(itemService.reclassify(42, 55)).willReturn(
-            ItemReclassifyResult(ItemReclassifyState.IN_PROGRESS, ItemDailyLimit(2, 5, RESET_AT)),
-        )
-
-        mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
-            .andExpect(status().isAccepted)
-            .andExpect(jsonPath("$.data.reclassify").value("IN_PROGRESS"))
-            .andExpect(jsonPath("$.data.reclassifyLimit.used").value(2))
-            .andExpect(jsonPath("$.data.reclassifyLimit.limit").value(5))
-            .andExpect(jsonPath("$.data.reclassifyLimit.resetAt").value("2026-12-12T15:00:00Z"))
-    }
-
-    @Test
-    fun `S-9 재분류할 수 없는 저장물이면 409 ITEM_RECLASSIFY_NOT_ALLOWED 다`() {
+    fun `S-9 재분류 요청은 없어져 409 ITEM_RECLASSIFY_NOT_ALLOWED 다`() {
         given(itemService.reclassify(42, 55)).willThrow(AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED))
 
         mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value("ITEM_RECLASSIFY_NOT_ALLOWED"))
-    }
-
-    @Test
-    fun `S-9 오늘 재분류를 다 썼으면 429 ITEM_RECLASSIFY_LIMIT_EXCEEDED 다`() {
-        given(itemService.reclassify(42, 55)).willThrow(AppException(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED))
-
-        mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
-            .andExpect(status().isTooManyRequests)
-            .andExpect(jsonPath("$.code").value("ITEM_RECLASSIFY_LIMIT_EXCEEDED"))
     }
 
     @Test
@@ -932,7 +914,7 @@ class ItemControllerTest {
         retry = ItemRetryState.HIDDEN,
         linkOnly = false,
         contentUnreadable = false,
-        reclassify = ItemReclassifyState.AVAILABLE,
+        reclassify = ItemReclassifyState.HIDDEN,
         reclassifyResult = null,
     )
 

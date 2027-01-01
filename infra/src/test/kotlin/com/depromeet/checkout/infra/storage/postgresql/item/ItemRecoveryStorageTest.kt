@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.item.ImportBatchRepository
 import com.depromeet.checkout.core.item.ItemLimitSettings
 import com.depromeet.checkout.core.item.ItemWriteService
@@ -50,6 +51,8 @@ class ItemRecoveryStorageTest : StorageTest() {
     @Autowired
     private lateinit var beanFactory: AutowireCapableBeanFactory
 
+    private val clock = FixedClock(NOW)
+
     private val writeService by lazy {
         beanFactory.transactionalProxy(
             ItemWriteService(
@@ -61,6 +64,7 @@ class ItemRecoveryStorageTest : StorageTest() {
                 ItemLimitSettings(10, retryDaily = 10, reclassifyDaily = 10, imageWeekly = 10, imageBatch = 20),
                 ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
                 MemberAccountService(memberRepository),
+                clock,
             ),
         )
     }
@@ -134,7 +138,8 @@ class ItemRecoveryStorageTest : StorageTest() {
         val itemId = item(ProcessStatus.DONE, memo = "카페")
 
         listOf(499L, 500L, 501L, 999L).forEachIndexed { i, nanos ->
-            writeService.changeMemo(itemId, "메모 $i".takeIf { i < 3 }, NOW.plusSeconds(i + 1L).plusNanos(nanos))
+            clock.advance(Duration.between(clock.instant(), NOW.plusSeconds(i + 1L).plusNanos(nanos)))
+            writeService.changeMemo(memberId, itemId, "메모 $i".takeIf { i < 3 })
             val job = jobRepository.findEmbeds(itemId).first()
 
             assertEquals(savedItemRepository.findById(itemId)!!.updatedAt, job.createdAt)

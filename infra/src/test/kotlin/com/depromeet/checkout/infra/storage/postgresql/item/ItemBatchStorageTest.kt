@@ -95,6 +95,7 @@ class ItemBatchStorageTest : StorageTest() {
                     settings,
                     deadline,
                     MemberAccountService(memberRepository),
+                    clock,
                 ),
             ),
         )

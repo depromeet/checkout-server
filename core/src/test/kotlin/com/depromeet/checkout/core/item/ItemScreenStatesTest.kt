@@ -112,12 +112,12 @@ class ItemScreenStatesTest {
     }
 
     @Test
-    fun `정리 실패면 재분류 버튼이 없다`() {
+    fun `정리 실패면 분류 상태가 보이지 않는다`() {
         assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(item(ProcessStatus.FAILED)))
     }
 
     @Test
-    fun `직접 고른 카테고리나 AI 가 고른 기타가 아닌 카테고리가 있으면 재분류 버튼이 없다`() {
+    fun `직접 고른 카테고리나 AI 가 고른 기타가 아닌 카테고리가 있으면 분류 상태가 보이지 않는다`() {
         assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(item(category = Category.PLACE)))
         assertEquals(
             ItemReclassifyState.HIDDEN,
@@ -126,35 +126,21 @@ class ItemScreenStatesTest {
     }
 
     @Test
-    fun `정리 전이나 정리 중이면 재분류할 준비가 안 됐다`() {
+    fun `정리 전이나 정리 중이면 분류할 준비가 안 됐다`() {
         assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(item(ProcessStatus.PENDING)))
         assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(item(ProcessStatus.PROCESSING)))
     }
 
     @Test
-    fun `정리가 끝난 미분류 저장물은 마지막 분류 뒤에 메모를 고쳤으면 재분류할 수 있다`() {
-        assertEquals(ItemReclassifyState.AVAILABLE, reclassifyState(item()))
+    fun `자동으로 기타가 된 저장물도 분류 중이 아니면 보이지 않는다`() {
+        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(item(category = Category.ETC)))
     }
 
     @Test
-    fun `AI 가 기타로 분류한 저장물도 마지막 분류 뒤에 메모를 고쳤으면 재분류할 수 있다`() {
-        assertEquals(ItemReclassifyState.AVAILABLE, reclassifyState(item(category = Category.ETC)))
-    }
-
-    @Test
-    fun `마지막 분류 뒤에 메모를 고치지 않았으면 메모를 고쳐야 재분류할 수 있다`() {
-        assertEquals(
-            ItemReclassifyState.MEMO_NOT_CHANGED,
-            reclassifyState(item(), lastClassifiedAt = MEMO_WRITTEN_AT, limitReached = true),
-        )
-        assertEquals(ItemReclassifyState.MEMO_NOT_CHANGED, reclassifyState(item(memo = null)))
-    }
-
-    @Test
-    fun `재분류 중이면 다시 누를 수 없고 분류 중으로 보인다`() {
+    fun `분류 중이면 분류 중으로 보인다`() {
         assertEquals(
             ItemReclassifyState.IN_PROGRESS,
-            reclassifyState(item(), reclassifying = true, lastClassifiedAt = MEMO_WRITTEN_AT, limitReached = true),
+            reclassifyState(item(), reclassifying = true),
         )
     }
 
@@ -164,7 +150,7 @@ class ItemScreenStatesTest {
     }
 
     @Test
-    fun `재분류 중에 카테고리를 직접 고르면 재분류 버튼이 없다`() {
+    fun `재분류 중에 카테고리를 직접 고르면 분류 상태가 보이지 않는다`() {
         assertEquals(
             ItemReclassifyState.HIDDEN,
             reclassifyState(
@@ -172,16 +158,6 @@ class ItemScreenStatesTest {
                 reclassifying = true,
             ),
         )
-    }
-
-    @Test
-    fun `오늘 재분류를 다 썼으면 미분류 저장물도 누를 수 없다`() {
-        assertEquals(ItemReclassifyState.LIMIT_REACHED, reclassifyState(item(), limitReached = true))
-    }
-
-    @Test
-    fun `오늘 재분류를 다 써도 정리 전이면 준비가 안 된 것으로 보인다`() {
-        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(item(ProcessStatus.PENDING), limitReached = true))
     }
 
     private fun retryState(
@@ -199,14 +175,10 @@ class ItemScreenStatesTest {
         assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(item))
     }
 
-    private fun reclassifyState(
-        item: SavedItem,
-        reclassifying: Boolean = false,
-        lastClassifiedAt: Instant? = LAST_CLASSIFIED_AT,
-        limitReached: Boolean = false,
-    ) = ItemReclassifyState.of(item, reclassifying, lastClassifiedAt, limitReached)
+    private fun reclassifyState(item: SavedItem, reclassifying: Boolean = false) =
+        ItemReclassifyState.of(item, reclassifying)
 
-    /** 기본은 마지막 분류 뒤에 메모를 쓴 정리 완료 미분류 저장물이다. */
+    /** 기본은 메모가 있는 정리 완료 미분류 저장물이다. */
     private fun item(
         processStatus: ProcessStatus = ProcessStatus.DONE,
         category: Category? = null,
@@ -222,7 +194,6 @@ class ItemScreenStatesTest {
     )
 
     companion object {
-        private val LAST_CLASSIFIED_AT = Instant.parse("2026-12-01T00:00:00Z")
-        private val MEMO_WRITTEN_AT = LAST_CLASSIFIED_AT.plusSeconds(60)
+        private val MEMO_WRITTEN_AT = Instant.parse("2026-12-01T00:01:00Z")
     }
 }

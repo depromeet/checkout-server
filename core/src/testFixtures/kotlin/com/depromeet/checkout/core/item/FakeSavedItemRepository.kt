@@ -94,7 +94,7 @@ class FakeSavedItemRepository : SavedItemRepository {
             it.copy(
                 category = category,
                 categorySource = CategorySource.USER,
-                categoryData = null,
+                categoryData = it.categoryData.takeIf { _ -> it.category == category },
                 version = it.version + 1,
                 updatedAt = now,
             )

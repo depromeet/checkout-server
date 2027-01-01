@@ -42,9 +42,9 @@ class JpaDailyLimitResetRepositoryTest : StorageTest() {
     private var sequence = 0
 
     @Test
-    fun `오늘 센 저장 · 다시 정리 · 재분류 · 질문을 그 회원 것만 0으로 되돌린다`() {
+    fun `오늘 센 저장 · 다시 정리 · 메모 자동 분류 · 질문을 그 회원 것만 0으로 되돌린다`() {
         job(item(MEMBER), JobReason.RETRY)
-        job(item(MEMBER), JobReason.CATEGORY_CHANGED)
+        job(item(MEMBER), JobReason.MEMO_WRITTEN)
         answer(MEMBER)
         job(item(OTHER_MEMBER), JobReason.RETRY)
         answer(OTHER_MEMBER)
@@ -54,7 +54,7 @@ class JpaDailyLimitResetRepositoryTest : StorageTest() {
         assertEquals(DailyLimitResetResult(savedItems = 2, processingJobs = 2, chatMessages = 1), result)
         assertEquals(0, savedItemRepository.countCreatedSince(listOf(MEMBER), WEEK_START))
         assertEquals(0, jobRepository.countRetrySince(listOf(MEMBER), TODAY_START))
-        assertEquals(0, jobRepository.countReclassifySince(listOf(MEMBER), TODAY_START))
+        assertEquals(emptyList(), jobRepository.findMemoWrittenSince(listOf(MEMBER), TODAY_START))
         assertEquals(0, messageRepository.countAnswersSince(listOf(MEMBER), TODAY_START))
         assertEquals(1, savedItemRepository.countCreatedSince(listOf(OTHER_MEMBER), WEEK_START))
         assertEquals(1, jobRepository.countRetrySince(listOf(OTHER_MEMBER), TODAY_START))

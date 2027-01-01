@@ -25,6 +25,7 @@ import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemKeyword
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.link.CollectLevel
 import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Isolation
@@ -391,6 +392,7 @@ class JpaSavedItemRepository(
         Category.ETC,
         CategorySource.AI,
         CategorySource.USER,
+        CollectLevel.LINK_MEMO,
         ProcessStatus.DONE,
         ProcessStatus.FAILED,
         now,

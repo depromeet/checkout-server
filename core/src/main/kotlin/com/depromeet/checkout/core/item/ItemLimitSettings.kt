@@ -10,7 +10,7 @@ data class ItemLimitSettings(
     val linkWeekly: Int,
     /** 다시 정리(I-3). E3-7 에서 센다. */
     val retryDaily: Int,
-    /** 재분류(S-9). 받아들인 요청을 센다. */
+    /** 메모를 써서 하는 메모 자동 분류(S-6). 결과가 나온 것만 센다. */
     val reclassifyDaily: Int,
     /** 이미지 담기(I-11)의 일주일 한도. 새로 만든 저장물을 세고, 지운 것도 센다. */
     val imageWeekly: Int,

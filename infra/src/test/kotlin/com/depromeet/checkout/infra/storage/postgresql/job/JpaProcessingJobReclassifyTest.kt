@@ -13,7 +13,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * 재분류(S-9) 작업 조회: 재분류 중인 저장물, 오늘 재분류 요청 수. 재분류 작업은 `ANALYZE` · `CATEGORY_CHANGED` 이고,
@@ -62,11 +64,16 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
     }
 
     @Test
-    fun `오늘 재분류 요청 수에 메모 자동 분류는 세지 않는다`() {
+    fun `결과를 낸 적이 있는지는 메모를 써서 시작해 끝난 분류만 본다`() {
         val itemId = item()
-        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
+        done(itemId, JobReason.MEMO_CLASSIFY)
+        create(itemId, JobReason.MEMO_WRITTEN).let { jobRepository.failUnfinished(it.id!!, "TEST", null, NOW) }
+        assertFalse(jobRepository.existsMemoWrittenResult(itemId))
 
-        assertEquals(0, jobRepository.countReclassifySince(setOf(MEMBER), TODAY_START))
+        done(itemId, JobReason.MEMO_WRITTEN)
+
+        assertTrue(jobRepository.existsMemoWrittenResult(itemId))
+        assertFalse(jobRepository.existsMemoWrittenResult(item()))
     }
 
     @Test
@@ -102,24 +109,35 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
     }
 
     @Test
-    fun `오늘 재분류 요청 수는 끝난 작업과 지운 저장물까지 그 회원 것만 센다`() {
-        val first = item()
+    fun `오늘 메모를 써서 분류한 수는 결과가 나온 것만 지운 저장물까지 그 회원 것만 센다`() {
         val deleted = item()
-        create(first).id!!.let { jobRepository.failUnfinished(it, "TEST", null, NOW) }
-        create(first)
-        create(deleted)
+        done(item(), JobReason.MEMO_WRITTEN)
+        done(deleted, JobReason.MEMO_WRITTEN)
         savedItemRepository.delete(deleted, NOW)
-        create(item(), at = TODAY_START.minusSeconds(1))
-        jobRepository.create(ProcessingJob.create(item(), JobType.ANALYZE, JobReason.RETRY, NOW))
-        create(item(memberId = OTHER_MEMBER))
+        // 세지 않는 것: 진행 중, 실패, 어제, 다른 사유, 다른 회원
+        val active = create(item(), JobReason.MEMO_WRITTEN)
+        create(item(), JobReason.MEMO_WRITTEN).let { jobRepository.failUnfinished(it.id!!, "TEST", null, NOW) }
+        done(item(), JobReason.MEMO_WRITTEN, at = TODAY_START.minusSeconds(1))
+        done(item(), JobReason.MEMO_CLASSIFY)
+        done(item(), JobReason.CATEGORY_CHANGED)
+        done(item(memberId = OTHER_MEMBER), JobReason.MEMO_WRITTEN)
 
-        val count = jobRepository.countReclassifySince(setOf(MEMBER), TODAY_START)
-
-        assertEquals(3, count)
+        assertEquals(2, jobRepository.countMemoWrittenSince(setOf(MEMBER), TODAY_START))
+        val taken = jobRepository.findMemoWrittenSince(setOf(MEMBER), TODAY_START)
+        assertEquals(3, taken.size)
+        assertEquals(listOf(active.id), taken.filter { it.status.isActive }.map { it.id })
     }
 
-    private fun create(savedItemId: Long, at: Instant = NOW): ProcessingJob =
-        jobRepository.create(ProcessingJob.create(savedItemId, JobType.ANALYZE, JobReason.CATEGORY_CHANGED, at))!!
+    private fun create(
+        savedItemId: Long,
+        reason: JobReason = JobReason.CATEGORY_CHANGED,
+        at: Instant = NOW,
+    ): ProcessingJob = jobRepository.create(ProcessingJob.create(savedItemId, JobType.ANALYZE, reason, at))!!
+
+    private fun done(savedItemId: Long, reason: JobReason, at: Instant = NOW) {
+        val id = create(savedItemId, reason, at).id!!
+        assertEquals(1, jobRepository.complete(id, jobRepository.start(id, NOW, NOW)!!, NOW))
+    }
 
     private fun item(memberId: Long = MEMBER): Long {
         val number = ++sequence

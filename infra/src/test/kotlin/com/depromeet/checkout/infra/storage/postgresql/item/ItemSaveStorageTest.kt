@@ -1,20 +1,28 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ImportBatchRepository
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemJobError
 import com.depromeet.checkout.core.item.ItemLimitSettings
-import com.depromeet.checkout.core.item.ItemReclassifyOutcome
+import com.depromeet.checkout.core.item.ItemMemoOutcome
 import com.depromeet.checkout.core.item.ItemRetryOutcome
 import com.depromeet.checkout.core.item.ItemSaveOutcome
 import com.depromeet.checkout.core.item.ItemWriteService
+import com.depromeet.checkout.core.item.MemoClassification
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.ProcessingDeadline
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.job.JobCompletionService
+import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobResult
+import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
@@ -26,6 +34,7 @@ import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import com.depromeet.checkout.infra.storage.postgresql.transactionalProxy
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory
 import org.springframework.transaction.support.TransactionTemplate
@@ -36,7 +45,8 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * 링크 저장(I-1) · 메모(S-6) · 재분류(S-9) · 다시 정리(I-3)가 실제 DB 에서 동시 요청을 막는지. 저장소 테스트에는 core 서비스가 올라오지 않아
@@ -78,6 +88,7 @@ class ItemSaveStorageTest : StorageTest() {
                 ),
                 ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
                 MemberAccountService(memberRepository),
+                FixedClock(NOW),
             ),
         )
     }
@@ -111,11 +122,11 @@ class ItemSaveStorageTest : StorageTest() {
         val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
         savedItemRepository.updateProcessStatus(itemId, ProcessStatus.FAILED, ItemFailReason.ACCESS_DENIED, NOW)
 
-        concurrently(4) { i -> changeMemo(itemId, "메모 $i") }
+        concurrently(4) { i -> changeMemo(memberId, itemId, "메모 $i") }
 
         val active = jdbcTemplate.queryForObject(
             "select count(*) from processing_job where saved_item_id = ? and job_type = 'ANALYZE' " +
-                "and reason = 'MEMO_CLASSIFY' and status in ('PENDING', 'QUEUED', 'RUNNING')",
+                "and reason = 'MEMO_WRITTEN' and status in ('PENDING', 'QUEUED', 'RUNNING')",
             Long::class.java,
             itemId,
         )
@@ -127,7 +138,7 @@ class ItemSaveStorageTest : StorageTest() {
         val memberId = agreedMember()
         val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
         savedItemRepository.updateProcessStatus(itemId, ProcessStatus.FAILED, ItemFailReason.ACCESS_DENIED, NOW)
-        changeMemo(itemId, "처음 메모")
+        changeMemo(memberId, itemId, "처음 메모")
         val classifyJobId = jobRepository.findLatestAnalyze(itemId)!!.id!!
         val workerLocked = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
@@ -143,33 +154,37 @@ class ItemSaveStorageTest : StorageTest() {
                 }
             }
             workerLocked.await(5, TimeUnit.SECONDS)
-            val memo = executor.submit(Callable { changeMemo(itemId, "고친 메모") })
+            val memo = executor.submit(Callable { changeMemo(memberId, itemId, "고친 메모") })
 
             worker.get(10, TimeUnit.SECONDS)
             memo.get(10, TimeUnit.SECONDS)
 
             assertEquals("고친 메모", savedItemRepository.findById(itemId)!!.memo)
-            val latest = jobRepository.findLatestAnalyze(itemId)!!
-            assertNotEquals(classifyJobId, latest.id)
-            assertEquals(JobReason.MEMO_CLASSIFY, latest.reason)
+            // 워커가 먼저 결과를 냈으므로 저장물마다 한 번을 이미 썼다. 메모만 바꾸고 새로 분류하지 않는다.
+            assertEquals(classifyJobId, jobRepository.findLatestAnalyze(itemId)!!.id)
         } finally {
             executor.shutdownNow()
         }
     }
 
     @Test
-    fun `같은 메모를 동시에 보내도 version 은 한 번만 오르고 임베딩 작업은 하나다`() {
+    fun `같은 메모를 동시에 보내도 version 은 한 번만 오르고 임베딩 · 분류 작업은 하나씩이다`() {
         val memberId = agreedMember()
         val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
         savedItemRepository.updateProcessStatus(itemId, ProcessStatus.DONE, null, NOW)
 
-        val jobIds = concurrently(4) { changeMemo(itemId, "새 메모") }
+        val outcomes = concurrently(4) { changeMemo(memberId, itemId, "새 메모") }
 
-        assertEquals(1, jobIds.count { (it as List<*>).isNotEmpty() })
+        assertEquals(1, outcomes.count { (it as ItemMemoOutcome).jobIds.isNotEmpty() })
         val item = savedItemRepository.findById(itemId)!!
         assertEquals("새 메모", item.memo)
         assertEquals(1, item.version)
-        assertEquals(1, countJobs(memberId))
+        assertEquals(
+            listOf(JobReason.MEMO_CHANGED, JobReason.MEMO_WRITTEN),
+            jobRepository.findActive(itemId).map {
+                it.reason
+            }.sorted(),
+        )
     }
 
     @Test
@@ -177,7 +192,7 @@ class ItemSaveStorageTest : StorageTest() {
         val memberId = agreedMember()
         val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
         savedItemRepository.updateProcessStatus(itemId, ProcessStatus.DONE, null, NOW)
-        changeMemo(itemId, "메모")
+        changeMemo(memberId, itemId, "메모")
         val locked = CountDownLatch(1)
         val memoCleared = CountDownLatch(1)
         val executor = Executors.newSingleThreadExecutor()
@@ -185,7 +200,7 @@ class ItemSaveStorageTest : StorageTest() {
         try {
             val clearing = executor.submit {
                 locked.await()
-                changeMemo(itemId, null)
+                changeMemo(memberId, itemId, null)
                 memoCleared.countDown()
             }
             val clearedWhileLocked = transactionTemplate.execute {
@@ -203,27 +218,46 @@ class ItemSaveStorageTest : StorageTest() {
     }
 
     @Test
-    fun `같은 회원이 동시에 한도보다 많이 재분류를 요청해도 한도만큼만 받아들인다`() {
+    fun `같은 회원이 여러 저장물에 동시에 메모를 써도 하루 한도만큼만 분류를 시작한다`() {
         val memberId = agreedMember()
-        val itemIds = (1..LIMIT + 2).map { unclassifiedItem(memberId, it) }
+        val itemIds = (1..LIMIT + 2).map { linkOnlyItem(memberId, it) }
 
-        val results = concurrently(itemIds.size) { i -> reclassify(memberId, itemIds[i - 1]) }
+        val results = concurrently(itemIds.size) { i -> changeMemo(memberId, itemIds[i - 1], "고친 메모").classification }
 
-        assertEquals(LIMIT, results.count { it is ItemReclassifyOutcome })
-        assertEquals(2, results.count { it == ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED })
-        assertEquals(LIMIT.toLong(), countJobs(memberId))
+        assertEquals(LIMIT, results.count { it == MemoClassification.STARTED })
+        assertEquals(2, results.count { it == MemoClassification.LIMIT_REACHED })
+        assertEquals(LIMIT, itemIds.count { jobRepository.findLatestAnalyze(it) != null })
+        assertTrue(itemIds.all { savedItemRepository.findById(it)!!.memo == "고친 메모" })
     }
 
     @Test
-    fun `같은 저장물에 동시에 재분류를 요청해도 하나만 받아들이고 나머지는 재분류 중이라 409 다`() {
+    fun `메모를 써서 시작한 분류의 결과를 저장하지 못하면 완료도 되돌려 한 번 쓴 것으로 남지 않는다`() {
         val memberId = agreedMember()
-        val itemId = unclassifiedItem(memberId, 1)
+        val itemId = linkOnlyItem(memberId, 1)
+        changeMemo(memberId, itemId, "고친 메모")
+        val jobId = jobRepository.findLatestAnalyze(itemId)!!.id!!
+        val attempt = jobRepository.start(jobId, NOW, NOW)!!
+        val completion = beanFactory.transactionalProxy(JobCompletionService(jobRepository, FixedClock(NOW)))
 
-        val results = concurrently(4) { reclassify(memberId, itemId) }
+        assertThrows<JobFailure> {
+            completion.complete(jobId, attempt, JobResult { throw JobFailure(ItemJobError.ITEM_VERSION_CONFLICT) })
+        }
 
-        assertEquals(1, results.count { it is ItemReclassifyOutcome })
-        assertEquals(3, results.count { it == ItemError.ITEM_RECLASSIFY_NOT_ALLOWED })
-        assertEquals(1, countJobs(memberId))
+        assertEquals(JobStatus.RUNNING, jobRepository.findById(jobId)!!.status)
+        assertFalse(jobRepository.existsMemoWrittenResult(itemId))
+    }
+
+    @Test
+    fun `링크만 저장된 자료의 분류가 오류로 끝나면 AI 가 고른 카테고리를 기타로 두고 직접 고른 것은 그대로 둔다`() {
+        val memberId = agreedMember()
+        val (byAi, byUser) = listOf(1, 2).map { linkOnlyItem(memberId, it) }
+        jdbcTemplate.update("update saved_item set category = 'PLACE', category_source = 'AI' where id = ?", byAi)
+        jdbcTemplate.update("update saved_item set category = 'PLACE', category_source = 'USER' where id = ?", byUser)
+
+        listOf(byAi, byUser).forEach { savedItemRepository.fallBackToEtc(it, NOW) }
+
+        assertEquals(Category.ETC, savedItemRepository.findById(byAi)!!.category)
+        assertEquals(Category.PLACE, savedItemRepository.findById(byUser)!!.category)
     }
 
     @Test
@@ -277,20 +311,13 @@ class ItemSaveStorageTest : StorageTest() {
         return id
     }
 
-    /** 재분류 결과나 에러 코드. */
-    private fun reclassify(memberId: Long, itemId: Long): Any = try {
-        writeService.reclassify(memberId, itemId, NOW)
-    } catch (e: AppException) {
-        e.errorCode
-    }
-
-    /** 정리가 끝난 미분류 저장물. 저장할 때 쓴 메모가 있고 분류한 적이 없어 재분류를 요청할 수 있다. */
-    private fun unclassifiedItem(memberId: Long, number: Int): Long {
+    /** 정리가 끝난 링크만 저장된 자료. 저장할 때 쓴 메모가 있고 메모를 고쳐 분류한 적은 없다. */
+    private fun linkOnlyItem(memberId: Long, number: Int): Long {
         val id = savedItemRepository.insert(
             SavedItem.create(
                 memberId = memberId,
-                originalUrl = "https://example.com/reclassify/$number",
-                normalizedUrl = "https://example.com/reclassify/$number",
+                originalUrl = "https://example.com/link-only/$number",
+                normalizedUrl = "https://example.com/link-only/$number",
                 normalizedUrlHash = number.toString(16).padStart(64, 'c'),
                 platform = Platform.OTHER,
                 collectLevel = CollectLevel.LINK_MEMO,
@@ -302,7 +329,8 @@ class ItemSaveStorageTest : StorageTest() {
         return id
     }
 
-    private fun changeMemo(itemId: Long, memo: String?): List<Long> = writeService.changeMemo(itemId, memo, NOW)
+    private fun changeMemo(memberId: Long, itemId: Long, memo: String?): ItemMemoOutcome =
+        writeService.changeMemo(memberId, itemId, memo)
 
     private fun newItem(memberId: Long) = SavedItem.create(
         memberId = memberId,
