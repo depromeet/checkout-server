@@ -83,6 +83,9 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
             }
         }
 
+    override fun findUnsettledByMember(memberId: Long): List<ProcessingJob> =
+        jobJpaRepository.findUnsettledByMember(memberId).map { it.toDomain() }
+
     override fun findActiveRetry(savedItemIds: Collection<Long>): List<ProcessingJob> = if (savedItemIds.isEmpty()) {
         emptyList()
     } else {

@@ -33,7 +33,13 @@ class ItemWriteService(
 ) {
     /** 판정 순서: 약관 동의(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). */
     @Transactional
-    fun save(memberId: Long, url: String?, memo: String?, now: Instant): ItemSaveOutcome {
+    fun save(
+        memberId: Long,
+        url: String?,
+        memo: String?,
+        now: Instant,
+        saveRoute: SaveRoute = SaveRoute.DIRECT,
+    ): ItemSaveOutcome {
         consentService.requireAiTransferAllowedLocked(memberId)
         val link = SavedLink.of(SaveInput.extractUrl(url))
         val itemMemo = SaveInput.memo(memo)
@@ -56,6 +62,7 @@ class ItemWriteService(
             now = now,
             title = link.title,
             videoStartSeconds = link.videoStartSeconds,
+            saveRoute = saveRoute,
         )
         val itemId = when (val inserted = savedItemRepository.insert(item)) {
             is SavedItemInsertResult.Inserted -> inserted.id
@@ -213,7 +220,7 @@ class ItemWriteService(
         // 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 받지 않는다. 5분 마감은 저장물을 정리 실패로
         // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], `AnalyzeJobHandler`) 마감으로 정리 실패가 된 저장물은 바로 받는다.
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status.isActive }
-        if (active?.reason == JobReason.MEMO_CLASSIFY) {
+        if (active?.reason?.isMemoClassify == true) {
             jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         } else if (active != null) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "진행 중인 정리 작업이 있다: savedItemId=$itemId")
@@ -296,7 +303,7 @@ class ItemWriteService(
     /** 진행 중인 메모 자동 분류 작업을 끝낸다. 끝냈으면 참이다. 0 건이면 그사이 워커가 끝낸 것이다. */
     private fun endActiveMemoClassify(itemId: Long, now: Instant): Boolean {
         val active = jobRepository.findLatestAnalyze(itemId)
-            ?.takeIf { it.status.isActive && it.reason == JobReason.MEMO_CLASSIFY }
+            ?.takeIf { it.status.isActive && it.reason.isMemoClassify }
             ?: return false
         return jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now) ==
             1
@@ -319,7 +326,7 @@ class ItemWriteService(
         }
         val active = latest?.takeIf { it.status.isActive }
         if (active != null) {
-            if (active.reason != JobReason.MEMO_CLASSIFY) return null
+            if (!active.reason.isMemoClassify) return null
             jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         }
         return createAnalyzeJob(itemId, JobReason.MEMO_CLASSIFY, now)
@@ -338,8 +345,9 @@ class ItemWriteService(
      * 저장하고, 벡터 작업이 정리 완료로 바꾸지 않는다(`EmbedJobHandler`). 작업 행 → 저장물 행 순서로 잠가 작업 완료 트랜잭션과 순서가 같다.
      * 바꾼 것이 있을 때만 끝낸 저장물을 돌려준다.
      *
-     * 다른 정리 실패처럼 메모가 있고 카테고리가 없으면([SavedItem.classifiesMemoOnFailure]) 메모 자동 분류 작업과 메모 벡터 작업을 함께
-     * 만든다(PRD PROCESS-02, `AnalyzeJobHandler.onFailed`). 마감은 작업 실패 처리를 거치지 않아 여기서 만든다.
+     * 카테고리가 없으면 다른 정리 실패처럼 AI 가 고른 기타로 둔다. 메모로 분류할 저장물이면([SavedItem.classifiesMemoOnFailure])
+     * 메모 자동 분류 작업과 메모 벡터 작업을 함께 만든다(PRD PROCESS-02, `failAndClassifyMemo`). 마감은 작업 실패 처리를 거치지 않아
+     * 여기서 만든다.
      */
     @Transactional
     fun failOverdueProcessing(itemId: Long, now: Instant): DeadlineEnded? {

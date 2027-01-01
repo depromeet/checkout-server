@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.item.processing
 
+import com.depromeet.checkout.core.image.ImageStorage
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ItemFailReason
@@ -26,6 +27,7 @@ import com.depromeet.checkout.core.link.FetchMiss
 import com.depromeet.checkout.core.link.FetchedLink
 import com.depromeet.checkout.core.link.LinkContentFetcher
 import com.depromeet.checkout.core.link.LinkError
+import com.depromeet.checkout.core.link.LinkSites
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory
@@ -36,21 +38,26 @@ import java.time.Instant
  * ANALYZE 작업: 링크 수집 → LLM 분석 → 결과 · 주제어 저장과 EMBED 작업 등록. 외부 호출은 [handle] 에서 트랜잭션 밖으로 하고,
  * 저장은 [JobResult] 로 돌려줘 작업 완료와 한 트랜잭션에서 한다.
  *
+ * 인스타그램 게시물 · 릴스는 글을 받았으면 제목도 AI 가 만들고 대표 이미지를 우리 저장소에 복사한다([ThumbnailCopier]). 읽지 못했거나 글이
+ * 없으면 정리 실패가 아니라 링크만 남는다(PRD 4-1). 전에 글로 정리한 게시물을 다시 읽지 못했거나 그사이 글이
+ * 없어졌으면 그 결과를 지킨다.
+ *
  * 이미지는 받아 올 원문이 없어 수집을 건너뛴다. 이미지 내용은 아직 분석하지 않고, 내용을 받지 못한 링크처럼 메모로만 카테고리를 고른다.
  *
  * 재분류(CATEGORY_CHANGED)는 실행할 때 저장물이 아직 재분류 대상([SavedItem.canReclassify])일 때만 분석한다. 요청하고 5분이 지났으면
  * 분석하지 않고 결과도 저장하지 않는다([ReclassifyTimeLimit]). 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝낸다
  * ([ItemJobError.RECLASSIFY_WITHDRAWN]). 둘 다 실행할 때와 결과를 저장하기 전에 보고, 철회를 먼저 본다.
  *
- * 메모 자동 분류(MEMO_CLASSIFY)는 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다. 5분 제한 · 철회는 재분류와 같다.
+ * 메모 자동 분류(MEMO_CLASSIFY · MEMO_WRITTEN)는 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다. 5분 제한 · 철회는 재분류와 같다.
  * 실행할 때 저장물이 아직 메모 자동 분류 대상([SavedItem.startsMemoClassify])일 때만 분석한다(직접 골랐거나 메모를 지웠으면 결과 없이 끝난다).
+ * 이때 MEMO_WRITTEN 은 다음 릴리스가 한 번 쓴 것으로 세지 않게 실패([ItemJobError.MEMO_CLASSIFY_NO_RESULT])로 끝낸다.
  *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리([SavedItem.keepsCollectionOnRetry], 실행할 때의 저장물로 본다)는 정리 중으로 바꾸지 않고
- * 카테고리(출처 · 카테고리 정보 포함)를 그대로 둔 채 원문 결과만 저장한다. 실패하면 정리 실패 그대로 실패 원인만 바꾼다. 요청한 뒤 외부 AI 전송
- * 동의를 철회한 적이 있으면 결과 없이 끝내고([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를
- * 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
+ * 원문 결과를 저장한다. 카테고리(출처 · 카테고리 정보 포함)는 AI 가 고른 기타일 때만 새로 찾은 것으로 바꾸고 그 밖에는 그대로 둔다.
+ * 실패하면 정리 실패 그대로 실패 원인만 바꾼다. 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝내고
+ * ([ItemJobError.RETRY_WITHDRAWN]) 다시 동의해도 이어 가지 않는다. 철회는 실행할 때와 결과를 저장하기 전에 본다(spec `be/api-import.md` I-3, PRD COMMON-03).
  * 이 저장물이 벡터 만들기만 실패했으면 수집 · 분석 없이 벡터 작업만 만든다([onlyEmbeddingFailed]).
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
@@ -63,8 +70,11 @@ class AnalyzeJobHandler(
     private val fetcher: LinkContentFetcher,
     private val analyzer: ItemAnalyzer,
     private val consentService: MemberConsentService,
+    images: ImageStorage,
     private val clock: Clock,
 ) : JobHandler {
+    private val thumbnails = ThumbnailCopier(itemRepository, fetcher, images)
+
     override val jobType = JobType.ANALYZE
 
     override fun onStart(job: ProcessingJob) {
@@ -80,8 +90,10 @@ class AnalyzeJobHandler(
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
             ?: throw JobFailure(ItemJobError.ITEM_DELETED)
 
-        // 메모를 지워 재료가 없으면 시간 초과 · 철회보다 먼저 미분류로 끝낸다(spec `be/api-collection.md` S-9 '분류하는 동안 메모를 지워').
-        if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) {
+        // 메모를 지워 재료가 없으면 시간 초과 · 철회보다 먼저 카테고리를 바꾸지 않고 끝낸다(spec `be/api-collection.md` S-9 '분류하는 동안 메모를 지워').
+        if (job.reason.isMemoClassify && !item.startsMemoClassify(item.memo)) {
+            // 이 사유의 끝난(DONE) 작업은 다음 릴리스가 한 번 쓴 것으로 세므로, 결과가 없으면 실패로 끝낸다.
+            if (job.reason == JobReason.MEMO_WRITTEN) throw JobFailure(ItemJobError.MEMO_CLASSIFY_NO_RESULT)
             log.info("메모 자동 분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult.NOTHING
         }
@@ -106,24 +118,39 @@ class AnalyzeJobHandler(
             log.info("재분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult.NOTHING
         }
-        if (job.reason == JobReason.MEMO_CLASSIFY) return classifyByMemo(job, item)
+        if (job.reason.isMemoClassify) return classifyByMemo(job, item)
         if (keepsCollection && onlyEmbeddingFailed(job)) return embedOnly(job, item)
 
         val fetched = if (item.itemType == ItemType.IMAGE) null else fetch(job, item)
         val analysis = analyze(job, item, fetched)
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
-        // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리(메모 자동 분류 · 기타)도 그대로 둔다.
-        val found = analysis?.takeIf { item.categorySource != CategorySource.USER && !keepsCollection }
+        // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리도 기타(정리 실패 · 메모 자동 분류)만 바꾸고 나머지는 그대로 둔다.
+        val found = analysis?.takeIf {
+            if (keepsCollection) item.hasReclassifiableCategory() else item.categorySource != CategorySource.USER
+        }
+        // 인스타그램 게시물의 제목은 AI 가 만들고, 대표 이미지는 주소가 만료돼 파일로 복사한다. 화면 상태를 바꾸는 정리에서만 복사한다.
+        val post = fetched?.takeIf { it.instagramPost }
+        if (job.changesScreenStatus()) post?.ogImageUrl?.let { thumbnails.copy(job, item, it) }
+        // 전에 글로 정리한 게시물을 다시 읽지 못했거나(막힘 · 비공개 · 지워짐) 글이 없어졌으면 있던 요약 · 주제어 · 수집 수준을 지킨다.
+        // 원문을 저장하지 않아 지우면 되살릴 수 없다. 다른 링크는 읽지 못하면 작업이 실패해 남는다. 게시물의 제목은 글로 정리했을 때만 생긴다.
+        val keepsPost = item.title != null &&
+            (fetched?.miss == FetchMiss.POST_UNREADABLE || fetched?.miss == FetchMiss.POST_WITHOUT_TEXT)
+        val fetchedTitle = if (post != null) analysis?.title else fetched?.title
+        val fetchedImageUrl = if (post != null) null else fetched?.ogImageUrl
         val result = AnalysisResult(
-            title = (fetched?.title ?: item.title)?.take(SavedItem.TITLE_MAX),
-            ogImageUrl = fetched?.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
+            title = (fetchedTitle ?: item.title)?.take(SavedItem.TITLE_MAX),
+            ogImageUrl = fetchedImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
             platform = fetched?.platform ?: item.platform,
-            collectLevel = fetched?.collectLevel ?: item.collectLevel,
+            collectLevel = fetched?.collectLevel?.takeIf { !keepsPost } ?: item.collectLevel,
             category = found?.category ?: item.category,
             categorySource = if (found != null) CategorySource.AI else item.categorySource,
-            summary = analysis?.summary,
+            summary = if (keepsPost) item.summary else analysis?.summary,
             categoryData = if (found != null) found.categoryData else item.categoryData,
-            promptVersion = analysis?.promptVersion ?: NO_LLM_VERSION,
+            promptVersion = if (keepsPost) {
+                found?.promptVersion ?: item.promptVersion
+            } else {
+                analysis?.promptVersion ?: NO_LLM_VERSION
+            },
         )
         val keywords =
             analysis?.keywords.orEmpty().map { it.take(SavedItemKeyword.KEYWORD_MAX) }.filter { it.isNotBlank() }
@@ -139,16 +166,14 @@ class AnalyzeJobHandler(
                 consentService.checkRetryConsent(job, item.memberId, log)
             }
             saveResult(item, result, now)
-            itemRepository.replaceKeywords(item.id!!, keywords, now)
-            jobRepository.create(ProcessingJob.create(item.id, JobType.EMBED, job.reason, now))?.id
+            if (!keepsPost) itemRepository.replaceKeywords(item.id!!, keywords, now)
+            jobRepository.create(ProcessingJob.create(item.id!!, JobType.EMBED, job.reason, now))?.id
         }
     }
 
     /**
-     * 처음 정리 · 다시 정리가 실패로 끝나면 저장물을 정리 실패로 바꾼다. 메모가 있고 카테고리가 없으면([SavedItem.classifiesMemoOnFailure])
-     * 그 전에 메모 자동 분류 작업과 메모 벡터 작업을 만들고 돌려준다(PRD PROCESS-02, spec `be/api-import.md` 2절). 카드가 처음 정리 실패로
-     * 보일 때 이미 분류 중이게 하려고 먼저 만든다. 서비스가 바로 발행한다. 재발행(10분)에 맡기면 분류 5분 제한에 걸린다.
-     * 두 작업은 따로 만들어 하나를 만들다 실패해도 다른 하나는 돌려준다. 작업을 만들다 실패해도 정리 실패로는 바꾼다.
+     * 처음 정리 · 다시 정리가 실패로 끝나면 저장물을 정리 실패로 끝내고 메모 자동 분류를 시작한다([failAndClassifyMemo]).
+     * 재분류 · 메모 자동 분류가 실패로 끝나면 카테고리만 기타로 둔다([fallBackToEtc]).
      */
     override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
         if (failure.errorCode == ItemJobError.ITEM_DELETED.name ||
@@ -161,45 +186,7 @@ class AnalyzeJobHandler(
             return emptyList()
         }
         if (!job.changesScreenStatus()) return emptyList()
-        try {
-            return startMemoClassify(job)
-        } finally {
-            itemRepository.updateProcessStatus(
-                job.savedItemId,
-                ProcessStatus.FAILED,
-                failReasonOf(failure),
-                clock.instant(),
-            )
-        }
-    }
-
-    /** 정리 실패 직후 메모 자동 분류 작업과 메모 벡터 작업을 만든다. 메모 벡터 작업은 메모를 고칠 때와 같다(`ItemWriteService.changeMemo`). */
-    private fun startMemoClassify(job: ProcessingJob): List<Long> {
-        val item = itemRepository.findById(job.savedItemId)
-        if (item == null || item.deletedAt != null || !item.classifiesMemoOnFailure()) return emptyList()
-        val now = clock.instant()
-        return listOfNotNull(
-            createNextJob(job, ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, now)),
-            createNextJob(job, ProcessingJob.create(item.id, JobType.EMBED, JobReason.MEMO_CHANGED, now)),
-        )
-    }
-
-    /** 실패 직후 이어지는 작업을 만든다. 만들지 못하면 남기고 null 이다. 다른 작업은 그대로 만들고 발행한다. */
-    private fun createNextJob(job: ProcessingJob, next: ProcessingJob): Long? = try {
-        jobRepository.create(next)?.id
-    } catch (e: Exception) {
-        val cause = e.javaClass.simpleName
-        if (next.jobType == JobType.ANALYZE) {
-            log.warn(
-                "정리 실패 직후 메모 자동 분류 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}",
-                job.id,
-                job.savedItemId,
-                cause,
-            )
-        } else {
-            log.warn("정리 실패 직후 메모 벡터 작업을 만들지 못했다: jobId={}, savedItemId={}, cause={}", job.id, job.savedItemId, cause)
-        }
-        null
+        return failAndClassifyMemo(job, failReasonOf(failure), itemRepository, jobRepository, clock.instant(), log)
     }
 
     /**
@@ -223,14 +210,15 @@ class AnalyzeJobHandler(
     }
 
     /**
-     * 메모로만 카테고리를 고르고 카테고리만 저장한다. 제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로 둔다. 메모가 없으면 분석하지 않고 미분류로 끝난다.
+     * 메모로만 카테고리를 고르고 카테고리만 저장한다. 제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로 둔다. 메모가 없으면 분석하지 않고 카테고리를 바꾸지 않은 채 끝난다.
      * 메모가 바뀌면 새 작업이 이 작업을 끝내므로(`ItemWriteService.changeMemo`) 저장할 때 version 이 어긋나면 다시 실행해 새로 읽는다.
      */
     private fun classifyByMemo(job: ProcessingJob, item: SavedItem): JobResult {
         val request = AnalysisRequest(
             memberId = item.memberId,
             processingJobId = job.id!!,
-            url = item.originalUrl,
+            // 게시물이면 받을 때처럼 아이디와 `?` 뒤 값을 뺀다.
+            url = item.originalUrl?.let { LinkSites.instagramPostUrl(it) ?: it },
             title = null,
             author = null,
             description = null,
@@ -275,7 +263,13 @@ class AnalyzeJobHandler(
         val fetched = linkErrorAsJobFailure { fetcher.fetch(checkNotNull(item.originalUrl)) }
         val miss = fetched.miss ?: return fetched
         if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.asJobError())
-        log.info("링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}", job.id, item.id, miss)
+        log.info(
+            "링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}, detail={}",
+            job.id,
+            item.id,
+            miss,
+            fetched.missDetail,
+        )
         return fetched
     }
 
@@ -297,6 +291,7 @@ class AnalyzeJobHandler(
             description = text?.description,
             body = text?.body,
             memo = item.memo,
+            instagramPost = text?.instagramPost == true,
         )
         val analysis = llmErrorAsJobFailure { analyzer.analyze(request) }
         return if (text != null) analysis else analysis.copy(summary = null)
@@ -333,11 +328,12 @@ class AnalyzeJobHandler(
 
     /**
      * 자동 분류가 오류로 끝나면(시도 3번 뒤 실패, 5분 제한) 카테고리를 AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류').
-     * 동의 철회로 결과 없이 끝났거나 새 메모로 다시 분류하려고 끝낸 작업이면 그대로 둔다. 그사이 카테고리를 직접 골랐으면 저장소 조건에서 걸러진다.
+     * 동의 철회 · 메모 지움으로 결과 없이 끝났거나 새 메모로 다시 분류하려고 끝낸 작업이면 그대로 둔다. 그사이 카테고리를 직접 골랐으면 저장소 조건에서 걸러진다.
      */
     private fun fallBackToEtc(job: ProcessingJob, failure: JobFailure) {
         if (failure.errorCode == ItemJobError.RECLASSIFY_WITHDRAWN.name ||
-            failure.errorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name
+            failure.errorCode == ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name ||
+            failure.errorCode == ItemJobError.MEMO_CLASSIFY_NO_RESULT.name
         ) {
             return
         }
@@ -348,8 +344,8 @@ class AnalyzeJobHandler(
         // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다(`ReclassifyProgress` 와 같은 기준).
         val failedAt = minOf(clock.instant(), job.createdAt.plus(ReclassifyTimeLimit.LIMIT))
         if (!consentService.keptAiTransferConsent(item.memberId, job.createdAt, failedAt)) return
-        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니라 미분류로 끝난 것이다(`ReclassifyProgress` 의 못 찾음).
-        if (job.reason == JobReason.MEMO_CLASSIFY && !item.startsMemoClassify(item.memo)) return
+        // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니다. 카테고리를 그대로 둔다(미분류면 `ReclassifyProgress` 의 못 찾음).
+        if (job.reason.isMemoClassify && !item.startsMemoClassify(item.memo)) return
         itemRepository.fallBackToEtc(job.savedItemId, clock.instant())
         log.info(
             "자동 분류가 오류로 끝나 기타로 둔다: jobId={}, savedItemId={}, code={}",

@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.image.FakeImageStorage
 import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
 import com.depromeet.checkout.core.item.processing.EmbedJobHandler
 import com.depromeet.checkout.core.item.processing.FakeItemAnalyzer
@@ -69,6 +70,7 @@ class ItemProcessingDeadlineTest {
         FakeLinkContentFetcher(),
         FakeItemAnalyzer(),
         MemberConsentService(members),
+        FakeImageStorage(),
         clock,
     )
 
@@ -82,6 +84,8 @@ class ItemProcessingDeadlineTest {
 
         assertEquals(1, ended)
         assertFailedTemporary(itemId)
+        val item = items.findById(itemId)!!
+        assertEquals(Category.ETC to CategorySource.AI, item.category to item.categorySource)
         val job = jobs.findById(analyze.id!!)!!
         assertEquals(JobStatus.FAILED, job.status)
         assertEquals(ItemJobError.PROCESSING_TIME_LIMIT.name, job.lastErrorCode)
@@ -105,6 +109,30 @@ class ItemProcessingDeadlineTest {
             next.map { it.jobType to it.reason }.toSet(),
         )
         assertEquals(next.map { it.id!! }.toSet(), queue.published.toSet())
+    }
+
+    @Test
+    fun `AI 가 고른 기타인 정리 실패 저장물의 다시 정리가 마감으로 끝나도 메모 자동 분류를 시작한다`() {
+        val itemId = failedWithCategory(ItemFailReason.TEMPORARY, Category.ETC, memo = "나트랑 숙소")
+        service.retry(memberId, itemId)
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        assertFailedTemporary(itemId)
+        assertEquals(JobReason.MEMO_CLASSIFY, jobs.findLatestAnalyze(itemId)!!.reason)
+    }
+
+    @Test
+    fun `메모가 있어도 기타가 아닌 카테고리가 있으면 다시 정리가 마감으로 끝날 때 메모 자동 분류를 만들지 않는다`() {
+        val itemId = failedWithCategory(ItemFailReason.TEMPORARY, Category.PLACE, memo = "나트랑 숙소")
+        service.retry(memberId, itemId)
+        clock.advance(LIMIT)
+
+        service.failOverdueProcessing()
+
+        assertEquals(JobReason.RETRY, jobs.findLatestAnalyze(itemId)!!.reason)
+        assertTrue(jobs.findActive(itemId).isEmpty())
     }
 
     @Test
@@ -195,7 +223,7 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
-    fun `마감으로 정리 실패가 된 저장물의 다시 정리는 바로 받는다`() {
+    fun `마감으로 정리 실패가 된 저장물의 다시 정리는 바로 받고 기타로 컬렉션에 남긴다`() {
         val itemId = item(ProcessStatus.PROCESSING)
         job(itemId, JobType.ANALYZE, JobReason.INITIAL)
         clock.advance(LIMIT)
@@ -203,7 +231,8 @@ class ItemProcessingDeadlineTest {
 
         service.retry(memberId, itemId)
 
-        assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+        val item = items.findById(itemId)!!
+        assertEquals(ProcessStatus.FAILED to Category.ETC, item.processStatus to item.category)
         assertEquals(JobReason.RETRY, jobs.findLatestAnalyze(itemId)!!.reason)
     }
 
@@ -243,6 +272,23 @@ class ItemProcessingDeadlineTest {
 
         assertFailedTemporary(itemId)
         assertEquals(JobStatus.FAILED, jobs.findById(retry.id!!)!!.status)
+    }
+
+    @Test
+    fun `다음 릴리스가 만든 자동으로 한 번 더 하는 정리는 정리할 때로 둔 시각부터 5분을 센다`() {
+        val itemId = item(ProcessStatus.PENDING)
+        fail(job(itemId, JobType.ANALYZE, JobReason.INITIAL))
+        val at = clock.instant().plus(Duration.ofMinutes(30))
+        val auto = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.AUTO_RETRY, at))!!
+
+        clock.advance(Duration.ofMinutes(30))
+        service.failOverdueProcessing()
+        assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+
+        clock.advance(LIMIT)
+        service.failOverdueProcessing()
+        assertFailedTemporary(itemId)
+        assertEquals(JobStatus.FAILED, jobs.findById(auto.id!!)!!.status)
     }
 
     @Test
@@ -418,12 +464,17 @@ class ItemProcessingDeadlineTest {
         savedItem(memberId = owner, processStatus = status, category = null, memo = memo, createdAt = clock.instant()),
     ).id!!
 
-    private fun failedWithCategory(reason: ItemFailReason): Long = items.put(
+    private fun failedWithCategory(
+        reason: ItemFailReason,
+        category: Category = Category.PLACE,
+        memo: String? = null,
+    ): Long = items.put(
         savedItem(
             memberId = memberId,
             processStatus = ProcessStatus.FAILED,
             failCode = reason,
-            category = Category.PLACE,
+            category = category,
+            memo = memo,
             createdAt = clock.instant(),
         ),
     ).id!!

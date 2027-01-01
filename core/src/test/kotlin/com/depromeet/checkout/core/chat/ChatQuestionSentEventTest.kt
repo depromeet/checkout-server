@@ -98,6 +98,16 @@ class ChatQuestionSentEventTest {
     }
 
     @Test
+    fun `개수나 순서를 묻는 질문에 정해진 문구로 답하면 관련 저장물 없음과 구분되게 남긴다`() {
+        generate(service.ask(memberId, "내가 담아둔 게 모두 몇 개야?").answer.message)
+
+        assertEquals(
+            listOf(mapOf("resultCount" to 0, "unsupported" to "COUNT_ORDER")),
+            events.all().map { it.properties },
+        )
+    }
+
+    @Test
     fun `관련 저장물은 최대 5개라 resultCount 도 5 를 넘지 않는다`() {
         (1L..7L).forEach { searchable(it) }
         answerer.cites(1)
