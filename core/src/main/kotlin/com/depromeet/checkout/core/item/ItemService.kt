@@ -36,7 +36,7 @@ import java.util.UUID
 /**
  * 가져오기 API(spec `be/api-import.md`)와 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
  *
- * 조회(S-1 · S-2 · S-3 · S-8 · S-15 · I-2 · I-4 · I-5)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
+ * 조회(S-1 · S-2 · S-3 · S-8 · S-12 · S-13 · S-15 · I-2 · I-4 · I-5)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
  */
 @Service
 class ItemService(
@@ -304,7 +304,7 @@ class ItemService(
         val unsettled = unsettledItems(memberId)
         val progress = collectionProgress(unsettled, memberId)
         return summary.copy(
-            recent = withImageUrls(summary.recent).map { it.withPlatformName(domains).withProgress(progress) },
+            recent = completeCards(summary.recent, progress),
             unconfirmedThumbnailUrl = summary.unconfirmedThumbnailImageId
                 ?.let { imageUrls(listOf(it))[it] }
                 ?: summary.unconfirmedThumbnailKey?.let(imageStorage::viewUrl)
@@ -315,8 +315,13 @@ class ItemService(
                 fallenToEtc = unsettled.keys.filter { it.id in progress.fallenToEtc },
                 includeUnfinished,
             ),
+            attentionCount = savedItemRepository.countAttention(memberId).total,
         )
     }
+
+    /** 저장소가 준 카드에 이미지 주소 · 플랫폼 이름 · 진행 상태를 채운다. 읽는 사이 지운 이미지의 카드는 뺀다. */
+    private fun completeCards(cards: List<ItemCard>, progress: ItemCollectionProgress): List<ItemCard> =
+        withImageUrls(cards).map { it.withPlatformName(domains).withProgress(progress) }
 
     /** 카테고리마다 개수와 썸네일. [fallenToEtc] 는 저장된 카테고리 대신 기타로 세고, 컬렉션에 들어갈 때만 센다. */
     private fun categorySummaries(
@@ -424,7 +429,7 @@ class ItemService(
             savedItemRepository.countCards(memberId, filter, condition, progress.fallenToEtc)
         return ItemCardPage(
             count = if (after == null) count(condition) else null,
-            items = withImageUrls(page).map { it.withPlatformName(domains).withProgress(progress) },
+            items = completeCards(page, progress),
             nextCursor = page.lastOrNull()?.takeIf { cards.size > size }
                 ?.let { ItemCursor(it.savedAt, it.itemId, condition) },
             counts = if (after == null) {
@@ -436,6 +441,50 @@ class ItemService(
             } else {
                 null
             },
+        )
+    }
+
+    /**
+     * S-12 카드의 정리 상태 확인. 정리가 끝난 저장물도 지금 카드로 준다. 지운 · 다른 회원의 · 없는 저장물은 뺀다. 같은 ID 는 한 번만 본다.
+     * 읽는 시점은 현황([summary])과 같다. 카드는 정리 중인데 개수는 정리가 끝난 뒤의 값인 응답이 나오지 않는다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun cardStatus(memberId: Long, ids: List<Long>): ItemCardStatus {
+        checkStatusIds(ids)
+        val mine = savedItemRepository.findAllMine(memberId, ids.distinct())
+        return ItemCardStatus(
+            items = completeCards(mine.map { ItemCard.of(it) }, collectionProgress(memberId)),
+            attentionCount = savedItemRepository.countAttention(memberId).total,
+        )
+    }
+
+    /**
+     * S-13 확인이 필요한 정보. [group] 에 드는 저장물([SavedItem.attentionGroup])을 최근 저장순으로 준다. [cursor] 가 없으면 첫 페이지이고,
+     * 첫 페이지에만 두 묶음의 개수를 준다. 실패한 이유와 다시 정리할 수 있는지는 상세([detail])와 같은 판정을 쓴다.
+     * 읽는 시점은 현황([summary])과 같다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun attention(memberId: Long, group: AttentionGroup, cursor: String?, size: Int): ItemAttentionPage {
+        if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
+        val after = cursor?.let { ItemCursor.parse(it) }
+        val now = clock.instant()
+        val found = savedItemRepository.findAttentionItems(memberId, group, after, size + 1)
+        val page = found.take(size)
+        val items = page.associateBy { it.id }
+        val failedToday = retryFailedToday(page, now)
+        val limitReached = page.any { it.failReason() != null } &&
+            retriedToday(memberId, now) >= limitSettings.retryDaily
+        return ItemAttentionPage(
+            counts = if (after == null) savedItemRepository.countAttention(memberId) else null,
+            items = completeCards(page.map { ItemCard.of(it) }, collectionProgress(memberId)).map { card ->
+                val failReason = items.getValue(card.itemId).failReason()
+                ItemAttention(
+                    card,
+                    failReason,
+                    ItemRetryState.of(failReason, card.itemId in failedToday, limitReached, inProgress = card.retrying),
+                )
+            },
+            nextCursor = page.lastOrNull()?.takeIf { found.size > size }?.let { ItemCursor(it.createdAt, it.id!!) },
         )
     }
 
@@ -650,10 +699,7 @@ class ItemService(
      * 지운 · 다른 회원의 · 없는 저장물은 어디에도 넣지 않는다. 같은 ID 는 한 번만 본다.
      */
     fun importStatus(memberId: Long, ids: List<Long>): ImportStatus {
-        if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "size=${ids.size}")
-        // 쿼리 `ids=1,,2`의 빈 원소는 Spring 변환이 null 로 넣는다. 타입은 null 이 아니라고 하지만 실제로 들어와, 아래에서 NPE 가 난다.
-        val nullable: List<Long?> = ids
-        if (nullable.contains(null)) throw AppException(CommonError.INVALID_INPUT, "ids 에 빈 원소가 있다")
+        checkStatusIds(ids)
         val mine = savedItemRepository.findAllMine(memberId, ids.distinct())
         val (listed, completed) = mine.partition { it.isInImportList(ImportFilter.ALL) }
         return ImportStatus(
@@ -661,6 +707,14 @@ class ItemService(
             items = importCards(listed),
             completedItemIds = completed.map { it.id!! },
         )
+    }
+
+    /** 정리 상태를 확인할 저장물 ID(S-12 · I-5)는 1 ~ [STATUS_IDS_MAX] 개다. */
+    private fun checkStatusIds(ids: List<Long>) {
+        if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "size=${ids.size}")
+        // 쿼리 `ids=1,,2`의 빈 원소는 Spring 변환이 null 로 넣는다. 타입은 null 이 아니라고 하지만 실제로 들어와, 읽다가 NPE 가 난다.
+        val nullable: List<Long?> = ids
+        if (nullable.contains(null)) throw AppException(CommonError.INVALID_INPUT, "ids 에 빈 원소가 있다")
     }
 
     /**

@@ -100,6 +100,8 @@ data class ItemCollectionSummary(
     val inProgressCount: Long = 0,
     /** 카테고리마다 하나, [Category] 순서. 0개인 것도 있다. 저장소는 비워 주고 서비스가 [ItemCategoryCount] 로 채운다. */
     val categories: List<ItemCategorySummary> = emptyList(),
+    /** 확인이 필요한 정보 수([ItemAttentionCounts.total]). 저장소는 0 으로 주고 서비스가 채운다. */
+    val attentionCount: Long = 0,
 )
 
 /** 현황의 카테고리 하나. [thumbnailUrl] 은 썸네일이 있는 가장 최근 저장물의 것이고, 없으면 null 이다. */
@@ -155,4 +157,26 @@ data class ItemCardPage(
     val items: List<ItemCard>,
     val nextCursor: ItemCursor?,
     val counts: ItemListCounts? = null,
+)
+
+/** 카드의 정리 상태 확인(S-12). [items] 는 요청한 ID 순서다. */
+data class ItemCardStatus(
+    val items: List<ItemCard>,
+    /** 확인이 필요한 정보 수([ItemAttentionCounts.total]). */
+    val attentionCount: Long,
+)
+
+/** 확인이 필요한 정보의 묶음마다의 개수. */
+data class ItemAttentionCounts(val retry: Long, val memo: Long) {
+    val total: Long get() = retry + memo
+}
+
+/** 확인이 필요한 정보 하나. [failReason] 과 [retry] 는 상세(S-3)와 같은 값이다. */
+data class ItemAttention(val card: ItemCard, val failReason: ItemFailReason?, val retry: ItemRetryState)
+
+/** 확인이 필요한 정보(S-13) 한 페이지. [counts] 는 첫 페이지에만 있다. [nextCursor] 가 null 이면 끝이다. */
+data class ItemAttentionPage(
+    val counts: ItemAttentionCounts?,
+    val items: List<ItemAttention>,
+    val nextCursor: ItemCursor?,
 )

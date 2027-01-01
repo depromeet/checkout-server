@@ -18,6 +18,15 @@ enum class ImportFilter {
     UNCLASSIFIED,
 }
 
+/** 확인이 필요한 정보(S-13)의 묶음. 어느 묶음에 드는지는 [SavedItem.attentionGroup] 이 정한다. */
+enum class AttentionGroup {
+    /** "정리하지 못했어요": 일시적 오류나 하루 한도 초과로 정리에 실패한 것 */
+    RETRY,
+
+    /** "메모가 필요해요": 내용을 읽지 못해 링크만 남은 것 */
+    MEMO,
+}
+
 /** 저장물 카드 유형 (PRD 4-3). 서버가 정한다. */
 enum class ItemCardType {
     /** 제목 + 썸네일 */

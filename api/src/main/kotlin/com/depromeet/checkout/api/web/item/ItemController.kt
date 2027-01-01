@@ -2,6 +2,7 @@ package com.depromeet.checkout.api.web.item
 
 import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.api.web.common.CurrentMemberId
+import com.depromeet.checkout.core.item.AttentionGroup
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemListCondition
@@ -22,11 +23,11 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11, S-15).
+ * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-13, S-15).
  */
 @Tag(
     name = "컬렉션",
-    description = "현황 · 인사이트 · 목록 · 상세, 원문 열기, 북마크, 메모, 카테고리, 재분류, 삭제, 조회 기록. " +
+    description = "현황 · 인사이트 · 목록 · 상세, 정리 상태 확인, 확인이 필요한 정보, 원문 열기, 북마크, 메모, 카테고리, 재분류, 삭제, 조회 기록. " +
         "컬렉션에는 정리 완료 저장물과 정리 실패 저장물(카테고리를 못 정했으면 기타)이 들어가고 지운 저장물은 빠진다. " +
         "현황 · 목록은 includeUnfinished 가 참이면 정리가 끝나지 않은 저장물도 함께 준다",
 )
@@ -91,6 +92,43 @@ class ItemController(private val itemService: ItemService) {
         val condition = ItemListCondition(includeUnfinished, category, itemType, confirmed)
         return ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size, condition)))
     }
+
+    @Operation(
+        summary = "S-12 정리 상태 확인",
+        description = "processStatus 가 PENDING · PROCESSING 이거나 classifying · retrying 이 참인 카드의 ID 로 5초마다 부른다. " +
+            "정리가 끝난 저장물도 바뀐 카드로 준다. 같은 ID 는 한 번만 준다. 카드와 attentionCount 는 같은 시점에 읽는다. " +
+            "지운 저장물, 다른 회원의 저장물, 없는 ID 는 빼고 404 를 주지 않는다. " +
+            "동의를 철회한 동안에는 정리가 멈춰 상태가 바뀌지 않으므로 5초마다 부르지 않는다. 불러도 거절하지는 않는다. " +
+            "400 INVALID_INPUT(ids 없음 · 0개 · 50개 초과 · 숫자가 아님).",
+    )
+    @GetMapping("/items/status")
+    fun status(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Parameter(description = "확인할 저장물 ID. 쉼표로 잇고 1~50개 (예: 41,42,43)")
+        @RequestParam ids: List<Long>,
+    ): ApiResponse<ItemCardStatusResponse> =
+        ApiResponse(ItemCardStatusResponse.from(itemService.cardStatus(memberId, ids)))
+
+    @Operation(
+        summary = "S-13 확인이 필요한 정보",
+        description = "정리하지 못한 것(RETRY)과 메모가 필요한 것(MEMO)을 묶음마다 최근 저장순으로 준다. " +
+            "메모가 있거나 카테고리를 직접 고른 저장물은 어느 묶음에도 없다. " +
+            "다만 자동으로 기타가 된 저장물에 기타를 고르면 직접 고른 것으로 기억하지 않아 그대로 남는다. " +
+            "원문 접근 제한으로 실패한 것과 PDF 처럼 내용을 받아 오지 않는 링크도 없다. " +
+            "[다시 정리하기]를 누른 저장물은 정리하는 동안에도 RETRY 에 남고 retry 가 IN_PROGRESS 다. " +
+            "group 이 앞 응답과 달라졌는지는 검사하지 않으니, group 을 바꾸면 cursor 없이 처음부터 부른다. " +
+            "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(group 없음 · 잘못된 group · cursor · size).",
+    )
+    @GetMapping("/items/attention")
+    fun attention(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Parameter(description = "RETRY 정리하지 못한 것(일시적 오류 · 하루 한도 초과), MEMO 메모가 필요한 것(링크만 저장된 자료)")
+        @RequestParam group: AttentionGroup,
+        @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
+        @RequestParam(required = false) cursor: String?,
+        @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
+    ): ApiResponse<ItemAttentionPageResponse> =
+        ApiResponse(ItemAttentionPageResponse.from(itemService.attention(memberId, group, cursor, size)))
 
     @Operation(
         summary = "S-3 저장물 상세",

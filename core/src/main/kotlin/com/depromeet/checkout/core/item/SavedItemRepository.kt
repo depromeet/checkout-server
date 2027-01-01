@@ -153,6 +153,14 @@ interface SavedItemRepository {
         limit: Int,
     ): List<SavedItem>
 
+    // 아래 둘은 확인이 필요한 정보([SavedItem.attentionGroup])인, 지우지 않은 [memberId] 의 저장물만 본다.
+
+    /** [group] 에 드는 저장물을 저장한 시각, ID 내림차순으로 [after] 보다 뒤(오래된 것)부터 [limit] 개까지. [after] 가 null 이면 처음부터. */
+    fun findAttentionItems(memberId: Long, group: AttentionGroup, after: ItemCursor?, limit: Int): List<SavedItem>
+
+    /** 묶음마다의 개수. [findAttentionItems] 와 같은 기준이다. 두 개수는 한 시점(같은 스냅샷)에서 센다. */
+    fun countAttention(memberId: Long): ItemAttentionCounts
+
     /**
      * 저장물을 지운다(소프트 딜리트). 삭제 시각만 채우고 version 은 올리지 않는다. 행은 남긴다.
      * 같은 트랜잭션에서 그 저장물의 임베딩을 지워 다음 질문부터 채팅 검색에 나오지 않게 한다.
