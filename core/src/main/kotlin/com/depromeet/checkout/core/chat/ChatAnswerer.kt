@@ -56,11 +56,17 @@ data class ChatAnswerDraft(val content: String, val citedItemIds: List<Long>) {
     }
 }
 
-data class ChatAnswer(val content: String, val sources: List<ChatAnswerSource>) {
+/** [unsupported] 는 채팅이 답할 수 없는 종류의 질문이라 찾지 않고 정해진 문구로 답했을 때만 있다. */
+data class ChatAnswer(
+    val content: String,
+    val sources: List<ChatAnswerSource>,
+    val unsupported: ChatUnsupportedQuestion? = null,
+) {
     init {
         require(content.isNotBlank()) { "답변 글은 비어 있을 수 없다" }
         require(sources.map { it.savedItemId }.toSet().size == sources.size) { "관련 저장물은 겹치지 않는다" }
         require(sources.size <= MAX_SOURCES) { "관련 저장물은 ${MAX_SOURCES}개 이하다" }
+        require(unsupported == null || sources.isEmpty()) { "찾지 않고 답했으면 관련 저장물이 없다" }
     }
 
     /** 답변에 쓴 저장물을 먼저 두고, 같은 쪽 안에서는 받은 순서를 지킨다. */
@@ -74,7 +80,13 @@ data class ChatAnswer(val content: String, val sources: List<ChatAnswerSource>) 
         /** 관련 저장물 없음 안내. PRD 4-4 화면 상태에서 정한 문구다. */
         const val NOT_FOUND_CONTENT = "모아둔 정보에서는 찾지 못했어요. 다른 질문으로 다시 찾아볼까요?"
 
-        /** 관련 저장물 없음. LLM 을 부르지 않았거나, 답변에 쓴 저장물이 하나도 없을 때다. */
+        /** 담은 정보의 개수 · 순서를 묻는 질문([asksCountOrOrder])에 LLM 을 부르지 않고 주는 답이다. */
+        const val COUNT_ORDER_CONTENT =
+            "개수를 세거나 순서대로 골라 드리는 건 아직 어려워요. 찾고 싶은 내용을 알려 주시면 찾아볼게요."
+
+        fun countOrderUnsupported() = ChatAnswer(COUNT_ORDER_CONTENT, emptyList(), ChatUnsupportedQuestion.COUNT_ORDER)
+
+        /** 관련 저장물 없음. 기준값을 넘는 저장물이 없어 LLM 을 부르지 않았거나, 답변에 쓴 저장물이 하나도 없을 때다. */
         fun notFound() = ChatAnswer(NOT_FOUND_CONTENT, emptyList())
 
         /**
@@ -93,6 +105,12 @@ data class ChatAnswer(val content: String, val sources: List<ChatAnswerSource>) 
             return ChatAnswer(draft.content, sources)
         }
     }
+}
+
+/** 채팅이 답할 수 없는 질문의 종류. 이름이 지표 이벤트의 속성 값으로 저장된다(docs/metrics.md). */
+enum class ChatUnsupportedQuestion {
+    /** 담은 정보의 개수나 담은 순서를 묻는 질문. */
+    COUNT_ORDER,
 }
 
 /** 답변의 관련 저장물. [cited] 가 거짓이면 찾았지만 답변에 쓰지 않은 것이다. */

@@ -167,11 +167,14 @@ class TokenService(
         )
     }
 
-    /** [store] 는 새 리프레시 토큰의 해시를 받아 저장하고, 저장한 토큰을 돌려준다. */
+    /**
+     * [store] 는 새 리프레시 토큰의 해시를 받아 저장하고, 저장한 토큰을 돌려준다.
+     * 공유 시트용인지는 저장한 토큰으로 정한다. 첫 발급과 재발급이 같은 기준을 써, 재발급한 액세스 토큰에도 표시가 남는다.
+     */
     private fun issueTokens(memberId: Long, now: Instant, store: (hash: String) -> RefreshToken): IssuedTokens {
-        val accessToken = accessTokenIssuer.issue(memberId, now)
         val refreshToken = newRefreshToken()
         val stored = store(hash(refreshToken))
+        val accessToken = accessTokenIssuer.issue(memberId, now, stored.isShareSession)
         return IssuedTokens(accessToken.value, accessToken.expiresAt, refreshToken, stored.expiresAt)
     }
 
