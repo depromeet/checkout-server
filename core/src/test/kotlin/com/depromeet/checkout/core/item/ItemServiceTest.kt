@@ -155,6 +155,51 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `정리가 끝나지 않은 저장물도 보면 현황의 개수와 최근 저장물과 목록에 함께 들어간다`() {
+        val done = put(savedAt = BASE)
+        val unfinished = listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING, ProcessStatus.FAILED)
+            .mapIndexed { i, status -> put(savedAt = BASE.plusSeconds(i + 1L), status = status, category = null) }
+        val expected = (listOf(done) + unfinished).reversed()
+
+        val summary = service.summary(MEMBER, includeUnfinished = true)
+        val page = service.list(
+            MEMBER,
+            ItemFilter.ALL,
+            cursor = null,
+            size = 20,
+            ItemListCondition(includeUnfinished = true),
+        )
+
+        assertEquals(4, summary.totalCount)
+        assertEquals(expected, summary.recent.map { it.itemId })
+        assertEquals(4, page.count)
+        assertEquals(expected, page.items.map { it.itemId })
+    }
+
+    @Test
+    fun `정리가 끝나지 않은 저장물까지 본 목록은 같은 조건으로만 이어 받는다`() {
+        val ids = (0L..2).map { put(savedAt = BASE.plusSeconds(it), status = ProcessStatus.PENDING, category = null) }
+        val first = service.list(
+            MEMBER,
+            ItemFilter.ALL,
+            cursor = null,
+            size = 2,
+            ItemListCondition(includeUnfinished = true),
+        )
+        val cursor = assertNotNull(first.nextCursor).encode()
+
+        val last = service.list(MEMBER, ItemFilter.ALL, cursor, size = 2, ItemListCondition(includeUnfinished = true))
+
+        assertEquals(listOf(ids[0]), last.items.map { it.itemId })
+        listOf(
+            { service.list(MEMBER, ItemFilter.ALL, cursor, size = 2) },
+            { service.importList(MEMBER, ImportFilter.ALL, cursor, size = 2) },
+        ).forEach {
+            assertEquals(CommonError.INVALID_INPUT, assertFailsWith<AppException> { it() }.errorCode)
+        }
+    }
+
+    @Test
     fun `상세는 정리가 끝나지 않은 내 저장물도 준다`() {
         val id = put(status = ProcessStatus.PENDING)
 
@@ -588,6 +633,43 @@ class ItemServiceTest {
     }
 
     @Test
+    fun `상세를 열면 본 횟수가 1 오르고 센 시각이 남는다`() {
+        val id = put()
+
+        service.view(MEMBER, id, EntryPath.COLLECTION.name)
+
+        assertEquals(1 to NOW, viewsOf(id))
+    }
+
+    @Test
+    fun `들어온 곳을 몰라도 상세를 열었으면 센다`() {
+        val id = put()
+
+        service.view(MEMBER, id, "UNKNOWN")
+
+        assertEquals(1 to NOW, viewsOf(id))
+    }
+
+    @Test
+    fun `채팅에서 원문을 바로 열면 본 횟수를 센다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.CHAT.name)
+
+        assertEquals(1 to NOW, viewsOf(id))
+    }
+
+    @Test
+    fun `상세 안에서 원문을 열거나 들어온 곳을 모르는 원문 열기는 세지 않는다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.DETAIL.name)
+        service.open(MEMBER, id, "UNKNOWN")
+
+        assertEquals(0 to null, viewsOf(id))
+    }
+
+    @Test
     fun `없거나 다른 회원의 것이거나 지운 저장물은 원문 열기 북마크 조회 기록 모두 ITEM_NOT_FOUND 다`() {
         val ids = listOf(999L, put(memberId = OTHER_MEMBER), put(savedAt = BASE.plusSeconds(1), deletedAt = BASE))
         val calls = listOf<(Long) -> Unit>(
@@ -595,6 +677,7 @@ class ItemServiceTest {
             { service.bookmark(MEMBER, it) },
             { service.unbookmark(MEMBER, it) },
             { service.view(MEMBER, it, EntryPath.COLLECTION.name) },
+            { service.open(MEMBER, it, EntryPath.CHAT.name) },
         )
 
         ids.forEach { id ->
@@ -605,6 +688,7 @@ class ItemServiceTest {
             }
         }
         assertEquals(emptyList(), events.all())
+        assertEquals(listOf(0, 0), ids.drop(1).map { repository.findById(it)?.viewCount })
     }
 
     @Test
@@ -786,6 +870,8 @@ class ItemServiceTest {
 
     private fun opened(entryPath: EntryPath) =
         BehaviorEvent(BehaviorEventName.ITEM_ORIGINAL_OPENED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)
+
+    private fun viewsOf(id: Long) = repository.findById(id)!!.let { it.viewCount to it.lastViewedAt }
 
     private fun viewed(entryPath: EntryPath) =
         BehaviorEvent(BehaviorEventName.ITEM_VIEWED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)

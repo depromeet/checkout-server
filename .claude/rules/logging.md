@@ -87,7 +87,7 @@ paths:
 | `attempt` | 작업 · 답변의 시도 번호 |
 | `code` | 이 줄의 결과로 기록 · 응답하는 코드 이름. API 는 에러 코드, 처리 작업은 작업 실패 코드(`last_error_code`), 채팅 답변은 `ChatMessageFailCode`. `errorCode=`, `failCode=`로 쓰지 않는다. 원인의 에러 코드는 `cause`에 둔다 |
 | `cause` | 원인 예외의 종류. `AppException`이면 에러 코드 이름, 아니면 예외 클래스의 `simpleName`. `core/common/error`의 `causeName`으로 만든다 |
-| `detail` | `AppException.detail` |
+| `detail` | `AppException.detail`. 링크 수집 누락 줄에서는 누락 사유의 상세(`FetchedLink.missDetail`)이고, 지금은 `POST_UNREADABLE`만 있다 |
 | `miss` | 링크 수집 누락 사유(`FetchMiss` 이름) |
 | `platform` | 저장물 플랫폼(`Platform` 이름) |
 | `stage` | 정리 5분 마감 때 정리가 머물던 단계(`ProcessingStage` 이름) |
@@ -112,6 +112,7 @@ paths:
 | `state`, `failReason` | 다시 정리할 수 있는지의 상태(`ItemRetryState` 이름), 정리 실패 사유(`ItemFailReason` 이름, 정리 실패가 아니면 null). 다시 정리 거절에 쓴다 |
 | `reason`, `missing` | 외부 AI 로 보낼 수 없는 이유(enum 이름), 동의가 남은 필수 약관을 `,`로 이은 것(`SERVICE,PRIVACY`). 없으면 비운다 |
 | `type` | 약관 종류(enum 이름) |
+| `shownVersion` | 동의할 때 화면이 보여 준 약관 버전. 보내지 않았으면 1 |
 | `model` | LLM 모델 이름 |
 | `scope` | 걸린 LLM 사용량 상한이 회원별(`MEMBER`)인지 전체(`GLOBAL`)인지 |
 | `sinceRevokedSeconds`, `graceSeconds` | 폐기된 리프레시 토큰이 폐기 뒤 몇 초 지나 다시 왔는지, 재사용 유예 초 |
@@ -146,15 +147,16 @@ paths:
 | | 작업 큐(SQS)의 응답을 받지 못한 호출 실패. 앱이 멈추면서 끊은 호출은 남기지 않는다 | 네트워크 실패는 WARN, 자격 증명이 없으면 ERROR(스택 없음) | `step`, `cause` |
 | | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
 | | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림) | INFO | `jobId`, `savedItemId` |
-| | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss` |
+| | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss`, `detail` |
 | | 상태 갱신이 0건(차례가 지난 실행) | INFO | `jobId`, `savedItemId`, `attempt` |
 | | 재시도 · 실패로 끝냄 | WARN | `jobId`, `savedItemId`, `attempt`, `code`, `cause`, `detail` |
 | | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `attempt`, `code` |
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
 | | 정리 5분 마감으로 정리 실패로 끝냄(예약 작업, 저장물마다) | WARN | `savedItemId`, `platform`, `stage` |
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
-| 이미지 | 저장물을 지울 때 파일을 지우지 못함. 예약 작업이 다시 지운다 | WARN | `imageId`, `cause`, `detail` |
-| | 저장물을 지울 때 예상하지 못한 예외(`AppException`이 아닌 것). 삭제가 성공이라 API 실패 로그가 없다 | ERROR + 메시지를 뺀 스택 | `imageId` |
+| | 인스타그램 썸네일을 복사하지 못해 썸네일 없이(보이던 썸네일이 있으면 그대로 두고) 정리함. 복사하다 만 파일을 지우지 못한 것도 같다 | WARN. 예상하지 못한 예외면 ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `cause`, `detail` |
+| 이미지 | 저장물을 지울 때 파일을 지우지 못함. 예약 작업이 다시 지운다 | WARN | `imageId`(썸네일이면 `savedItemId`), `cause`, `detail` |
+| | 저장물을 지울 때 예상하지 못한 예외(`AppException`이 아닌 것). 삭제가 성공이라 API 실패 로그가 없다 | ERROR + 메시지를 뺀 스택 | `imageId`(썸네일이면 `savedItemId`) |
 | | 예약 작업도 파일을 지우지 못함. 개인 사진이 남아 사람이 봐야 한다. 한 번 돌 때 한 줄 | ERROR + 메시지를 뺀 스택 | 실패한 `count`, `cause`, `detail` |
 | 채팅 답변 | 답변 실패 | WARN | `chatMessageId`, `attempt`, `code`, `cause`, `detail` |
 | | 결과를 버림(차례가 지난 답변) | INFO | `chatMessageId`, `attempt` |
@@ -169,6 +171,7 @@ paths:
 | | 리프레시 토큰 탈취 감지 | API 실패 한 줄 | `refreshTokenId`, `memberId`, `sinceRevokedSeconds`, `graceSeconds`, 지운 토큰 `count` |
 | | 로그아웃으로 로그인 묶음을 지움. 공유 시트 로그인이 풀린 이유를 DB 로는 알 수 없어서다 | INFO | `memberId`, `count` |
 | | 공유 시트 세션을 다시 발급해 이전 세션을 지움(지운 것이 1건 이상일 때). 이전 세션이 풀린 이유를 DB 로는 알 수 없어서다 | INFO | `memberId`, 지운 토큰 `count` |
+| 약관 동의 | 옛 버전의 약관을 본 동의라 기록하지 않음(이미 지금 버전 이상에 동의한 약관은 남기지 않음). 204 로 답하고 DB 에도 남지 않아 동의 화면이 다시 뜨는 이유를 알 수 없어서다 | INFO | `memberId`, `type`, `shownVersion` |
 | API 공통 | 실패 응답 | 5xx(분류 `ErrorCategory.UPSTREAM_RATE_LIMITED` 제외) ERROR + 스택(직접 만들지 않은 예외는 메시지를 뺀 스택), `AUTH_TOKEN_EXPIRED` 남기지 않음, 그 밖 WARN | `[코드]`, `method`, `path`, 회원을 알면 `memberId`, `detail`(`AppException`이 아니면 `cause`, 요청 검증 실패면 `fields`) |
 | 행동 이벤트 | 기록 실패 | WARN(스택 없음) | `event`, `memberId`, `cause` |
 | | 모르는 들어온 곳(`entryPath`)이라 기록을 건너뜀. 응답이 성공이라 로그가 없으면 웹이 새 값을 먼저 보낸 것을 알 수 없다 | WARN | `event`, `memberId`, `savedItemId`, `entryPath`, `length` |

@@ -48,7 +48,7 @@ anthropic:
 
 gemini:
   model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
-  # LLM 응답 타임아웃(Claude·Gemini 공통). job.visibility-timeout 이 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다.
+  # LLM 응답 타임아웃(Claude·Gemini 공통). 아래 job.visibility-timeout 의 합보다 그 값이 길게 남도록 둔다.
   read-timeout: ${LLM_TIMEOUT:PT60S}
   # 저장물 · 질문 벡터 모델(Gemini 만 쓴다). 바꾸면 저장된 벡터와 비교할 수 없어 다시 만들어야 한다. 차원은 768 로 고정이다.
   embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-2}
@@ -68,7 +68,7 @@ llm:
 link-fetch:
   # 요청에 싣는 봇 이름. `이름/버전` 이고 이름은 영문자·`_`·`-` 만 쓴다.
   user-agent: ${LINK_FETCH_USER_AGENT:TeamOneLinkBot/0.1}
-  # 한 링크에 쓰는 전체 시간. LLM 타임아웃과 합쳐도 job.visibility-timeout 보다 짧게 둔다.
+  # 한 링크에 쓰는 전체 시간. 인스타그램 대표 이미지를 받을 때도 따로 이만큼 쓴다. 아래 job.visibility-timeout 의 합보다 그 값이 길게 남도록 둔다.
   total-timeout: ${LINK_FETCH_TIMEOUT:PT20S}
   # 웹 페이지 연결 풀 크기. 동시에 수집하는 링크 수가 워커 동시성을 넘지 않아 같은 값을 쓴다.
   max-connections: ${WORKER_CONCURRENCY:4}
@@ -82,10 +82,12 @@ job:
     endpoint: ${SQS_ENDPOINT:}
   # DB 시도 횟수 상한. 이 횟수째 실행이 실패하면 FAILED 로 끝낸다.
   max-attempts: ${JOB_MAX_ATTEMPTS:3}
-  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 둔다.
+  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간.
+  # 링크 수집 타임아웃 × 2(인스타그램은 대표 이미지도 받는다) + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + S3 올리기의 합보다 길게 둔다.
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
   # 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. 정리 5분(item.processing-deadline) 안에 시도 3번이 모두 끝나게 둔다.
   # 시도 하나는 최대 약 83초(링크 수집 20초 + LLM 연결 3초 + 응답 60초)라 83초 × 3 + 대기 × 2 가 5분보다 짧아야 한다.
+  # 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다(docs/deployment.md JOB_RETRY_DELAY).
   retry-delay: ${JOB_RETRY_DELAY:PT15S}
   # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}

@@ -200,7 +200,8 @@ class HttpLinkContentFetcherTest {
     @Test
     fun `SNS·쇼핑몰·지도·네이버 뉴스는 요청하지 않는다`() {
         val paths = listOf(
-            "www.instagram.com/p/abc",
+            "www.instagram.com/someone",
+            "www.instagram.com/stories/someone/1",
             "x.com/someone/status/1",
             "twitter.com/someone/status/1",
             "www.pinterest.com/pin/1",
@@ -1443,12 +1444,12 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `넘어간 곳이 요청하지 않는 곳이면 요청하지 않고 넘어간 주소와 요청 안 함 누락을 돌려준다`() {
-        web.enqueue(redirect(localUrl("www.instagram.com/p/abc")))
+        web.enqueue(redirect(localUrl("www.instagram.com/someone")))
 
         val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
 
         assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
-        assertEquals(localUrl("www.instagram.com/p/abc"), result.finalUrl)
+        assertEquals(localUrl("www.instagram.com/someone"), result.finalUrl)
         assertEquals(1, pages.pageRequests)
     }
 
@@ -1463,8 +1464,8 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
-    fun `링크만 남는 인스타그램 · 유튜브 채널은 제목을 주지 않는다`() {
-        for (url in listOf("https://www.instagram.com/p/abc", "https://www.youtube.com/@someone")) {
+    fun `링크만 남는 인스타그램 프로필 · 유튜브 채널은 제목을 주지 않는다`() {
+        for (url in listOf("https://www.instagram.com/someone", "https://www.youtube.com/@someone")) {
             val result = fetcher.fetch(url)
 
             assertEquals(FetchMiss.NOT_REQUESTED, result.miss, url)

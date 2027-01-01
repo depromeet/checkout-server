@@ -111,6 +111,25 @@ class ItemSaveTest {
     }
 
     @Test
+    fun `담은 경로를 남기고 주지 않으면 직접 담기다`() {
+        val direct = service.save(memberId, "https://example.com/a", null)
+        val shared = service.save(memberId, "https://example.com/b", null, SaveRoute.SHARE_SHEET)
+
+        assertEquals(SaveRoute.DIRECT, items.findById(direct.card.itemId)!!.saveRoute)
+        assertEquals(SaveRoute.SHARE_SHEET, items.findById(shared.card.itemId)!!.saveRoute)
+    }
+
+    @Test
+    fun `이미 저장한 링크를 다른 방법으로 다시 담아도 처음 담은 경로 그대로다`() {
+        val first = service.save(memberId, "https://example.com/a", null, SaveRoute.SHARE_SHEET)
+
+        val again = service.save(memberId, "https://example.com/a", null, SaveRoute.DIRECT)
+
+        assertTrue(again.alreadySaved)
+        assertEquals(SaveRoute.SHARE_SHEET, items.findById(first.card.itemId)!!.saveRoute)
+    }
+
+    @Test
     fun `다른 회원이 저장한 링크는 새로 저장한다`() {
         service.save(member(agreed = true), "https://example.com/a", null)
 
@@ -273,7 +292,7 @@ class ItemSaveTest {
             member.newTermsAgreements(
                 TermsType.entries.filter {
                     it.required
-                }.toSet(),
+                }.associateWith { it.currentVersion },
                 NOW,
             )
         } else {

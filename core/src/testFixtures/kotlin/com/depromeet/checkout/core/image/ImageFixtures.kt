@@ -20,12 +20,16 @@ class FakeImageStorage : ImageStorage {
     /** 채우면 올리기 · 지우기가 이 예외로 실패한다. */
     var failure: Exception? = null
 
+    /** 올리는 동안 일어나는 일. 파일이 아직 없을 때 부른다. */
+    var whileUploading: () -> Unit = {}
+
     /** 지우기를 부른 횟수. 실패한 것도 센다. */
     var deleteCalls = 0
         private set
 
     override fun upload(key: ImageKey, image: ImageFile) {
         failure?.let { throw it }
+        whileUploading()
         files[key] = image
     }
 

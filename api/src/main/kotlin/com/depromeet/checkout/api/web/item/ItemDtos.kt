@@ -4,9 +4,12 @@ import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCardPage
 import com.depromeet.checkout.core.item.ItemCardType
+import com.depromeet.checkout.core.item.ItemCategorySummary
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemInsight
+import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -20,7 +23,7 @@ import java.time.Instant
 
 // 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`)의 요청 · 응답 모양과 조회 모델에서 바꾸는 함수.
 
-@Schema(description = "저장물 카드 (ItemCard). 카테고리는 넣지 않는다")
+@Schema(description = "저장물 카드 (ItemCard)")
 data class ItemCardResponse(
     val itemId: Long,
     @Schema(description = "LINK 링크, IMAGE 이미지")
@@ -32,7 +35,7 @@ data class ItemCardResponse(
     val cardType: ItemCardType,
     @Schema(description = "없으면 null")
     val title: String?,
-    @Schema(description = "없으면 null(대체 이미지)")
+    @Schema(description = "없으면 null(대체 이미지). 이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다")
     val thumbnailUrl: String?,
     @Schema(description = "화면에 보이는 이름은 platformName 이다")
     val platform: Platform,
@@ -51,6 +54,22 @@ data class ItemCardResponse(
     @Schema(description = "거짓이면 \"미확인\" 표시")
     val confirmed: Boolean,
     val bookmarked: Boolean,
+    @Schema(
+        description = "없으면 null(정리 전 · 정리 중, 정리가 끝난 미분류, 카테고리가 없는 정리 실패). " +
+            "정리가 끝나기 직전에는 정리 중이어도 값이 있을 수 있어, 정리 중인지는 이 값이 아니라 processStatus 로 본다. " +
+            "자동 분류가 오류로 끝나면(5분을 넘긴 것 포함) 기타다",
+        types = ["object", "null"],
+    )
+    val category: CategoryResponse?,
+    @Schema(description = "PENDING 정리 전, PROCESSING 정리 중, DONE 정리 완료, FAILED 정리 실패")
+    val processStatus: ProcessStatus,
+    @Schema(description = "참이면 카테고리를 자동으로 고르는 중이다. S-3 reclassify 가 IN_PROGRESS 일 때와 같다")
+    val classifying: Boolean,
+    @Schema(
+        description = "참이면 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중이다. 이때 processStatus 는 FAILED 그대로다. " +
+            "S-3 retry 가 IN_PROGRESS 일 때와 같다",
+    )
+    val retrying: Boolean,
 ) {
     companion object {
         fun from(card: ItemCard) = ItemCardResponse(
@@ -66,6 +85,10 @@ data class ItemCardResponse(
             memo = card.memo,
             confirmed = card.confirmed,
             bookmarked = card.bookmarked,
+            category = card.category?.let(CategoryResponse::from),
+            processStatus = card.processStatus,
+            classifying = card.classifying,
+            retrying = card.retrying,
         )
     }
 }
@@ -77,6 +100,13 @@ data class ItemSummaryResponse(
     val bookmarked: ItemCountResponse,
     @Schema(description = "최근 저장한 정보. 최근 저장순 최대 4개, 기간 조건 없음")
     val recent: List<ItemCardResponse>,
+    @Schema(description = "S-8 의 모든 카테고리. 순서도 S-8 과 같고 0개인 것도 준다")
+    val categories: List<ItemCategorySummaryResponse>,
+    @Schema(
+        description = "정리 중인 저장물 수. 카드의 processStatus 가 PENDING · PROCESSING 이거나 classifying · retrying 이 참인 것이다. " +
+            "여러 개에 해당해도 한 번만 세고, includeUnfinished 와 상관없이 같다",
+    )
+    val inProgressCount: Long,
 ) {
     companion object {
         fun from(summary: ItemCollectionSummary) = ItemSummaryResponse(
@@ -88,6 +118,63 @@ data class ItemSummaryResponse(
             total = ItemCountResponse(summary.totalCount),
             bookmarked = ItemCountResponse(summary.bookmarkedCount),
             recent = summary.recent.map(ItemCardResponse::from),
+            categories = summary.categories.map(ItemCategorySummaryResponse::from),
+            inProgressCount = summary.inProgressCount,
+        )
+    }
+}
+
+data class ItemInsightResponse(
+    @Schema(description = "최근 30일 동안 3개 이상 담은 카테고리가 없으면 null", types = ["object", "null"])
+    val insight: InsightResponse?,
+) {
+    companion object {
+        fun from(insight: ItemInsight?) = ItemInsightResponse(insight?.let(InsightResponse::from))
+    }
+}
+
+data class InsightResponse(
+    @Schema(description = "가장 많이 담은 카테고리. 기타는 나오지 않는다")
+    val category: CategoryResponse,
+    @Schema(description = "이 카테고리에 최근 30일 동안 담은 개수")
+    val count: Long,
+    @Schema(
+        description = "count 에 센 저장물 중 썸네일이 있는 것을 최근 저장순으로 최대 3개. 없으면 []. " +
+            "이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다",
+    )
+    val thumbnailUrls: List<String>,
+) {
+    companion object {
+        fun from(insight: ItemInsight) = InsightResponse(
+            category = CategoryResponse.from(insight.category),
+            count = insight.count,
+            thumbnailUrls = insight.thumbnailUrls,
+        )
+    }
+}
+
+data class ItemCategorySummaryResponse(
+    val code: Category,
+    @Schema(description = "화면에 보여 줄 이름", example = "맛집·장소")
+    val name: String,
+    @Schema(
+        description = "이 카테고리의 저장물 수. processStatus 가 PENDING · PROCESSING 인 저장물은 세지 않는다. " +
+            "카테고리가 있는 정리 실패는 세고, classifying · retrying 이 참인 동안에도 센다(inProgressCount 와 겹칠 수 있다). " +
+            "카테고리가 없는 저장물은 어느 카테고리에도 세지 않는다",
+    )
+    val count: Long,
+    @Schema(
+        description = "썸네일이 있는 가장 최근 저장물의 썸네일. 그런 저장물이 없으면 null(대체 그래픽)",
+        types = ["string", "null"],
+    )
+    val thumbnailUrl: String?,
+) {
+    companion object {
+        fun from(summary: ItemCategorySummary) = ItemCategorySummaryResponse(
+            code = summary.category,
+            name = summary.category.displayName,
+            count = summary.count,
+            thumbnailUrl = summary.thumbnailUrl,
         )
     }
 }
@@ -97,7 +184,7 @@ data class ItemUnconfirmedSummaryResponse(
     @Schema(description = "미확인 저장물 중 가장 최근에 저장한 시각. 미확인이 없으면 null")
     val lastSavedAt: Instant?,
     @Schema(
-        description = "미확인 저장물 중 이미지이거나 썸네일 주소가 있는 가장 최근 저장물의 썸네일. " +
+        description = "미확인 저장물 중 이미지이거나 썸네일이 있는 가장 최근 저장물의 썸네일. " +
             "그런 저장물이 없으면(미확인 0개 포함) null(대체 그래픽)",
         types = ["string", "null"],
     )
@@ -106,11 +193,30 @@ data class ItemUnconfirmedSummaryResponse(
 
 data class ItemCountResponse(val count: Long)
 
+@Schema(description = "목록의 탭과 \"미확인만 보기\"가 쓰는 개수. includeUnfinished 를 따른다")
+data class ItemListCountsResponse(
+    @Schema(description = "filter 와 category 를 만족하는 링크 수. itemType 과 confirmed 는 보지 않는다", example = "36")
+    val link: Long,
+    @Schema(description = "filter 와 category 를 만족하는 이미지 수. itemType 과 confirmed 는 보지 않는다", example = "12")
+    val image: Long,
+    @Schema(description = "filter 와 category 와 itemType 을 만족하는 미확인 수. confirmed 는 보지 않는다", example = "5")
+    val unconfirmed: Long,
+) {
+    companion object {
+        fun from(counts: ItemListCounts) = ItemListCountsResponse(counts.link, counts.image, counts.unconfirmed)
+    }
+}
+
 data class ItemCardPageResponse(
     @Schema(
-        description = "이 필터의 전체 개수. 첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다",
+        description = "고른 조건을 모두 만족하는 전체 개수. 첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다",
     )
     val count: Long?,
+    @Schema(
+        description = "첫 페이지(cursor 없이 부름)에만 주고, 이어 받는 페이지는 null 이다",
+        types = ["object", "null"],
+    )
+    val counts: ItemListCountsResponse?,
     @Schema(description = "최근 저장순")
     val items: List<ItemCardResponse>,
     @Schema(description = "다음 페이지 커서. null 이면 끝이다. 웹은 해석하지 않고 그대로 돌려보낸다")
@@ -119,6 +225,7 @@ data class ItemCardPageResponse(
     companion object {
         fun from(page: ItemCardPage) = ItemCardPageResponse(
             count = page.count,
+            counts = page.counts?.let(ItemListCountsResponse::from),
             items = page.items.map(ItemCardResponse::from),
             nextCursor = page.nextCursor?.encode(),
         )
@@ -141,6 +248,9 @@ data class ItemDetailResponse(
     @Schema(description = "LINK 링크, IMAGE 이미지")
     val itemType: ItemType,
     val title: String?,
+    @Schema(description = "정리할 때 AI 가 만든 요약. 없으면 null(원문 내용을 읽지 못한 저장물 등)")
+    val summary: String?,
+    @Schema(description = "없으면 null(대체 이미지). 이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다")
     val thumbnailUrl: String?,
     val platform: Platform,
     @Schema(description = PLATFORM_NAME_DESCRIPTION)
@@ -170,8 +280,8 @@ data class ItemDetailResponse(
     )
     val retry: ItemRetryState,
     @Schema(
-        description = "참이면 \"링크만 담아둔 정보예요.\". 정리가 끝났고 원문을 요청하지 않아 링크만 남은 저장물이다" +
-            "(지원하지 않는 링크, 유튜브 채널 · 재생목록, 인스타그램). 지원하지 않는 링크는 사이트 이름이 제목이라 B 카드다. " +
+        description = "참이면 \"링크만 담아둔 정보예요.\". 정리가 끝났고 원문을 읽지 않았거나 읽지 못해 링크만 남은 저장물이다" +
+            "(지원하지 않는 링크, 유튜브 채널 · 재생목록, 인스타그램 프로필 · 스토리, 읽지 못했거나 글이 없는 인스타그램 게시물). 지원하지 않는 링크는 사이트 이름이 제목이라 B 카드다. " +
             "메모가 있어도 참이다. 정리 실패 저장물은 거짓이다",
     )
     val linkOnly: Boolean,
@@ -192,6 +302,7 @@ data class ItemDetailResponse(
             itemId = detail.itemId,
             itemType = detail.itemType,
             title = detail.title,
+            summary = detail.summary,
             thumbnailUrl = detail.thumbnailUrl,
             platform = detail.platform,
             platformName = detail.platformName,
@@ -284,6 +395,10 @@ data class ItemViewRequest(
     @Schema(description = "이미지를 연 답변의 메시지 id. entryPath 가 CHAT 일 때 보낸다. 없거나 null 이어도 된다")
     val messageId: Long? = null,
 )
+
+/** 현황(S-1)과 목록(S-2)이 같이 쓰는 includeUnfinished 설명. */
+internal const val INCLUDE_UNFINISHED_DESCRIPTION =
+    "참이면 정리가 끝나지 않은(정리 전 · 정리 중 · 카테고리 없는 정리 실패) 저장물도 함께 준다. 기본은 거짓이다"
 
 /** 정리 상태 카드, 저장물 카드, 상세가 같이 쓰는 platformName 설명. */
 internal const val PLATFORM_NAME_DESCRIPTION =
