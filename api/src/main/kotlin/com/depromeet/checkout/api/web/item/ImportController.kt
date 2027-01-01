@@ -2,8 +2,10 @@ package com.depromeet.checkout.api.web.item
 
 import com.depromeet.checkout.api.web.common.ApiResponse
 import com.depromeet.checkout.api.web.common.CurrentMemberId
+import com.depromeet.checkout.api.web.common.FromShareSheet
 import com.depromeet.checkout.core.item.ImportFilter
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.SaveRoute
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.responses.ApiResponses
@@ -42,9 +44,11 @@ class ImportController(private val itemService: ItemService) {
     @PostMapping("/items")
     fun save(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Parameter(hidden = true) @FromShareSheet fromShareSheet: Boolean,
         @RequestBody request: ItemSaveRequest,
     ): ResponseEntity<ApiResponse<ItemSaveResponse>> {
-        val result = itemService.save(memberId, request.url, request.memo)
+        val saveRoute = if (fromShareSheet) SaveRoute.SHARE_SHEET else SaveRoute.DIRECT
+        val result = itemService.save(memberId, request.url, request.memo, saveRoute)
         val status = if (result.alreadySaved) HttpStatus.OK else HttpStatus.CREATED
         return ResponseEntity.status(status).body(ApiResponse(ItemSaveResponse.from(result)))
     }

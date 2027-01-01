@@ -141,7 +141,8 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     @Query(
         """
         select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE' and j.reason <> 'MEMO_CLASSIFY'
+        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE'
+          and j.reason not in ('MEMO_CLASSIFY', 'MEMO_WRITTEN')
         group by j.savedItemId
         """,
     )
@@ -162,14 +163,14 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         value = """
             select c.saved_item_id from (
                 select j.saved_item_id,
-                    case when j.job_type = 'EMBED' and j.reason in ('INITIAL', 'RETRY') then coalesce(
+                    case when j.job_type = 'EMBED' and j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') then coalesce(
                         (select max(a.created_at) from processing_job a
                          where a.saved_item_id = j.saved_item_id and a.job_type = 'ANALYZE'),
                         j.created_at
                     ) else j.created_at end as requested_at
                 from processing_job j
                 where j.status in ('PENDING', 'QUEUED', 'RUNNING')
-                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY'))
+                  and (j.job_type = 'EMBED' or j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY'))
             ) c
             where c.requested_at <= :requestedUntil
             group by c.saved_item_id
@@ -211,7 +212,8 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     @Query(
         """
         select j from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE' and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY')
+        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE'
+          and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY', 'MEMO_WRITTEN')
           and j.status in ('PENDING', 'QUEUED', 'RUNNING')
         """,
     )
@@ -229,7 +231,8 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
               and (
                 j.status in ('PENDING', 'QUEUED', 'RUNNING')
                 or (
-                  j.status = 'FAILED' and j.job_type = 'ANALYZE' and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY')
+                  j.status = 'FAILED' and j.job_type = 'ANALYZE'
+                  and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY', 'MEMO_WRITTEN')
                   and not exists (
                     select 1 from processing_job later
                     where later.saved_item_id = j.saved_item_id and later.job_type = 'ANALYZE' and later.id > j.id
@@ -282,7 +285,7 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         """
         select j.savedItemId as savedItemId, max(j.completedAt) as completedAt from ProcessingJobJpaEntity j
         where j.savedItemId in :savedItemIds and j.status = 'FAILED' and j.lastErrorCode = :errorCode
-          and not (j.jobType = 'ANALYZE' and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY'))
+          and not (j.jobType = 'ANALYZE' and j.reason in ('CATEGORY_CHANGED', 'MEMO_CLASSIFY', 'MEMO_WRITTEN'))
         group by j.savedItemId
         """,
     )
