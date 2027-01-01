@@ -601,6 +601,56 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `정리 실패로 끝내면 카테고리가 없는 저장물을 AI 가 고른 기타로 두고 version 을 올린다`() {
+        val id = savedItemRepository.insert(newItem(memo = "메모")).id
+
+        val updated = savedItemRepository.failProcessing(id, ItemFailReason.DAILY_LIMIT, NOW.plusSeconds(1))
+
+        assertEquals(1, updated)
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(ProcessStatus.FAILED to ItemFailReason.DAILY_LIMIT, item.processStatus to item.failCode)
+        assertEquals(Category.ETC to CategorySource.AI, item.category to item.categorySource)
+        assertEquals("메모", item.memo)
+        assertEquals(1, item.version)
+        assertEquals(NOW.plusSeconds(1), item.updatedAt)
+    }
+
+    @Test
+    fun `정리 실패로 끝내도 이미 있는 카테고리와 version 은 그대로다`() {
+        val found = savedItemRepository.insert(newItem(hash = "1".repeat(64))).id
+        savedItemRepository.saveAnalysisResult(found, 0, analysisResult(), NOW)
+        val chosen = savedItemRepository.insert(newItem(hash = "2".repeat(64))).id
+        savedItemRepository.updateProcessStatus(chosen, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+        savedItemRepository.changeCategory(chosen, Category.SHOPPING, NOW)
+
+        listOf(found, chosen).forEach { savedItemRepository.failProcessing(it, ItemFailReason.DAILY_LIMIT, NOW) }
+
+        val items = listOf(found, chosen).map { savedItemRepository.findById(it)!! }
+        assertEquals(
+            List(2) { ProcessStatus.FAILED to ItemFailReason.DAILY_LIMIT },
+            items.map {
+                it.processStatus to
+                    it.failCode
+            },
+        )
+        assertEquals(
+            listOf(Category.PLACE to CategorySource.AI, Category.SHOPPING to CategorySource.USER),
+            items.map { it.category to it.categorySource },
+        )
+        assertEquals(mapOf("place_name" to "성수 카페"), items.first().categoryData)
+        assertEquals(listOf(1L, 1L), items.map { it.version })
+    }
+
+    @Test
+    fun `지운 저장물은 정리 실패로 끝내지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.delete(id, NOW)
+
+        assertEquals(0, savedItemRepository.failProcessing(id, ItemFailReason.TEMPORARY, NOW))
+        assertNull(savedItemRepository.findById(id)?.category)
+    }
+
+    @Test
     fun `자동 분류 오류면 미분류 저장물을 AI 가 고른 기타로 두고 version 을 올린다`() {
         val id = savedItemRepository.insert(newItem()).id
         savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.ACCESS_DENIED, NOW)

@@ -29,6 +29,7 @@ import java.time.Clock
  * 요약도 메모도 없으면 만들지 않는다. 만드는 동안 요약 · 메모가 바뀌었으면 저장하지 않는다. 결과를 저장할 때 요약도 메모도 없는 저장물이면 예전 벡터(지운 메모로 만든 것)를 지운다.
  *
  * 정리 중인 저장물은 벡터를 저장하는 트랜잭션에서 정리 완료로 바꾸고, 벡터를 끝내 만들지 못하면 정리 실패로 바꾼다([embedFinishesProcessing]).
+ * 정리 실패로 끝날 때 메모로 분류할 저장물이면([SavedItem.classifiesMemoOnFailure]) 메모 자동 분류를 시작한다.
  * 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다. 정리 중이 아닌 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.isAiTransferAllowed])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
@@ -86,6 +87,11 @@ class EmbedJobHandler(
                 if (retryOverDeadline(job, current)) {
                     // 마감 예약 작업보다 먼저 끝났다. 진행 중인 작업이 없어지면 예약 작업이 다시 보지 않아 여기서 일시적 오류로 끝낸다.
                     itemRepository.failByDeadline(item.id, now)
+                    // 메모가 든 벡터는 위에서 저장했으므로 메모 벡터 작업 없이 메모 자동 분류만 이어서 한다.
+                    if (current.classifiesMemoOnFailure()) {
+                        val classify = ProcessingJob.create(item.id, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, now)
+                        return@JobResult jobRepository.create(classify)?.id
+                    }
                 } else {
                     itemRepository.updateProcessStatus(item.id, ProcessStatus.DONE, null, now)
                 }
@@ -94,7 +100,10 @@ class EmbedJobHandler(
         }
     }
 
-    /** 정리를 마무리할 벡터 작업이 끝내 실패하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
+    /**
+     * 정리를 마무리할 벡터 작업이 끝내 실패하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. 정리 작업의 실패와 같이
+     * 메모 자동 분류를 시작한다([failAndClassifyMemo]).
+     */
     override fun onFailed(job: ProcessingJob, failure: JobFailure): List<Long> {
         if (failure.errorCode == ItemJobError.ITEM_DELETED.name ||
             failure.errorCode == ItemJobError.RETRY_WITHDRAWN.name
@@ -109,15 +118,15 @@ class EmbedJobHandler(
         } else {
             ItemFailReason.TEMPORARY
         }
-        itemRepository.updateProcessStatus(item.id!!, ProcessStatus.FAILED, reason, clock.instant())
-        return emptyList()
+        return failAndClassifyMemo(job, reason, itemRepository, jobRepository, clock.instant(), log)
     }
 
     /**
      * 정리 실패 저장물의 다시 정리가 5분 마감을 넘겼는가. 요청 시각은 정리 상태 카드의 `requestedAt` 과 같다. 마감 예약 작업이 쓰는
      * `RetryProgress.requestedAt` 은 벡터 작업이 진행 중이어야 값이 있는데, 여기서는 이 작업이 이미 끝난 상태라 쓰지 못한다. 요청부터 동의를 유지했는지는
      * [keptRetryConsent] 가 먼저 보므로 멈춘 동안은 없다. 메모 변경 · 재분류의 벡터 작업은 마감 전에 만들어진 것(다시 정리를 넘겨받은 것)만
-     * 마감을 따른다. 마감 뒤에 메모를 고쳐 만든 벡터 작업은 새 요청이라, 다시 정리의 벡터가 실패한 저장물을 정리 완료로 되살린다.
+     * 마감을 따른다. 마감 뒤에 메모를 고쳐 만든 벡터 작업은 새 요청이라, 다시 정리의 벡터가 실패한 저장물을 정리 완료로 되살린다
+     * (메모 자동 분류가 시작되지 않았을 때만이다, [embedFinishesProcessing]).
      */
     private fun retryOverDeadline(job: ProcessingJob, item: SavedItem): Boolean {
         if (item.processStatus != ProcessStatus.FAILED) return false
