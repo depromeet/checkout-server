@@ -66,6 +66,7 @@ data class ChatAnswer(
         require(content.isNotBlank()) { "답변 글은 비어 있을 수 없다" }
         require(sources.map { it.savedItemId }.toSet().size == sources.size) { "관련 저장물은 겹치지 않는다" }
         require(sources.size <= MAX_SOURCES) { "관련 저장물은 ${MAX_SOURCES}개 이하다" }
+        require(unsupported == null || sources.isEmpty()) { "찾지 않고 답했으면 관련 저장물이 없다" }
     }
 
     /** 답변에 쓴 저장물을 먼저 두고, 같은 쪽 안에서는 받은 순서를 지킨다. */
