@@ -43,11 +43,15 @@ data class ImportBatchRequest(
     val imageIds: List<String?>?,
     val source: ImportSource?,
 ) {
-    /** 형식을 확인하고 요청 번호를 준다. 이미지는 아직 받지 않는다. */
-    fun checkedRequestId(linkMax: Int): UUID {
+    /** 형식을 확인하고 요청 번호를 준다. 개수는 종류마다 [settings] 의 한도까지다. */
+    fun checkedRequestId(settings: ItemLimitSettings): UUID {
         val id = requestId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: throw invalid("requestId")
-        if (itemType != ItemType.LINK || imageIds != null) throw invalid("type=$itemType")
-        if (urls == null || urls.size !in 1..linkMax) throw invalid("links=${urls?.size}")
+        val valid = when (itemType) {
+            ItemType.LINK -> imageIds == null && urls.orEmpty().size in 1..settings.linkWeekly
+            ItemType.IMAGE -> urls == null && imageIds.orEmpty().size in 1..settings.imageBatch
+            null -> false
+        }
+        if (!valid) throw invalid("type=$itemType, links=${urls?.size}, imageIds=${imageIds?.size}")
         return id
     }
 
@@ -85,5 +89,12 @@ data class ImportBatchSaveResult(
     val limit: ItemDailyLimit,
 )
 
-/** [ItemWriteService.saveBatch] 의 결과. [used] 는 이번 주에 담은 링크 수다. */
-data class ImportBatchOutcome(val batch: ImportBatch?, val created: Boolean, val duplicateCount: Int, val used: Int)
+/** [ItemWriteService.saveBatch] 의 결과. [used] 는 [countedAt] 이 든 주에 담은 [itemType] 의 수다. */
+data class ImportBatchOutcome(
+    val batch: ImportBatch?,
+    val created: Boolean,
+    val duplicateCount: Int,
+    val itemType: ItemType,
+    val used: Int,
+    val countedAt: Instant,
+)

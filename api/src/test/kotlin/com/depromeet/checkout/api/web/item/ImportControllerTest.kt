@@ -173,6 +173,7 @@ class ImportControllerTest {
                 saveImage = ItemDailyLimit(2, 50, NEXT_MONDAY),
                 retry = ItemDailyLimit(0, 5, RESET_AT),
                 reclassify = ItemDailyLimit(0, 5, RESET_AT),
+                imageBatchMax = 20,
             ),
         )
 
@@ -186,6 +187,7 @@ class ImportControllerTest {
             .andExpect(jsonPath("$.data.saveByType.link.resetAt").value("2026-12-13T15:00:00Z"))
             .andExpect(jsonPath("$.data.saveByType.image.used").value(2))
             .andExpect(jsonPath("$.data.saveByType.image.limit").value(50))
+            .andExpect(jsonPath("$.data.imageBatchMax").value(20))
             .andExpect(jsonPath("$.data.saveByType.image.resetAt").value("2026-12-13T15:00:00Z"))
             .andExpect(jsonPath("$.data.retry.used").value(0))
             .andExpect(jsonPath("$.data.retry.limit").value(5))

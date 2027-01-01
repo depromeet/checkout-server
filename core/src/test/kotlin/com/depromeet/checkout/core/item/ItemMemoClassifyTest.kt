@@ -26,7 +26,8 @@ class ItemMemoClassifyTest {
     private val members = FakeMemberRepository()
     private val jobs = FakeProcessingJobRepository { items.findById(it)?.memberId }
     private val queue = FakeJobQueue()
-    private val settings = ItemLimitSettings(linkWeekly = 20, retryDaily = 5, reclassifyDaily = 1, imageWeekly = 50)
+    private val settings =
+        ItemLimitSettings(linkWeekly = 20, retryDaily = 5, reclassifyDaily = 1, imageWeekly = 50, imageBatch = 20)
     private val service = itemService(items, members, jobs, queue, settings, clock = clock)
     private val writeService =
         ItemWriteService(

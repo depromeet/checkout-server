@@ -74,15 +74,17 @@ class ItemService(
         )
     }
 
-    /** I-7 링크를 한 번에 담는다([ItemWriteService.saveBatch]). 정리 작업은 차례가 되면 예약 작업이 발행한다. */
+    /** I-7 링크나 이미지를 한 번에 담는다([ItemWriteService.saveBatch]). 정리 작업은 차례가 되면 예약 작업이 발행한다. */
     fun saveBatch(memberId: Long, request: ImportBatchRequest): ImportBatchSaveResult {
-        val now = clock.instant()
-        val outcome = writeService.saveBatch(memberId, request, now)
+        val outcome = writeService.saveBatch(memberId, request, clock)
         return ImportBatchSaveResult(
-            batch = outcome.batch?.let { batchProgress(it, now) },
+            batch = outcome.batch?.let { batchProgress(it, outcome.countedAt) },
             created = outcome.created,
             duplicateCount = outcome.duplicateCount,
-            limit = linkLimit(outcome.used, now),
+            limit = when (outcome.itemType) {
+                ItemType.LINK -> linkLimit(outcome.used, outcome.countedAt)
+                ItemType.IMAGE -> imageLimit(outcome.used, outcome.countedAt)
+            },
         )
     }
 
@@ -175,7 +177,7 @@ class ItemService(
     /** I-11 올린 이미지 한 장을 메모와 함께 담는다. [imageId] 가 우리가 준 모양이 아니면 없는 이미지다. */
     fun saveImage(memberId: Long, imageId: String?, memo: String?): ImageSaveResult {
         val now = clock.instant()
-        val id = imageId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        val id = ItemImage.parseId(imageId)
         val outcome = writeService.saveImage(memberId, id, memo, now)
         outcome.jobId?.let { publish(it, savedItemId = checkNotNull(outcome.item.id)) }
         val card = withImageUrls(listOf(ItemCard.of(outcome.item))).singleOrNull()
@@ -291,6 +293,7 @@ class ItemService(
             saveImage = imageLimit(writeService.imagesSavedThisWeek(memberId, now), now),
             retry = ItemDailyLimit(retriedToday(memberId, now), limitSettings.retryDaily, resetAt),
             reclassify = ItemDailyLimit(reclassifiedToday(memberId, now), limitSettings.reclassifyDaily, resetAt),
+            imageBatchMax = limitSettings.imageBatch,
         )
     }
 
@@ -303,7 +306,7 @@ class ItemService(
     /**
      * 저장물을 정리(ANALYZE) 작업에 넣고, 작업이 커밋된 뒤 발행한다. 만든 작업 ID 를 돌려준다.
      * 같은 저장물에 진행 중인 정리 작업이 있으면 만들지도 발행하지도 않고 null 이다.
-     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY)는 작업이 시작될 때 정리 중이 된다(`AnalyzeJobHandler`).
+     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY · AUTO_RETRY)는 작업이 시작될 때 정리 중이 된다(`AnalyzeJobHandler`).
      *
      * 검사(약관 동의, 한도, 저장물 상태)는 부르는 쪽이 먼저 한다. 발행이 있어 트랜잭션 밖에서 부른다.
      * 트랜잭션 안에서 부르면 커밋 전에 발행돼 워커가 작업을 찾지 못하고, 재발행 예약 작업이 보낼 때까지 늦어진다.
@@ -357,11 +360,11 @@ class ItemService(
 
     /** S-14 모두 다시 정리([ItemWriteService.retryAll]). 정리 작업은 차례가 되면 예약 작업이 발행한다. */
     fun retryAll(memberId: Long): ItemRetryAllResult {
-        val now = clock.instant()
-        val outcome = writeService.retryAll(memberId, now)
+        val outcome = writeService.retryAll(memberId, clock)
         return ItemRetryAllResult(
             acceptedCount = outcome.acceptedCount,
-            retryLimit = ItemDailyLimit(outcome.used, limitSettings.retryDaily, KoreanDay.nextStart(now)),
+            retryLimit =
+            ItemDailyLimit(outcome.used, limitSettings.retryDaily, KoreanDay.nextStart(outcome.countedAt)),
         )
     }
 
@@ -815,7 +818,7 @@ class ItemService(
     private fun importCards(items: List<SavedItem>): List<ImportCard> {
         val now = clock.instant()
         val ids = items.mapNotNull { it.id }
-        // 재분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 요청하고 5분이 지난 재분류는 재분류 중이 아니다([ReclassifyProgress]).
+        // 재분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 시간을 넘긴 자동 분류는 재분류 중이 아니다([ReclassifyProgress]).
         val activeReclassify = jobRepository.findActiveReclassify(ids).associateBy { it.savedItemId }
         val member = items.firstOrNull()?.let { memberRepository.findById(it.memberId) }
         val reclassifying = items
@@ -859,9 +862,9 @@ class ItemService(
     }
 
     /**
-     * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리를 요청하고 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
-     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 요청한 진행 중인 정리 · 벡터
-     * 작업이 있는 저장물이다. 저장물마다 따로 커밋하고, 정리 실패 직후 메모 자동 분류 작업을 만들었으면 커밋 뒤 발행한다. 끝낸 저장물 수를 돌려준다.
+     * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리의 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
+     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 시작했거나 시작하지 못한 정리 ·
+     * 벡터 작업이 있는 저장물이다. 저장물마다 따로 커밋하고, 정리 실패 직후 메모 자동 분류 작업을 만들었으면 커밋 뒤 발행한다. 끝낸 저장물 수를 돌려준다.
      *
      * 끝낸 저장물은 다른 실패와 나눠 셀 수 있게 따로 로그를 남긴다. 사용자가 저장한 내용(주소 · 메모)은 남기지 않는다.
      */

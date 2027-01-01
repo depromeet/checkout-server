@@ -152,9 +152,10 @@ class ImportController(private val itemService: ItemService) {
         description =
         "모두 담거나 하나도 담지 않는다. 이미 담은 것과 요청 안에서 겹치는 것은 빼고 담는다. 정리는 50개씩 나눠 차례로 하고, 하나씩 담은 링크를 먼저 정리한다. " +
             "한 번에 담은 것이 일시적 오류로 실패하면 30분 뒤에 한 번 더 정리한다(그동안 PENDING, 다시 정리 한도에 세지 않는다). " +
-            "판정 순서: 동의 철회(403) → 형식(400) → 같은 requestId(200) → 링크(400) → 모두 겹침(200, batch null) → " +
+            "판정 순서: 동의 철회(403) → 형식(400) → 같은 requestId(200) → 링크 · 이미지(400) → 모두 겹침(200, batch null) → " +
             "앞서 담은 것을 정리하는 중(409) → 일주일 한도(429) → 저장(201). " +
-            "403 AUTH_TERMS_AGREEMENT_REQUIRED, 400 INVALID_INPUT · ITEM_INVALID_URL · ITEM_URL_TOO_LONG, " +
+            "403 AUTH_TERMS_AGREEMENT_REQUIRED, 400 INVALID_INPUT · ITEM_INVALID_URL · ITEM_URL_TOO_LONG · " +
+            "ITEM_IMAGE_NOT_FOUND(없음 · 다른 회원 것 · 24시간 지남 · 담은 뒤 지움), " +
             "409 ITEM_BATCH_IN_PROGRESS, 429 ITEM_SAVE_LIMIT_EXCEEDED.",
     )
     @ApiResponses(

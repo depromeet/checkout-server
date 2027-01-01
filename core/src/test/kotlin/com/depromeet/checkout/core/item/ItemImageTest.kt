@@ -43,7 +43,8 @@ class ItemImageTest {
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
     private val images = FakeImageStorage()
-    private val settings = ItemLimitSettings(linkWeekly = 1, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 2)
+    private val settings =
+        ItemLimitSettings(linkWeekly = 1, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 2, imageBatch = 20)
     private val events = FakeBehaviorEventRepository()
     private val service = itemService(
         items,

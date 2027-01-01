@@ -58,7 +58,7 @@ class ItemRecoveryStorageTest : StorageTest() {
                 savedItemRepository,
                 batchRepository,
                 jobRepository,
-                ItemLimitSettings(10, retryDaily = 10, reclassifyDaily = 10, imageWeekly = 10),
+                ItemLimitSettings(10, retryDaily = 10, reclassifyDaily = 10, imageWeekly = 10, imageBatch = 20),
                 ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
                 MemberAccountService(memberRepository),
             ),

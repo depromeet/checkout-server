@@ -482,6 +482,18 @@ class JpaSavedItemRepository(
 
     override fun findImage(id: UUID): ItemImage? = imageJpaRepository.findById(id).orElse(null)?.toDomain()
 
+    override fun findImages(ids: Set<UUID>): List<ItemImage> = imageJpaRepository.findAllById(ids).map { it.toDomain() }
+
+    override fun findUsedImageIds(imageIds: Set<UUID>): Set<UUID> =
+        if (imageIds.isEmpty()) emptySet() else savedItemJpaRepository.findUsedImageIds(imageIds).toSet()
+
+    override fun findActiveImageHashes(memberId: Long, contentHashes: Set<String>): Set<String> =
+        if (contentHashes.isEmpty()) {
+            emptySet()
+        } else {
+            savedItemJpaRepository.findActiveImageHashes(memberId, contentHashes).toSet()
+        }
+
     override fun findImageKeys(ids: Collection<UUID>): Map<UUID, ImageKey> {
         if (ids.isEmpty()) return emptyMap()
         return imageJpaRepository.findAllById(ids).associate { it.id to ImageKey(it.imageKey) }

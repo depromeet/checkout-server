@@ -21,11 +21,15 @@ import java.time.Duration
 @EnableConfigurationProperties(ItemLimitProperties::class, ItemSearchProperties::class)
 class ItemConfig {
     @Bean
-    fun itemLimitSettings(properties: ItemLimitProperties): ItemLimitSettings = ItemLimitSettings(
+    fun itemLimitSettings(
+        properties: ItemLimitProperties,
+        @Value("\${item.image.enabled}") imageEnabled: Boolean,
+    ): ItemLimitSettings = ItemLimitSettings(
         linkWeekly = properties.linkWeekly,
         retryDaily = properties.retryDaily,
         reclassifyDaily = properties.reclassifyDaily,
         imageWeekly = properties.imageWeekly,
+        imageBatch = if (imageEnabled) properties.imageBatch else 0,
     )
 
     @Bean
@@ -55,6 +59,8 @@ data class ItemLimitProperties(
     val reclassifyDaily: Int,
     /** 일주일(한국 시간 월요일 00:00 기준)에 담을 수 있는 이미지 수. 지운 저장물도 센다. */
     val imageWeekly: Int,
+    /** 한 번에 담을 수 있는 이미지 수. */
+    val imageBatch: Int,
 )
 
 @ConfigurationProperties("item.search")

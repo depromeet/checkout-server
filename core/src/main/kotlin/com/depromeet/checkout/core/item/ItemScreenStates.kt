@@ -57,7 +57,7 @@ fun isLinkOnly(processStatus: ProcessStatus, collectLevel: CollectLevel): Boolea
 
 /** 정리 실패 원인 (PRD 4-1 정리 실패). `saved_item.fail_code` 에 이 이름을 저장한다. */
 enum class ItemFailReason {
-    /** 일시적 오류. 저장하고 5분이 지나도 끝나지 않은 것도 들어간다. */
+    /** 일시적 오류. 마감([ProcessingDeadline])이 지나도 끝나지 않은 것도 들어간다. */
     TEMPORARY,
 
     /** 원문 접근 제한. 비공개 · 없는 페이지. 다시 정리할 수 없다. */
@@ -116,7 +116,7 @@ enum class LastReclassifyResult {
     /** 자동 분류가 끝났는데 카테고리가 없음. 카테고리를 정하지 못하면 기타로 두므로 옛 앱이 카테고리 없이 남긴 저장물에만 나온다 */
     NOT_FOUND,
 
-    /** 재분류 작업이 실패했거나 요청하고 5분 안에 끝나지 않음 */
+    /** 자동 분류 작업이 실패했거나 시간([ReclassifyTimeLimit.endsAt]) 안에 끝나지 않음 */
     ERROR,
 }
 

@@ -264,11 +264,20 @@ interface SavedItemRepository {
 
     fun findImage(id: UUID): ItemImage?
 
+    /** 없는 이미지는 빠진다. 순서는 정하지 않는다. */
+    fun findImages(ids: Set<UUID>): List<ItemImage>
+
     /** [ids] 의 이미지 파일 이름. 없는 이미지는 빠진다. */
     fun findImageKeys(ids: Collection<UUID>): Map<UUID, ImageKey>
 
     /** 이 이미지를 담은 저장물. 지운 것도 준다. */
     fun findByImageId(imageId: UUID): SavedItem?
+
+    /** [imageIds] 중 이미 담은 이미지. 담은 뒤 지운 것도 준다. */
+    fun findUsedImageIds(imageIds: Set<UUID>): Set<UUID>
+
+    /** [contentHashes] 중 회원이 담은, 지우지 않은 이미지의 것. */
+    fun findActiveImageHashes(memberId: Long, contentHashes: Set<String>): Set<String>
 
     /** 회원이 담은, 지우지 않은 같은 이미지(내용 해시). 여러 개면 먼저 담은 것이다. 없으면 null. */
     fun findActiveByImageHash(memberId: Long, contentHash: String): SavedItem?

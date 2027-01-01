@@ -294,7 +294,7 @@ data class SavedItem(
         )
 
         /**
-         * 올린 이미지를 담는다(I-11). 이미지 내용을 AI 로 정리하는 기능이 없어, 메모가 없으면 할 일이 없어 정리가 끝난 기타(AI)로 만든다.
+         * 올린 이미지를 담는다(I-7 · I-11). 이미지 내용을 AI 로 정리하는 기능이 없어, 메모가 없으면 할 일이 없어 정리가 끝난 기타(AI)로 만든다.
          * 메모가 있으면 링크처럼 정리 전으로 만든다. 정리가 끝난 것으로 만들면 카테고리를 고르는 정리를 거치지 않고, 메모 벡터를 못 만들어도
          * 화면에 드러나지 않아 사용자가 다시 정리할 수 없다.
          */
@@ -304,6 +304,7 @@ data class SavedItem(
             memo: String?,
             now: Instant,
             saveRoute: SaveRoute = SaveRoute.DIRECT,
+            importBatchId: Long? = null,
         ): SavedItem = SavedItem(
             id = null,
             memberId = memberId,
@@ -332,6 +333,7 @@ data class SavedItem(
             deletedAt = null,
             imageId = imageId,
             saveRoute = saveRoute,
+            importBatchId = importBatchId,
         )
     }
 }

@@ -35,7 +35,7 @@ enum class ItemJobError(override val retryable: Boolean) : JobErrorCode {
     /** 요청하고 [ReclassifyTimeLimit.LIMIT] 이 지난 자동 분류 작업. 분류 중 오류다. */
     RECLASSIFY_TIME_LIMIT(retryable = false),
 
-    /** 처음 정리 · 다시 정리를 요청하고 [ProcessingDeadline] 이 지나 정리 5분 마감 예약 작업이 끝낸 작업. */
+    /** 처음 정리 · 다시 정리의 마감([ProcessingDeadline])이 지나 정리 5분 마감 예약 작업이 끝낸 작업. */
     PROCESSING_TIME_LIMIT(retryable = false),
 }
 

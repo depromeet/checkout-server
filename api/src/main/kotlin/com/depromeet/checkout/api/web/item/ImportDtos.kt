@@ -228,6 +228,8 @@ data class ImportLimitsResponse(
     val reclassify: ItemDailyLimitResponse,
     @Schema(description = "링크 · 이미지의 이번 주 저장 한도. 서로의 한도를 줄이지 않는다")
     val saveByType: SaveLimitByTypeResponse,
+    @Schema(description = "한 번에 담을 수 있는 이미지 수(I-7). 이미지 담기가 꺼져 있으면 0", example = "20")
+    val imageBatchMax: Int,
 ) {
     companion object {
         fun from(limits: ImportLimits) = ImportLimitsResponse(
@@ -238,6 +240,7 @@ data class ImportLimitsResponse(
                 link = ItemDailyLimitResponse.from(limits.save),
                 image = ItemDailyLimitResponse.from(limits.saveImage),
             ),
+            imageBatchMax = limits.imageBatchMax,
         )
     }
 }
@@ -273,7 +276,7 @@ data class ImportBatchSaveRequest(
     )
     val requestId: String?,
     @Schema(
-        description = "담을 종류. 지금은 LINK 만 받는다. IMAGE 는 400 이다",
+        description = "담을 종류. LINK 면 links, IMAGE 면 imageIds 만 보낸다. 이미지 담기가 꺼져 있으면 IMAGE 는 400 이다",
         allowableValues = ["LINK", "IMAGE"],
         example = "LINK",
         requiredMode = Schema.RequiredMode.REQUIRED,
@@ -282,11 +285,11 @@ data class ImportBatchSaveRequest(
     @Schema(description = "담을 링크. 화면에 보일 순서대로 보낸다. 1개부터 일주일 링크 한도(500개)까지")
     @param:JsonDeserialize(using = CappedBatchLinksDeserializer::class)
     val links: List<ImportBatchLinkRequest?>?,
-    @Schema(description = "담을 이미지. 아직 받지 않는다. 보내면 400 이다")
+    @Schema(description = "올린 이미지(I-10)의 imageId. type 이 IMAGE 일 때 화면에 보일 순서대로 보낸다. 최대 개수는 I-4 의 imageBatchMax 다")
     @param:JsonDeserialize(using = CappedStringsDeserializer::class)
     val imageIds: List<String?>?,
     @Schema(
-        description = "링크를 가져온 곳. 지표에만 쓴다. 없거나 모르는 값이면 담기는 그대로 하고 기록만 비운다",
+        description = "링크를 가져온 곳. 지표에만 쓴다. 없거나 모르는 값이면 담기는 그대로 하고 기록만 비운다. type 이 IMAGE 면 무시한다",
         allowableValues = ["KAKAO_TALK", "NOTION", "BROWSER_BOOKMARK"],
         example = "KAKAO_TALK",
     )

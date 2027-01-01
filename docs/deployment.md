@@ -94,7 +94,7 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `ITEM_PROCESSING_DEADLINE` | 앱(선택) | 처음 정리 · 다시 정리를 시작하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다. 시작하기 전에 기다린 시간은 넣지 않는다. ISO-8601. 기본 5분 |
 | `WORKER_ENABLED` | 앱(선택) | 작업 큐 받기 루프를 켠다. 기본 `true`. 서버에서는 `compose.yaml`이 정한다(`app`은 `false`, `worker`는 `true`). `.env`에 있어도 `compose.yaml` 값이 쓰인다 |
 | `WORKER_CONCURRENCY` | 앱(선택) | 동시에 처리하는 작업 수. 링크 수집의 웹 페이지 연결 풀 크기도 이 값을 쓴다. 기본 4 |
-| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
+| `SCHEDULER_ENABLED` | 앱(선택) | 예약 작업(멈춘 작업 재발행, 차례를 기다리는 작업 발행(한 번에 담기 · 모두 다시 정리 · 자동으로 한 번 더 정리), 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다. 기본 `true`. 서버에서는 `WORKER_ENABLED`와 같이 `compose.yaml`이 정한다 |
 | `ANTHROPIC_API_KEY` | 앱, 서버 | 기본 LLM(Claude) API 키. `GEMINI_API_KEY`와 둘 다 있으면 Claude를 쓰고 Claude 크레딧이 소진되면 Gemini로 넘어간다. 하나만 있으면 그 벤더만 쓰고 기동 때 비어 있는 키 이름을 경고로 남긴다. 둘 다 비어 있으면 `dev`·`prod`는 뜨지 않고, `local`은 경고를 남기고 떠서 LLM 호출만 실패한다 |
 | `ANTHROPIC_MODEL` | 앱(선택) | Claude 모델 이름. 기본 `claude-haiku-5-5` |
 | `GEMINI_API_KEY` | 앱, 서버 | 대체 LLM(Gemini) API 키. 어느 키가 있을 때 어떤 벤더를 쓰는지는 `ANTHROPIC_API_KEY` 행과 같다 |
@@ -103,10 +103,10 @@ CI가 `develop`·`main`·`production` 푸시에서 이미지를 만들어 GHCR�
 | `LLM_TIMEOUT` | 앱(선택) | LLM 응답 타임아웃(Claude·Gemini 공통). ISO-8601. 기본 60초. `JOB_VISIBILITY_TIMEOUT`이 6절 "가시성 제한 시간"의 합보다 길게 남도록 둔다 |
 | `LLM_CHAT_TIMEOUT` | 앱(선택) | 채팅 답변 LLM 응답 타임아웃. ISO-8601. 기본 12초. Claude 소진 시 Gemini 를 같은 타임아웃으로 한 번 더 부르므로, `GEMINI_QUERY_EMBEDDING_TIMEOUT` + 이 값 × 2 를 만드는 중인 답변을 실패로 끝내는 기준(30초)보다 짧게 둔다. 기본값으로 3 + 12 × 2 = 27초다 |
 | `GEMINI_QUERY_EMBEDDING_TIMEOUT` | 앱(선택) | 채팅 질문 벡터의 Gemini 응답 타임아웃. ISO-8601. 기본 3초. 저장물 벡터는 `LLM_TIMEOUT`을 쓴다. 위 `LLM_CHAT_TIMEOUT`의 합 조건을 함께 지킨다 |
-| `ITEM_IMAGE_ENABLED` | 앱(선택) | 이미지 올리기 · 담기 API(I-10 · I-11)를 연다. 기본 `false`(로컬은 `true`). 끄면 컨트롤러가 뜨지 않는다. 운영에서 켜는 조건은 6절 "이미지 저장소 (S3)"에 있다 |
+| `ITEM_IMAGE_ENABLED` | 앱(선택) | 이미지 올리기 · 담기 API(I-10 · I-11)와 이미지 한 번에 담기(I-7의 `IMAGE`)를 연다. 기본 `false`(로컬은 `true`). 끄면 I-10 · I-11은 없는 주소이고 I-7의 `IMAGE`는 400이다. 운영에서 켜는 조건은 6절 "이미지 저장소 (S3)"에 있다 |
 | `ITEM_SEARCH_MIN_SIMILARITY` | 앱(선택) | 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다. 기본 `0.62`(`docs/llm-evaluation.md` 9절) |
 | `LLM_ITEM_MEMBER_DAILY_TOKEN_LIMIT` | 앱(선택) | 한 사용자가 하루(한국 시간 자정 기준)에 저장물(정리 · 분류 · 벡터)에 쓸 수 있는 LLM 입력·출력 토큰 합. 넘으면 호출하지 않는다. 기본 4,000,000. 링크 500개를 하루에 담는 경우로 어림한 값이라 운영 사용량을 보고 맞춘다(#402) |
-| `LLM_ITEM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 저장물에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 40,000,000. 링크 500개를 하루에 담는 경우로 어림한 값이라 운영 사용량을 보고 맞춘다(#402) |
+| `LLM_ITEM_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 저장물에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 40,000,000. 하루에 10명이 링크를 500개씩 담는 경우로 어림한 값이라 운영 사용량을 보고 맞춘다(#402) |
 | `LLM_CHAT_MEMBER_DAILY_TOKEN_LIMIT` | 앱(선택) | 한 사용자가 하루에 채팅(답변 · 질문 벡터)에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 1,000,000 |
 | `LLM_CHAT_GLOBAL_DAILY_TOKEN_LIMIT` | 앱(선택) | 모든 사용자가 하루에 채팅에 쓸 수 있는 LLM 입력·출력 토큰 합. 기본 5,000,000 |
 | `TRACING_ENABLED` | 앱(선택) | 트레이싱 켜기(`true`/`false`). 기본은 끔이고 운영 프로필(`application-prod.yml`)만 켠다. 운영에서 끄려면 `false`를 `put-param.sh`로 넣는다(7절 "트레이스") |
@@ -664,7 +664,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 지표 수집 멈춤 | Alloy가 서버 지표를 보내지 않음(다른 경보도 울리지 않을 수 있다) |
 | 앱 컨테이너 지표 없음 | cAdvisor가 앱 컨테이너(`checkout-app-1`, `checkout-worker-1`) 중 하나라도 메모리 지표를 10분 넘게 내지 않음. 컨테이너가 죽어도 울리므로 상태 검사 실패와 함께 올 수 있다 |
 | 앱 상태 검사 실패 | 서버 안 `app:8080/actuator/health`가 2분 넘게 200이 아님 |
-| 워커 상태 검사 실패 | 서버 안 `worker:8080/actuator/health`가 2분 넘게 200이 아님. 새 저장물 정리와 예약 작업(재발행 · 정리 5분 마감)이 멈춘다 |
+| 워커 상태 검사 실패 | 서버 안 `worker:8080/actuator/health`가 2분 넘게 200이 아님. 새 저장물 정리와 예약 작업(재발행 · 차례를 기다리는 작업 발행 · 정리 5분 마감)이 멈춘다 |
 | 바깥 주소 상태 검사 실패 | `https://api.check-out.dev/actuator/health`가 2분 넘게 200이 아님. 앱은 정상인데 이것만 울리면 Caddy·인증서·DNS |
 | 앱 에러 로그 급증 | 5분 동안 앱(app · worker) ERROR 로그 10건 초과. 트레이스 전송 실패(로거 `io.opentelemetry.exporter.*`)는 로그에는 남고 여기서는 세지 않는다(Alloy 멈춤은 "지표 수집 멈춤"이 알린다) |
 | DB 백업 | 26시간 넘게 성공 없음(`metrics/backup.prom`). 성공 기록이 아직 한 번도 없어도 울린다 |
@@ -693,8 +693,8 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 
 | 경보 | 대응 |
 | --- | --- |
-| 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 `jobId`·`attempt`의 ERROR 줄 `예상하지 못한 예외로 작업이 실패했다`를 펼쳐 스택을 본다. 예외 메시지는 빼고 남기지만 줄 끝 예외 종류에는 잡힌 예외의 원래 이름이 보이고(위 "개발 서버 로그"의 `MessageRemovedException` 설명), 스택은 가장 안쪽 원인부터 적힌다(`stacktrace.root: first`). `정리 5분 마감으로 끝낸다`면 정리가 5분 안에 끝나지 않은 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. `WAITING`이면 수준과 상관없이 `SQS 호출이 실패했다` 줄이 있는지도 본다(정해 둔 권한 · 인증 · 설정 오류만 ERROR 이고 나머지는 WARN 이다). 발행이 막히면 큐가 비어 큐 대기 경보는 울리지 않는다. ERROR 면 아래 "앱 에러 로그 급증"대로 하고, WARN 이면 `vendorCode` · `cause`로 원인을 본다. 사용자는 저장물 상세에서 다시 정리할 수 있다(원문 접근 제한이면 할 수 없고, 정리 한도로 실패했으면 다음 날부터) |
-| 앱 에러 로그 급증 | 대시보드 `운영 로그`에서 수준 ERROR로 어떤 줄이 쌓였는지 본다. `SQS 호출이 실패했다`면 SQS 권한 · 인증 · 설정 오류다. `vendorCode`를 보고 앱 SQS 키 · IP 조건을 확인한다: 키 오류(`InvalidClientTokenId`, `SignatureDoesNotMatch` 등)면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따르고, `AccessDenied`면 앱 SQS IAM 사용자의 정책과 고정 IP 조건(`terraform/prod/server/data.tf`의 `aws:SourceIp`)이 서버의 고정 IP와 같은지 보고, 큐 주소 오류(`InvalidAddress`, `AWS.SimpleQueueService.NonExistentQueue`)면 `SQS_QUEUE_URL`과 `SQS_REGION`을 본다. `vendorCode` 없이 `cause`만 있으면 앱이 SQS 키를 찾지 못한 것이므로 컨테이너에 `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY`가 들어갔는지 본다(값은 출력하지 않는다). 고치기 전까지 새 저장물은 정리되지 않고 5분 뒤 정리 실패가 되어, "작업이 실패로 끝남" 경보도 함께 온다. 그 밖의 줄은 스택으로 원인을 찾는다 |
+| 작업이 실패로 끝남 | 대시보드 `운영 로그`에서 검색어 `작업 실패로 끝낸다`, `정리 5분 마감으로 끝낸다`로 하나씩 코드를 본다. `LLM_UNAVAILABLE`·`LLM_RATE_LIMITED`면 LLM 키·벤더 상태를, `LINK_UNAVAILABLE`·`LINK_RATE_LIMITED`면 링크 수집을, `JOB_UNEXPECTED_ERROR`면 같은 `jobId`·`attempt`의 ERROR 줄 `예상하지 못한 예외로 작업이 실패했다`를 펼쳐 스택을 본다. 예외 메시지는 빼고 남기지만 줄 끝 예외 종류에는 잡힌 예외의 원래 이름이 보이고(위 "개발 서버 로그"의 `MessageRemovedException` 설명), 스택은 가장 안쪽 원인부터 적힌다(`stacktrace.root: first`). `정리 5분 마감으로 끝낸다`면 정리를 시작하고 5분 안에 끝나지 않았거나, 요청하고 1시간 안에 시작하지 못한 것이다. `stage`(`WAITING` 큐 대기, `ANALYZING` 수집·분석, `EMBEDDING` 벡터, `NO_JOB` 작업 없이 정리 중에 남음)로 어디서 늦었는지 보고, 같은 시각의 작업 큐 대기(`checkout-prod-jobs-oldest-age`)와 LLM 응답 시간을 본다. `WAITING`이면 워커가 밀렸는지와, 예약 작업이 도는지(`차례가 된 작업을 발행하지 못해 다음에 다시 한다` WARN), 수준과 상관없이 `SQS 호출이 실패했다` 줄이 있는지도 본다(정해 둔 권한 · 인증 · 설정 오류만 ERROR 이고 나머지는 WARN 이다). 발행이 막히면 큐가 비어 큐 대기 경보는 울리지 않는다. ERROR 면 아래 "앱 에러 로그 급증"대로 하고, WARN 이면 `vendorCode` · `cause`로 원인을 본다. 사용자는 저장물 상세에서 다시 정리할 수 있다(원문 접근 제한이면 할 수 없고, 정리 한도로 실패했으면 다음 날부터). 한 번에 담은 것의 첫 일시적 오류는 이 줄이 남아도 정리 전으로 두고 30분 뒤 자동으로 다시 정리한다 |
+| 앱 에러 로그 급증 | 대시보드 `운영 로그`에서 수준 ERROR로 어떤 줄이 쌓였는지 본다. `SQS 호출이 실패했다`면 SQS 권한 · 인증 · 설정 오류다. `vendorCode`를 보고 앱 SQS 키 · IP 조건을 확인한다: 키 오류(`InvalidClientTokenId`, `SignatureDoesNotMatch` 등)면 7절 "운영 인프라 (Terraform)"의 앱 SQS 액세스 키 교체 순서를 따르고, `AccessDenied`면 앱 SQS IAM 사용자의 정책과 고정 IP 조건(`terraform/prod/server/data.tf`의 `aws:SourceIp`)이 서버의 고정 IP와 같은지 보고, 큐 주소 오류(`InvalidAddress`, `AWS.SimpleQueueService.NonExistentQueue`)면 `SQS_QUEUE_URL`과 `SQS_REGION`을 본다. `vendorCode` 없이 `cause`만 있으면 앱이 SQS 키를 찾지 못한 것이므로 컨테이너에 `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY`가 들어갔는지 본다(값은 출력하지 않는다). 고치기 전까지 새 저장물은 정리되지 않는다. 시작하지 못한 채 1시간이 지나면 정리 마감에 걸려 그때 "작업이 실패로 끝남" 경보도 온다. 그 밖의 줄은 스택으로 원인을 찾는다 |
 | Claude 크레딧·지출 한도 소진 | Anthropic 콘솔에서 크레딧을 충전하거나 지출 한도를 올린다. 그동안 Gemini 키가 있으면 Gemini로 넘어가고(비용이 Gemini로 나간다), 없으면 새 정리·채팅이 모두 실패한다 |
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리나 채팅 중 상한에 닿은 쪽이 막힌다. 로그의 `kind`가 `ITEM`이면 정리, `CHAT`이면 채팅이다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 그쪽 상한(`LLM_ITEM_GLOBAL_DAILY_TOKEN_LIMIT` 기본 4,000만, `LLM_CHAT_GLOBAL_DAILY_TOKEN_LIMIT` 기본 500만)을 올리는 것을 팀과 정한다 |
 | 탈퇴 회원 삭제가 밀림 | `운영 로그`에서 검색어 `보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다`, `탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다`로 줄을 찾아 펼치고, 스택으로 어느 데이터를 지우거나 읽다 실패했는지 본다. 목록을 읽지 못한 것이 그날만의 DB 오류였으면 다음 날 저절로 지워진다. 원인을 고쳐 배포하면 다음 02:30(KST)에 처음부터 다시 지운다. DB에서 손으로 지우지 않는다. 일부만 지우고 회원 행을 먼저 없애면 남은 데이터가 대상에서 빠진다 |
@@ -730,7 +730,7 @@ aws s3 cp s3://checkout-prod-backup-<계정 ID>/logs/<날짜>/<파일> - --profi
 - 남는 구간: 요청(경로는 `{id}` 같은 틀로), DB 커넥션 · 쿼리(쿼리 문장만, 파라미터 값은 남지 않는다), LLM · 임베딩 호출, 작업 처리(`job.process`, 작업 번호 `job.id`), 메서드(`ItemService.summary`처럼 `클래스.메서드`). 채팅 답변의 DB · 임베딩 · LLM 구간은 질문 요청 아래에 붙는다. 분석 · 임베딩 작업은 작업마다 따로 트레이스가 되고, 저장 요청의 트레이스와는 잇지 않는다. 작업 번호(`job.id`)로 찾는다. 작업 트레이스의 서비스 이름은 `checkout-worker`, API · 채팅 답변은 `checkout-server`다.
 - 메서드 구간: core 서비스와 infra 경계 구현(저장소 · LLM 등)의 public 메서드를 다른 빈에서 부를 때마다 생기고, 그 메서드의 쿼리 · 외부 호출이 아래에 붙는다(`api`의 `MethodTracingConfig`). 같은 클래스 안에서 부른 메서드, `@Bean`으로 만든 닫힌 클래스(링크 수집기 등)는 구간이 없다. 목록 항목마다 불리는 계산 빈(`GuavaRegistrableDomains`)은 요청 하나에 구간이 백 개 넘게 생겨 뺀다. 메서드가 예외를 던지면 응답이 4xx여도 그 메서드 구간은 에러로 표시된다.
 - 구간으로 남기지 않는 호출: 링크 수집(주소가 사용자 링크다. 분석 작업 안에서 LLM 호출 앞의 빈 시간으로 보인다), 카카오 · 애플 로그인.
-- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업 전부(멈춘 답변 정리 · 작업 다시 발행 · 정리 5분 마감 · 정리 전에 멈춘 저장물 이어 가기 · 벡터 재생성 · 만료된 리프레시 토큰 정리 · 90일 지난 행동 이벤트 정리 · 탈퇴 30일 지난 회원 삭제 · 쓰지 않는 이미지 삭제), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
+- 남기지 않는 구간: 상태 확인 · 지표 수집 요청(`/actuator`), 예약 작업 전부(멈춘 답변 정리 · 작업 다시 발행 · 차례를 기다리는 작업 발행 · 정리 5분 마감 · 정리 전에 멈춘 저장물 이어 가기 · 벡터 재생성 · 만료된 리프레시 토큰 정리 · 90일 지난 행동 이벤트 정리 · 탈퇴 30일 지난 회원 삭제 · 쓰지 않는 이미지 삭제), 요청 · 작업 밖에서 돈 쿼리 · 메서드(워커 받기 루프, 기동). 트레이스 목록이 이것들로 차지 않게 한다(`api`의 `TracingConfig`).
 - 예외는 종류(`exception.type`)만 남는다. 예외 메시지 · 스택에는 외부 응답 본문이나 쿼리 값이 섞일 수 있어 Alloy가 Tempo로 넘기기 전에 지운다(`config.alloy`의 `scrub`). 스택은 같은 `traceId`의 앱 로그에서 본다.
 - 끄기: 트레이싱 때문에 앱이 느려지거나 메모리가 모자라면 아래처럼 끈다. DB 구간만 끄려면 이름을 `TRACING_DB_ENABLED`로 바꾼다. 다시 켜려면 같은 순서로 `true`를 넣는다. 앱 컨테이너(app · worker)를 다시 만들므로 수 초 동안 API와 작업 처리가 멈춘다.
 

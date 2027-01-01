@@ -2,6 +2,8 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.image.ImageFolder
+import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.AttentionGroup
 import com.depromeet.checkout.core.item.ImportBatchRepository
 import com.depromeet.checkout.core.item.ImportBatchRequest
@@ -12,6 +14,7 @@ import com.depromeet.checkout.core.item.ItemAttentionCounts
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.ItemLimitSettings
 import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemType
@@ -39,6 +42,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -64,7 +68,14 @@ class ItemBatchStorageTest : StorageTest() {
     private val clock = FixedClock(NOW)
 
     private val service by lazy {
-        val settings = ItemLimitSettings(linkWeekly = 1_000, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 50)
+        val settings =
+            ItemLimitSettings(
+                linkWeekly = 1_000,
+                retryDaily = 5,
+                reclassifyDaily = 5,
+                imageWeekly = 50,
+                imageBatch = 20,
+            )
         val deadline = ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1))
         itemService(
             savedItemRepository,
@@ -88,6 +99,44 @@ class ItemBatchStorageTest : StorageTest() {
             ),
         )
     }
+
+    @Test
+    fun `이미지를 한 번에 담고 이미 담은 것 · 겹치는 것을 빼며 담은 뒤 지운 이미지가 섞이면 하나도 담지 않는다`() {
+        val memberId = memberRepository.signUpAgreed("kakao-1", NOW)
+        val other = memberRepository.signUpAgreed("kakao-2", NOW)
+        val (first, second, same, deleted) = listOf("a", "b", "b", "c").map { uploadImage(memberId, it) }
+        saveImages(other, listOf(uploadImage(other, "b")))
+        assertEquals(1, saveImages(memberId, listOf(first)).batch?.totalCount)
+        saveImages(memberId, listOf(deleted))
+        savedItemRepository.delete(savedItemRepository.findByImageId(deleted)!!.id!!, NOW)
+
+        val error = assertFailsWith<AppException> { saveImages(memberId, listOf(second, deleted)) }
+        val result = saveImages(memberId, listOf(first, second, same))
+
+        assertEquals(ItemError.ITEM_IMAGE_NOT_FOUND, error.errorCode)
+        assertEquals(listOf(1, 2, 3), listOf(result.batch?.totalCount, result.duplicateCount, result.limit.used))
+        assertEquals(ImportBatchStatus.DONE, result.batch?.status)
+        assertEquals(result.batch?.batchId, savedItemRepository.findByImageId(second)?.importBatchId)
+        assertNull(savedItemRepository.findByImageId(same))
+    }
+
+    private fun uploadImage(memberId: Long, content: String): UUID {
+        val hash = content.repeat(64)
+        val image = ItemImage(UUID.randomUUID(), memberId, ImageKey.create(ImageFolder.PHOTO), hash, NOW)
+        savedItemRepository.insertImage(image)
+        return image.id
+    }
+
+    private fun saveImages(memberId: Long, ids: List<UUID>) = service.saveBatch(
+        memberId,
+        ImportBatchRequest(
+            requestId = UUID.randomUUID().toString(),
+            itemType = ItemType.IMAGE,
+            urls = null,
+            imageIds = ids.map { it.toString() },
+            source = null,
+        ),
+    )
 
     @Test
     fun `500개를 한 번에 담고 보낸 순서대로 보여 주며 50개씩 묶는다`() {

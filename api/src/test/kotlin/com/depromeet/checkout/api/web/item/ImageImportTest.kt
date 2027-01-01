@@ -84,6 +84,28 @@ class ImageImportTest {
     }
 
     @Test
+    fun `이미지 여러 장을 올리고 한 번에 담으면 보낸 순서대로 보이고 이미지 한도만 준다`() {
+        val ids = listOf(1, 2).map { size ->
+            val uploaded = upload(pngBytes().copyOf(pngBytes().size + size))
+            Regex("\"imageId\":\"([^\"]+)\"").find(uploaded.body())!!.groupValues[1]
+        }
+        val body = ids.joinToString(
+            prefix = "{\"requestId\":\"${UUID.randomUUID()}\",\"type\":\"IMAGE\",\"imageIds\":[",
+            postfix = "]}",
+        ) { "\"$it\"" }
+
+        val saved = post("/api/v1/import/batches", body)
+
+        assertEquals(201, saved.statusCode(), saved.body())
+        assertContains(saved.body(), "\"type\":\"IMAGE\",\"status\":\"DONE\",\"totalCount\":2,\"finishedCount\":2")
+        assertContains(saved.body(), "\"limit\":{\"used\":2,\"limit\":50,")
+        assertEquals(200, post("/api/v1/import/batches", body).statusCode())
+        val limits = send(request("/api/v1/import/limits").GET())
+        assertContains(limits.body(), "\"imageBatchMax\":20")
+        assertContains(limits.body(), "\"save\":{\"used\":0,\"limit\":500,")
+    }
+
+    @Test
     fun `이미지를 담으면 남은 한도에서 이미지만 줄고 링크는 일주일 500개 그대로다`() {
         val uploaded = upload(pngBytes())
         save(Regex("\"imageId\":\"([^\"]+)\"").find(uploaded.body())!!.groupValues[1])
@@ -153,10 +175,10 @@ class ImageImportTest {
         assertContains(response.body(), "\"code\":\"ITEM_IMAGE_NOT_FOUND\"")
     }
 
-    private fun save(imageId: String) = send(
-        request("/api/v1/items/images").header("Content-Type", "application/json")
-            .POST(BodyPublishers.ofString("""{"imageId":"$imageId","memo":"메모"}""")),
-    )
+    private fun save(imageId: String) = post("/api/v1/items/images", """{"imageId":"$imageId","memo":"메모"}""")
+
+    private fun post(path: String, json: String) =
+        send(request(path).header("Content-Type", "application/json").POST(BodyPublishers.ofString(json)))
 
     /** 브라우저의 `FormData` 처럼 글자 칸에는 Content-Type 을 넣지 않는다. */
     private fun upload(content: ByteArray, name: String = "file", originalHash: String? = null): HttpResponse<String> {

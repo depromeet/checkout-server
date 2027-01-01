@@ -90,7 +90,7 @@ paths:
 | `detail` | `AppException.detail`. 링크 수집 누락 줄에서는 누락 사유의 상세(`FetchedLink.missDetail`)이고, 지금은 `POST_UNREADABLE`만 있다 |
 | `miss` | 링크 수집 누락 사유(`FetchMiss` 이름) |
 | `platform` | 저장물 플랫폼(`Platform` 이름) |
-| `stage` | 정리 5분 마감 때 정리가 머물던 단계(`ProcessingStage` 이름) |
+| `stage` | 정리 마감(시작하고 5분 · 요청하고 1시간 안에 시작) 때 정리가 머물던 단계(`ProcessingStage` 이름) |
 | `event` | 행동 이벤트 이름(`BehaviorEventName.code`) |
 | `count` | 바꾼 · 지운 건수 |
 | `used`, `limit` | 사용량과 상한 |
@@ -154,7 +154,7 @@ paths:
 | | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `attempt`, `code` |
 | | 멈춘 작업 재발행 | INFO | `count`, `jobIds` |
 | | 정리 5분 마감 · 1시간 안에 시작하지 못함으로 정리를 끝냄(예약 작업, 저장물마다. 자동으로 한 번 더 정리하게 된 것도 남긴다) | WARN | `savedItemId`, `platform`, `stage` |
-| | 차례가 된 작업을 발행하지 못함(작업마다). 다음 주기에 다시 한다 | WARN | `jobId`, `savedItemId`, `cause` |
+| | 차례가 된 작업을 발행하지 못함. 그 주기는 멈추고 다음 주기에 다시 한다 | WARN | `jobId`, `savedItemId`, `cause` |
 | | 자동으로 한 번 더 정리하는 작업을 만들지 못함. 정리 실패로 끝난다 | WARN | `jobId`, `savedItemId`, `cause` |
 | | 실패 기록까지 실패해 실행기(`JobReceiver`)로 올라온 예외. 메시지를 지우지 않아 다시 오고, 5번 넘으면 DLQ 경보가 울린다 | ERROR + 메시지를 뺀 스택 | `jobId` |
 | | 인스타그램 썸네일을 복사하지 못해 썸네일 없이(보이던 썸네일이 있으면 그대로 두고) 정리함. 복사하다 만 파일을 지우지 못한 것도 같다 | WARN. 예상하지 못한 예외면 ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `cause`, `detail` |
@@ -214,7 +214,7 @@ paths:
 | 예외 종류 `error.type`이 `.MessageRemovedException`으로 끝나면 그 메시지(`error.message`, 원래 예외 클래스의 전체 이름) | 로그 대시보드의 예외 종류 칸(`prod-logs.json`, `dev-logs.json`). 이름이 바뀌면 칸이 사본 이름만 보인다(`test-scripts.sh`가 클래스 이름을 확인) | `core/common/error`의 `withoutForeignMessages()` |
 | 컨테이너 이름 `checkout-app-1` · `checkout-worker-1`(질의는 `container=~"checkout-(app\|worker)-1"`. 처리 작업 · 예약 작업 로그는 worker, API · 채팅 답변 · 작업 발행 로그는 app 에서 나온다) | 로그 경보 다섯 개, Alloy, 대시보드, 트레이스 → 로그 연결(`datasources.yaml`) | Compose 프로젝트 · 서비스 이름. 한쪽만 보는 질의는 `test-scripts.sh`가 막는다 |
 
-- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류를 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 요청 시각을 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
+- `job-failed`는 사용자 쪽에서 끝난 코드(`ITEM_DELETED`, `LINK_NOT_FOUND`, `LINK_BLOCKED`, `RECLASSIFY_WITHDRAWN`, `RETRY_WITHDRAWN`)와 `LLM_LIMIT_EXCEEDED`만 뺀다. `RECLASSIFY_TIME_LIMIT`는 빼지 않는다. 이 코드는 작업 하나가 스레드를 5분 동안 잡았다는 뜻이 아니다. 재분류는 요청한 시각(작업을 만든 시각)부터 5분이 지나도록 끝나지 못했다는 뜻이고, 메모 자동 분류는 시작하고 5분 안에 끝나지 못했거나 요청하고 1시간 안에 시작하지 못했다는 뜻이다. `AnalyzeJobHandler.checkReclassify`가 작업을 시작할 때와 결과를 저장하기 직전에 본다. 어느 쪽이든 작업 큐가 밀렸거나 재시도 · 외부 호출이 늦었다는 신호라 사람이 볼 일이다. API 가 진행 중인 재분류를 끝낸 경우(`failUnfinished`)는 `작업 실패로 끝낸다` 줄을 남기지 않아 이 경보에 잡히지 않는다.
 - 채팅 답변 실패와 행동 이벤트 · 탈퇴 사유 기록 실패에는 경보를 두지 않는다. 사용자가 다시 묻거나 요청이 그대로 성공해, 받아도 할 일이 없기 때문이다.
 - 문구 경보는 `noDataState: OK`라 문구가 사라지면 오류 없이 울리지 않는다. 그래서 경보가 조회하는 로그 줄은
   - 출력 캡처 테스트(`OutputCaptureExtension`)로 문구와 형식을 고정하고,

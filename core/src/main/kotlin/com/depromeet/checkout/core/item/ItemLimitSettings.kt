@@ -14,9 +14,12 @@ data class ItemLimitSettings(
     val reclassifyDaily: Int,
     /** 이미지 담기(I-11)의 일주일 한도. 새로 만든 저장물을 세고, 지운 것도 센다. */
     val imageWeekly: Int,
+    /** 한 번에 담을 수 있는 이미지 수(I-7). 이미지 API 를 꺼 두었으면(`item.image.enabled`) 0 이고, 이미지는 한 번에 담을 수 없다. */
+    val imageBatch: Int,
 ) {
     init {
         require(retryDaily >= 1 && reclassifyDaily >= 1) { "하루 한도는 1 이상이다" }
+        require(imageBatch >= 0) { "한 번에 담을 수 있는 이미지 수는 0 이상이다" }
         require(linkWeekly >= 1 && imageWeekly >= 1) { "일주일 한도는 1 이상이다" }
     }
 }

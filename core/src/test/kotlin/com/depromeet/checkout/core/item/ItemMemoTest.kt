@@ -41,7 +41,7 @@ class ItemMemoTest {
             items,
             FakeImportBatchRepository(),
             jobs,
-            ItemLimitSettings(20, 5, 5, 50),
+            ItemLimitSettings(20, 5, 5, 50, 20),
             ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
             MemberAccountService(members),
         )

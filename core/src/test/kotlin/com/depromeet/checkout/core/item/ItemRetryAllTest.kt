@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
@@ -120,17 +121,95 @@ class ItemRetryAllTest {
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
     }
 
+    @Test
+    fun `요청을 처리하는 사이 정리가 끝난 것은 다시 정리하지 않고 횟수도 세지 않는다`() {
+        val itemId = failed()
+        service.retryAll(memberId)
+        clock.advance(Duration.ofMinutes(1))
+        // 목록과 작업 중 먼저 읽은 쪽 바로 뒤에 정리가 끝난 것으로 한다. 어느 쪽을 먼저 읽든 같아야 한다.
+        val finishOnce = {
+            jobs.all().filter { it.status.isActive }.forEach { job ->
+                jobs.complete(job.id!!, jobs.start(job.id, clock.instant(), clock.instant())!!, clock.instant())
+                items.updateProcessStatus(itemId, ProcessStatus.DONE, null, clock.instant())
+            }
+        }
+        val racingItems = object : SavedItemRepository by items {
+            override fun findAttentionItems(
+                memberId: Long,
+                group: AttentionGroup,
+                after: ItemCursor?,
+                limit: Int,
+                batchId: Long?,
+            ) = items.findAttentionItems(memberId, group, after, limit, batchId).also { finishOnce() }
+        }
+        val racingJobs = object : ProcessingJobRepository by jobs {
+            override fun findUnsettledByMember(memberId: Long) =
+                jobs.findUnsettledByMember(memberId).also { finishOnce() }
+        }
+
+        val result = itemService(racingItems, members, racingJobs, queue, clock = clock).retryAll(memberId)
+
+        assertEquals(0, result.acceptedCount)
+        assertEquals(1, result.retryLimit.used)
+        assertEquals(ProcessStatus.DONE, items.findById(itemId)!!.processStatus)
+        assertTrue(jobs.all().none { it.status.isActive })
+    }
+
+    @Test
+    fun `시작하지 못한 채 마감이 지난 다시 정리는 끝내고 새로 다시 정리한다`() {
+        repeat(3) { failed() }
+        service.retryAll(memberId)
+        val before = jobs.all().map { it.id!! }
+        clock.advance(Duration.ofHours(1))
+
+        val result = service.retryAll(memberId)
+
+        assertEquals(3, result.acceptedCount)
+        assertEquals(2, result.retryLimit.used)
+        before.map { jobs.findById(it)!! }.forEach {
+            assertEquals(JobStatus.FAILED, it.status)
+            assertEquals(ItemJobError.PROCESSING_TIME_LIMIT.name, it.lastErrorCode)
+        }
+        assertEquals(3, jobs.all().count { it.status.isActive })
+    }
+
+    @Test
+    fun `카테고리가 없는 정리 실패는 정리 전으로 되돌리고 있는 것은 정리 실패 그대로 둔다`() {
+        val withoutCategory = failed(category = null)
+        val withCategory = failed()
+
+        assertEquals(2, service.retryAll(memberId).acceptedCount)
+
+        assertEquals(ProcessStatus.PENDING, items.findById(withoutCategory)!!.processStatus)
+        assertEquals(ProcessStatus.FAILED, items.findById(withCategory)!!.processStatus)
+    }
+
+    @Test
+    fun `앞선 요청을 기다리다 날이 바뀌면 바뀐 날의 횟수로 센다`() {
+        val midnight = Instant.parse("2027-01-01T15:00:00Z")
+        clock.advance(Duration.between(NOW, midnight.minusSeconds(1)))
+        repeat(5) { service.retry(memberId, failed()) }
+        failed()
+        members.beforeLock = { clock.advance(Duration.ofSeconds(1)) }
+
+        val result = service.retryAll(memberId)
+
+        assertEquals(1, result.acceptedCount)
+        assertEquals(ItemDailyLimit(1, 5, midnight.plus(Duration.ofDays(1))), result.retryLimit)
+    }
+
     private fun failed(
         reason: ItemFailReason = ItemFailReason.TEMPORARY,
         memo: String? = null,
         owner: Long = memberId,
+        category: Category? = Category.ETC,
     ): Long = items.put(
         savedItem(
             memberId = owner,
             memo = memo,
             processStatus = ProcessStatus.FAILED,
             failCode = reason,
-            category = Category.ETC,
+            category = category,
         ),
     ).id!!
 

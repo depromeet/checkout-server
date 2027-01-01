@@ -288,7 +288,7 @@ groups:
     annotations:
       summary: 서버 안에서 app:8080/actuator/health 가 200 이 아니다. 앱 로그와 컨테이너 재시작을 확인한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
-  # worker 는 바깥 주소가 없어 서버 안 검사만 있다. 멈추면 새 저장물이 정리되지 않고, 예약 작업(재발행 · 정리 5분 마감)도 돌지 않는다.
+  # worker 는 바깥 주소가 없어 서버 안 검사만 있다. 멈추면 새 저장물이 정리되지 않고, 예약 작업(재발행 · 차례를 기다리는 작업 발행 · 정리 5분 마감)도 돌지 않는다.
   - uid: worker-health
     title: 워커 상태 검사 실패
     condition: C

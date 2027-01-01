@@ -66,7 +66,7 @@ data class ItemDetail(
                 confirmed = item.confirmedAt != null,
                 bookmarked = item.bookmarkedAt != null,
                 memo = item.memo,
-                // 자동 분류 오류는 기타다(PRD PROCESS-02). 요청하고 5분이 지나 오류가 됐는데 워커가 아직 기타로 저장하지 않았으면 여기서 맞춘다.
+                // 자동 분류 오류는 기타다(PRD PROCESS-02). 시간을 넘겨 오류가 됐는데 워커가 아직 기타로 저장하지 않았으면 여기서 맞춘다.
                 category = if (reclassify.result == LastReclassifyResult.ERROR) Category.ETC else item.category,
                 processStatus = item.processStatus,
                 failReason = failReason,

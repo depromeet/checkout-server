@@ -13,6 +13,7 @@ import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
@@ -112,34 +113,43 @@ class ItemWriteService(
     }
 
     /**
-     * I-7 링크를 한 번에 담는다. 모두 담거나 하나도 담지 않는다. 판정 순서: 약관 동의(403) → 형식(400) → 같은 요청 번호(200) → 링크(400)
-     * → 모두 겹침(200) → 앞서 담은 것을 정리하는 중(409) → 일주일 한도(429) → 저장(201).
+     * I-7 링크나 이미지를 한 번에 담는다. 모두 담거나 하나도 담지 않는다. 판정 순서: 약관 동의(403) → 형식(400) → 같은 요청 번호(200)
+     * → 링크 · 이미지(400) → 모두 겹침(200) → 앞서 담은 것을 정리하는 중(409) → 일주일 한도(429) → 저장(201).
      * 회원 행을 잠가, 같은 회원이 동시에 보내도 한 번에 담기가 둘 생기지 않고 한도를 넘지 않는다.
      *
      * 저장 시각이 같으면 목록이 나중에 넣은 것부터 보이므로 저장물은 보낸 순서의 반대로 넣는다. 정리는 보낸 순서로 한다.
+     * 이미지는 메모가 없어 정리할 것이 없다([SavedItem.createImage]). 작업을 만들지 않고 담자마자 끝난 것이 된다.
+     *
+     * 시각은 회원 행을 잠근 뒤 읽는다. 앞선 요청을 기다리는 사이 주가 바뀌었으면 바뀐 주로 센다.
      */
     @Transactional
-    fun saveBatch(memberId: Long, request: ImportBatchRequest, now: Instant): ImportBatchOutcome {
+    fun saveBatch(memberId: Long, request: ImportBatchRequest, clock: Clock): ImportBatchOutcome {
         consentService.requireAiTransferAllowedLocked(memberId)
-        val requestId = request.checkedRequestId(settings.linkWeekly)
-        val used = linksSavedThisWeek(memberId, now)
-        batchRepository.findByRequestId(memberId, requestId)
-            ?.let { return ImportBatchOutcome(it, created = false, it.duplicateCount, used) }
+        val now = clock.instant()
+        val requestId = request.checkedRequestId(settings)
+        batchRepository.findByRequestId(memberId, requestId)?.let {
+            val used = savedThisWeek(memberId, it.itemType, now)
+            return ImportBatchOutcome(it, created = false, it.duplicateCount, it.itemType, used, now)
+        }
 
-        val links = request.urls.orEmpty().map { SavedLink.of(SaveInput.extractUrl(it)) }
-        val distinct = links.distinctBy { it.normalizedUrlHash }
-        val saved = savedItemRepository.findActiveUrlHashes(memberId, distinct.map { it.normalizedUrlHash }.toSet())
-        val fresh = distinct.filter { it.normalizedUrlHash !in saved }
-        val duplicateCount = links.size - fresh.size
-        if (fresh.isEmpty()) return ImportBatchOutcome(null, created = false, duplicateCount, used)
+        val itemType = checkNotNull(request.itemType)
+        val requested = if (itemType == ItemType.LINK) request.urls.orEmpty() else request.imageIds.orEmpty()
+        val fresh = when (itemType) {
+            ItemType.LINK -> freshLinks(memberId, requested, request.source, now)
+            ItemType.IMAGE -> freshImages(memberId, requested, now)
+        }
+        val duplicateCount = requested.size - fresh.size
+        val used = savedThisWeek(memberId, itemType, now)
+        if (fresh.isEmpty()) return ImportBatchOutcome(null, created = false, duplicateCount, itemType, used, now)
 
         batchRepository.findUnfinished(memberId)?.let {
             if (countUnfinished(it, now) > 0) throw batchInProgress(it)
         }
-        if (used + fresh.size > settings.linkWeekly) {
+        val weekly = if (itemType == ItemType.LINK) settings.linkWeekly else settings.imageWeekly
+        if (used + fresh.size > weekly) {
             throw AppException(
                 ItemError.ITEM_SAVE_LIMIT_EXCEEDED,
-                "memberId=$memberId, used=$used, requested=${fresh.size}",
+                "memberId=$memberId, type=$itemType, used=$used, requested=${fresh.size}",
             )
         }
 
@@ -148,36 +158,70 @@ class ItemWriteService(
                 id = null,
                 memberId = memberId,
                 requestId = requestId,
-                itemType = ItemType.LINK,
+                itemType = itemType,
                 totalCount = fresh.size,
                 duplicateCount = duplicateCount,
                 createdAt = now,
             ),
         )
-        val itemIds = fresh.asReversed().map { insertInBatch(batch, it, request.source, now) }.asReversed()
-        createGroups(itemIds, JobReason.INITIAL, now)
-        return ImportBatchOutcome(batch, created = true, duplicateCount, used + fresh.size)
+        val itemIds = fresh.asReversed().map { newItem ->
+            val inserted = savedItemRepository.insert(newItem(batch.id!!))
+            check(inserted is SavedItemInsertResult.Inserted) { "회원 행을 잠갔는데 같은 저장물이 있다: savedItemId=${inserted.id}" }
+            inserted.id
+        }.asReversed()
+        if (itemType == ItemType.LINK) createGroups(itemIds, JobReason.INITIAL, now)
+        return ImportBatchOutcome(batch, created = true, duplicateCount, itemType, used + fresh.size, now)
     }
 
-    private fun insertInBatch(batch: ImportBatch, link: SavedLink, source: ImportSource?, now: Instant): Long {
-        val item = SavedItem.create(
-            memberId = batch.memberId,
-            originalUrl = link.originalUrl,
-            normalizedUrl = link.normalizedUrl,
-            normalizedUrlHash = link.normalizedUrlHash,
-            platform = link.platform,
-            collectLevel = link.collectLevel,
-            memo = null,
-            now = now,
-            title = link.title,
-            videoStartSeconds = link.videoStartSeconds,
-            saveRoute = SaveRoute.BATCH,
-            importSource = source,
-            importBatchId = batch.id,
-        )
-        val inserted = savedItemRepository.insert(item)
-        check(inserted is SavedItemInsertResult.Inserted) { "회원 행을 잠갔는데 같은 링크가 있다: savedItemId=${inserted.id}" }
-        return inserted.id
+    /** 이미 담았거나 앞에 나온 링크를 뺀, 새로 담을 저장물. 한 번에 담은 기록의 ID 를 받아 만든다. 담을 수 없는 링크가 있으면 400. */
+    private fun freshLinks(
+        memberId: Long,
+        urls: List<String?>,
+        source: ImportSource?,
+        now: Instant,
+    ): List<(batchId: Long) -> SavedItem> {
+        val distinct = urls.map { SavedLink.of(SaveInput.extractUrl(it)) }.distinctBy { it.normalizedUrlHash }
+        val saved = savedItemRepository.findActiveUrlHashes(memberId, distinct.map { it.normalizedUrlHash }.toSet())
+        return distinct.filter { it.normalizedUrlHash !in saved }.map { link ->
+            { batchId ->
+                SavedItem.create(
+                    memberId = memberId,
+                    originalUrl = link.originalUrl,
+                    normalizedUrl = link.normalizedUrl,
+                    normalizedUrlHash = link.normalizedUrlHash,
+                    platform = link.platform,
+                    collectLevel = link.collectLevel,
+                    memo = null,
+                    now = now,
+                    title = link.title,
+                    videoStartSeconds = link.videoStartSeconds,
+                    saveRoute = SaveRoute.BATCH,
+                    importSource = source,
+                    importBatchId = batchId,
+                )
+            }
+        }
+    }
+
+    /** [freshLinks] 의 이미지. 같은 이미지로 보는 기준과 담을 수 없는 이미지는 한 장 담기([saveImage])와 같다. */
+    private fun freshImages(
+        memberId: Long,
+        imageIds: List<String?>,
+        now: Instant,
+    ): List<(batchId: Long) -> SavedItem> {
+        val ids = imageIds.map { ItemImage.parseId(it) ?: throw imageNotFound(memberId, null) }
+        val found = savedItemRepository.findImages(ids.toSet()).filter { it.memberId == memberId }.associateBy { it.id }
+        val images = ids.map { found[it] ?: throw imageNotFound(memberId, it) }
+        val saved = savedItemRepository.findActiveImageHashes(memberId, images.map { it.contentHash }.toSet())
+        val candidates = images.filter { it.contentHash !in saved }
+        // 담은 뒤 지운 이미지는 파일을 곧 지우므로 다시 담지 않는다.
+        val used = savedItemRepository.findUsedImageIds(candidates.map { it.id }.toSet())
+        candidates.find { it.isExpired(now) || it.id in used }?.let { throw imageNotFound(memberId, it.id) }
+        return candidates.distinctBy { it.contentHash }.map { image ->
+            { batchId ->
+                SavedItem.createImage(memberId, image.id, memo = null, now, SaveRoute.BATCH, importBatchId = batchId)
+            }
+        }
     }
 
     /**
@@ -228,6 +272,11 @@ class ItemWriteService(
     /** 이번 주에 담은 이미지 수. [linksSavedThisWeek] 와 같은 기준이고 따로 센다. */
     fun imagesSavedThisWeek(memberId: Long, now: Instant): Int =
         savedItemRepository.countImagesCreatedSince(sameAccount(memberId), KoreanWeek.start(now)).toInt()
+
+    private fun savedThisWeek(memberId: Long, itemType: ItemType, now: Instant): Int = when (itemType) {
+        ItemType.LINK -> linksSavedThisWeek(memberId, now)
+        ItemType.IMAGE -> imagesSavedThisWeek(memberId, now)
+    }
 
     private fun imageNotFound(memberId: Long, imageId: UUID?) =
         AppException(ItemError.ITEM_IMAGE_NOT_FOUND, "memberId=$memberId, imageId=$imageId")
@@ -337,20 +386,24 @@ class ItemWriteService(
     /**
      * S-14 확인이 필요한 정보의 RETRY 묶음(S-13)에서 다시 정리할 수 있는 것을 모두 다시 정리한다. 판정은 [retry] 와 같고, 할 수 없는 것은
      * 거절하지 않고 뺀다. 몇 개든 하루 횟수에 한 번으로 센다. 하나도 없으면 세지 않고, 오늘 횟수를 다 썼어도 거절하지 않는다.
+     *
+     * 시각은 회원 행을 잠근 뒤 읽는다. 앞선 요청을 기다리는 사이 날이 바뀌었으면 바뀐 날로 센다.
+     *
+     * 읽는 순서를 바꾸지 않는다: 진행 중인 작업 → 정리 실패 목록. 다시 정리 작업이 끝나면서 저장물이 정리 완료가 되므로, 목록을 먼저 읽으면
+     * 그사이 끝난 것이 작업 없는 정리 실패로 보여 정리 완료를 또 정리하고 횟수도 센다.
      */
     @Transactional
-    fun retryAll(memberId: Long, now: Instant): ItemRetryAllOutcome {
+    fun retryAll(memberId: Long, clock: Clock): ItemRetryAllOutcome {
         val member = consentService.requireAiTransferAllowedLocked(memberId)
+        val now = clock.instant()
         val used = jobRepository.countRetrySince(sameAccount(memberId), KoreanDay.start(now)).toInt()
+        val active = jobRepository.findUnsettledByMember(memberId).filter {
+            it.status.isActive
+        }.groupBy { it.savedItemId }
         val failed = savedItemRepository.findAttentionItems(memberId, AttentionGroup.RETRY, null, Int.MAX_VALUE)
         val limitFailedAt = jobRepository.findLatestLlmLimitFailedAt(
             failed.filter { it.failReason() == ItemFailReason.DAILY_LIMIT }.map { it.id!! },
         )
-        val active = if (failed.isEmpty()) {
-            emptyMap()
-        } else {
-            jobRepository.findUnsettledByMember(memberId).filter { it.status.isActive }.groupBy { it.savedItemId }
-        }
         val targets = failed.filter { item ->
             val failedToday = ItemRetryState.failedToday(limitFailedAt[item.id], now)
             val jobs = active[item.id].orEmpty()
@@ -363,13 +416,13 @@ class ItemWriteService(
                 NOT_ALLOWED_STATES &&
                 (jobs.isEmpty() || endLeftoverJobs(item.id!!, leftover, now) == null)
         }
-        if (targets.isEmpty()) return ItemRetryAllOutcome(acceptedCount = 0, used)
+        if (targets.isEmpty()) return ItemRetryAllOutcome(acceptedCount = 0, used, now)
         if (used >= settings.retryDaily) {
             throw AppException(ItemError.ITEM_RETRY_LIMIT_EXCEEDED, "memberId=$memberId, used=$used")
         }
         targets.filterNot { it.keepsCollectionOnRetry() }.forEach { savedItemRepository.resetForRetry(it.id!!, now) }
         val accepted = createGroups(targets.map { it.id!! }, JobReason.RETRY, now)
-        return ItemRetryAllOutcome(accepted, if (accepted == 0) used else used + 1)
+        return ItemRetryAllOutcome(accepted, if (accepted == 0) used else used + 1, now)
     }
 
     /** 남아 있는 다시 정리. [inProgress] 면 다시 정리하는 중이고, 아니면 [jobs] 를 [endCode] 로 끝내고 새 요청을 받는다. */

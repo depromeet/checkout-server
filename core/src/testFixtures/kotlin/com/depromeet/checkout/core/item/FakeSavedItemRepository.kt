@@ -321,6 +321,14 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findImage(id: UUID): ItemImage? = images[id]
 
+    override fun findImages(ids: Set<UUID>): List<ItemImage> = ids.mapNotNull { images[it] }
+
+    override fun findUsedImageIds(imageIds: Set<UUID>): Set<UUID> =
+        items.values.mapNotNull { it.imageId }.filter { it in imageIds }.toSet()
+
+    override fun findActiveImageHashes(memberId: Long, contentHashes: Set<String>): Set<String> =
+        contentHashes.filter { findActiveByImageHash(memberId, it) != null }.toSet()
+
     override fun findImageKeys(ids: Collection<UUID>): Map<UUID, ImageKey> =
         ids.toSet().mapNotNull { images[it] }.associate { it.id to it.key }
 

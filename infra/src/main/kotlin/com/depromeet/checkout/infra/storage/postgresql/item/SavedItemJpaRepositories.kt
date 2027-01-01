@@ -132,6 +132,20 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
 
     fun findByImageId(imageId: UUID): SavedItemJpaEntity?
 
+    @Query("select e.imageId from SavedItemJpaEntity e where e.imageId in :imageIds")
+    fun findUsedImageIds(@Param("imageIds") imageIds: Collection<UUID>): List<UUID>
+
+    @Query(
+        """
+        select i.contentHash from SavedItemJpaEntity e join ItemImageJpaEntity i on i.id = e.imageId
+        where i.memberId = :memberId and i.contentHash in :hashes and e.memberId = :memberId and e.deletedAt is null
+        """,
+    )
+    fun findActiveImageHashes(
+        @Param("memberId") memberId: Long,
+        @Param("hashes") contentHashes: Collection<String>,
+    ): List<String>
+
     /** 회원이 담은 같은 이미지. 먼저 담은 것부터. */
     @Query(
         """

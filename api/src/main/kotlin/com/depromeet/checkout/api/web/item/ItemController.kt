@@ -195,7 +195,8 @@ class ItemController(private val itemService: ItemService) {
         description = "지금 메모와 같은 값이면 아무것도 바꾸지 않고 200 이다. 메모를 바꿔도 직접 고른 카테고리는 그대로다. " +
             "정리 실패 · 재분류 중에도 쓸 수 있다. 정리 실패 저장물에 메모를 쓰거나 고치면 실패 원인과 관계없이 메모로 카테고리를 고른다" +
             "(직접 고른 카테고리가 있거나 메모를 지우면 하지 않는다). 하루 재분류 횟수에 세지 않고, 분류 중에 다시 고치면 새 메모로 다시 고른다. " +
-            "5분 안에 끝나지 않거나 실패하면 기타다. 정리 실패 저장물은 분류하기 전에도 컬렉션에 있다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
+            "시작하고 5분 안에 끝나지 않거나, 1시간 안에 시작하지 못하거나, 실패하면 기타다. " +
+            "정리 실패 저장물은 분류하기 전에도 컬렉션에 있다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, 409 ITEM_MEMO_NOT_EDITABLE(정리 전 · 정리 중).",
     )
     @PostMapping("/items/{itemId}/memo")

@@ -46,7 +46,7 @@ groups:
     labels:
       severity: warning
     annotations:
-      summary: 최근 5분 동안 처리 작업이 재시도를 다 쓰고 실패로 끝났거나 정리 5분 마감에 걸렸다. Grafana Explore 에서 {container=~"checkout-(app|worker)-1"} |~ "작업 실패로 끝낸다|정리 5분 마감으로 끝낸다" 로 코드 · 단계를 본다.
+      summary: 최근 5분 동안 처리 작업이 재시도를 다 쓰고 실패로 끝났거나 정리 마감(시작하고 5분 · 요청하고 1시간 안에 시작)에 걸렸다. Grafana Explore 에서 {container=~"checkout-(app|worker)-1"} |~ "작업 실패로 끝낸다|정리 5분 마감으로 끝낸다" 로 코드 · 단계를 본다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
   - uid: llm-credit-exhausted
     title: Claude 크레딧·지출 한도 소진

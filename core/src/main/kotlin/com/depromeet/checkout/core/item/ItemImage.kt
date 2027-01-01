@@ -30,6 +30,9 @@ data class ItemImage(
         /** 업로드만 하고 저장하지 않은 이미지의 파일을 지우기까지의 시간. 기한 직전에 저장하는 요청과 겹치지 않게 1시간 더 둔다. */
         val REMOVE_UNSAVED_AFTER: Duration = KEEP_UNSAVED.plusHours(1)
 
+        /** 화면이 보낸 `imageId`. 우리가 준 모양이 아니면 null 이고, 부르는 쪽이 없는 이미지로 본다. */
+        fun parseId(value: String?): UUID? = value?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+
         private val HASH_PATTERN = Regex("[0-9a-f]{64}")
 
         /** 화면이 보낸 SHA-256 을 소문자로 맞춘다. 16진수 64자가 아니면 400 INVALID_INPUT. */
