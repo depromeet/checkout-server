@@ -5,9 +5,15 @@ import com.depromeet.checkout.api.web.common.AuthenticationErrorEntryPoint
 import com.depromeet.checkout.api.web.common.TestJwt
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.item.AttentionGroup
 import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.ItemAttention
+import com.depromeet.checkout.core.item.ItemAttentionCounts
+import com.depromeet.checkout.core.item.ItemAttentionPage
 import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCardPage
+import com.depromeet.checkout.core.item.ItemCardStatus
+import com.depromeet.checkout.core.item.ItemCategorySummary
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemDailyLimit
@@ -15,6 +21,9 @@ import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemInsight
+import com.depromeet.checkout.core.item.ItemListCondition
+import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -25,7 +34,6 @@ import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.link.Platform
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.MemberStatusService
-import com.depromeet.checkout.core.metric.EntryPath
 import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
@@ -103,6 +111,149 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-1 현황은 카테고리별 개수와 썸네일과 정리 중인 개수를 준다`() {
+        given(itemService.summary(42, includeUnfinished = true)).willReturn(
+            ItemCollectionSummary(
+                totalCount = 3,
+                unconfirmedCount = 0,
+                bookmarkedCount = 0,
+                recent = emptyList(),
+                unconfirmedLastSavedAt = null,
+                unconfirmedThumbnailUrl = null,
+                inProgressCount = 2,
+                attentionCount = 3,
+                categories = listOf(
+                    ItemCategorySummary(Category.PLACE, 3, "https://img.example.com/53.png"),
+                    ItemCategorySummary(Category.ETC, 0, null),
+                ),
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/summary")).param("includeUnfinished", "true"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.inProgressCount").value(2))
+            .andExpect(jsonPath("$.data.attentionCount").value(3))
+            .andExpect(jsonPath("$.data.categories.length()").value(2))
+            .andExpect(jsonPath("$.data.categories[0].code").value("PLACE"))
+            .andExpect(jsonPath("$.data.categories[0].name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.categories[0].count").value(3))
+            .andExpect(jsonPath("$.data.categories[0].thumbnailUrl").value("https://img.example.com/53.png"))
+            .andExpect(jsonPath("$.data.categories[1].count").value(0))
+            .andExpect(jsonPath("$.data.categories[1].thumbnailUrl").value(nullValue()))
+    }
+
+    @Test
+    fun `S-2 카드는 카테고리와 정리 상태를 주고 정리가 끝나지 않은 저장물도 보는 조건을 넘긴다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20, ItemListCondition(includeUnfinished = true))).willReturn(
+            ItemCardPage(
+                count = 2,
+                items = listOf(
+                    card(55),
+                    card(54).copy(
+                        category = null,
+                        processStatus = ProcessStatus.DONE,
+                        classifying = true,
+                        retrying = false,
+                    ),
+                ),
+                nextCursor = null,
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items")).param("includeUnfinished", "true"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.items[0].category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.items[0].processStatus").value("FAILED"))
+            .andExpect(jsonPath("$.data.items[0].classifying").value(false))
+            .andExpect(jsonPath("$.data.items[0].retrying").value(true))
+            .andExpect(jsonPath("$.data.items[1].category").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[1].processStatus").value("DONE"))
+            .andExpect(jsonPath("$.data.items[1].classifying").value(true))
+            .andExpect(jsonPath("$.data.items[1].retrying").value(false))
+    }
+
+    @Test
+    fun `S-2 카테고리 종류 확인 여부를 필터와 함께 넘긴다`() {
+        val condition = ItemListCondition(
+            includeUnfinished = true,
+            category = Category.PLACE,
+            itemType = ItemType.IMAGE,
+            confirmed = false,
+        )
+        given(itemService.list(42, ItemFilter.BOOKMARKED, null, 20, condition))
+            .willReturn(ItemCardPage(count = 1, items = listOf(card(55)), nextCursor = null))
+
+        mockMvc.perform(
+            authorized(get("/api/v1/items"))
+                .param("filter", "BOOKMARKED")
+                .param("includeUnfinished", "true")
+                .param("category", "PLACE")
+                .param("itemType", "IMAGE")
+                .param("confirmed", "false"),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].itemId").value(55))
+    }
+
+    @Test
+    fun `S-2 첫 페이지에 링크 이미지 미확인 개수를 준다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20)).willReturn(
+            ItemCardPage(
+                count = 48,
+                items = listOf(card(55)),
+                nextCursor = null,
+                counts = ItemListCounts(link = 36, image = 12, unconfirmed = 5),
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.counts.link").value(36))
+            .andExpect(jsonPath("$.data.counts.image").value(12))
+            .andExpect(jsonPath("$.data.counts.unconfirmed").value(5))
+    }
+
+    @Test
+    fun `S-2 카테고리 종류 확인 여부의 빈 값은 고르지 않은 것으로 본다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20))
+            .willReturn(ItemCardPage(count = 1, items = listOf(card(55)), nextCursor = null))
+
+        for (name in listOf("category", "itemType", "confirmed")) {
+            mockMvc.perform(authorized(get("/api/v1/items")).param(name, ""))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.items[0].itemId").value(55))
+        }
+    }
+
+    @Test
+    fun `S-2 카테고리 종류 확인 여부가 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
+        val invalid = listOf(
+            "category" to "UNKNOWN",
+            "category" to "0",
+            "itemType" to "VIDEO",
+            "itemType" to "0",
+            "confirmed" to "abc",
+        )
+
+        for ((name, value) in invalid) {
+            mockMvc.perform(authorized(get("/api/v1/items")).param(name, value))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(itemService)
+    }
+
+    @Test
+    fun `S-1 S-2 includeUnfinished 가 참 거짓이 아니면 400 INVALID_INPUT 이다`() {
+        for (path in listOf("/api/v1/items/summary", "/api/v1/items")) {
+            mockMvc.perform(authorized(get(path)).param("includeUnfinished", "abc"))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+    }
+
+    @Test
     fun `S-1 미확인이 없으면 lastSavedAt 과 thumbnailUrl 은 null 이다`() {
         given(itemService.summary(42)).willReturn(ItemCollectionSummary(0, 0, 0, emptyList(), null, null))
 
@@ -111,6 +262,30 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value(null as Any?))
             .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.recent").isEmpty)
+    }
+
+    @Test
+    fun `S-15 인사이트는 카테고리와 개수와 썸네일을 준다`() {
+        given(itemService.insight(42)).willReturn(
+            ItemInsight(Category.PLACE, 5, listOf("https://img.example.com/1.png", "https://img.example.com/2.png")),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.insight.category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.insight.count").value(5))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls.length()").value(2))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls[0]").value("https://img.example.com/1.png"))
+    }
+
+    @Test
+    fun `S-15 보여 줄 인사이트가 없으면 404 가 아니라 200 이고 insight 는 null 이다`() {
+        given(itemService.insight(42)).willReturn(null)
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight").value(nullValue()))
     }
 
     @Test
@@ -127,6 +302,7 @@ class ItemControllerTest {
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.count").value(null as Any?))
+            .andExpect(jsonPath("$.data.counts").value(nullValue()))
             .andExpect(jsonPath("$.data.items[0].itemId").value(55))
             .andExpect(jsonPath("$.data.items[0].cardType").value("C"))
             .andExpect(jsonPath("$.data.items[0].originalUrl").value("https://www.notion.so/55"))
@@ -167,12 +343,99 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-3 내용을 읽지 못한 저장물이면 contentUnreadable 이 참이다`() {
+        given(itemService.detail(42, 55))
+            .willReturn(detail(category = null).copy(linkOnly = true, contentUnreadable = true))
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.linkOnly").value(true))
+            .andExpect(jsonPath("$.data.contentUnreadable").value(true))
+    }
+
+    @Test
+    fun `S-12 정리 상태 확인은 쉼표로 이은 ID 의 카드와 확인이 필요한 정보 수를 준다`() {
+        given(itemService.cardStatus(42, listOf(55, 54)))
+            .willReturn(ItemCardStatus(items = listOf(card(55), card(54)), attentionCount = 3))
+
+        mockMvc.perform(authorized(get("/api/v1/items/status")).param("ids", "55,54"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].itemId").value(55))
+            .andExpect(jsonPath("$.data.items[0].processStatus").value("FAILED"))
+            .andExpect(jsonPath("$.data.items[0].retrying").value(true))
+            .andExpect(jsonPath("$.data.items[1].itemId").value(54))
+            .andExpect(jsonPath("$.data.attentionCount").value(3))
+    }
+
+    @Test
+    fun `S-12 ids 가 없거나 숫자가 아니거나 서비스가 거절하면 400 INVALID_INPUT 이다`() {
+        given(itemService.cardStatus(42, emptyList())).willThrow(AppException(CommonError.INVALID_INPUT))
+
+        for (query in listOf("", "?ids=", "?ids=41,abc")) {
+            mockMvc.perform(authorized(get("/api/v1/items/status$query")))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+    }
+
+    @Test
+    fun `S-13 확인이 필요한 정보는 묶음 커서 크기를 넘기고 개수와 카드와 다시 정리 상태를 준다`() {
+        val next = ItemCursor(SAVED_AT, 55)
+        given(itemService.attention(42, AttentionGroup.RETRY, "abc", 1)).willReturn(
+            ItemAttentionPage(
+                counts = ItemAttentionCounts(retry = 2, memo = 1),
+                items = listOf(ItemAttention(card(55), ItemFailReason.TEMPORARY, ItemRetryState.AVAILABLE)),
+                nextCursor = next,
+            ),
+        )
+
+        mockMvc.perform(
+            authorized(get("/api/v1/items/attention"))
+                .param("group", "RETRY")
+                .param("cursor", "abc")
+                .param("size", "1"),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.counts.retry").value(2))
+            .andExpect(jsonPath("$.data.counts.memo").value(1))
+            .andExpect(jsonPath("$.data.items[0].card.itemId").value(55))
+            .andExpect(jsonPath("$.data.items[0].failReason").value("TEMPORARY"))
+            .andExpect(jsonPath("$.data.items[0].retry").value("AVAILABLE"))
+            .andExpect(jsonPath("$.data.nextCursor").value(next.encode()))
+    }
+
+    @Test
+    fun `S-13 크기를 주지 않으면 20개이고 이어 받는 페이지의 counts 와 메모 묶음의 failReason 은 null 이다`() {
+        given(itemService.attention(42, AttentionGroup.MEMO, null, 20)).willReturn(
+            ItemAttentionPage(null, listOf(ItemAttention(card(55), null, ItemRetryState.HIDDEN)), nextCursor = null),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/attention")).param("group", "MEMO"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.counts").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].failReason").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].retry").value("HIDDEN"))
+            .andExpect(jsonPath("$.data.nextCursor").value(nullValue()))
+    }
+
+    @Test
+    fun `S-13 group 이 없거나 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
+        for (query in listOf("", "?group=", "?group=ALL", "?group=0")) {
+            mockMvc.perform(authorized(get("/api/v1/items/attention$query")))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(itemService)
+    }
+
+    @Test
     fun `S-3 상세는 원문 주소와 화면 상태를 준다`() {
         given(itemService.detail(42, 55)).willReturn(
             ItemDetail(
                 itemId = 55,
                 itemType = ItemType.LINK,
                 title = "주말 브런치 맛집 정리",
+                summary = "성수동 브런치 가게 세 곳을 비교한 영상이다.",
                 thumbnailUrl = null,
                 platform = Platform.YOUTUBE,
                 platformName = "유튜브",
@@ -186,6 +449,7 @@ class ItemControllerTest {
                 failReason = ItemFailReason.TEMPORARY,
                 retry = ItemRetryState.AVAILABLE,
                 linkOnly = false,
+                contentUnreadable = false,
                 reclassify = ItemReclassifyState.HIDDEN,
                 reclassifyResult = null,
             ),
@@ -195,6 +459,7 @@ class ItemControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.itemId").value(55))
             .andExpect(jsonPath("$.data.title").value("주말 브런치 맛집 정리"))
+            .andExpect(jsonPath("$.data.summary").value("성수동 브런치 가게 세 곳을 비교한 영상이다."))
             .andExpect(jsonPath("$.data.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.platform").value("YOUTUBE"))
             .andExpect(jsonPath("$.data.platformName").value("유튜브"))
@@ -209,6 +474,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.failReason").value("TEMPORARY"))
             .andExpect(jsonPath("$.data.retry").value("AVAILABLE"))
             .andExpect(jsonPath("$.data.linkOnly").value(false))
+            .andExpect(jsonPath("$.data.contentUnreadable").value(false))
             .andExpect(jsonPath("$.data.reclassify").value("HIDDEN"))
             .andExpect(jsonPath("$.data.reclassifyResult").value(null as Any?))
     }
@@ -226,6 +492,15 @@ class ItemControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.reclassify").value("MEMO_NOT_CHANGED"))
             .andExpect(jsonPath("$.data.reclassifyResult").value("NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-3 요약이 없는 저장물의 summary 는 null 이다`() {
+        given(itemService.detail(42, 55)).willReturn(detail(category = null).copy(summary = null))
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.summary").value(null as Any?))
     }
 
     @Test
@@ -514,7 +789,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, EntryPath.CHAT)
+        verify(itemService).open(42, 55, "CHAT")
     }
 
     @Test
@@ -522,7 +797,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":7}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, EntryPath.CHAT, 7)
+        verify(itemService).open(42, 55, "CHAT", 7)
     }
 
     @Test
@@ -530,7 +805,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT","messageId":null}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, EntryPath.CHAT, null)
+        verify(itemService).open(42, 55, "CHAT", null)
     }
 
     @Test
@@ -541,16 +816,16 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-4 모르는 entryPath 는 들어온 곳 없이 넘긴다`() {
+    fun `S-4 모르는 entryPath 도 받은 그대로 넘긴다`() {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).open(42, 55, null)
+        verify(itemService).open(42, 55, "HOME")
     }
 
     @Test
     fun `S-4 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
-        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).open(42, 55, EntryPath.DETAIL)
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).open(42, 55, "DETAIL")
 
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"DETAIL"}"""))
             .andExpect(status().isNotFound)
@@ -587,7 +862,7 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).view(42, 55, EntryPath.COLLECTION, null)
+        verify(itemService).view(42, 55, "COLLECTION", null)
     }
 
     @Test
@@ -595,12 +870,12 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"CHAT","messageId":7}"""))
             .andExpect(status().isNoContent)
 
-        verify(itemService).view(42, 55, EntryPath.CHAT, 7)
+        verify(itemService).view(42, 55, "CHAT", 7)
     }
 
     @Test
     fun `S-11 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
-        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).view(42, 55, EntryPath.COLLECTION)
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).view(42, 55, "COLLECTION")
 
         mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
             .andExpect(status().isNotFound)
@@ -619,12 +894,16 @@ class ItemControllerTest {
             bookmarked = true,
             originalUrl = "https://www.notion.so/$id",
             platformName = "노션",
+            category = Category.PLACE,
+            processStatus = ProcessStatus.FAILED,
+            retrying = true,
         )
 
     private fun detail(category: Category?) = ItemDetail(
         itemId = 55,
         itemType = ItemType.LINK,
         title = "제목",
+        summary = null,
         thumbnailUrl = null,
         platform = Platform.BLOG,
         platformName = "example",
@@ -638,6 +917,7 @@ class ItemControllerTest {
         failReason = null,
         retry = ItemRetryState.HIDDEN,
         linkOnly = false,
+        contentUnreadable = false,
         reclassify = ItemReclassifyState.AVAILABLE,
         reclassifyResult = null,
     )

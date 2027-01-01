@@ -20,18 +20,33 @@ PRD 1절 성공 지표 네 가지와는 이렇게 이어진다. 서비스 재방
 | 지표 | 보는 것 | 쓰는 이벤트 |
 | --- | --- | --- |
 | 1. 방문 (핵심) | 일·주간 방문자 수. 주간 재방문율: 이번 주 방문자 중 지난주에도 방문한 사람 수 ÷ 이번 주 방문자 수. 회원마다 남는 날짜별 방문 기록으로 센다 | `user_active` |
-| 2. 저장물을 어디서 꺼내 보는지 | 경로별(대시보드, 컬렉션 목록, 채팅, 가져오기 상세) 저장물 열람 수와 비율, 원본 링크로 이동한 비율 | `item_viewed`, `item_original_opened` |
-| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율(`resultCount` = 0), 채팅 탐색 성공률: 원문을 한 번이라도 연 답변 수 ÷ 관련 저장물이 1개 이상인 답변 수(아래 "채팅 탐색 성공률"). 채팅에서 링크를 누르면 상세를 거치지 않고 원문이, 이미지를 누르면 상세가 열린다 | `chat_question_sent`, `item_original_opened` |
+| 2. 저장물을 어디서 꺼내 보는지 | 경로별(3절 `entryPath`) 저장물 열람 수와 비율, 원본 링크로 이동한 비율 | `item_viewed`, `item_original_opened` |
+| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율: 관련 저장물이 0개인 답변 수 ÷ 찾아서 답한 답변 수(아래 "결과 없음 비율"), 채팅 탐색 성공률: 원문이나 이미지를 한 번이라도 연 답변 수 ÷ 관련 저장물이 1개 이상인 답변 수(아래 "채팅 탐색 성공률"). 채팅에서 링크를 누르면 상세를 거치지 않고 원문이, 이미지를 누르면 상세가 열린다 | `chat_question_sent`, `item_original_opened`, `item_viewed` |
+
+### 결과 없음 비율
+
+- **분자**: `resultCount`가 0이고 `unsupported`가 없는 `chat_question_sent` 수.
+- **분모**: `unsupported`가 없는 `chat_question_sent` 수. 개수 · 순서를 묻는 질문은 찾지 않고 정해진 문구로 답해 찾은 결과가 없는 것이 당연하므로 두 쪽에서 모두 뺀다.
+
+```sql
+select count(*) filter (where (properties ->> 'resultCount')::int = 0)::numeric
+     / nullif(count(*), 0)
+from analytics.behavior_event
+where event_name = 'chat_question_sent'
+  and properties ->> 'unsupported' is null;
+```
+
+기간 조건(`occurred_at`)과 4절의 제외 조건을 함께 붙인다. 규칙이 알아보지 못한 개수 · 순서 질문은 찾아서 답하므로 이 비율에 들어간다.
 
 ### 채팅 탐색 성공률
 
-- **분자**: `entryPath`가 `CHAT`이고 `messageId`가 있는 `item_original_opened`를 회원과 `messageId`로 묶어 중복을 뺀 수. 한 답변에서 여러 개를 열거나 여러 번 열어도 1이다.
+- **분자**: `entryPath`가 `CHAT`이고 `messageId`가 있는 `item_original_opened`(원문)와 `item_viewed`(이미지)를 합쳐 회원과 `messageId`로 묶고 중복을 뺀 수. 한 답변에서 여러 개를 열거나 여러 번 열어도, 원문과 이미지를 모두 열어도 1이다. 이미지는 열 원문이 없어 상세를 여는 것을 원문을 여는 것과 같게 본다.
 - **분모**: `resultCount`가 1 이상인 `chat_question_sent` 수. 답변 하나가 완료될 때 한 번만 남고, 실패한 답변을 다시 물어도 같은 답변이라 한 번이다.
 
 ```sql
 select (select count(distinct (member_id, properties ->> 'messageId'))
         from analytics.behavior_event
-        where event_name = 'item_original_opened'
+        where event_name in ('item_original_opened', 'item_viewed')
           and properties ->> 'entryPath' = 'CHAT'
           and properties ->> 'messageId' is not null)::numeric
      / nullif((select count(*)
@@ -42,10 +57,10 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 기간 조건(`occurred_at`)과 4절의 제외 조건은 두 쪽에 같이 붙인다. 남는 한계:
 
-- `messageId`는 웹이 보낸 값 그대로다. 그 회원의 답변인지, 관련 저장물이 있는 답변인지 확인하지 않는다. 없는 번호를 보내면 분자가 실제보다 커진다. `chat_question_sent`에는 답변 번호가 없어 이벤트끼리는 맞춰 볼 수 없다. 거르려면 사람이 쓰는 집계 SQL에서 `chat_message`(`id` = `messageId`)와 `chat`(`member_id`)을 함께 읽어 그 회원의 답변만 남긴다. 앱 코드는 이 조인을 하지 않는다. 탈퇴 30일 뒤에는 대화가 지워져 그 회원의 원문 열기가 분자에서만 빠지므로, 이렇게 거를 때는 `member`에 없는 회원을 분모에서도 뺀다.
-- 원문 열기에는 답변한 시각이 없다. 기간을 자르면 그 전에 받은 답변에서 연 것도 분자에 들어가, 짧은 기간에서는 100%를 넘을 수 있다.
-- 채팅에서 연 이미지는 원문 열기가 아니라 `item_viewed`(`CHAT`)로 남아 분자에 들어가지 않는다. 이미지 API를 켜기 전에 넣을지 정한다.
-- `messageId`가 없는 채팅 원문 열기(웹이 번호를 보내기 전 기록)는 분자에서 빠진다. 웹이 번호를 보내기 시작한 뒤의 기간만 센다.
+- `messageId`는 웹이 보낸 값 그대로다. 그 회원의 답변인지, 관련 저장물이 있는 답변인지 확인하지 않는다. 없는 번호를 보내면 분자가 실제보다 커진다. `chat_question_sent`에는 답변 번호가 없어 이벤트끼리는 맞춰 볼 수 없다. 거르려면 사람이 쓰는 집계 SQL에서 `chat_message`(`id` = `messageId`)와 `chat`(`member_id`)을 함께 읽어 그 회원의 답변만 남긴다. 앱 코드는 이 조인을 하지 않는다. 탈퇴 30일 뒤에는 대화가 지워져 그 회원이 원문이나 이미지를 연 기록이 분자에서만 빠지므로, 이렇게 거를 때는 `member`에 없는 회원을 분모에서도 뺀다.
+- 원문이나 이미지를 연 기록에는 답변한 시각이 없다. 기간을 자르면 그 전에 받은 답변에서 연 것도 분자에 들어가, 짧은 기간에서는 100%를 넘을 수 있다.
+- 이미지는 상세가 열린 것만 안다. 채팅에서 이미지를 눌러 상세를 열면 바로 닫아도 1로 센다.
+- 채팅에서 원문이나 이미지를 열었어도 `messageId`가 없으면(웹이 번호를 보내기 전 기록) 분자에서 빠진다. 웹이 번호를 보내기 시작한 뒤의 기간만 센다.
 
 ## 3. 이벤트
 
@@ -54,13 +69,14 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 | 이벤트 | 언제 기록 | 속성 (공통 속성 외) | 기록 위치 |
 | --- | --- | --- | --- |
-| `user_active` | 가입을 마친 사용자의 KST 날짜별 첫 인증 요청. 필수 약관 동의가 남은 사용자와 탈퇴한 사용자의 요청은 남기지 않는다 | 없음 | 서버 |
+| `user_active` | 가입을 마친 사용자의 KST 날짜별 첫 인증 요청. 필수 약관 동의가 남은 사용자와 탈퇴한 사용자의 요청, 앱 공유 시트의 요청은 남기지 않는다 | 없음 | 서버 |
 | `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath`, 채팅에서 이미지를 열면 `messageId` | 서버 |
 | `item_original_opened` | 원본 링크로 이동했을 때. 웹이 원문 열기 API(S-4)를 부른다 | `entryPath`, 채팅에서 열면 `messageId` | 서버 |
-| `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다. 실패한 답변을 다시 물어 완료되면 그때 한 번 남겨, 질문 하나에 한 번이다 | `resultCount` | 서버 |
+| `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변과 개수 · 순서 질문에 정해진 문구로 답한 것도 남기고, 실패한 답변은 남기지 않는다. 실패한 답변을 다시 물어 완료되면 그때 한 번 남겨, 질문 하나에 한 번이다 | `resultCount`, 찾지 않고 정해진 문구로 답했으면 `unsupported` | 서버 |
 | `member_withdrawn` | 탈퇴가 끝났을 때(A-8, 애플 계정 삭제 알림). 카카오 연결 끊기에 실패한 요청은 탈퇴하지 않아 남기지 않는다 | 없음 | 서버 |
 
 - `user_active`는 화면이 스스로 보내는 요청(가져오기 탭 · 컬렉션의 정리 상태 확인, 상세의 5초 재조회)과 사용자가 누른 요청을 나누지 않는다. 화면을 켜 둔 채 자정을 넘기면 다음 날 방문으로 한 번 잡힌다.
+- 앱 공유 시트로 담기만 한 날은 방문이 아니다. 같은 날 웹 화면으로 들어오면 그때 방문으로 남는다. 공유 시트로 담은 수는 저장물의 담은 경로로 따로 센다(4절 "담은 방법별 저장 수").
 
 ### 공통 속성
 
@@ -74,9 +90,10 @@ select (select count(distinct (member_id, properties ->> 'messageId'))
 
 | 속성 | 값 |
 | --- | --- |
-| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `IMPORT_DETAIL`(가져오기 상세), 이미지면 `CHAT`(채팅에서 연 이미지)도. `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
+| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드의 최근 담아둔 정보), `COLLECTION`(컬렉션 전체 목록), `CATEGORY`(카테고리별 목록), `BOOKMARK`(북마크 목록), `ATTENTION`(확인이 필요한 정보 목록), `DUPLICATE`(이미 담은 것을 다시 담았을 때 안내의 [보러가기]. 웹과 앱 공유 시트가 같은 값), `IMPORT_DETAIL`(가져오기 탭), 이미지면 `CHAT`(채팅에서 연 이미지)도. `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 모르는 값이면 경고 로그를 남긴다. 웹이 새 값을 보내기 전의 기록에는 북마크 · 미확인 목록이 `COLLECTION`에, 중복 안내가 `IMPORT_DETAIL`에 섞여 있어 그 전후를 화면별로 바로 비교하지 않는다. |
 | `messageId` | 원문이나 이미지를 연 채팅 답변의 메시지 번호. `entryPath`가 `CHAT`이고 웹이 번호를 보냈을 때만 있다. 받은 값을 그대로 남긴다 |
 | `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
+| `unsupported` | 채팅이 답할 수 없어 찾지 않고 정해진 문구로 답한 질문의 종류. `COUNT_ORDER`(담은 정보의 개수 · 순서를 묻는 질문). 찾아서 답했으면 없다. 질문 원문은 남기지 않는다 |
 
 ### 탈퇴 사유
 
@@ -101,7 +118,28 @@ group by reason;
 
 DB 테이블에 이미 남는 것은 이벤트를 만들지 않고, 필요할 때 SQL로 본다. 저장 수, 자동 정리 성공률과 처리 시간, 메모 입력 여부, 삭제된 저장물(소프트 딜리트라 남는다)이 여기에 해당한다. 이벤트는 DB에 남지 않는 행동(방문, 조회, 클릭, 질문)에만 쓴다. 탈퇴한 회원의 행은 30일 뒤 지워지므로([architecture.md](architecture.md) 8장 "예약 작업"), 지난 기간의 가입 · 저장 수를 나중에 다시 세면 줄어든다.
 
-**팀원 · 테스트 계정**: 이벤트는 모두 기록하고, 집계할 때 제외할 회원을 조건으로 뺀다. 제외 목록은 `analytics.excluded_member`에 둔다. 운영에서 사람이 회원 ID와 짧은 메모(`팀원`, `QA 계정` 등)를 넣고, 레포에는 ID를 두지 않는다. 앱 코드는 이 테이블을 읽지도 쓰지도 않는다. 운영 회원 데이터를 리셋할 때 `excluded_member`도 함께 비운다. 남기면 같은 ID를 받은 실제 사용자가 집계에서 빠질 수 있다. 리셋 뒤에는 다시 가입한 팀원의 ID로 넣는다. 팀원이 탈퇴 후 다시 가입하면 새 ID를 받으므로 새 ID를 넣는다(예전 ID는 다시 발급되지 않아 남겨도 된다). 이벤트 집계와 도메인 테이블 분석(저장 수 등)에 같은 조건을 붙인다. 사람이 쓰는 집계 SQL에서만 도메인 테이블과 함께 쓴다.
+### 담은 방법별 저장 수
+
+저장물의 `save_route`로 센다. 이미 담은 것을 다시 담으면 처음 담은 값을 바꾸지 않으므로, 새로 담은 수만 나온다. 지운 저장물도 센다.
+
+| 값 | 담은 방법 |
+| --- | --- |
+| `DIRECT` | 웹에서 링크를 붙여 넣거나 이미지 한 장을 담음. 이 값을 남기기 전에 담은 것도 모두 여기에 들어간다 |
+| `SHARE_SHEET` | 앱 공유 시트. 공유 시트용 액세스 토큰으로 구분한다 |
+| `BATCH` | 한 번에 가져오기. 고른 곳은 `import_source`(`KAKAO_TALK`, `NOTION`, `BROWSER_BOOKMARK`)이고 모르면 비어 있다. 한 번에 가져오기가 아직 없어 지금은 나오지 않는다 |
+
+```sql
+select save_route, import_source,
+       case when image_id is null then 'LINK' else 'IMAGE' end as item_type,
+       count(*)
+from saved_item
+where member_id not in (select member_id from analytics.excluded_member)
+group by save_route, import_source, item_type;
+```
+
+### 팀원 · 테스트 계정
+
+이벤트는 모두 기록하고, 집계할 때 제외할 회원을 조건으로 뺀다. 제외 목록은 `analytics.excluded_member`에 둔다. 운영에서 사람이 회원 ID와 짧은 메모(`팀원`, `QA 계정` 등)를 넣고, 레포에는 ID를 두지 않는다. 앱 코드는 이 테이블을 읽지도 쓰지도 않는다. 운영 회원 데이터를 리셋할 때 `excluded_member`도 함께 비운다. 남기면 같은 ID를 받은 실제 사용자가 집계에서 빠질 수 있다. 리셋 뒤에는 다시 가입한 팀원의 ID로 넣는다. 팀원이 탈퇴 후 다시 가입하면 새 ID를 받으므로 새 ID를 넣는다(예전 ID는 다시 발급되지 않아 남겨도 된다). 이벤트 집계와 도메인 테이블 분석(저장 수 등)에 같은 조건을 붙인다. 사람이 쓰는 집계 SQL에서만 도메인 테이블과 함께 쓴다.
 
 ```sql
 where member_id not in (select member_id from analytics.excluded_member)

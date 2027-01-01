@@ -21,8 +21,10 @@ object LinkSites {
     /** 노션. 공개 페이지(`*.notion.site`)와 노션 앱 주소다. */
     val NOTION_DOMAINS = setOf("notion.site", "notion.so", "app.notion.com")
 
-    /** 링크만 저장하는 곳. 요청하지 않고, 제목도 없다(C 카드). */
-    val LINK_ONLY_DOMAINS = setOf("instagram.com")
+    private const val INSTAGRAM_DOMAIN = "instagram.com"
+
+    /** 링크만 저장하는 곳. 요청하지 않고, 제목도 없다(C 카드). 인스타그램은 게시물 · 릴스([instagramPostCode])만 요청한다. */
+    val LINK_ONLY_DOMAINS = setOf(INSTAGRAM_DOMAIN)
 
     /** 지원하지 않는 곳. 약관이나 봇 차단 때문에 요청하지 않고, 사이트 이름을 제목으로 준다(B 카드). */
     val UNSUPPORTED_DOMAINS = setOf(
@@ -52,7 +54,7 @@ object LinkSites {
         "claude.site",
     )
 
-    /** 요청하지 않는 곳. 도메인과 그 하위 도메인을 모두 막는다. */
+    /** 요청하지 않는 곳. 도메인과 그 하위 도메인을 모두 막는다. 인스타그램 게시물 · 릴스([instagramPostCode])는 부르는 쪽이 먼저 가른다. */
     val NOT_REQUESTED_DOMAINS = LINK_ONLY_DOMAINS + UNSUPPORTED_DOMAINS
 
     /** 화면에 보이는 플랫폼 이름. 하위 도메인이 따로 있으면(`news.naver.com`) 그것이 먼저다. */
@@ -68,7 +70,7 @@ object LinkSites {
         "notion.site" to "노션",
         "notion.so" to "노션",
         "app.notion.com" to "노션",
-        "instagram.com" to "인스타그램",
+        INSTAGRAM_DOMAIN to "인스타그램",
         "x.com" to "X",
         "twitter.com" to "X",
         "pinterest.com" to "핀터레스트",
@@ -141,6 +143,34 @@ object LinkSites {
     }
 
     /**
+     * 인스타그램 게시물 · 릴스 주소에서 게시물 코드를 뽑는다. `/p/` · `/reel/` · `/reels/` 뒤의 코드이고, 앞에 아이디가 있어도 된다
+     * (`/{아이디}/p/{코드}`). 같은 게시물은 주소 모양이 달라도 코드가 같다. 프로필 · 스토리 · 오디오 · 공유(`/share/`) 주소는 null 이다.
+     * 공유 주소의 값은 게시물 코드가 아니다.
+     */
+    fun instagramPostCode(url: String): String? = instagramPostPath(url)?.last()
+
+    /**
+     * 게시물을 받을 주소(`www.instagram.com/p/{코드}/`, 릴스는 `/reel/{코드}/`). 스킴과 포트는 그대로 둔다. 게시물이 아니면 null 이다.
+     * 외부 AI 로도 보내는 주소라 아이디와 `?` 뒤 값(공유한 사람을 가리키는 `igsh` 등)을 뺀다.
+     */
+    fun instagramPostUrl(url: String): String? {
+        val link = LinkUrl.parse(url) ?: return null
+        val (kind, code) = instagramPostPath(url) ?: return null
+        val port = if (link.port >= 0) ":${link.port}" else ""
+        return "${link.scheme}://www.$INSTAGRAM_DOMAIN$port/${if (kind == "p") "p" else "reel"}/$code/"
+    }
+
+    /** 게시물 주소의 종류(`p` · `reel` · `reels`)와 코드. 게시물이 아니면 null 이다. */
+    private fun instagramPostPath(url: String): List<String>? {
+        val link = LinkUrl.parse(url)?.takeIf { it.host.isUnder(LINK_ONLY_DOMAINS) } ?: return null
+        val segments = link.pathSegments
+        val path = if (segments.size == 3 && segments[0] !in INSTAGRAM_NON_ACCOUNTS) segments.drop(1) else segments
+        return path.takeIf {
+            it.size == 2 && it[0] in INSTAGRAM_POST_KINDS && INSTAGRAM_CODE.matches(it[1]) && it[1] != "audio"
+        }
+    }
+
+    /**
      * 네이버 블로그 글 주소를 모바일 주소(`m.blog.naver.com/{blogId}/{logNo}`)로 바꾼다. 스킴과 포트는 그대로 둔다.
      * PC 주소의 HTML 은 본문을 iframe 안에 둬서 수집기는 모바일 주소로 받는다. 글 주소가 아니면 null 이다.
      */
@@ -199,6 +229,13 @@ object LinkSites {
 
     /** 영상 ID 자리에 오지만 영상이 아닌 임베드 경로. 재생목록(`videoseries`)과 채널 라이브(`live_stream`)다. 둘 다 11자다. */
     private val YOUTUBE_NON_VIDEO_EMBEDS = setOf("videoseries", "live_stream")
+
+    private val INSTAGRAM_POST_KINDS = setOf("p", "reel", "reels")
+
+    /** 아이디 자리에 오지만 아이디가 아닌 경로. 뒤의 값이 게시물 코드가 아니다. */
+    private val INSTAGRAM_NON_ACCOUNTS = setOf("share", "stories")
+
+    private val INSTAGRAM_CODE = Regex("[A-Za-z0-9_-]+")
 
     /** 유튜브 영상 ID 는 영문 · 숫자 · `_` · `-` 11자다. */
     private val YOUTUBE_VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
