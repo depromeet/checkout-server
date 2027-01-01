@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -48,6 +49,10 @@ data class SavedItem(
     val imageId: UUID? = null,
     /** 원문의 대표 이미지를 복사해 둔 파일. 주소가 며칠 뒤 만료되는 인스타그램 게시물만 있다. 화면에는 [shownThumbnailKey] 를 준다. */
     val thumbnailKey: ImageKey? = null,
+    /** 본 횟수. 상세를 연 것과 채팅에서 원문을 바로 연 것을 센다. 아직 화면에 주지 않고 쌓기만 한다. */
+    val viewCount: Int = 0,
+    /** 본 횟수를 마지막으로 센 시각. 센 적이 없으면 null 이다. */
+    val lastViewedAt: Instant? = null,
 ) {
     init {
         if (imageId == null) {
@@ -182,6 +187,9 @@ data class SavedItem(
     }
 
     companion object {
+        /** 마지막으로 센 뒤 이 시간이 지나야 본 횟수를 다시 센다. 연속 클릭과 재전송을 거른다. */
+        val VIEW_COUNT_INTERVAL: Duration = Duration.ofSeconds(3)
+
         const val MEMO_MAX = 200
         const val TITLE_MAX = 500
         const val OG_IMAGE_URL_MAX = 2048
