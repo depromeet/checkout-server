@@ -375,6 +375,16 @@ private const val IN_COLLECTION =
 private const val IN_IMPORT_LIST =
     "e.memberId = :memberId and e.deletedAt is null and (e.category is null or e.processStatus not in :collected)"
 
+/** 카테고리별로 세는 지우지 않은 회원의 저장물. 파라미터는 memberId, collected, excluded 다. */
+private const val IN_CATEGORY =
+    "e.memberId = :memberId and e.deletedAt is null " +
+        "and e.category is not null and e.processStatus in :collected and e.id not in :excluded"
+
+/** 썸네일이 있는([com.depromeet.checkout.core.item.SavedItem.hasThumbnail]) 저장물. */
+private const val HAS_THUMBNAIL =
+    "(e.imageId is not null or (e.thumbnailKey is not null and e.title is not null) " +
+        "or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))"
+
 /** 저장한 시각, ID 내림차순에서 커서(afterSavedAt, afterId) 뒤의 저장물. */
 private const val AFTER_CURSOR =
     "(e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))"
@@ -472,9 +482,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         select e from SavedItemJpaEntity e
         where $IN_COLLECTION
           and e.confirmedAt is null
-          and (e.imageId is not null
-            or (e.thumbnailKey is not null and e.title is not null)
-            or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))
+          and $HAS_THUMBNAIL
         order by e.createdAt desc, e.id desc
         """,
     )
@@ -498,8 +506,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select e.category as category, count(e) as count from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null
-          and e.category is not null and e.processStatus in :collected and e.id not in :excluded
+        where $IN_CATEGORY
         group by e.category
         """,
     )
@@ -508,6 +515,39 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("collected") collected: Collection<ProcessStatus>,
         @Param("excluded") excluded: Collection<Long>,
     ): List<CategoryCount>
+
+    /** [countByCategory] 에 저장한 시각이 [since] 이후(같은 시각 포함)인 조건을 더한 것. */
+    @Query(
+        """
+        select e.category as category, count(e) as count from SavedItemJpaEntity e
+        where $IN_CATEGORY and e.createdAt >= :since
+        group by e.category
+        """,
+    )
+    fun countByCategorySince(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("excluded") excluded: Collection<Long>,
+        @Param("since") since: Instant,
+    ): List<CategoryCount>
+
+    /** [countByCategorySince] 가 [category] 로 센 저장물 중 썸네일이 있는 것, 최근 것부터. */
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where $IN_CATEGORY and e.createdAt >= :since
+          and e.category = :category and $HAS_THUMBNAIL
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findRecentWithThumbnail(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("excluded") excluded: Collection<Long>,
+        @Param("since") since: Instant,
+        @Param("category") category: Category,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
 
     /** 카테고리마다 썸네일이 있는 가장 최근 저장물. 조건은 [countByCategory] 에 [findUnconfirmedWithThumbnail] 의 썸네일 조건을 더한 것이다. */
     @Query(

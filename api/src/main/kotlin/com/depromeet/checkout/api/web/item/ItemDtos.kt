@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.item.ItemCategorySummary
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -118,6 +119,35 @@ data class ItemSummaryResponse(
             recent = summary.recent.map(ItemCardResponse::from),
             categories = summary.categories.map(ItemCategorySummaryResponse::from),
             inProgressCount = summary.inProgressCount,
+        )
+    }
+}
+
+data class ItemInsightResponse(
+    @Schema(description = "최근 30일 동안 3개 이상 담은 카테고리가 없으면 null", types = ["object", "null"])
+    val insight: InsightResponse?,
+) {
+    companion object {
+        fun from(insight: ItemInsight?) = ItemInsightResponse(insight?.let(InsightResponse::from))
+    }
+}
+
+data class InsightResponse(
+    @Schema(description = "가장 많이 담은 카테고리. 기타는 나오지 않는다")
+    val category: CategoryResponse,
+    @Schema(description = "이 카테고리에 최근 30일 동안 담은 개수")
+    val count: Long,
+    @Schema(
+        description = "count 에 센 저장물 중 썸네일이 있는 것을 최근 저장순으로 최대 3개. 없으면 []. " +
+            "이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다",
+    )
+    val thumbnailUrls: List<String>,
+) {
+    companion object {
+        fun from(insight: ItemInsight) = InsightResponse(
+            category = CategoryResponse.from(insight.category),
+            count = insight.count,
+            thumbnailUrls = insight.thumbnailUrls,
         )
     }
 }

@@ -88,6 +88,20 @@ class ItemThumbnailTest {
     }
 
     @Test
+    fun `인사이트도 복사해 둔 썸네일을 여는 주소를 준다`() {
+        val withAddress = itemWithThumbnail(ogImageUrl = "https://example.com/expired.jpg")
+        val withoutAddress = itemWithThumbnail()
+        itemWithThumbnail(processStatus = ProcessStatus.FAILED, title = null)
+
+        val thumbnails = service.insight(memberId)!!.thumbnailUrls
+
+        assertEquals(
+            setOf(withAddress, withoutAddress).map { images.viewUrl(it.thumbnailKey!!) }.toSet(),
+            thumbnails.toSet(),
+        )
+    }
+
+    @Test
     fun `저장물을 지우면 썸네일 파일도 지운다`() {
         val item = itemWithThumbnail()
 

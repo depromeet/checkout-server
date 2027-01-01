@@ -156,12 +156,30 @@ class FakeSavedItemRepository : SavedItemRepository {
     }
 
     override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> =
-        collection(memberId, ItemFilter.ALL, includeUnfinished = false)
-            .filter { it.category != null && it.id !in except }
+        categorized(memberId, except)
             .groupBy { it.category!! }
             .map { (category, items) ->
                 ItemCategoryCount(category, items.size.toLong(), items.firstOrNull { it.hasThumbnail() })
             }
+
+    override fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long> =
+        categorized(memberId, except).filter { it.createdAt >= since }
+            .groupingBy { it.category!! }.eachCount().mapValues { it.value.toLong() }
+
+    override fun findRecentWithThumbnail(
+        memberId: Long,
+        category: Category,
+        since: Instant,
+        except: Set<Long>,
+        limit: Int,
+    ): List<SavedItem> = categorized(memberId, except)
+        .filter { it.createdAt >= since && it.category == category && it.hasThumbnail() }
+        .take(limit)
+
+    /** 카테고리별로 세는 저장물. 순서는 [collection] 과 같다. */
+    private fun categorized(memberId: Long, except: Set<Long>) =
+        collection(memberId, ItemFilter.ALL, includeUnfinished = false)
+            .filter { it.category != null && it.id !in except }
 
     override fun findCards(
         memberId: Long,
