@@ -125,7 +125,7 @@ class ItemAiTransferWithdrawalTest {
 
     @Test
     fun `철회한 회원도 원문을 열 수 있다`() {
-        service.open(memberId, itemId, null)
+        service.open(memberId, itemId, "HOME")
 
         assertNotNull(items.findById(itemId)!!.confirmedAt)
     }
@@ -148,7 +148,7 @@ class ItemAiTransferWithdrawalTest {
 
     @Test
     fun `철회한 회원도 조회 기록을 남길 수 있다`() {
-        service.view(memberId, itemId, EntryPath.COLLECTION)
+        service.view(memberId, itemId, EntryPath.COLLECTION.name)
 
         assertEquals(listOf(BehaviorEventName.ITEM_VIEWED), events.all().map { it.eventName })
     }

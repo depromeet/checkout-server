@@ -7,7 +7,6 @@ import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemListCondition
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.ItemType
-import com.depromeet.checkout.core.metric.EntryPath
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -116,7 +115,7 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemOpenRequest,
-    ) = itemService.open(memberId, itemId, EntryPath.from(request.entryPath), request.messageId)
+    ) = itemService.open(memberId, itemId, request.entryPath, request.messageId)
 
     @Operation(
         summary = "S-5 북마크 켜기",
@@ -217,5 +216,5 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemViewRequest,
-    ) = itemService.view(memberId, itemId, EntryPath.from(request.entryPath), request.messageId)
+    ) = itemService.view(memberId, itemId, request.entryPath, request.messageId)
 }
