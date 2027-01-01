@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** V17 이 이미 정리에 실패해 있던 저장물을 기타로 옮기는지 본다. 스키마를 바꾸지 않는 UPDATE 하나라, 저장물을 만든 뒤 파일의 SQL 을 다시 실행한다. */
+/** V20 이 이미 정리에 실패해 있던 저장물을 기타로 옮기는지 본다. 스키마를 바꾸지 않는 UPDATE 하나라, 저장물을 만든 뒤 파일의 SQL 을 다시 실행한다. */
 class FailedItemToEtcMigrationTest : StorageTest() {
     @Autowired
     private lateinit var savedItemRepository: SavedItemRepository
@@ -53,7 +53,7 @@ class FailedItemToEtcMigrationTest : StorageTest() {
     }
 
     private fun migrate(): Int = jdbcTemplate.update(
-        ClassPathResource("db/migration/V17__move_failed_items_to_etc.sql").getContentAsString(Charsets.UTF_8),
+        ClassPathResource("db/migration/V20__move_failed_items_to_etc.sql").getContentAsString(Charsets.UTF_8),
     )
 
     private var sequence = 0

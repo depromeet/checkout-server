@@ -26,7 +26,7 @@ class AiTransferReagreementTest {
         val memberId = members.save(aiTransferWithdrawnMember()).id!!
         val itemId = items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING)).id!!
 
-        termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
+        termsService.agreeToTerms(memberId, currentVersions(TermsType.AI_TRANSFER))
 
         val job = jobs.all().single()
         assertEquals(itemId, job.savedItemId)
@@ -40,10 +40,12 @@ class AiTransferReagreementTest {
         val memberId = members.save(aiTransferWithdrawnMember()).id!!
         val itemId = items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING)).id!!
         jobs.createFailure = IllegalStateException("DB 장애")
-        assertFailsWith<IllegalStateException> { termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER)) }
+        assertFailsWith<IllegalStateException> {
+            termsService.agreeToTerms(memberId, currentVersions(TermsType.AI_TRANSFER))
+        }
         jobs.createFailure = null
 
-        termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
+        termsService.agreeToTerms(memberId, currentVersions(TermsType.AI_TRANSFER))
 
         assertEquals(listOf(itemId), jobs.all().map { it.savedItemId })
     }
@@ -53,7 +55,7 @@ class AiTransferReagreementTest {
         val memberId = members.save(agreedMember()).id!!
         val itemId = items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING)).id!!
 
-        termsService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
+        termsService.agreeToTerms(memberId, currentVersions(TermsType.AI_TRANSFER))
 
         assertEquals(listOf(itemId), jobs.all().map { it.savedItemId })
     }
@@ -63,7 +65,7 @@ class AiTransferReagreementTest {
         val memberId = members.save(aiTransferWithdrawnMember()).id!!
         items.put(savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING))
 
-        termsService.agreeToTerms(memberId, setOf(TermsType.SERVICE))
+        termsService.agreeToTerms(memberId, currentVersions(TermsType.SERVICE))
 
         assertEquals(emptyList(), jobs.all())
     }

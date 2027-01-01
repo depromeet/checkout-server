@@ -142,6 +142,9 @@ class ItemImageStorageTest : StorageTest() {
 
         assertEquals(id to image.id, card.itemId to card.imageId)
         assertEquals(null to image.id, summary.unconfirmedThumbnailUrl to summary.unconfirmedThumbnailImageId)
+        savedItemRepository.changeCategory(id, Category.PLACE, NOW)
+        val category = savedItemRepository.findCategoryCounts(MEMBER, except = emptySet()).single()
+        assertEquals(id, category.latestWithThumbnail?.id)
     }
 
     @Test

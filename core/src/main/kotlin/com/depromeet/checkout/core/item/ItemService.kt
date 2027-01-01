@@ -12,6 +12,8 @@ import com.depromeet.checkout.core.image.ImageStorage
 import com.depromeet.checkout.core.image.ImageUpload
 import com.depromeet.checkout.core.image.ImageUploadMemory
 import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.link.RegistrableDomains
@@ -25,6 +27,8 @@ import com.depromeet.checkout.core.metric.BehaviorEventService
 import com.depromeet.checkout.core.metric.EntryPath
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -114,7 +118,7 @@ class ItemService(
             ?: throw AppException(ItemError.ITEM_IMAGE_NOT_FOUND, "memberId=$memberId, imageId=$id")
         return ImageSaveResult(
             alreadySaved = outcome.alreadySaved,
-            card = card,
+            card = card.withProgress(collectionProgress(memberId)),
             limit = ItemDailyLimit(outcome.used, limitSettings.imageWeekly, KoreanWeek.nextStart(now)),
         )
     }
@@ -262,27 +266,107 @@ class ItemService(
         }
     }
 
-    /** S-1 현황 카드. */
-    fun summary(memberId: Long): ItemCollectionSummary {
-        val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE)
+    /**
+     * S-1 현황 카드. [includeUnfinished] 면 정리가 끝나지 않은 저장물도 함께 센다.
+     *
+     * 모든 값은 같은 시점의 것이어야 한다. 저장물과 처리 작업은 저장소가 달라 한 저장소의 트랜잭션으로 묶을 수 없어 여기서 묶는다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun summary(memberId: Long, includeUnfinished: Boolean = false): ItemCollectionSummary {
+        val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE, includeUnfinished)
+        val unsettled = unsettledItems(memberId)
+        val progress = collectionProgress(unsettled, memberId)
         return summary.copy(
-            recent = withImageUrls(summary.recent).map { it.withPlatformName(domains) },
+            recent = withImageUrls(summary.recent).map { it.withPlatformName(domains).withProgress(progress) },
             unconfirmedThumbnailUrl = summary.unconfirmedThumbnailImageId
                 ?.let { imageUrls(listOf(it))[it] }
                 ?: summary.unconfirmedThumbnailUrl,
+            inProgressCount = summary.inProgressCount + progress.count,
+            categories = categorySummaries(
+                memberId,
+                fallenToEtc = unsettled.keys.filter { it.id in progress.fallenToEtc },
+                includeUnfinished,
+            ),
         )
     }
 
-    /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. */
-    fun list(memberId: Long, filter: ItemFilter, cursor: String?, size: Int): ItemCardPage {
+    /** 카테고리마다 개수와 썸네일. [fallenToEtc] 는 저장된 카테고리 대신 기타로 세고, 컬렉션에 들어갈 때만 센다. */
+    private fun categorySummaries(
+        memberId: Long,
+        fallenToEtc: List<SavedItem>,
+        includeUnfinished: Boolean,
+    ): List<ItemCategorySummary> {
+        val found = savedItemRepository.findCategoryCounts(memberId, except = fallenToEtc.mapNotNull { it.id }.toSet())
+            .associateBy { it.category }
+        val counts = categories().map { category ->
+            val count = found[category] ?: ItemCategoryCount(category, count = 0, latestWithThumbnail = null)
+            if (category == Category.ETC) {
+                count.plus(fallenToEtc.filter { it.isInCollection(includeUnfinished) })
+            } else {
+                count
+            }
+        }
+        val urls = imageUrls(counts.mapNotNull { it.latestWithThumbnail?.imageId })
+        return counts.map { (category, count, latest) ->
+            ItemCategorySummary(category, count, latest?.let { urls[it.imageId] ?: it.ogImageUrl })
+        }
+    }
+
+    /** 작업 때문에 저장된 값과 다르게 보일 수 있는 지우지 않은 내 저장물과 그 작업. */
+    private fun unsettledItems(memberId: Long): Map<SavedItem, List<ProcessingJob>> {
+        val jobs = jobRepository.findUnsettledByMember(memberId).groupBy { it.savedItemId }
+        if (jobs.isEmpty()) return emptyMap()
+        return savedItemRepository.findAllMine(memberId, jobs.keys.toList()).associateWith { jobs.getValue(it.id!!) }
+    }
+
+    /** 카드와 현황의 분류 중 · 다시 정리 중 · 기타로 볼 저장물. 상세(S-3)와 같은 판정([ReclassifyProgress], [RetryProgress])을 쓴다. */
+    private fun collectionProgress(
+        unsettled: Map<SavedItem, List<ProcessingJob>>,
+        memberId: Long,
+    ): ItemCollectionProgress {
+        val now = clock.instant()
+        val member = if (unsettled.isEmpty()) null else memberRepository.findById(memberId)
+        // 진행 중인 정리 작업은 저장물마다 하나이고, 있으면 그것이 가장 최근 정리 작업이다.
+        val reclassify = unsettled.entries.associate { (item, jobs) ->
+            val latestAnalyze = jobs.filter { it.jobType == JobType.ANALYZE }.maxByOrNull { it.id!! }
+            item.id!! to ReclassifyProgress.of(item, latestAnalyze, member, now)
+        }
+        return ItemCollectionProgress(
+            classifying = reclassify.filterValues { it.inProgress }.keys,
+            // 다시 정리는 끝날 때까지 진행 중인 작업이 있다. 정리 작업이 끝나는 트랜잭션에서 벡터 작업을 만든다.
+            retrying = unsettled.filter { (item, jobs) ->
+                item.keepsCollectionOnRetry() &&
+                    jobs.any { it.status.isActive } &&
+                    jobRepository.isRetryInProgress(item, deadline, now) { member }
+            }.keys.mapNotNull { it.id }.toSet(),
+            fallenToEtc = unsettled.keys
+                .filter { it.category != Category.ETC && reclassify[it.id]?.result == LastReclassifyResult.ERROR }
+                .mapNotNull { it.id }
+                .toSet(),
+        )
+    }
+
+    private fun collectionProgress(memberId: Long) = collectionProgress(unsettledItems(memberId), memberId)
+
+    /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. [includeUnfinished] 와 읽는 시점은 현황([summary])과 같다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun list(
+        memberId: Long,
+        filter: ItemFilter,
+        cursor: String?,
+        size: Int,
+        includeUnfinished: Boolean = false,
+    ): ItemCardPage {
         if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
-        val after = cursor?.let { ItemCursor.parse(it) }
-        val cards = savedItemRepository.findCards(memberId, filter, after, size + 1)
+        val after = cursor?.let { ItemCursor.parse(it, includeUnfinished) }
+        val cards = savedItemRepository.findCards(memberId, filter, after, size + 1, includeUnfinished)
         val page = cards.take(size)
+        val progress = collectionProgress(memberId)
         return ItemCardPage(
-            count = if (after == null) savedItemRepository.countCards(memberId, filter) else null,
-            items = withImageUrls(page).map { it.withPlatformName(domains) },
-            nextCursor = if (cards.size > size) page.last().let { ItemCursor(it.savedAt, it.itemId) } else null,
+            count = if (after == null) savedItemRepository.countCards(memberId, filter, includeUnfinished) else null,
+            items = withImageUrls(page).map { it.withPlatformName(domains).withProgress(progress) },
+            nextCursor = page.lastOrNull()?.takeIf { cards.size > size }
+                ?.let { ItemCursor(it.savedAt, it.itemId, includeUnfinished) },
         )
     }
 

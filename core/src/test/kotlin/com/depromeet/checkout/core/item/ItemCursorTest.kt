@@ -18,6 +18,33 @@ class ItemCursorTest {
     }
 
     @Test
+    fun `정리가 끝나지 않은 저장물까지 본 목록의 커서는 같은 조건으로만 읽힌다`() {
+        val cursor = ItemCursor(SAVED_AT, 55, includeUnfinished = true)
+
+        assertEquals(cursor, ItemCursor.parse(cursor.encode(), includeUnfinished = true))
+        assertInvalid { ItemCursor.parse(cursor.encode(), includeUnfinished = false) }
+        assertInvalid { ItemCursor.parse(ItemCursor(SAVED_AT, 55).encode(), includeUnfinished = true) }
+    }
+
+    @Test
+    fun `조건이 없는 커서는 지금까지 준 모양 그대로다`() {
+        val before = base64("2026-12-12T03:00:00.123456Z|55")
+
+        assertEquals(before, ItemCursor(SAVED_AT, 55).encode())
+        assertEquals(ItemCursor(SAVED_AT, 55), ItemCursor.parse(before))
+    }
+
+    @Test
+    fun `커서의 조건 자리가 서버가 만든 글자가 아니면 INVALID_INPUT 이다`() {
+        listOf("", "true", "includeUnfinished|includeUnfinished").forEach { condition ->
+            val encoded = base64("2026-12-12T03:00:00.123456Z|55|$condition")
+
+            assertInvalid { ItemCursor.parse(encoded, includeUnfinished = false) }
+            assertInvalid { ItemCursor.parse(encoded, includeUnfinished = true) }
+        }
+    }
+
+    @Test
     fun `base64 가 아닌 커서는 INVALID_INPUT 이다`() {
         val error = assertFailsWith<AppException> { ItemCursor.parse("!!!") }
 
@@ -74,5 +101,16 @@ class ItemCursorTest {
         )
 
         edges.forEach { assertEquals(it, ItemCursor.parse(it.encode())) }
+    }
+
+    private fun assertInvalid(block: () -> Unit) {
+        assertEquals(CommonError.INVALID_INPUT, assertFailsWith<AppException> { block() }.errorCode)
+    }
+
+    private fun base64(value: String): String =
+        java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray())
+
+    companion object {
+        private val SAVED_AT = Instant.parse("2026-12-12T03:00:00.123456Z")
     }
 }
