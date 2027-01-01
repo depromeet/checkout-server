@@ -54,10 +54,11 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
             insert into saved_item (
                 member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level, memo,
                 memo_written_at, title, og_image_url, video_start_seconds, process_status, version, created_at,
-                updated_at, image_id
+                updated_at, image_id, save_route, import_source
             ) values (
                 :memberId, :originalUrl, :normalizedUrl, :normalizedUrlHash, :platform, :collectLevel, :memo,
-                :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, 0, :now, :now, :imageId
+                :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, 0, :now, :now, :imageId,
+                :saveRoute, :importSource
             )
             on conflict (member_id, normalized_url_hash) where deleted_at is null do nothing
             returning id
@@ -79,6 +80,8 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("processStatus") processStatus: String,
         @Param("now") now: Instant,
         @Param("imageId") imageId: UUID?,
+        @Param("saveRoute") saveRoute: String,
+        @Param("importSource") importSource: String?,
     ): Long?
 
     @Query(
@@ -206,6 +209,35 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("now") now: Instant,
     ): Int
 
+    // 썸네일 파일 이름은 그 컬럼만 바꾼다. version 을 올리면 같은 작업이 이어서 하는 결과 저장이 어긋난다.
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.thumbnailKey = :key
+        where e.id = :id and e.deletedAt is null and e.thumbnailKey is null
+        """,
+    )
+    fun updateThumbnailKeyIfAbsent(@Param("id") id: Long, @Param("key") key: String): Int
+
+    @Query("select e.thumbnailKey from SavedItemJpaEntity e where e.id = :id and e.deletedAt is null")
+    fun findAliveThumbnailKey(@Param("id") id: Long): String?
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update SavedItemJpaEntity e set e.thumbnailKey = null where e.id = :id")
+    fun clearThumbnailKey(@Param("id") id: Long): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update SavedItemJpaEntity e set e.thumbnailKey = :key where e.id = :id and e.deletedAt is not null")
+    fun updateDeletedThumbnailKey(@Param("id") id: Long, @Param("key") key: String): Int
+
+    @Query(
+        "select e from SavedItemJpaEntity e where e.deletedAt is not null and e.thumbnailKey is not null order by e.id",
+    )
+    fun findDeletedWithThumbnail(limit: Limit): List<SavedItemJpaEntity>
+
+    fun findByMemberIdAndThumbnailKeyIsNotNull(memberId: Long): List<SavedItemJpaEntity>
+
     /** 삭제 시각만 채운다. version · 수정 시각은 그대로 둔다. 이미 지운 행은 바꾸지 않는다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update SavedItemJpaEntity e set e.deletedAt = :now where e.id = :id and e.deletedAt is null")
@@ -237,6 +269,15 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         """,
     )
     fun updateUnbookmarked(@Param("id") id: Long): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.viewCount = e.viewCount + 1, e.lastViewedAt = :now
+        where e.id = :id and e.deletedAt is null and (e.lastViewedAt is null or e.lastViewedAt < :countedBefore)
+        """,
+    )
+    fun addView(@Param("id") id: Long, @Param("now") now: Instant, @Param("countedBefore") countedBefore: Instant): Int
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
@@ -318,24 +359,83 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     )
     fun findProcessingIds(limit: Limit): List<Long>
 
-    /** 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물만. 카테고리 · version 은 그대로다. */
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    /** 지우지 않은 정리 전 저장물의 ID. 정리 전인 행은 적어 인덱스를 두지 않았다. */
     @Query(
         """
-        update SavedItemJpaEntity e set e.processStatus = 'FAILED', e.failCode = 'TEMPORARY', e.updatedAt = :now
-        where e.id = :id and e.processStatus <> 'DONE' and e.deletedAt is null
+        select e.id from SavedItemJpaEntity e
+        where e.id > :afterId and e.processStatus = 'PENDING' and e.deletedAt is null
+        order by e.id
         """,
     )
-    fun failByDeadline(@Param("id") id: Long, @Param("now") now: Instant): Int
+    fun findPendingIdsAfter(@Param("afterId") afterId: Long, limit: Limit): List<Long>
+
+    /** 벡터가 없거나 낡은 정리 완료 저장물의 ID. PK 순서로 모두 훑으므로 자주 부르지 않는다. */
+    @Query(
+        """
+        select e.id from SavedItemJpaEntity e left join SavedItemEmbeddingJpaEntity v on v.savedItemId = e.id
+        where e.id > :afterId and e.processStatus = 'DONE' and e.deletedAt is null
+          and (v.savedItemVersion < e.version
+            or (v.savedItemId is null and (trim(e.summary) <> '' or trim(e.memo) <> '')))
+        order by e.id
+        """,
+    )
+    fun findIdsWithoutFreshEmbeddingAfter(@Param("afterId") afterId: Long, limit: Limit): List<Long>
+
+    /** 정리 실패로 끝낸다. 카테고리는 [FAIL_PROCESSING] 을 따른다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("$FAIL_PROCESSING where e.id = :id and e.deletedAt is null")
+    fun failProcessing(
+        @Param("id") id: Long,
+        @Param("reason") reason: ItemFailReason,
+        @Param("etc") etc: Category,
+        @Param("ai") ai: CategorySource,
+        @Param("now") now: Instant,
+    ): Int
+
+    /** 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물만. 카테고리는 [FAIL_PROCESSING] 을 따른다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("$FAIL_PROCESSING where e.id = :id and e.processStatus <> 'DONE' and e.deletedAt is null")
+    fun failByDeadline(
+        @Param("id") id: Long,
+        @Param("reason") reason: ItemFailReason,
+        @Param("etc") etc: Category,
+        @Param("ai") ai: CategorySource,
+        @Param("now") now: Instant,
+    ): Int
 }
 
 /**
+ * 정리 실패로 바꾸고, 카테고리가 없으면 AI 가 고른 기타로 두고 version 을 올린다. 카테고리가 있으면 카테고리 · version 은 그대로다.
+ * 한 UPDATE 라 카테고리가 없는 정리 실패가 화면에 보이는 순간이 없다. 파라미터는 reason, etc, ai, now 다.
+ */
+private const val FAIL_PROCESSING =
+    "update SavedItemJpaEntity e set e.processStatus = 'FAILED', e.failCode = :reason, " +
+        "e.version = case when e.category is null then e.version + 1 else e.version end, " +
+        "e.category = coalesce(e.category, :etc), e.categorySource = coalesce(e.categorySource, :ai), e.updatedAt = :now"
+
+/**
  * 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물.
- * 파라미터는 memberId, done, collected 다. `or` 가 있어 바깥 괄호까지 상수에 둔다.
+ * 파라미터는 memberId, done, collected, includeUnfinished 다. `or` 가 있어 바깥 괄호까지 상수에 둔다.
  */
 private const val IN_COLLECTION =
     "e.memberId = :memberId and e.deletedAt is null " +
-        "and (e.processStatus = :done or (e.processStatus in :collected and e.category is not null))"
+        "and (:includeUnfinished = true or e.processStatus = :done " +
+        "or (e.processStatus in :collected and e.category is not null))"
+
+/**
+ * 목록(S-2)에서 고른 필터와 조건([com.depromeet.checkout.core.item.ItemListCondition])을 모두 만족하는 저장물. 고르지 않은 조건은 거르지 않는다.
+ * 카테고리는 현황의 카테고리별 개수(countByCategory)와 같은 기준이다. 정리가 끝났거나 실패한 것(collected)만 보고,
+ * 기타로 볼 저장물(fallenToEtc)은 저장된 카테고리 대신 기타로 본다. etcOnly 는 고른 카테고리가 기타인지다.
+ */
+private const val MATCHES_CONDITION =
+    "(:unconfirmedOnly = false or e.confirmedAt is null) " +
+        "and (:confirmedOnly = false or e.confirmedAt is not null) " +
+        "and (:bookmarkedOnly = false or e.bookmarkedAt is not null) " +
+        "and (:linksOnly = false or e.imageId is null) " +
+        "and (:imagesOnly = false or e.imageId is not null) " +
+        "and (:category is null or (e.processStatus in :collected " +
+        "and ((e.category = :category and e.id not in :fallenToEtc) " +
+        "or (:etcOnly = true and e.id in :fallenToEtc))))"
 
 /**
  * 가져오기 전체 목록에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInImportList]) 지우지 않은 회원의 저장물.
@@ -344,6 +444,27 @@ private const val IN_COLLECTION =
 private const val IN_IMPORT_LIST =
     "e.memberId = :memberId and e.deletedAt is null and (e.category is null or e.processStatus not in :collected)"
 
+/** 카테고리별로 세는 지우지 않은 회원의 저장물. 파라미터는 memberId, collected, excluded 다. */
+private const val IN_CATEGORY =
+    "e.memberId = :memberId and e.deletedAt is null " +
+        "and e.category is not null and e.processStatus in :collected and e.id not in :excluded"
+
+/** 썸네일이 있는([com.depromeet.checkout.core.item.SavedItem.hasThumbnail]) 저장물. */
+private const val HAS_THUMBNAIL =
+    "(e.imageId is not null or (e.thumbnailKey is not null and e.title is not null) " +
+        "or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))"
+
+/**
+ * 확인이 필요한 정보인([com.depromeet.checkout.core.item.SavedItem.attentionGroup]) 지우지 않은 회원의 저장물.
+ * failed 가 참이면 정리하지 못한 묶음(RETRY)이고 failReasons 는 그 묶음에 드는 실패 원인이다. 원인이 없는 정리 실패는 일시적 오류로 본다.
+ * 거짓이면 메모가 필요한 묶음(MEMO, 정리가 끝난 LINK_MEMO)이다.
+ */
+private const val NEEDS_ATTENTION =
+    "e.memberId = :memberId and e.deletedAt is null and e.memo is null " +
+        "and (e.categorySource is null or e.categorySource <> 'USER') " +
+        "and ((:failed = true and e.processStatus = 'FAILED' and (e.failCode is null or e.failCode in :failReasons)) " +
+        "or (:failed = false and e.processStatus = 'DONE' and e.collectLevel = 'LINK_MEMO'))"
+
 /** 저장한 시각, ID 내림차순에서 커서(afterSavedAt, afterId) 뒤의 저장물. */
 private const val AFTER_CURSOR =
     "(e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))"
@@ -351,7 +472,8 @@ private const val AFTER_CURSOR =
 /**
  * 컬렉션 조회(S-1 · S-2). 컬렉션에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInCollection]) 지우지 않은 회원의 저장물만 본다.
  * 정리가 끝났거나([done]) 카테고리가 있으면 컬렉션에 들어가는 처리 상태([collected])이고 카테고리가 있는 것이다.
- * [unconfirmedOnly] 는 원문을 연 적이 없는 것, [bookmarkedOnly] 는 북마크한 것만 남긴다.
+ * [includeUnfinished] 면 정리가 끝나지 않은 것까지 모두다.
+ * 목록과 개수는 고른 필터와 조건([MATCHES_CONDITION])도 만족하는 것만 본다.
  * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
  */
 interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long> {
@@ -359,8 +481,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         """
         select e from SavedItemJpaEntity e
         where $IN_COLLECTION
-          and (:unconfirmedOnly = false or e.confirmedAt is null)
-          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+          and $MATCHES_CONDITION
         order by e.createdAt desc, e.id desc
         """,
     )
@@ -368,8 +489,15 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        @Param("confirmedOnly") confirmedOnly: Boolean,
+        @Param("linksOnly") linksOnly: Boolean,
+        @Param("imagesOnly") imagesOnly: Boolean,
+        @Param("category") category: Category?,
+        @Param("etcOnly") etcOnly: Boolean,
+        @Param("fallenToEtc") fallenToEtc: Collection<Long>,
         limit: Limit,
     ): List<SavedItemJpaEntity>
 
@@ -377,8 +505,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         """
         select e from SavedItemJpaEntity e
         where $IN_COLLECTION
-          and (:unconfirmedOnly = false or e.confirmedAt is null)
-          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+          and $MATCHES_CONDITION
           and $AFTER_CURSOR
         order by e.createdAt desc, e.id desc
         """,
@@ -387,8 +514,15 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        @Param("confirmedOnly") confirmedOnly: Boolean,
+        @Param("linksOnly") linksOnly: Boolean,
+        @Param("imagesOnly") imagesOnly: Boolean,
+        @Param("category") category: Category?,
+        @Param("etcOnly") etcOnly: Boolean,
+        @Param("fallenToEtc") fallenToEtc: Collection<Long>,
         @Param("afterSavedAt") afterSavedAt: Instant,
         @Param("afterId") afterId: Long,
         limit: Limit,
@@ -398,16 +532,22 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         """
         select count(e) from SavedItemJpaEntity e
         where $IN_COLLECTION
-          and (:unconfirmedOnly = false or e.confirmedAt is null)
-          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+          and $MATCHES_CONDITION
         """,
     )
     fun count(
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        @Param("confirmedOnly") confirmedOnly: Boolean,
+        @Param("linksOnly") linksOnly: Boolean,
+        @Param("imagesOnly") imagesOnly: Boolean,
+        @Param("category") category: Category?,
+        @Param("etcOnly") etcOnly: Boolean,
+        @Param("fallenToEtc") fallenToEtc: Collection<Long>,
     ): Long
 
     /** 미확인 저장물의 저장 시각, 최근 것부터. 현황(S-1)은 첫 값만 쓴다. */
@@ -423,11 +563,13 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         limit: Limit,
     ): List<Instant>
 
     /**
-     * 썸네일이 있는 미확인 저장물, 최근 것부터. 이미지이거나 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. 현황(S-1)은 첫 값만 쓴다.
+     * 썸네일이 있는 미확인 저장물, 최근 것부터. 이미지이거나, 글로 정리했고 복사해 둔 썸네일이 있거나(`SavedItem.shownThumbnailKey`),
+     * 썸네일 주소가 있는(빈 문자열 · 스페이스뿐인 문자열 제외) 것이다. 현황(S-1)은 첫 값만 쓴다.
      * 최근순으로 읽다가 조건에 맞는 첫 행에서 멈춘다.
      */
     @Query(
@@ -435,7 +577,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         select e from SavedItemJpaEntity e
         where $IN_COLLECTION
           and e.confirmedAt is null
-          and (e.imageId is not null or (e.ogImageUrl is not null and trim(e.ogImageUrl) <> ''))
+          and $HAS_THUMBNAIL
         order by e.createdAt desc, e.id desc
         """,
     )
@@ -443,8 +585,89 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
         @Param("memberId") memberId: Long,
         @Param("done") done: ProcessStatus,
         @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("includeUnfinished") includeUnfinished: Boolean,
         limit: Limit,
     ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select count(e) from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus in :statuses
+        """,
+    )
+    fun countByStatus(@Param("memberId") memberId: Long, @Param("statuses") statuses: Collection<ProcessStatus>): Long
+
+    /** 카테고리별 저장물 수. 카테고리가 있으면 컬렉션에 들어가는 처리 상태([collected])만 세고 [excluded] 는 뺀다. */
+    @Query(
+        """
+        select e.category as category, count(e) as count from SavedItemJpaEntity e
+        where $IN_CATEGORY
+        group by e.category
+        """,
+    )
+    fun countByCategory(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("excluded") excluded: Collection<Long>,
+    ): List<CategoryCount>
+
+    /** [countByCategory] 에 저장한 시각이 [since] 이후(같은 시각 포함)인 조건을 더한 것. */
+    @Query(
+        """
+        select e.category as category, count(e) as count from SavedItemJpaEntity e
+        where $IN_CATEGORY and e.createdAt >= :since
+        group by e.category
+        """,
+    )
+    fun countByCategorySince(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("excluded") excluded: Collection<Long>,
+        @Param("since") since: Instant,
+    ): List<CategoryCount>
+
+    /** [countByCategorySince] 가 [category] 로 센 저장물 중 썸네일이 있는 것, 최근 것부터. */
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where $IN_CATEGORY and e.createdAt >= :since
+          and e.category = :category and $HAS_THUMBNAIL
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findRecentWithThumbnail(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<ProcessStatus>,
+        @Param("excluded") excluded: Collection<Long>,
+        @Param("since") since: Instant,
+        @Param("category") category: Category,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    /** 카테고리마다 썸네일이 있는 가장 최근 저장물. 조건은 [countByCategory] 에 [findUnconfirmedWithThumbnail] 의 썸네일 조건을 더한 것이다. */
+    @Query(
+        value = """
+            select distinct on (e.category) e.* from saved_item e
+            where e.member_id = :memberId and e.deleted_at is null
+              and e.category is not null and e.process_status in (:collected) and e.id not in (:excluded)
+              and (e.image_id is not null
+                or (e.thumbnail_key is not null and e.title is not null)
+                or trim(e.og_image_url) <> '')
+            order by e.category, e.created_at desc, e.id desc
+        """,
+        nativeQuery = true,
+    )
+    fun findLatestWithThumbnailByCategory(
+        @Param("memberId") memberId: Long,
+        @Param("collected") collected: Collection<String>,
+        @Param("excluded") excluded: Collection<Long>,
+    ): List<SavedItemJpaEntity>
+}
+
+/** 카테고리별 저장물 수(조회 결과 모양). */
+interface CategoryCount {
+    val category: Category
+    val count: Long
 }
 
 interface SavedItemKeywordJpaRepository : JpaRepository<SavedItemKeywordJpaEntity, Long> {
@@ -595,4 +818,38 @@ interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
 
     @Query("select e from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null and e.id in :ids")
     fun findMineByIds(@Param("memberId") memberId: Long, @Param("ids") ids: Collection<Long>): List<SavedItemJpaEntity>
+}
+
+/** 확인이 필요한 정보 조회(S-13). 조건은 [NEEDS_ATTENTION], 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다. */
+interface SavedItemAttentionJpaRepository : Repository<SavedItemJpaEntity, Long> {
+    @Query("select e from SavedItemJpaEntity e where $NEEDS_ATTENTION order by e.createdAt desc, e.id desc")
+    fun findFirstPage(
+        @Param("memberId") memberId: Long,
+        @Param("failed") failed: Boolean,
+        @Param("failReasons") failReasons: Collection<ItemFailReason>,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where $NEEDS_ATTENTION and $AFTER_CURSOR
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findPageAfter(
+        @Param("memberId") memberId: Long,
+        @Param("failed") failed: Boolean,
+        @Param("failReasons") failReasons: Collection<ItemFailReason>,
+        @Param("afterSavedAt") afterSavedAt: Instant,
+        @Param("afterId") afterId: Long,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query("select count(e) from SavedItemJpaEntity e where $NEEDS_ATTENTION")
+    fun count(
+        @Param("memberId") memberId: Long,
+        @Param("failed") failed: Boolean,
+        @Param("failReasons") failReasons: Collection<ItemFailReason>,
+    ): Long
 }

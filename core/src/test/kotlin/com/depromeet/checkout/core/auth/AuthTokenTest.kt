@@ -401,7 +401,7 @@ class AuthTokenTest {
 
         val share = tokenService.issueShareSession(web.tokens.refreshToken)
 
-        assertEquals("access:${web.memberId}:${NOW.epochSecond}", share.accessToken)
+        assertEquals("access:${web.memberId}:${NOW.epochSecond}:share", share.accessToken)
         assertEquals(NOW.plus(RefreshToken.VALIDITY), share.refreshTokenExpiresAt)
         assertNotEquals(familyIdOf(web.tokens.refreshToken), familyIdOf(share.refreshToken))
         assertActive(share.refreshToken)
@@ -419,6 +419,29 @@ class AuthTokenTest {
 
         assertActive(nextShare.refreshToken)
         assertActive(nextWeb.refreshToken)
+    }
+
+    @Test
+    fun `공유 시트의 액세스 토큰은 여러 번 재발급해도 공유 시트용이고 웹은 웹용이다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+
+        val second = tokenService.reissue(tokenService.reissue(share.refreshToken).refreshToken)
+        val nextWeb = tokenService.reissue(web.tokens.refreshToken)
+
+        assertEquals("access:${web.memberId}:${NOW.epochSecond}:share", second.accessToken)
+        assertEquals("access:${web.memberId}:${NOW.epochSecond}", nextWeb.accessToken)
+    }
+
+    @Test
+    fun `공유 시트의 폐기된 토큰을 유예 시간 안에 다시 재발급해도 공유 시트용이다`() {
+        val web = login()
+        val share = tokenService.issueShareSession(web.tokens.refreshToken)
+        tokenService.reissue(share.refreshToken)
+
+        val again = tokenService.reissue(share.refreshToken)
+
+        assertEquals("access:${web.memberId}:${NOW.epochSecond}:share", again.accessToken)
     }
 
     @Test

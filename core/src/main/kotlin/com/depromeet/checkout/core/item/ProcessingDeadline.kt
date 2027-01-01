@@ -12,7 +12,7 @@ import java.time.Instant
  * 처음 정리 · 다시 정리는 요청하고 [limit] 안에 정리 완료가 되어야 한다. 넘으면 정리 실패(일시적 오류)다
  * (spec `be/api-import.md` 2절 `failReason`, PRD IMPORT-03). 값은 실행 모듈이 설정(`item.processing-deadline`)으로 채운다.
  *
- * 요청 시각은 정리 상태 카드의 `requestedAt` 과 같다(저장 · 다시 정리 · 다시 동의 이어 가기). 차례를 기다린 시간과 벡터 단계도 센다.
+ * 요청 시각은 정리 상태 카드의 `requestedAt` 과 같다(저장 · 다시 정리 · 다시 동의 이어 가기 · 멈춘 저장물 이어 가기). 차례를 기다린 시간과 벡터 단계도 센다.
  * 동의 철회로 멈춘 동안은 세지 않는다. 외부 AI 로 보낼 수 없는 회원이면 넘기지 않고, 요청한 뒤 다시 동의했으면 그때부터 센다
  * ([Member.aiTransferAllowedSince]).
  */

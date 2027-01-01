@@ -115,7 +115,7 @@ data class ImportCardResponse(
     )
     val reclassifying: Boolean,
     @Schema(
-        description = "참이면 컬렉션(S-1 · S-2)에 들어가 있다. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다" +
+        description = "참이면 컬렉션(includeUnfinished 를 보내지 않은 S-1 · S-2)에 들어가 있다. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다" +
             "(재분류 중이라 chip 이 PROCESSING 이어도 같다). 이미 저장한 링크(I-1)의 [보러 가기]는 참이면 상세로, " +
             "거짓이면 가져오기 탭 정리 상태 목록(전체)으로 간다",
     )
@@ -141,13 +141,13 @@ data class ImportCardResponse(
     }
 }
 
-@Schema(description = "하루 한도 (DailyLimit). 채팅 하루 한도와 같은 모양이다")
+@Schema(description = "한도 (DailyLimit). 채팅 하루 한도와 같은 모양이다. 저장 한도는 이번 주, 다시 정리 · 재분류 한도는 오늘 기준이다")
 data class ItemDailyLimitResponse(
-    @Schema(description = "오늘 쓴 횟수")
+    @Schema(description = "쓴 횟수")
     val used: Int,
-    @Schema(description = "하루 한도. 저장 20, 다시 정리 5, 재분류 5")
+    @Schema(description = "한도. 링크 저장은 일주일 500, 이미지 저장은 일주일 50, 다시 정리 · 재분류는 하루 5")
     val limit: Int,
-    @Schema(description = "다시 채워지는 시각. 한국 시간 자정이다")
+    @Schema(description = "다시 채워지는 시각. 저장 한도는 다음 월요일 00:00(한국 시간), 나머지는 다음 자정(한국 시간)이다")
     val resetAt: Instant,
 ) {
     companion object {
@@ -160,7 +160,7 @@ data class ItemSaveResponse(
     val alreadySaved: Boolean,
     @Schema(description = "새로 저장했으면 새 카드, 이미 저장한 링크면 기존 저장물의 카드")
     val item: ImportCardResponse,
-    @Schema(description = "저장 한도. '오늘 N개 남음'을 고친다")
+    @Schema(description = "이번 주 링크 저장 한도. 화면의 남은 개수를 고친다")
     val saveLimit: ItemDailyLimitResponse,
 ) {
     companion object {
@@ -201,7 +201,7 @@ data class ImportCardPageResponse(
 }
 
 data class ItemRetryResponse(
-    @Schema(description = "다시 정리를 받아들인 저장물의 카드. chip 이 PENDING 이다")
+    @Schema(description = "다시 정리를 받아들인 저장물의 카드. 정리 실패 그대로 컬렉션에 남아 chip 은 FAILED 다")
     val item: ImportCardResponse,
     @Schema(description = "다시 정리 한도")
     val retryLimit: ItemDailyLimitResponse,
@@ -215,28 +215,39 @@ data class ItemRetryResponse(
 }
 
 data class ImportLimitsResponse(
-    @Schema(description = "저장 한도. 하루 개수는 limit 이다. '오늘 N개 남음'은 save.limit - save.used")
+    @Schema(description = "이번 주 링크 저장 한도. saveByType.link 와 같다. 남은 개수는 limit - used 다")
     val save: ItemDailyLimitResponse,
     @Schema(description = "다시 정리 한도(하루 5번)")
     val retry: ItemDailyLimitResponse,
     @Schema(description = "재분류 한도(하루 5번)")
     val reclassify: ItemDailyLimitResponse,
+    @Schema(description = "링크 · 이미지의 이번 주 저장 한도. 서로의 한도를 줄이지 않는다")
+    val saveByType: SaveLimitByTypeResponse,
 ) {
     companion object {
         fun from(limits: ImportLimits) = ImportLimitsResponse(
             save = ItemDailyLimitResponse.from(limits.save),
             retry = ItemDailyLimitResponse.from(limits.retry),
             reclassify = ItemDailyLimitResponse.from(limits.reclassify),
+            saveByType = SaveLimitByTypeResponse(
+                link = ItemDailyLimitResponse.from(limits.save),
+                image = ItemDailyLimitResponse.from(limits.saveImage),
+            ),
         )
     }
 }
+
+data class SaveLimitByTypeResponse(val link: ItemDailyLimitResponse, val image: ItemDailyLimitResponse)
 
 data class ImportStatusResponse(
     @Schema(description = "지금 두 목록의 전체 개수. I-2 의 counts 와 같다. 탭의 개수를 이 값으로 바꾼다")
     val counts: ImportCountsResponse,
     @Schema(description = "아직 정리 상태 목록에 있는 저장물의 카드")
     val items: List<ImportCardResponse>,
-    @Schema(description = "카테고리가 생겨 목록에서 빠진 저장물(AI 분류, 메모 자동 분류, 직접 고르기). 정리 완료 토스트를 띄운다")
+    @Schema(
+        description = "카테고리가 정해져 목록에서 빠진 저장물(AI 분류, 메모 자동 분류, 직접 고르기, 정리에 실패해 기타가 된 것). " +
+            "정리 실패도 들어 있어 이 값만으로 정리 완료로 보지 않는다",
+    )
     val completedItemIds: List<Long>,
 ) {
     companion object {

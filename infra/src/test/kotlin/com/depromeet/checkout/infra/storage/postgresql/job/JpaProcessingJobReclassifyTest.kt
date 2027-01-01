@@ -51,12 +51,14 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
 
     @Test
     fun `진행 중인 메모 자동 분류 작업도 분류 중으로 찾는다`() {
-        val itemId = item()
-        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
+        val itemIds = MEMO_CLASSIFY_REASONS.associateBy { item() }
+        itemIds.forEach { (itemId, reason) ->
+            jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, reason, NOW))
+        }
 
-        val found = jobRepository.findActiveReclassify(listOf(itemId))
+        val found = jobRepository.findActiveReclassify(itemIds.keys)
 
-        assertEquals(listOf(JobReason.MEMO_CLASSIFY), found.map { it.reason })
+        assertEquals(itemIds, found.associate { it.savedItemId to it.reason })
     }
 
     @Test
@@ -136,6 +138,7 @@ class JpaProcessingJobReclassifyTest : StorageTest() {
     }
 
     companion object {
+        private val MEMO_CLASSIFY_REASONS = listOf(JobReason.MEMO_CLASSIFY, JobReason.MEMO_WRITTEN)
         private const val MEMBER = 1L
         private const val OTHER_MEMBER = 2L
 

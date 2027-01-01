@@ -37,7 +37,7 @@ class ActiveMemberFilter(
             try {
                 val memberId = authentication.token.subject?.toLongOrNull()
                     ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "토큰에 회원 번호가 없다")
-                userActiveService.record(memberStatusService.requireActive(memberId))
+                userActiveService.record(memberStatusService.requireActive(memberId), authentication.isFromShareSheet())
             } catch (e: Exception) {
                 exceptionResolver.resolveException(request, response, null, e) ?: throw e
                 return
