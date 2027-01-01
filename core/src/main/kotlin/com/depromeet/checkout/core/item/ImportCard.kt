@@ -44,7 +44,7 @@ data class ImportCard(
     val memoNeeded: Boolean,
     val reclassifying: Boolean,
     /**
-     * 컬렉션(S-1 · S-2)에 들어가 있는지. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다.
+     * `includeUnfinished` 를 보내지 않은 컬렉션 조회(S-1 · S-2)에 들어가 있는지. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다.
      * 이미 저장한 링크(I-1)의 [보러 가기]가 상세와 가져오기 탭 정리 상태 목록 중 갈 곳을 이 값으로 고른다(PRD 4-1).
      */
     val inCollection: Boolean,

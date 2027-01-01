@@ -372,7 +372,7 @@ class JpaMemberRepositoryTest : StorageTest() {
             memberId,
         )
         assertEquals("SERVICE", stored["type"])
-        assertEquals(TermsType.SERVICE.currentVersion, stored["version"])
+        assertEquals(TermsType.SERVICE.currentVersion.toString(), stored["version"])
         assertEquals("AGREED", stored["action"])
         assertEquals("2026-11-21T03:00:00Z", stored["at"])
         assertEquals(1, stored["size"])

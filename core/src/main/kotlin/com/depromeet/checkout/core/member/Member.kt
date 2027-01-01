@@ -27,14 +27,13 @@ data class Member(
         require((status == MemberStatus.WITHDRAWN) == (withdrawnAt != null)) { "탈퇴 회원만 탈퇴 시각이 있다" }
     }
 
-    /** 지금 받는 버전에 동의한 상태인 약관. 그 종류·버전의 마지막 기록이 동의여야 한다. 예전 버전 동의는 세지 않는다. */
+    /** 지금 받는 버전 이상에 동의한 상태인 약관([isAgreedTo]). 예전 버전 동의는 세지 않는다. */
     fun agreedCurrentTerms(): Set<TermsType> = TermsType.entries.filter { type ->
-        termsAgreements.lastOrNull { it.type == type && it.version == type.currentVersion }?.action ==
-            TermsAction.AGREED
+        termsAgreements.filter { it.type == type }.isAgreedTo(type.currentVersion)
     }.toSet()
 
     /**
-     * 가입을 끝내려면 동의해야 하는 필수 약관. 지금 버전에 동의하지 않은 필수 약관에서 철회한 약관([withdrawnTerms])을 뺀다.
+     * 가입을 끝내려면 동의해야 하는 필수 약관. 지금 버전 이상에 동의하지 않은 필수 약관에서 철회한 약관([withdrawnTerms])을 뺀다.
      * 철회한 회원은 가입이 끝난 회원이라 약관 화면을 다시 띄우지 않는다(PRD COMMON-03).
      */
     fun missingRequiredTerms(): Set<TermsType> =
@@ -116,23 +115,24 @@ data class Member(
         return TermsAgreement(type, type.currentVersion, TermsAction.WITHDRAWN, now)
     }
 
-    /** 약관 종류마다 동의 상태. 동의 여부는 지금 버전의 마지막 기록이 동의인지다. */
+    /** 약관 종류마다 동의 상태. 동의 여부는 [agreedCurrentTerms], 동의 시각은 지금 버전 이상에 마지막으로 동의한 시각이다. */
     fun termsAgreementStatuses(): List<TermsAgreementStatus> {
         val agreed = agreedCurrentTerms()
         return TermsType.entries.map { type ->
-            val current = termsAgreements.filter { it.type == type && it.version == type.currentVersion }
             TermsAgreementStatus(
                 type = type,
                 required = type.required,
                 version = type.currentVersion,
                 agreed = type in agreed,
-                agreedAt = current.lastOrNull { it.action == TermsAction.AGREED }?.at,
+                agreedAt = termsAgreements.lastOrNull {
+                    it.type == type && it.version >= type.currentVersion && it.action == TermsAction.AGREED
+                }?.at,
             )
         }
     }
 
     /**
-     * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 지금 버전의 마지막 기록이 동의일 때만 참이다.
+     * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 지금 버전 이상에 동의한 상태일 때만 참이다.
      * 기록이 없거나(가입 전) 철회했으면 거짓이다. 둘은 [missingRequiredTerms] 로 나눈다. 외부 AI 로 보내도 되는지는 [isAiTransferAllowed] 로 판단한다.
      */
     fun aiTransferAgreed(): Boolean = TermsType.AI_TRANSFER in agreedCurrentTerms()
@@ -143,9 +143,16 @@ data class Member(
         return copy(status = MemberStatus.WITHDRAWN, withdrawnAt = now, updatedAt = now)
     }
 
-    /** [types] 의 지금 버전에 동의할 때 이력에 더할 기록. 이미 동의한 상태인 종류는 빼고, 더할 것이 없으면 빈 목록이다. */
-    fun newTermsAgreements(types: Set<TermsType>, now: Instant): List<TermsAgreement> =
-        (types - agreedCurrentTerms()).map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, now) }
+    /**
+     * 약관마다 화면에 보여 준 버전([shownVersions])에 동의할 때 이력에 더할 기록. 더할 것이 없으면 빈 목록이다.
+     * 지금 버전보다 옛 버전은 새 전문을 보지 못한 동의라 뺀다. 그 버전 이상에 이미 동의한 상태인 종류도 뺀다.
+     * 지금 버전보다 높으면 그 버전으로 기록한다. 새 전문을 넣은 웹이 서버보다 먼저 나갔을 때이고, 서버가 버전을 올린 뒤 다시 묻지 않는다.
+     */
+    fun newTermsAgreements(shownVersions: Map<TermsType, Int>, now: Instant): List<TermsAgreement> = shownVersions
+        .filter { (type, version) ->
+            version >= type.currentVersion && !termsAgreements.filter { it.type == type }.isAgreedTo(version)
+        }
+        .map { (type, version) -> TermsAgreement(type, version, TermsAction.AGREED, now) }
 
     companion object {
         const val NICKNAME_MAX = 30
