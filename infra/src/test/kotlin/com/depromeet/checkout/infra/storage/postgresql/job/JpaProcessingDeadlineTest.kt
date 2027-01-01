@@ -142,6 +142,46 @@ class JpaProcessingDeadlineTest : StorageTest() {
     }
 
     @Test
+    fun `자동으로 한 번 더 하는 정리를 이어받은 메모 벡터 작업도 그 정리 작업을 만든 때로 마감 후보를 고른다`() {
+        val handedOver = item().also {
+            done(create(it, JobReason.AUTO_RETRY, at = EARLIER), at = EARLIER.plusSeconds(10))
+            create(it, JobReason.MEMO_CHANGED, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
+        }
+
+        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
+
+        assertEquals(true, handedOver in found)
+    }
+
+    @Test
+    fun `정리 중에 메모를 써서 시작한 분류 작업이 더 늦게 만들어져도 정리를 요청한 때로 마감 후보를 고른다`() {
+        val memoWritten = item().also {
+            done(create(it, JobReason.INITIAL, at = EARLIER), at = EARLIER.plusSeconds(10))
+            create(it, JobReason.INITIAL, at = EARLIER.plusSeconds(10), type = JobType.EMBED)
+            create(it, JobReason.MEMO_WRITTEN, at = CUTOFF.plusMillis(1))
+        }
+
+        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
+
+        assertEquals(true, memoWritten in found)
+    }
+
+    @Test
+    fun `자동으로 한 번 더 하는 정리의 벡터 작업만 다시 넣은 저장물도 이어진 때로 마감 후보를 고른다`() {
+        val resumed = item().also {
+            done(create(it, JobReason.AUTO_RETRY, at = EARLIER), at = EARLIER.plusSeconds(10))
+            done(create(it, JobReason.AUTO_RETRY, at = EARLIER.plusSeconds(10), type = JobType.EMBED), at = CUTOFF)
+            create(it, JobReason.AUTO_RETRY, at = CUTOFF.plusMillis(1), type = JobType.EMBED)
+        }
+
+        val found = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF, limit = 100)
+        val foundLater = jobRepository.findSavedItemIdsWithActiveProcessing(CUTOFF.plusMillis(1), limit = 100)
+
+        assertEquals(false, resumed in found)
+        assertEquals(true, resumed in foundLater)
+    }
+
+    @Test
     fun `저장물의 진행 중인 작업을 종류와 사유를 가리지 않고 찾는다`() {
         val itemId = item()
         val analyze = create(itemId, JobReason.INITIAL)

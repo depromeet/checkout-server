@@ -143,12 +143,12 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         """
         select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
         where j.savedItemId in :savedItemIds and (
-            (j.jobType = 'ANALYZE' and j.reason <> 'MEMO_CLASSIFY')
-            or (j.jobType = 'EMBED' and j.reason in ('INITIAL', 'RETRY') and exists (
+            (j.jobType = 'ANALYZE' and j.reason not in ('MEMO_CLASSIFY', 'MEMO_WRITTEN'))
+            or (j.jobType = 'EMBED' and j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and exists (
                 select 1 from ProcessingJobJpaEntity p
                 where p.jobType = 'EMBED' and p.id = (
                     select max(q.id) from ProcessingJobJpaEntity q
-                    where q.savedItemId = j.savedItemId and q.reason in ('INITIAL', 'RETRY') and q.id < j.id
+                    where q.savedItemId = j.savedItemId and q.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and q.id < j.id
                 )
             ))
         )
@@ -184,16 +184,16 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
                 select j.saved_item_id,
                     case
                         when j.job_type = 'ANALYZE' then j.created_at
-                        when j.reason in ('INITIAL', 'RETRY') then coalesce(
+                        when j.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') then coalesce(
                             (select max(a.created_at) from processing_job a
                              where a.saved_item_id = j.saved_item_id
-                               and a.job_type = 'ANALYZE' and a.reason <> 'MEMO_CLASSIFY'
+                               and a.job_type = 'ANALYZE' and a.reason not in ('MEMO_CLASSIFY', 'MEMO_WRITTEN')
                                and not exists (
                                    select 1 from processing_job p
                                    where p.job_type = 'EMBED' and p.id = (
                                        select max(q.id) from processing_job q
                                        where q.saved_item_id = j.saved_item_id
-                                         and q.reason in ('INITIAL', 'RETRY') and q.id < j.id
+                                         and q.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and q.id < j.id
                                    )
                                )),
                             j.created_at
@@ -204,7 +204,7 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
                                  select max(l.id) from processing_job l
                                  where l.saved_item_id = j.saved_item_id and l.job_type = 'ANALYZE'
                              )
-                               and a.reason in ('INITIAL', 'RETRY') and a.status = 'DONE'
+                               and a.reason in ('INITIAL', 'RETRY', 'AUTO_RETRY') and a.status = 'DONE'
                                and not exists (
                                    select 1 from processing_job e
                                    where e.saved_item_id = j.saved_item_id and e.job_type = 'EMBED'

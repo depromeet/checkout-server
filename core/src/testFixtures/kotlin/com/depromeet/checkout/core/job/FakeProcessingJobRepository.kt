@@ -130,7 +130,7 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
             it.savedItemId in savedItemIds &&
-                ((it.jobType == JobType.ANALYZE && it.reason != JobReason.MEMO_CLASSIFY) || isResumedEmbed(it))
+                ((it.jobType == JobType.ANALYZE && !it.reason.isMemoClassify) || isResumedEmbed(it))
         }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }

@@ -61,7 +61,7 @@ interface ProcessingJobRepository {
      * 처음 정리 · 다시 정리의 벡터 단계에서 철회로 건너뛰고 다시 동의해 벡터(EMBED) 작업만 다시 넣었으면 그 벡터 작업을 만든 시각이다(멈춘 정리가 이어진 시각).
      * 처음 정리 · 다시 정리의 벡터 작업 바로 앞의 처음 정리 · 다시 정리 작업이 정리가 아니라 벡터 작업이면 다시 넣은 것이다.
      * 정리에 바로 이어진 벡터 작업과 메모 변경 · 재분류의 벡터 작업(정리를 이어받아 철회 뒤 다시 넣은 것도)은 세지 않는다.
-     * 메모 자동 분류(`MEMO_CLASSIFY`) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
+     * 메모 자동 분류([JobReason.isMemoClassify]) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 
