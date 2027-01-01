@@ -61,9 +61,16 @@ interface SavedItemRepository {
 
     /**
      * 화면 처리 상태를 바꾼다. version 은 올리지 않는다. 삭제된 저장물은 바꾸지 않는다. 갱신한 행 수를 돌려준다.
-     * 지금 상태는 검사하지 않는다. 처리 작업 전이(3, 4, 6)가 성공한 뒤에만 부른다.
+     * 지금 상태는 검사하지 않는다. 처리 작업 전이(3, 4, 6)가 성공한 뒤에만 부른다. 정리 실패로 끝낼 때는 [failProcessing] 을 쓴다.
      */
     fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int
+
+    /**
+     * 처음 정리 · 다시 정리를 정리 실패로 끝낸다. 카테고리가 없으면 같은 UPDATE 에서 AI 가 고른 기타로 두고 version 을 올려, 정리 실패인 채로
+     * 컬렉션에 들어가게 한다(PRD PROCESS-02). 카테고리가 있으면 카테고리 · version 은 그대로다. 메모는 바꾸지 않는다.
+     * 삭제된 저장물은 바꾸지 않는다. 갱신한 행 수를 돌려준다.
+     */
+    fun failProcessing(id: Long, reason: ItemFailReason, now: Instant): Int
 
     /** 주제어를 [keywords] 로 바꾼다. 중복은 앞의 것만 남기고, 순서는 목록 순서다. */
     fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword>
@@ -207,7 +214,7 @@ interface SavedItemRepository {
     fun findProcessingIds(limit: Int): List<Long>
 
     /**
-     * 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물을 정리 실패(일시적 오류)로 바꾼다. 카테고리 · version 은 그대로다.
+     * 정리 5분 마감. 정리 완료가 아니고 지우지 않은 저장물을 정리 실패(일시적 오류)로 바꾼다. 카테고리는 [failProcessing] 과 같게 둔다.
      * 그사이 정리 완료가 됐으면 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
      */
     fun failByDeadline(id: Long, now: Instant): Int

@@ -125,6 +125,10 @@ class JpaSavedItemRepository(
         savedItemJpaRepository.updateProcessStatus(id, status, failCode, now)
 
     @Transactional
+    override fun failProcessing(id: Long, reason: ItemFailReason, now: Instant): Int =
+        savedItemJpaRepository.failProcessing(id, reason, Category.ETC, CategorySource.AI, now)
+
+    @Transactional
     override fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword> {
         val replacements = keywords.distinct().mapIndexed { index, keyword ->
             SavedItemKeyword(savedItemId, keyword, index, now)
@@ -406,7 +410,8 @@ class JpaSavedItemRepository(
     override fun findProcessingIds(limit: Int): List<Long> = savedItemJpaRepository.findProcessingIds(Limit.of(limit))
 
     @Transactional
-    override fun failByDeadline(id: Long, now: Instant): Int = savedItemJpaRepository.failByDeadline(id, now)
+    override fun failByDeadline(id: Long, now: Instant): Int =
+        savedItemJpaRepository.failByDeadline(id, ItemFailReason.TEMPORARY, Category.ETC, CategorySource.AI, now)
 
     @Transactional
     override fun insertImage(image: ItemImage) {

@@ -324,6 +324,22 @@ class SavedItemTest {
     }
 
     @Test
+    fun `정리에 실패하면 메모가 있고 카테고리가 없거나 AI 가 고른 기타일 때만 메모로 자동 분류한다`() {
+        fun item(category: Category?, source: CategorySource?, memo: String? = "메모") = savedItem(
+            processStatus = ProcessStatus.FAILED,
+            category = category,
+            categorySource = source,
+            memo = memo,
+        )
+
+        assertTrue(item(null, null).classifiesMemoOnFailure())
+        assertTrue(item(Category.ETC, CategorySource.AI).classifiesMemoOnFailure())
+        assertFalse(item(Category.ETC, CategorySource.USER).classifiesMemoOnFailure())
+        assertFalse(item(Category.PLACE, CategorySource.AI).classifiesMemoOnFailure())
+        assertFalse(item(Category.ETC, CategorySource.AI, memo = null).classifiesMemoOnFailure())
+    }
+
+    @Test
     fun `카테고리가 있는 정리 실패 저장물은 다시 정리하는 동안 정리 실패 그대로 컬렉션에 남는다`() {
         val chosen = savedItem(processStatus = ProcessStatus.FAILED, categorySource = CategorySource.USER)
         val byMemo = savedItem(processStatus = ProcessStatus.FAILED, categorySource = CategorySource.AI)
