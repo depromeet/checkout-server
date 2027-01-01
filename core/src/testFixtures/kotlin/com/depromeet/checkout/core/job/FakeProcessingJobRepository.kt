@@ -219,6 +219,16 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }.maxByOrNull { it.id!! }.also { afterFindLatestAnalyze?.invoke(savedItemId) }
 
     @Synchronized
+    override fun findProcessingAnalyzeBefore(savedItemId: Long, jobId: Long): ProcessingJob? = jobs.values.filter {
+        it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.reason.isProcessing && it.id!! < jobId
+    }.maxByOrNull { it.id!! }
+
+    @Synchronized
+    override fun findEmbeds(savedItemId: Long): List<ProcessingJob> = jobs.values
+        .filter { it.savedItemId == savedItemId && it.jobType == JobType.EMBED }
+        .sortedByDescending { it.id }
+
+    @Synchronized
     override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long = jobs.values.count {
         it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) in memberIds
     }.toLong()

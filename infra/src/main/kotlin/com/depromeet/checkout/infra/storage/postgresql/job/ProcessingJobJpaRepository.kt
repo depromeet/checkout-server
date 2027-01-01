@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.job
 
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import org.springframework.data.domain.Limit
@@ -252,6 +253,17 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
      * idx_processing_job_saved_item(saved_item_id, created_at desc) 으로 저장물을 좁힌다.
      */
     fun findFirstBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId: Long, jobType: JobType): ProcessingJobJpaEntity?
+
+    /** 저장물의 [id] 보다 먼저 만든 작업 중 가장 나중 것. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    fun findFirstBySavedItemIdAndJobTypeAndReasonInAndIdLessThanOrderByIdDesc(
+        savedItemId: Long,
+        jobType: JobType,
+        reasons: Collection<JobReason>,
+        id: Long,
+    ): ProcessingJobJpaEntity?
+
+    /** 저장물의 작업을 나중에 만든 것부터. idx_processing_job_saved_item 으로 저장물을 좁힌다. */
+    fun findBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId: Long, jobType: JobType): List<ProcessingJobJpaEntity>
 
     /** 진행 중인 자동 분류 작업(재분류 · 메모 자동 분류). uk_processing_job_active_analyze 를 탄다. */
     @Query(

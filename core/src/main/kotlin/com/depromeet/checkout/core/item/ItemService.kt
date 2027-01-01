@@ -803,6 +803,51 @@ class ItemService(
     }
 
     /**
+     * 정리 전에 멈춘 저장물을 이어 가는 예약 작업. 외부 AI 로 보낼 수 있는 회원의 정리 전 저장물 중 진행 중인 정리 작업이 없는 것의 처음 정리
+     * 작업을 만들고 발행한다. 다시 동의한 기록을 커밋한 뒤 작업을 만들지 못했을 때([onAiTransferAgreed]), 사용자가 다시 동의하지 않아도
+     * 챙기는 곳은 여기뿐이다. 만든 작업 수를 돌려준다.
+     */
+    fun resumeStalledItems(): Int = recover(savedItemRepository::findPendingIdsAfter, writeService::resumeStalled)
+
+    /**
+     * 벡터 재생성 예약 작업. 벡터가 없거나 벡터를 만든 뒤 바뀐 정리 완료 저장물의 벡터 작업을 만들고 발행한다. 만들지 않는 저장물은
+     * [ItemWriteService.recreateEmbedding] 이 정한다. 만든 작업 수를 돌려준다.
+     */
+    fun recreateEmbeddings(): Int =
+        recover(savedItemRepository::findIdsWithoutFreshEmbeddingAfter, writeService::recreateEmbedding)
+
+    /**
+     * 후보를 ID 순서로 끝까지 이어 읽으며 저장물마다 [createJob] 으로 작업을 만들고 커밋 뒤 발행한다. 철회한 회원의 저장물처럼 계속 후보로 남는 것이
+     * 앞을 채워도 뒤의 저장물에 닿는다. 한 번에 [RECOVERY_BATCH_SIZE] 개까지 만들고 나머지는 다음에 만든다.
+     * 저장물 하나가 실패해도 이어 가되, DB 가 멈췄으면 남은 것도 실패하므로 [RECOVERY_MAX_FAILURES] 번 실패하면 그만한다.
+     */
+    private fun recover(
+        findIdsAfter: (afterId: Long, limit: Int) -> List<Long>,
+        createJob: (itemId: Long, now: Instant) -> Long?,
+    ): Int {
+        var created = 0
+        var failed = 0
+        var afterId = 0L
+        do {
+            val ids = findIdsAfter(afterId, RECOVERY_BATCH_SIZE)
+            for (itemId in ids) {
+                afterId = itemId
+                try {
+                    createJob(itemId, clock.instant())?.let {
+                        publish(it, savedItemId = itemId)
+                        created++
+                    }
+                } catch (e: Exception) {
+                    log.warn("멈춘 저장물의 작업을 만들지 못했다: savedItemId={}, cause={}", itemId, causeName(e))
+                    failed++
+                }
+                if (created == RECOVERY_BATCH_SIZE || failed == RECOVERY_MAX_FAILURES) return created
+            }
+        } while (ids.size == RECOVERY_BATCH_SIZE)
+        return created
+    }
+
+    /**
      * 탈퇴한 회원의 보관 기간이 끝나면 이미지, 저장물, 처리 작업을 모두 없앤다(PRD COMMON-04).
      * 이미지 · 썸네일 파일을 먼저 지운다. 실패하면 예외를 그대로 던져 저장물을 남기고, 다음 날 다시 지운다.
      */
@@ -838,6 +883,12 @@ class ItemService(
 
         /** 정리 5분 마감 예약 작업이 한 번에 보는 후보 수(후보 종류마다). */
         private const val DEADLINE_BATCH_SIZE = 100
+
+        /** 멈춘 저장물을 다시 챙기는 예약 작업이 한 번에 읽는 후보 수이자, 한 번 돌 때 만드는 작업 수의 상한. */
+        private const val RECOVERY_BATCH_SIZE = 100
+
+        /** 멈춘 저장물을 다시 챙기는 예약 작업이 한 번에 견디는 실패 수. */
+        private const val RECOVERY_MAX_FAILURES = 3
 
         /** 이미지 정리 예약 작업이 한 번에 읽는 수. 다 지울 때까지 이어서 읽는다. */
         private const val IMAGE_REMOVE_BATCH_SIZE = 100

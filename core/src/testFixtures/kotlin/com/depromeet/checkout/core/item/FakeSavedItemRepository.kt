@@ -280,6 +280,20 @@ class FakeSavedItemRepository : SavedItemRepository {
             it.failed(ItemFailReason.TEMPORARY, now)
         }
 
+    override fun findPendingIdsAfter(afterId: Long, limit: Int): List<Long> =
+        idsAfter(afterId, limit) { it.processStatus == ProcessStatus.PENDING }
+
+    override fun findIdsWithoutFreshEmbeddingAfter(afterId: Long, limit: Int): List<Long> = idsAfter(afterId, limit) {
+        it.processStatus == ProcessStatus.DONE &&
+            (embeddings[it.id]?.let { v -> v.savedItemVersion < it.version } ?: it.hasEmbeddingContent())
+    }
+
+    private fun idsAfter(afterId: Long, limit: Int, condition: (SavedItem) -> Boolean): List<Long> = items.values
+        .filter { it.isAlive() && it.id!! > afterId && condition(it) }
+        .mapNotNull { it.id }
+        .sorted()
+        .take(limit)
+
     private val images = linkedMapOf<UUID, ItemImage>()
 
     override fun insertImage(image: ItemImage) {
