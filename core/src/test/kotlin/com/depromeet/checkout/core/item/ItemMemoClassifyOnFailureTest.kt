@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.item
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.image.FakeImageStorage
 import com.depromeet.checkout.core.item.processing.AnalyzeJobHandler
 import com.depromeet.checkout.core.item.processing.EmbedJobHandler
 import com.depromeet.checkout.core.item.processing.FakeItemAnalyzer
@@ -59,7 +60,7 @@ class ItemMemoClassifyOnFailureTest {
         jobs,
         queue,
         listOf(
-            AnalyzeJobHandler(items, jobs, fetcher, analyzer, consent, clock),
+            AnalyzeJobHandler(items, jobs, fetcher, analyzer, consent, FakeImageStorage(), clock),
             EmbedJobHandler(items, jobs, llmService, consent, ProcessingDeadline(Duration.ofMinutes(5)), clock),
         ),
         JobCompletionService(jobs, clock),

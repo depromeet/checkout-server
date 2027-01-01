@@ -105,6 +105,49 @@ class LinkSitesTest {
     }
 
     @Test
+    fun `인스타그램 게시물 · 릴스 주소에서 게시물 코드를 뽑는다`() {
+        listOf(
+            "https://www.instagram.com/p/DXtnrWFEt1z/",
+            "https://instagram.com/p/DXtnrWFEt1z",
+            "https://www.instagram.com/reel/DXtnrWFEt1z/?igsh=abc",
+            "https://www.instagram.com/reels/DXtnrWFEt1z/",
+            "https://www.instagram.com/some.one_1/p/DXtnrWFEt1z/",
+            "https://www.instagram.com/some.one_1/reel/DXtnrWFEt1z/",
+        ).forEach { assertEquals("DXtnrWFEt1z", LinkSites.instagramPostCode(it), it) }
+    }
+
+    @Test
+    fun `게시물이 아닌 인스타그램 주소와 다른 사이트는 게시물 코드가 없다`() {
+        listOf(
+            "https://www.instagram.com/",
+            "https://www.instagram.com/someone/",
+            "https://www.instagram.com/someone/reels/",
+            "https://www.instagram.com/stories/someone/3512345678901234567/",
+            "https://www.instagram.com/reels/audio/1234567890/",
+            "https://www.instagram.com/share/p/BAabcdefg/",
+            "https://www.instagram.com/share/reel/BAabcdefg/",
+            "https://www.instagram.com/explore/tags/cafe/",
+            "https://www.instagram.com/p/",
+            "https://www.instagram.com/p/DXtnrWFEt1z/liked_by/",
+            "https://fakeinstagram.com/p/DXtnrWFEt1z/",
+            "https://example.com/p/DXtnrWFEt1z/",
+        ).forEach { assertNull(LinkSites.instagramPostCode(it), it) }
+    }
+
+    @Test
+    fun `게시물을 받을 주소에는 아이디와 물음표 뒤 값이 없고 릴스는 릴스 주소로 남는다`() {
+        assertEquals(
+            "https://www.instagram.com/p/DXtnrWFEt1z/",
+            LinkSites.instagramPostUrl("https://instagram.com/someone/p/DXtnrWFEt1z?igsh=abc#c"),
+        )
+        assertEquals(
+            "https://www.instagram.com/reel/DXtnrWFEt1z/",
+            LinkSites.instagramPostUrl("https://m.instagram.com/reels/DXtnrWFEt1z/"),
+        )
+        assertNull(LinkSites.instagramPostUrl("https://www.instagram.com/someone/"))
+    }
+
+    @Test
     fun `유튜브 영상 주소에서 영상 ID 를 뽑는다`() {
         listOf(
             "https://www.youtube.com/watch?v=abcdefghijk",

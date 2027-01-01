@@ -34,7 +34,7 @@
 
 | 영역 | 만든 것 | 범위 밖 |
 | --- | --- | --- |
-| 저장물 | 링크 · 이미지, 사용자 메모, 썸네일(대표 이미지 주소만), 요약·카테고리·주제어, 처리 상태, 확인 상태, 북마크. 삭제는 소프트 딜리트 | 썸네일 복사, 컬렉션 목록 검색. 카테고리별 목록은 아직 만들지 않았다(#384) |
+| 저장물 | 링크 · 이미지, 사용자 메모, 썸네일(대표 이미지 주소. 인스타그램 게시물만 파일을 복사), 요약·카테고리·주제어, 처리 상태, 확인 상태, 북마크, 본 횟수(쌓기만 함). 삭제는 소프트 딜리트 | 다른 링크의 썸네일 복사, 컬렉션 목록 검색. 카테고리별 목록은 아직 만들지 않았다(#384) |
 | 가져오기 | 링크 단건 저장, 이미지 한 장 담기(기본은 꺼짐) | 기존 저장물 일괄 가져오기, 여러 이미지 한 번에 담기, 이미지 AI 정리, 동영상 파일 저장 |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 수집 범위와 수준은 PRD 4-1 데이터 표를 따른다 |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
@@ -118,7 +118,7 @@ core        com.depromeet.checkout.core
 │   ├── ItemSearchService.kt               채팅 검색(searchRelated). 채팅 답변이 부른다
 │   ├── ItemWriteService.kt                저장물(링크 · 이미지)과 첫 정리 작업, 메모와 임베딩 · 메모 자동 분류 작업, 재분류 작업, 다시 정리 작업을 함께 만들고, 정리 5분 마감으로 작업과 저장물을 함께 끝내는 트랜잭션
 │   ├── FindMine.kt                        내 저장물 찾기(살아 있는 것만, 없으면 404, 지운 것 포함, 여러 개). 판정은 `SavedItem`
-│   ├── ItemCollection.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 상세)
+│   ├── ItemCollection.kt, ItemInsight.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 인사이트, 상세)
 │   ├── ItemSummary.kt                     다른 기능(채팅)에 주는 조회 모델 (회원의 저장물 상태, 저장물 요약)
 │   ├── ItemReclassify.kt                  재분류 요청 결과
 │   ├── ReclassifyProgress.kt              자동 분류(재분류 · 메모 자동 분류) 5분 제한, 마지막 분류 시각, 진행 상태(분류 중, 마지막 결과)
@@ -127,6 +127,7 @@ core        com.depromeet.checkout.core
 │   ├── AnalysisResult.kt, SavedItemKeyword.kt, SavedItemEmbedding.kt, SavedItemInsertResult.kt  분석 결과 · 주제어 · 벡터 · 저장물 삽입 결과
 │   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드 · 목록 페이지 · 확인 결과, 하루 한도와 이미지 일주일 한도
 │   ├── ItemImage.kt, Sha256.kt            올린 이미지와 올리기 · 담기 결과, 같은 링크 · 이미지를 가리는 해시
+│   ├── ItemThumbnail.kt                   저장물에 복사해 둔 썸네일 파일(인스타그램 게시물)
 │   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(목록 필터, 카드 유형, 실패 원인, 버튼 상태), 목록 커서
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
 │   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
@@ -136,6 +137,7 @@ core        com.depromeet.checkout.core
 │   └── processing/                        정리 작업 수행. 저장물 쪽(item 바로 아래)은 이 패키지를 참조하지 않는다
 │       ├── AnalyzeJobHandler.kt, EmbedJobHandler.kt  ANALYZE · EMBED 작업 수행(수집 → 분석, 벡터 저장과 정리 완료)
 │       ├── ProcessingPause.kt, EmbedFinishesProcessing.kt  외부 AI 전송 철회로 건너뛴 작업의 마무리, 벡터 작업이 정리를 마무리하는지
+│       ├── ThumbnailCopier.kt             인스타그램 게시물의 대표 이미지를 이미지 저장소에 복사
 │       └── ItemAnalyzer.kt                경계 인터페이스 (저장물 분석기)와 분석 요청 · 결과
 ├── link/               링크. 저장물을 모른다
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)와 수집 결과
@@ -162,7 +164,7 @@ infra       com.depromeet.checkout.infra
 │   │   ├── claude/     Claude LLM 클라이언트(기본)
 │   │   └── gemini/     Gemini LLM 클라이언트(대체), Gemini 임베딩 클라이언트
 │   ├── link/           링크 본문·메타데이터 수집 구현(요청 흐름 HttpLinkContentFetcher, 내부 주소 차단 PublicAddressOnly, RobotsTxt,
-│   │                   HtmlExtractor, 주소 다루기 LinkUrls), 등록 도메인 계산(GuavaRegistrableDomains)
+│   │                   HtmlExtractor, 인스타그램 게시물 읽기 InstagramPostPage, 주소 다루기 LinkUrls), 등록 도메인 계산(GuavaRegistrableDomains)
 │   ├── queue/          SQS 작업 큐 구현
 │   ├── image/          S3 이미지 저장소 구현(S3ImageStorage), 볼 주소 서명(S3ImageUrlSigner)
 │   ├── kakao/          카카오 로그인 구현(OAuthClient)
@@ -223,7 +225,7 @@ worker      com.depromeet.checkout.worker
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
 - PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`, 회원 ID를 PK로 쓰는 `analytics.excluded_member`, 순번이 탈퇴 순서를 드러내지 않게 무작위 `uuid`를 쓰는 `analytics.withdrawal_reason`, API로 나가는 번호라 짐작할 수 없게 `uuid`를 쓰는 `item_image`는 예외.
-- 삭제는 소프트 딜리트(`deleted_at`). 이미지 저장물이면 S3 파일과 `item_image` 행은 바로 지운다. 탈퇴한 회원의 데이터는 30일 보관한 뒤 예약 작업이 행을 지운다(소프트 딜리트한 것 포함, PRD COMMON-04, 8장 "예약 작업").
+- 삭제는 소프트 딜리트(`deleted_at`). 이미지 저장물의 S3 파일 · `item_image` 행과 인스타그램 게시물의 썸네일 파일은 바로 지운다. 탈퇴한 회원의 데이터는 30일 보관한 뒤 예약 작업이 행을 지운다(소프트 딜리트한 것 포함, PRD COMMON-04, 8장 "예약 작업").
 
 ### 애그리거트와 테이블
 
@@ -302,12 +304,15 @@ erDiagram
         text normalized_url "NULL"
         varchar normalized_url_hash "NULL, UK(member_id) WHERE deleted_at IS NULL"
         uuid image_id "NULL, UK"
+        varchar save_route
+        varchar import_source "NULL"
         varchar platform
         varchar collect_level
         varchar memo "NULL"
         timestamptz memo_written_at "NULL"
         varchar title "NULL"
         varchar og_image_url "NULL"
+        varchar thumbnail_key "NULL"
         varchar process_status
         varchar fail_code "NULL"
         varchar category "NULL, 코드 enum"
@@ -317,6 +322,8 @@ erDiagram
         varchar prompt_version "NULL"
         timestamptz confirmed_at "NULL"
         timestamptz bookmarked_at "NULL"
+        int view_count
+        timestamptz last_viewed_at "NULL"
         int video_start_seconds "NULL"
         bigint version
         timestamptz deleted_at "NULL"
@@ -455,11 +462,12 @@ erDiagram
 | normalized_url | text | Y | 외부 호출 없는 문자열 변환(추적 파라미터 제거, 네이버 블로그 주소 변환 등)만 거친 값. 저장 요청 안에서 만들고 이후 바꾸지 않음 |
 | normalized_url_hash | varchar(64) | Y | normalized_url의 SHA-256. 중복 판정 인덱스용 |
 | platform | varchar(30) | N | `YOUTUBE`, `BLOG`(블로그 전체), `NOTION`, `OTHER`. 저장 때 URL 문자열로 판별, 모르면 `OTHER`. 워커가 수집한 최종 주소와 페이지의 블로그 표시(JSON-LD)를 보고 고침 |
-| collect_level | varchar(20) | N | `AUTO`, `PARTIAL`, `LINK_MEMO`(`scope.md` 수집 수준). `PARTIAL`은 쓰지 않는 값이다(만드는 곳이 없음). 플랫폼이 아니라 수집 경로로 정해서, 같은 platform도 주소에 따라 다름(유튜브 영상은 AUTO, 채널은 LINK_MEMO). 단축 링크를 풀면 함께 고침 |
+| collect_level | varchar(20) | N | `AUTO`, `PARTIAL`, `LINK_MEMO`(`scope.md` 수집 수준). `PARTIAL`은 쓰지 않는 값이다(만드는 곳이 없음). 플랫폼이 아니라 수집 경로로 정해서, 같은 platform도 주소에 따라 다름(유튜브 영상은 AUTO, 채널은 LINK_MEMO). 인스타그램 게시물은 AUTO로 저장하고, 읽지 못했거나 글이 없으면 LINK_MEMO로 바꿈. 단축 링크를 풀면 함께 고침 |
 | memo | varchar(200) | Y | 모든 저장물에 선택으로 받는 사용자 메모. 분류와 채팅 검색 재료 |
 | memo_written_at | timestamptz | Y | 메모를 마지막으로 쓰거나 고친 시각. 지울 때는 바꾸지 않는다. 재분류(S-9)는 마지막 분류 뒤에 메모를 쓰거나 고친 저장물만 받는다(`SavedItem.memoWrittenAfter`). 처리 작업으로는 메모를 고친 시각을 알 수 없어(대기 중인 벡터 작업이 있으면 새 작업을 만들지 않고, 지우기와 쓰기를 나누지 못함) 둔다 |
-| title | varchar(500) | Y | 수집 단계에서 먼저 채움. 처리 중에도 화면에 표시. 이미지는 만든 제목이 없으면 NULL |
-| og_image_url | varchar(2048) | Y | 원본 대표 이미지 주소. 파일은 복사하지 않음 |
+| title | varchar(500) | Y | 수집 단계에서 먼저 채움. 처리 중에도 화면에 표시. 인스타그램 게시물은 AI가 만든 제목이라 정리하기 전과 링크만 남은 것은 NULL. 이미지는 만든 제목이 없으면 NULL |
+| og_image_url | varchar(2048) | Y | 원본 대표 이미지 주소. 파일을 복사한 인스타그램 게시물은 비운다 |
+| thumbnail_key | varchar(100) | Y | 대표 이미지를 복사한 파일 이름(`ImageKey`). 주소가 며칠 뒤 만료되는 인스타그램 게시물만 있다. 파일을 올리기 전에 먼저 적으므로, 정리가 끝난 저장물에서만 화면에 쓴다(`SavedItem.shownThumbnailKey`). 바꿔도 `version`은 올리지 않는다 |
 | process_status | varchar(20) | N | 화면용 `PENDING`, `PROCESSING`, `DONE`, `FAILED`. 최초 처리·재시도만 반영 |
 | fail_code | varchar(30) | Y | 정리 실패 원인. `core`의 enum 하나(`TEMPORARY` 일시적 오류, `ACCESS_DENIED` 원문 접근 제한, `DAILY_LIMIT` 하루 한도 초과)의 이름을 저장한다. 워커의 자세한 사유는 `processing_job`의 `last_error_code` · `last_error_detail`에 둔다 |
 | category | varchar(30) | Y | 기본 카테고리 코드. 분류 전 NULL |
@@ -469,9 +477,13 @@ erDiagram
 | prompt_version | varchar(30) | Y | 분석에 쓴 프롬프트·카테고리 정의 버전 |
 | confirmed_at | timestamptz | Y | 처음 확인한 시각. 비어 있으면 미확인. 링크는 원문을, 이미지는 상세를 처음 연 때다. 채팅에서 열어도 찍는다 |
 | bookmarked_at | timestamptz | Y | 북마크한 시각. 비어 있으면 북마크 아님 |
+| view_count | int | N | 본 횟수. 기본값 0. 세기만 하고 API 응답으로 내보내지 않는다 |
+| last_viewed_at | timestamptz | Y | 본 횟수를 마지막으로 센 시각. 센 적이 없으면 비어 있다 |
 | image_id | uuid | Y | 담은 이미지(item_image). 있으면 이미지 저장물, 없으면 링크 저장물이다. 종류를 나누는 컬럼은 따로 두지 않는다 |
 | video_start_seconds | int | Y | 유튜브 공유 링크의 시작 시점(초). 서버는 저장만 한다 |
-| version | bigint | N | 낙관적 잠금. 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다. 확인 · 북마크 · 삭제는 올리지 않는다 |
+| save_route | varchar(20) | N | 어떻게 담았는지. `DIRECT`(웹에서 링크를 붙여 넣거나 이미지 한 장을 담음, 기본값), `SHARE_SHEET`(앱 공유 시트), `BATCH`(한 번에 가져오기). 지표에만 쓴다. 이미 담은 것을 다시 담아도 바꾸지 않는다 |
+| import_source | varchar(30) | Y | 한 번에 가져올 때 고른 곳. `KAKAO_TALK`, `NOTION`, `BROWSER_BOOKMARK`. 그 밖의 방법이거나 모르면 NULL 이다. 한 번에 가져오기가 아직 없어 지금은 채우는 곳이 없다 |
+| version | bigint | N | 낙관적 잠금. 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다. 확인 · 북마크 · 본 횟수 · 삭제는 올리지 않는다 |
 | created_at | timestamptz | N | 저장 시각 |
 | updated_at | timestamptz | N | |
 | deleted_at | timestamptz | Y | 소프트 딜리트 |
@@ -622,7 +634,7 @@ erDiagram
 - 처리 작업 삽입은 대상을 적지 않은 `ON CONFLICT DO NOTHING`이다. 두 부분 유일 인덱스(진행 중 ANALYZE, 대기 중 EMBED)를 한 대상으로 적을 수 없어서다. 이 테이블의 유일 제약은 PK와 이 둘뿐이다. ANALYZE가 삽입되지 않으면 API가 409, EMBED가 삽입되지 않으면 이미 대기 중인 작업이 있는 것이라 실패로 보지 않는다.
 - 임베딩 저장은 `ON CONFLICT (saved_item_id) DO UPDATE ... WHERE saved_item_embedding.saved_item_version < excluded.saved_item_version`. 늦게 끝난 옛 버전 작업이 새 벡터를 덮지 않는다.
 - 임베딩 작업이 벡터를 지울 때는 `saved_item_version <= 결과를 저장할 때 읽은 저장물 version` 조건을 건다(`SavedItemRepository.deleteEmbeddingUpTo`). 그 뒤 다시 쓴 메모로 만든 벡터는 지우지 않는다.
-- 저장물에는 카테고리별 인덱스를 두지 않는다. 현황의 카테고리별 개수 · 썸네일은 회원의 저장물로 좁힌 뒤 묶어, 회원별 인덱스로 충분하다.
+- 저장물에는 카테고리별 인덱스를 두지 않는다. 현황 · 인사이트의 카테고리별 개수와 썸네일은 회원의 저장물로 좁힌 뒤 묶거나 걸러, 회원별 인덱스로 충분하다.
 - 저장물 삽입은 `ON CONFLICT (member_id, normalized_url_hash) WHERE deleted_at IS NULL DO NOTHING`. 부분 인덱스 조건까지 적어야 동작한다. 삽입된 행이 없으면 처리 작업을 만들지 않고 기존 저장물을 "이미 저장됨"으로 돌려준다.
 - 목록 페이지네이션은 (created_at, id) 커서.
 - 탈퇴 처리(`member_credential.member_id`, `refresh_token.member_id`), 보관 기간이 지난 탈퇴 회원 찾기(`member.withdrawn_at`)와 로그아웃 · 탈취 감지 · 공유 시트 세션 교체(`refresh_token.family_id`, `web_family_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32). 같은 계정 회원 찾기(`member_credential`의 `member_id`와, 끊은 행까지 보는 `provider` · `provider_user_id`)는 하루 한도를 셀 때마다 쓰지만, 같은 규모라 인덱스 없이 둔다.
@@ -665,12 +677,12 @@ stateDiagram-v2
 
 - 받은 메시지의 작업이 DONE·FAILED면 아무것도 하지 않고 메시지를 지운다. 저장물이 삭제돼 있으면 작업을 FAILED(`ITEM_DELETED`)로 끝낸다.
 - 실패 판정의 기준은 DB `attempt_count`다. 재발행된 메시지는 SQS 수신 횟수가 0부터 다시 시작한다. SQS 최대 수신 횟수는 DB 상한보다 크게 두고, DLQ는 알람용 안전망이다.
-- 재시도 여부는 실패 코드가 정한다(`JobErrorCode.retryable`). 없는 글(`LINK_NOT_FOUND`), 볼 수 없는 글(`LINK_BLOCKED`), LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)처럼 재시도해도 소용없는 실패는 바로 FAILED. robots.txt가 막은 주소, HTML이 아닌 응답, 넘김이 너무 많은 주소, 사설망 주소는 실패가 아니라 본문 없이 진행한다.
-- 가시성 제한 시간 > 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 값은 [deployment.md](deployment.md)에 있다(가시성 제한 시간 5분, DB 시도 상한 3, SQS 최대 수신 5, 재발행 10분).
+- 재시도 여부는 실패 코드가 정한다(`JobErrorCode.retryable`). 없는 글(`LINK_NOT_FOUND`), 볼 수 없는 글(`LINK_BLOCKED`), LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)처럼 재시도해도 소용없는 실패는 바로 FAILED. robots.txt가 막은 주소, HTML이 아닌 응답, 넘김이 너무 많은 주소, 사설망 주소, 읽지 못했거나 글이 없는 인스타그램 게시물은 실패가 아니라 본문 없이 진행한다.
+- 가시성 제한 시간 > 링크 수집 타임아웃 × 2(인스타그램 게시물은 대표 이미지도 받는다) + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + S3 올리기 + 여유. 값은 [deployment.md](deployment.md)에 있다(가시성 제한 시간 5분, DB 시도 상한 3, SQS 최대 수신 5, 재발행 10분).
 - 카테고리 직접 고르기는 `process_status`가 DONE · FAILED일 때만 허용한다(정리 전 · 정리 중이면 409). 처리 작업을 만들지 않는다. UPDATE는 `category` · `category_source = USER`를 바꾸고 `category_data`를 비우고 `version`을 올린다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다(아래 `version` 규칙).
 - 다시 정리 API(I-3)는 `process_status`가 FAILED이고 진행 중인 처음 정리 · 다시 정리 ANALYZE 작업이 없을 때만 허용한다(아니면 409). 메모 자동 분류(`MEMO_CLASSIFY`) 중이면 그 작업을 끝내고(`MEMO_CLASSIFY_SUPERSEDED`) 받는다. 정리 작업은 저장물마다 하나만 진행하기 때문이다(정리 작업 유일 인덱스). 끝낸 메모 자동 분류는 이어 가지 않아, 고친 메모로 다시 분류하려면 메모를 다시 고친다. 원문 접근 제한(`ACCESS_DENIED`)과 정리 한도로 실패한 날(`DAILY_LIMIT`)도 409다. 카테고리가 없는 저장물은 받아들이면 한 트랜잭션에서 저장물을 정리 전(PENDING)으로 되돌리고 `fail_code`를 비운 뒤(`version` · 카테고리 · 메모는 그대로) ANALYZE · `RETRY` 작업을 넣는다. 수집부터 처음부터 다시 한다.
 - 카테고리가 있는 정리 실패 저장물(`SavedItem.keepsCollectionOnRetry`)은 다시 정리를 받아도 정리 전으로 되돌리지 않고 `FAILED` · `fail_code` 그대로 작업만 넣는다. 컬렉션에 남고 정리 상태 목록에는 나오지 않는다(spec `be/api-import.md` I-3). 워커는 실행할 때의 저장물로 이 경우를 알아본다. 정리 중으로 바꾸지 않고, 원문 결과(제목 · 요약 · 주제어)만 저장하고 카테고리 · 출처 · 카테고리 정보는 AI가 고른 것(메모 자동 분류 · 기타)도 그대로 둔다. 성공하면 RETRY EMBED가 `DONE`으로 바꾸고, 실패하면 `fail_code`만 바뀐다. 다시 정리하는 중(`RetryProgress`)은 다시 정리가 이어지는 중이고 그 요청부터 외부 AI 전송 동의를 줄곧 유지한 것이다(PRD 4-1 '정리 실패 · 카테고리 있음'의 버튼 로딩). 이어지는 중은 진행 중인 RETRY 작업(ANALYZE · EMBED, `findActiveRetry`)이 있거나, 가장 최근 정리 작업이 끝난 RETRY ANALYZE이고 진행 중인 EMBED가 있는 것이다(`existsActiveEmbed`). 뒤의 경우는 RETRY EMBED가 대기 중인 메모 벡터 작업에 막혀 생기지 않고 그 작업이 다시 정리를 마무리하는 때다(`embedFinishesProcessing`). 이렇게 마무리하는 메모 벡터 작업도 그 다시 정리를 요청한 뒤 동의를 줄곧 유지했을 때만 정리 완료 · 실패 원인을 바꾼다. 다시 정리하는 중이면 메모를 고쳐도 메모 자동 분류를 만들지 않는다(가장 최근 정리 작업이 메모 자동 분류가 되면 메모 벡터 작업이 다시 정리를 마무리하지 못한다). 상세 `retry=IN_PROGRESS`, 카드 `retryable=false`, I-3 409가 이 기준을 쓴다. 상태를 따로 저장하지 않고 처리 작업으로 정한다. 철회했으면 다시 동의했어도 다시 정리하는 중이 아니고, 워커도 실행할 때와 결과를 저장하기 전에 같은 기준으로 보고 결과 없이 끝낸다(`RETRY_WITHDRAWN`, 다시 시도하지 않음). 이어 가지 않으며 쓴 횟수는 그대로다(PRD COMMON-03). 벡터 단계에서 철회하면 앞 단계가 저장한 원문 결과는 남는다. 철회 뒤 다시 동의하고 I-3을 부르면 남은 작업을 끝내고 받는다.
-- **정리 5분 마감**(spec `be/api-import.md` 2절): 처음 정리 · 다시 정리는 요청하고 5분(`item.processing-deadline`, `ProcessingDeadline`) 안에 정리 완료가 되지 않으면 정리 실패(`TEMPORARY`)다. 5분은 가장 최근 정리 작업을 만든 때(정리 상태 카드의 `requestedAt`, 카테고리가 있는 정리 실패 저장물은 `RetryProgress`의 요청 시각)부터 잰다. 큐 대기와 벡터 단계도 5분에 든다. 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)은 마감에 걸리지 않고, 다시 동의하면 마지막 동의 시각(`Member.aiTransferAllowedSince`)부터 다시 잰다. 자동 재시도는 시도 3번이고, 재시도 대기(`job.retry-delay`)는 15초라 시도마다 응답 제한 시간을 다 써도 3번이 5분 안에 끝난다. 마감은 예약 작업(`ProcessingDeadlineScheduler`, 5초)이 한다. 후보는 정리 중 저장물과 5분 전에 요청한 진행 중인 정리 · 벡터 작업이 있는 저장물이다. 처음 정리 · 다시 정리의 벡터 작업은 정리가 끝날 때 만들어지므로, 그 저장물의 가장 최근 정리 작업을 만든 때로 잰다. 저장물마다 한 트랜잭션에서 남은 처음 정리 · 다시 정리 작업(정리 · 벡터)을 `PROCESSING_TIME_LIMIT`으로 끝내고(작업 행 → 저장물 행 순서로 잠근다) 정리 완료가 아니면 정리 실패로 바꾼다. 메모가 있고 카테고리가 없으면 다른 정리 실패처럼 메모 자동 분류를 시작한다(아래 '정리 실패 직후 메모 자동 분류'). 끝낸 작업의 늦은 결과는 차례 번호 조건(`JobCompletionService.complete`)에 걸려 저장되지 않고, 실행 중이던 정리 작업도 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다(상태 전이 표 3번). 워커는 이 밖에는 마감을 보지 않아, 5분이 지나고 예약 작업이 돌기 전(최대 5초)에 끝난 정리 중 저장물의 결과는 저장된다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 대신 벡터 작업은 정리 실패 저장물의 다시 정리를 요청하고 5분이 지났으면 벡터만 저장하고, 성공하든 실패하든 정리 완료가 아니라 정리 실패(`TEMPORARY`)로 끝낸다(`EmbedJobHandler`). 메모 변경 · 재분류의 벡터 작업은 마감 전에 만들어진 것만 이렇게 끝낸다. 마감 뒤에 메모를 고쳐 만든 벡터 작업은 새 요청이라 정리 완료로 되살린다. 다시 정리를 넘겨받은 메모 벡터 작업이나 예약 작업과 엇갈려 새로 생긴 다시 정리 벡터 작업이 마감으로 정리 실패가 된 저장물을 나중에 정리 완료로 바꾸지 않게 하고, 예약 작업보다 먼저 끝나 예약 작업이 다시 보지 않게 된 저장물이 예전 실패 원인에 남지 않게 하려는 것이다. 정리 전 저장물은 진행 중인 정리 작업이 있을 때만(없으면 철회로 멈춘 것), 카테고리가 있는 정리 실패 저장물은 다시 정리하는 중일 때만 대상이고, 뒤의 경우는 실패 원인만 `TEMPORARY`로 바뀌고 컬렉션에 남는다. 상세 · 카드의 다시 정리하는 중(`isRetryInProgress`)도 5분이 지나면 아니다. 화면이 5초마다 정리 상태를 읽으므로 예약 작업도 5초 간격이다. 끝낸 저장물은 로그(`정리 5분 마감으로 끝낸다`)에 저장물 번호 · 플랫폼 · 단계만 남긴다.
+- **정리 5분 마감**(spec `be/api-import.md` 2절): 처음 정리 · 다시 정리는 요청하고 5분(`item.processing-deadline`, `ProcessingDeadline`) 안에 정리 완료가 되지 않으면 정리 실패(`TEMPORARY`)다. 5분은 가장 최근 정리 작업을 만든 때(정리 상태 카드의 `requestedAt`, 카테고리가 있는 정리 실패 저장물은 `RetryProgress`의 요청 시각)부터 잰다. 큐 대기와 벡터 단계도 5분에 든다. 외부 AI 로 보낼 수 없는 회원(철회로 멈춤)은 마감에 걸리지 않고, 다시 동의하면 마지막 동의 시각(`Member.aiTransferAllowedSince`)부터 다시 잰다. 자동 재시도는 시도 3번이고, 재시도 대기(`job.retry-delay`)는 15초라 시도마다 응답 제한 시간을 다 써도 3번이 5분 안에 끝난다. 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다([deployment.md](deployment.md) `JOB_RETRY_DELAY`). 마감은 예약 작업(`ProcessingDeadlineScheduler`, 5초)이 한다. 후보는 정리 중 저장물과 5분 전에 요청한 진행 중인 정리 · 벡터 작업이 있는 저장물이다. 처음 정리 · 다시 정리의 벡터 작업은 정리가 끝날 때 만들어지므로, 그 저장물의 가장 최근 정리 작업을 만든 때로 잰다. 저장물마다 한 트랜잭션에서 남은 처음 정리 · 다시 정리 작업(정리 · 벡터)을 `PROCESSING_TIME_LIMIT`으로 끝내고(작업 행 → 저장물 행 순서로 잠근다) 정리 완료가 아니면 정리 실패로 바꾼다. 메모가 있고 카테고리가 없으면 다른 정리 실패처럼 메모 자동 분류를 시작한다(아래 '정리 실패 직후 메모 자동 분류'). 끝낸 작업의 늦은 결과는 차례 번호 조건(`JobCompletionService.complete`)에 걸려 저장되지 않고, 실행 중이던 정리 작업도 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다(상태 전이 표 3번). 워커는 이 밖에는 마감을 보지 않아, 5분이 지나고 예약 작업이 돌기 전(최대 5초)에 끝난 정리 중 저장물의 결과는 저장된다. 메모 변경 · 재분류 벡터 작업은 끝내지 않는다. 대신 벡터 작업은 정리 실패 저장물의 다시 정리를 요청하고 5분이 지났으면 벡터만 저장하고, 성공하든 실패하든 정리 완료가 아니라 정리 실패(`TEMPORARY`)로 끝낸다(`EmbedJobHandler`). 메모 변경 · 재분류의 벡터 작업은 마감 전에 만들어진 것만 이렇게 끝낸다. 마감 뒤에 메모를 고쳐 만든 벡터 작업은 새 요청이라 정리 완료로 되살린다. 다시 정리를 넘겨받은 메모 벡터 작업이나 예약 작업과 엇갈려 새로 생긴 다시 정리 벡터 작업이 마감으로 정리 실패가 된 저장물을 나중에 정리 완료로 바꾸지 않게 하고, 예약 작업보다 먼저 끝나 예약 작업이 다시 보지 않게 된 저장물이 예전 실패 원인에 남지 않게 하려는 것이다. 정리 전 저장물은 진행 중인 정리 작업이 있을 때만(없으면 철회로 멈춘 것), 카테고리가 있는 정리 실패 저장물은 다시 정리하는 중일 때만 대상이고, 뒤의 경우는 실패 원인만 `TEMPORARY`로 바뀌고 컬렉션에 남는다. 상세 · 카드의 다시 정리하는 중(`isRetryInProgress`)도 5분이 지나면 아니다. 화면이 5초마다 정리 상태를 읽으므로 예약 작업도 5초 간격이다. 끝낸 저장물은 로그(`정리 5분 마감으로 끝낸다`)에 저장물 번호 · 플랫폼 · 단계만 남긴다.
 - 하루 다시 정리 수는 그 회원의 저장물에 한국 시간 오늘 만든 다시 정리(ANALYZE · `RETRY`) 작업 수다. 받아들인 요청만 세고, 지운 저장물의 작업도 센다. 워커의 자동 재시도는 같은 작업을 다시 시도하고, 다시 동의 이어 가기는 처음 정리(INITIAL)로 넣으므로 세지 않는다.
 - 정리 한도로 실패한 날은 저장물의 마지막으로 LLM 사용량 상한(`last_error_code = LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각(`completed_at`)의 한국 날짜다. 카테고리만 고르는 자동 분류 정리 작업(재분류 · 메모 자동 분류)은 처리 상태 · 실패 원인을 바꾸지 않아 빼고, 그 밖의 작업 종류 · 사유는 보지 않는다. 정리를 마무리하는 작업이면 정리 · 벡터, 처음 정리 · 메모 변경 어느 것이든 저장물을 정리 한도 실패로 만들 수 있기 때문이다. 이 실패는 재시도 없이 전이 6으로 끝난다. 컬럼을 두지 않고 `idx_processing_job_saved_item`을 탄다.
 - 재분류 요청(S-9)은 `process_status`가 DONE이고 카테고리가 없거나 AI가 고른 기타인 저장물('링크만' 포함)이면서, 마지막 분류 뒤에 메모를 쓰거나 고친 저장물만 받는다(`SavedItem.canRequestReclassify`, 아니면 409). 마지막 분류 시각은 저장물의 가장 최근 정리(ANALYZE) 작업(가장 나중에 만든 작업. 생성 시각은 요청을 받은 시각이라 동시에 온 요청에서는 순서가 뒤집힐 수 있어 ID로 고른다)이 끝난 시각이고, 진행 중이면 요청하고 5분이 되는 시각이다(`ReclassifyTimeLimit.lastClassifiedAt`). 자동 분류(재분류 · 메모 자동 분류)는 요청하고 5분이 되면 끝난 것이라, 워커가 그 뒤에 실패로 끝내도 요청 + 5분을 넘기지 않는다. 늦게 끝난 작업이 그사이 고친 메모를 "고치지 않음"으로 만들지 않게 하려는 것이다. 동의 철회로 결과 없이 끝난 자동 분류와 대상이 아니게 되어 끝난 메모 자동 분류(`MEMO_CLASSIFY_NO_RESULT`)는 분류로 세지 않는다. 그 요청을 받을 때 이미 앞 분류 뒤에 쓴 메모가 있었기 때문이다. 메모를 지운 것은 고친 것이 아니다(`memo_written_at`을 바꾸지 않음). 재분류 작업은 ANALYZE · `CATEGORY_CHANGED`이고, 이 사유의 작업은 재분류 요청만 만든다. INITIAL · RETRY가 아니라 화면 상태를 바꾸지 않아, 재분류 중에도 `process_status`는 DONE이다. 분석이 끝나면 다른 ANALYZE처럼 EMBED 작업이 이어진다. 카테고리를 찾지 못하면(분석기를 부르지 않음) 지금 카테고리를 그대로 둔다. 재분류 작업은 실행할 때 저장물이 아직 재분류 대상인지 다시 보고, 그사이 카테고리를 직접 골랐으면 수집 · 분석 없이 아무것도 저장하지 않고 끝낸다(재분류 결과를 버림). 결과 저장 때 `version`이 어긋나 다시 실행되는 때도 같다.
@@ -739,12 +751,20 @@ stateDiagram-v2
 - 같은 링크는 정규화한 주소의 해시로 가린다(`SavedLink`). 정규화는 문자열 변환만 하고 원문에 접속하지 않는다(결정 15).
 - 도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)는 `core/link/LinkSites.kt` 하나에 두고 저장과 수집기(`external/link`)가 같이 쓴다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다. 표에 없는 도메인의 화면 이름(`platformName`)은 등록 도메인의 이름 부분(`blog.example.co.kr` → `example`)이다. 이름 부분이 표의 사이트와 같은데 표에 없는 도메인(`coupang.shop`)은 진짜처럼 보이지 않게 접미사까지 준다. 퓨니코드는 풀지 않는다. 등록 도메인을 정할 수 없으면 `www.`만 뗀 호스트다. IP 주소나 `localhost`처럼 점이 없는 주소는 이름이 없다(`null`).
 - 등록 도메인은 공용 접미사 목록(Public Suffix List)이 있어야 정할 수 있다. 목록을 담은 라이브러리(Guava)를 core에 들이지 않으려고 경계 인터페이스(`RegistrableDomains`)로 빼고 infra(`external/link`)에서 구현한다. 연동 대상이 없는 경계 구현이라 core의 기능 이름 패키지에 둔다. 그래서 컬렉션 카드(`ItemCard`)의 화면 이름은 저장소가 아니라 `ItemService`가 채운다.
-- 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 인스타그램과 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다. 단축 주소처럼 저장할 때는 사이트를 알 수 없는 링크는 수집기가 넘어간 곳을 보고 사이트 이름을 제목으로 돌려준다.
+- 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 게시물이 아닌 인스타그램 주소(프로필 · 스토리 등)와 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다. 단축 주소처럼 저장할 때는 사이트를 알 수 없는 링크는 수집기가 넘어간 곳을 보고 사이트 이름을 제목으로 돌려준다.
+- 인스타그램 게시물 · 릴스는 로그인 없이 한 번 열어 미리보기 값(og)에서 글을 읽고 정리한다(`InstagramPostPage`).
+  - 게시물 주소(`/p/` · `/reel/` · `/reels/` 뒤의 코드)는 `LinkSites.instagramPostCode`가 가린다. 같은 링크는 `/p/{코드}`로 비교한다. 받을 때와 외부 AI로 보낼 때는(메모 자동 분류 포함) 아이디와 `?` 뒤 값을 뺀 주소를 쓴다.
+  - 제목은 AI가 만든다(`analyze-instagram-v1`). 계정 이름은 미리보기 제목("OO on Instagram")으로 알려 주고, 아이디 · 좋아요 수가 든 미리보기 설명은 글만 뽑고 버린다. 40자를 넘는 제목은 "…"까지 40자로 줄인다.
+  - 읽지 못했거나(4xx, 로그인 화면으로 넘김, 미리보기 값이 없는 200) 글이 없는 게시물은 정리 실패가 아니라 링크만 남는다(`LINK_MEMO`). 글이 이모지 · 해시태그 · @태그뿐이어도 같다. 5xx · 시간 초과는 다른 링크처럼 재시도한다. 전에 글로 정리한 게시물을 다시 정리하거나 재분류하다 읽지 못하거나 글이 없어졌으면 있던 제목 · 요약 · 주제어 · 썸네일을 지키고 링크만으로 바꾸지 않는다.
+  - 대표 이미지는 주소가 며칠 뒤 만료돼 정리할 때 파일을 복사한다(`ThumbnailCopier`). 파일 이름을 저장물에 먼저 적고 올린다. 반대로 하면 올린 뒤 멈췄을 때 아무도 모르는 파일이 남는다. 다시 실행하면 적어 둔 이름에 덮어쓴다.
+  - 썸네일을 복사하지 못하면 파일을 지우고 이름을 비워 썸네일 없이 정리를 끝낸다. 이때 파일도 지우지 못하면, 지운 저장물은 이름을 남겨 예약 작업이 다시 지우고, 살아 있는 저장물은 열리지 않는 썸네일이 보이지 않게 이름을 비워 S3에 파일이 남을 수 있다. 다시 정리하기 전부터 보이던 썸네일은 그대로 둔다.
+  - 썸네일은 처음 정리 · 다시 정리에서만 복사하고 재분류에서는 복사하지 않는다. 화면에는 글 정리 결과(제목)가 저장된 뒤부터 보인다(`SavedItem.shownThumbnailKey`). 여는 주소는 조회할 때마다 만들고 기한이 있다(8장 `ImageStorage`).
 - 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
-- 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
+- 확인 · 북마크 · 본 횟수 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
+- 본 횟수(`view_count`)는 상세를 연 것(S-11)과 채팅에서 원문을 바로 연 것(S-4의 `CHAT`)을 각각 1회로 센다(PRD INSIGHT-07). 상세 안에서 원문을 연 것은 상세로 이미 세어 빼고, S-11은 들어온 곳이 모르는 값이어도 센다. 마지막으로 센 지 3초(`SavedItem.VIEW_COUNT_INTERVAL`)가 지나지 않았으면 연속 클릭이나 재전송으로 보고 세지 않는다. 조건을 UPDATE 한 번에 넣어 따로 잠그지 않는다. 지표 이벤트는 3초와 상관없이 부를 때마다 남긴다. 다만 들어온 곳이 모르는 값이거나 그 API에 맞지 않는 값이면 이벤트는 남기지 않는다.
 - 원문 열기(S-4) · 조회 기록(S-11)의 행동 이벤트는 `BehaviorEventService`로 남긴다. 기록이 실패하면 로그만 남기고 응답은 그대로 성공한다. 트랜잭션 밖에서 불러, 기록 실패가 확인을 되돌리지 않는다.
-- 방문(`user_active`)은 `UserActiveService`가 가입을 마친 회원의 한국 시간 날짜별 첫 인증 요청에 남긴다. 요청마다 DB를 읽지 않도록 오늘 남긴 회원을 프로세스 메모리에 기억하고, 날짜가 바뀌면 버린다. 하루 한 번은 저장소가 지킨다(`BehaviorEventRepository.saveIfAbsentSince`): 회원 · 이벤트별 트랜잭션 잠금(`pg_advisory_xact_lock`)을 잡고 오늘 것이 없을 때만 넣는다. 유일 제약은 두지 않았다. 서버가 다시 뜨거나 여러 대여도 하루 한 번이고, 남기지 못하면 기억하지 않아 다음 요청에서 다시 남긴다.
+- 방문(`user_active`)은 `UserActiveService`가 가입을 마친 회원의 한국 시간 날짜별 첫 인증 요청에 남긴다. 앱 공유 시트의 요청은 남기지 않는다. 요청마다 DB를 읽지 않도록 오늘 남긴 회원을 프로세스 메모리에 기억하고, 날짜가 바뀌면 버린다. 하루 한 번은 저장소가 지킨다(`BehaviorEventRepository.saveIfAbsentSince`): 회원 · 이벤트별 트랜잭션 잠금(`pg_advisory_xact_lock`)을 잡고 오늘 것이 없을 때만 넣는다. 유일 제약은 두지 않았다. 서버가 다시 뜨거나 여러 대여도 하루 한 번이고, 남기지 못하면 기억하지 않아 다음 요청에서 다시 남긴다.
 - 채팅 질문(`chat_question_sent`)은 `ChatAnswerService`가 답변을 완료(DONE)로 저장한 뒤에 남긴다. 답변 하나는 완료가 한 번뿐이라(시도 번호 조건부 UPDATE) 다시 묻기로 완료돼도 질문 하나에 한 번이다.
 - 메모가 바뀌면 메모와 같은 트랜잭션에서 임베딩 작업을 등록하고(`MEMO_CHANGED`), 커밋 뒤 발행한다. 대기 중인 임베딩 작업이 있으면 새로 만들지 않는다.
 - 정리 실패 저장물에 메모를 쓰거나 고치면(`SavedItem.startsMemoClassify`) 실패 원인과 관계없이 같은 트랜잭션에서 메모 자동 분류 작업(ANALYZE · `MEMO_CLASSIFY`)도 만든다(PRD PROCESS-02). 메모를 지우거나 직접 고른 카테고리가 있으면 만들지 않는다. AI가 고른 카테고리(기타가 아니어도)는 새 메모로 다시 고른다. 진행 중인 메모 자동 분류가 있으면 메모를 바꾸기 전에 끝내고(`MEMO_CLASSIFY_SUPERSEDED`) 메모를 바꾼 뒤 새 메모로 다시 만든다. 작업 행 → 저장물 행 순서로 잠가, 같은 순서로 잠그는 작업 완료 트랜잭션(작업 행을 DONE으로 바꾼 뒤 결과 저장)과 교착되지 않게 한다. 같은 메모를 먼저 저장한 요청의 분류를 끝냈으면 다시 만든다. 처음 정리 · 다시 정리 작업이 아직 진행 중이면 그 작업이 결과를 덮을 수 있어 만들지 않는다. 정리 5분 마감은 저장물을 정리 실패로 바꿀 때 작업도 함께 끝내므로, 마감으로 정리 실패가 된 저장물에는 바로 만든다. 카테고리가 있는 정리 실패 저장물의 다시 정리가 이어지는 벡터(RETRY EMBED)를 진행 중일 때도 만들지 않는다. 메모 자동 분류가 가장 최근 정리 작업이 되면 메모 벡터 작업이 다시 정리를 마무리하지 못해, 성공한 다시 정리가 정리 실패에 남기 때문이다. 메모 쓰기는 저장물 행을 갱신하므로 같은 저장물의 메모 쓰기는 차례대로 처리되고, 진행 중인 정리 작업은 하나다. 작업은 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다(제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로). 5분 제한과 철회는 재분류와 같고, 실행할 때 직접 골랐거나 메모를 지웠으면 결과 없이 끝난다. 메모를 지웠으면 5분이 지났어도 시간 초과 · 철회보다 먼저 결과 없이 끝나고, 다른 이유로 실패했어도 기타로 두지 않는다. 결과는 미분류면 못 찾음(`NOT_FOUND`)이고, AI가 고른 카테고리가 있으면 그대로 두어 결과가 없다. 상세와 카드도 상태보다 이 판정을 먼저 본다(`ReclassifyProgress`, 워커와 같은 `SavedItem.startsMemoClassify`). 그래서 메모를 지운 작업은 분류 중으로 보이지 않는다. 새 메모나 다시 정리로 대신해 끝낸 작업(`MEMO_CLASSIFY_SUPERSEDED`)은 오류가 아니라 상세에서 결과가 없다. 하루 재분류 횟수에 세지 않는다. 화면에서는 재분류와 같이 분류 중(S-3 `reclassify=IN_PROGRESS`, 카드 `reclassifying`)과 결과로 보이고, 카드 칩은 `FAILED` 그대로다.
@@ -752,7 +772,8 @@ stateDiagram-v2
 - 저장물 카드의 `classifying` · `retrying`과 현황의 정리 중인 개수는 회원의 저장물에 걸린 처리 작업(`ProcessingJobRepository.findUnsettledByMember`)을 읽어 상세(S-3)와 같은 판정(`ReclassifyProgress`, `RetryProgress`)으로 정한다. 정리 중인 개수는 처리 상태가 정리 전 · 정리 중인 저장물 수에 분류 중 · 다시 정리 중인 저장물 수를 더한 것이고, `includeUnfinished`와 상관없다.
 - 자동 분류가 오류로 끝났으면(5분을 넘긴 것 포함) 워커가 저장하기 전에도 카드의 카테고리가 상세처럼 기타다. 현황의 카테고리 개수 · 썸네일에서는 저장된 카테고리에서 빼고, 그 저장물이 이번 조회에서 컬렉션에 들어갈 때만 기타에 넣는다. 카테고리가 없는 정리 실패는 `includeUnfinished`가 참일 때만 들어간다.
 - 현황의 카테고리별 개수(`categories`)는 `Category` 순서로 0개인 것까지 준다. 처리 상태가 정리 전 · 정리 중이거나 카테고리가 없는 저장물은 세지 않는다. 분석이 끝나면 벡터를 만드는 동안에도 카테고리가 있지만 정리 중이라 세지 않는다. 카테고리가 있는 정리 실패는 다시 정리 중 · 분류 중이어도 세어 정리 중인 개수와 겹칠 수 있다. 썸네일은 카테고리마다 썸네일이 있는 가장 최근 저장물의 것이다.
-- 현황(S-1)과 목록(S-2)은 `ItemService`의 조회 메서드가 REPEATABLE READ 읽기 전용 트랜잭션에서 읽는다. 저장물과 처리 작업을 나눠 읽어도 같은 스냅샷이라 개수 · 카드 · 카테고리별 개수 · 정리 중인 개수가 서로 어긋나지 않는다. 미확인 썸네일은 이미지이거나 썸네일 주소가 있는 미확인 저장물 중 가장 최근 것 1개이고, 미확인 저장 시각과 따로 읽는다.
+- 현황(S-1)과 목록(S-2)은 `ItemService`의 조회 메서드가 REPEATABLE READ 읽기 전용 트랜잭션에서 읽는다. 저장물과 처리 작업을 나눠 읽어도 같은 스냅샷이라 개수 · 카드 · 카테고리별 개수 · 정리 중인 개수가 서로 어긋나지 않는다. 미확인 썸네일은 이미지이거나 썸네일(주소나 복사한 파일)이 있는 미확인 저장물 중 가장 최근 것 1개이고, 미확인 저장 시각과 따로 읽는다.
+- 인사이트(S-15)는 부른 때부터 30일 전까지(정확히 30일 전 포함) 저장한 것을 `includeUnfinished`를 보내지 않은 현황의 카테고리별 개수와 같은 기준으로 세어, 가장 많은 카테고리와 그 썸네일을 준다. 기타는 빼고, 동률이면 `Category` 순서에서 앞의 것이고, 3개보다 적으면 없다(`ItemInsight.topCategory`). 현황이 기타로 옮겨 세는 저장물은 여기서도 저장된 카테고리에서 뺀다. 개수와 썸네일은 현황처럼 REPEATABLE READ 읽기 전용 트랜잭션에서 읽는다. 정리 중인 저장물이 있으면 웹이 5초마다 다시 받는 현황을 가볍게 두려고 따로 둔다.
 - 목록(S-2)은 (`created_at`, `id`) 내림차순 키셋으로 이어 받는다. 커서는 마지막 카드의 두 값을 서버가 문자열로 만든 것이다. `includeUnfinished`가 참인 목록의 커서에는 그 조건도 넣어, 다른 조건으로 이어 받으면 400이다. 오프셋을 쓰지 않아, 스크롤하는 사이 저장 · 삭제 · 확인 · 북마크 해제가 있어도 카드가 겹치거나 빠지지 않는다. `idx_saved_item_member_created`를 탄다.
 - 카드 유형, '링크만', 버튼 상태(`retry` · `reclassify`)를 정하는 규칙은 `core/item`에 둔다(`ItemScreenStates.kt`).
 - 정리 상태 목록(I-2)에 들어가는 기준은 `SavedItem.isInImportList`다. 전체는 컬렉션에 들어간 것 중 카테고리가 있는 것을 뺀 나머지, 미분류는 정리가 끝났고 카테고리가 없는 것이다. 카테고리가 생기면(AI 분류, 직접 고르기, 메모 자동 분류, 자동 분류 오류의 기타) 두 목록에서 빠진다. 정리 실패 저장물도 카테고리가 생기면 빠지고 컬렉션에 들어간다. I-2 첫 페이지와 I-5는 두 목록의 개수(`counts`, `SavedItemRepository.countImportItems`)를 함께 준다. 재분류 중인 미분류 저장물은 두 목록에 남고, 재분류로 카테고리를 찾거나 재분류 중에 직접 고르면 빠진다. AI가 고른 기타를 재분류하는 저장물은 카테고리가 있어 두 목록에 없다. 순서와 커서는 S-2와 같고 같은 인덱스를 탄다.
@@ -803,7 +824,7 @@ stateDiagram-v2
 | 11 | 화면 상태는 최초 처리·재시도만 | 재분석 실패가 멀쩡한 저장물을 실패로 만들지 않게 |
 | 12 | `fail_code`는 `core` enum 세 값(`TEMPORARY`, `ACCESS_DENIED`, `DAILY_LIMIT`), 자세한 사유는 `processing_job` | 화면은 실패 원인 셋으로 문구와 다시 정리 가능 여부를 정한다. 워커의 사유는 더 자세해서 따로 남긴다 |
 | 13 | 플랫폼·수집 수준·메모 | `scope.md` 수집 수준 표. 플랫폼은 워커가 고칠 수 있음 |
-| 14 | 썸네일은 `og_image_url`만 | 서버는 대표 이미지 주소만 모은다. 없거나 불러오지 못하면 화면이 대체 이미지를 보여 준다(PRD IMPORT-05) |
+| 14 | 썸네일은 대표 이미지 주소(`og_image_url`)만 모으고, 인스타그램 게시물만 파일을 복사(`thumbnail_key`) | 남의 이미지를 되도록 쌓지 않는다. 인스타그램 이미지 주소는 며칠 뒤 만료돼 주소만 두면 썸네일이 사라진다. 없거나 불러오지 못하면 화면이 대체 이미지를 보여 준다(PRD IMPORT-05) |
 | 15 | 저장 시점 정규화는 문자열 변환만 | 응답 시간과 유일 인덱스. 단축·긴 주소 중복은 감수 |
 | 16 | 임베딩 bytea, 앱 계산 | 회원당 수백 건. pgvector는 필요할 때 |
 | 17 | `prompt_version` | 옛 기준 행만 골라 재분석 |
@@ -830,7 +851,6 @@ stateDiagram-v2
 
 | 항목 | 들어올 때 |
 | --- | --- |
-| 썸네일 복사 | `thumbnail_key`(`ImageKey` 값). 파일은 `ImageStorage`에 둔다(8장) |
 | 알림 발송·수신 설정·기기 | 범위 밖(PRD 5절). 다시 넣을 때 설계 |
 | 화면 이벤트 수집 | 클라이언트 이벤트 ID, 수신 시각 |
 | 외부용 ID | 공유가 생기면 공유 테이블 |
@@ -847,20 +867,21 @@ stateDiagram-v2
 | `AppleLoginClient` | `OAuthClient`에 애플 서버 알림 읽기(`readNotification`)를 더한 것 | `AppleOAuthClient` |
 | `AiTransferConsentListener` | 회원이 약관에 동의해 외부 AI 로 보낼 수 있을 때 이어서 할 일. 회원이 저장물을 참조하지 않게 하려는 것이라 구현도 `core`에 둔다 | `infra`가 아니라 `core/item`의 `ItemService`. 정리 전에 멈춘 저장물을 이어서 정리한다 |
 | `MemberRetentionExpiredListener` | 탈퇴한 회원의 보관 기간이 끝났을 때 각 기능이 자기 데이터를 지운다. 회원이 저장물 · 채팅을 참조하지 않게 하려는 것이라 구현도 `core`에 둔다 | `infra`가 아니라 `core/item`의 `ItemService`, `core/chat`의 `ChatService` |
-| `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
+| `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 앱 공유 시트용이면 표시(`share_session`)를 넣는다. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
 | `ItemAnalyzer` | 수집한 내용 · 메모 → 카테고리 · 요약 · 주제어 · 상세 정보. 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 텍스트도 메모도 없으면 부르지 않고 카테고리를 정하지 않는다. 처음 정리면 미분류로 정리 완료가 되고, 재분류면 지금 카테고리를 그대로 둔다(`AnalyzeJobHandler`) | `external/llm`의 `LlmItemAnalyzer`. 프롬프트는 실험(`scripts/llm-eval/eval.py`)을 옮긴 것이고 JSON으로 받는다. `LlmService`를 거친다 |
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
 | `EmbeddingClient` | 문장 → 검색 벡터. 저장물(`DOCUMENT`)과 질문(`QUERY`)을 나눠 모델에 맞는 형식으로 보낸다. `LlmService.embed`를 거쳐 상한 검사와 사용량 기록(EMBED)을 한다 | `external/llm/gemini`의 `GeminiEmbeddingClient`(`gemini-embedding-2`, 768차원). 받은 벡터 차원이 다르면 실패다. 응답에 토큰 수가 없으면 0으로 기록한다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제·재시도 대기 뒤 다시 받기(`retryLater`) | SQS |
-| `ImageStorage` | 이미지 올리기 · 볼 주소 받기(`viewUrl`) · 지우기. 파일 이름(`ImageKey`)은 폴더(`photos` · `thumbnails`)와 무작위 UUID다. 누구의 이미지인지 모르므로 주소를 주거나 지우기 전에 부르는 쪽이 소유를 확인한다. 지금은 저장물(`ItemService`)이 `photos`만 쓴다. `thumbnails`를 쓰는 곳은 아직 없다(#324) | `external/image`의 `S3ImageStorage`. 버킷은 비공개이고 서명한 주소(presigned URL)로만 열린다. 서명 시각을 정각으로 내림하고 기한을 2시간으로 두어, 같은 이미지는 한 시간 동안 같은 주소이고 받은 주소는 1시간 넘게, 최대 2시간 열린다. 기한이 지나면 화면이 목록 · 상세를 다시 불러 새 주소를 받는다 |
+| `ImageStorage` | 이미지 올리기 · 볼 주소 받기(`viewUrl`) · 지우기. 파일 이름(`ImageKey`)은 폴더(`photos` · `thumbnails`)와 무작위 UUID다. 누구의 이미지인지 모르므로 주소를 주거나 지우기 전에 부르는 쪽이 소유를 확인한다. `photos`는 올린 이미지(`ItemService`), `thumbnails`는 인스타그램 게시물의 대표 이미지(`ThumbnailCopier`)다 | `external/image`의 `S3ImageStorage`. 버킷은 비공개이고 서명한 주소(presigned URL)로만 열린다. 서명 시각을 정각으로 내림하고 기한을 2시간으로 두어, 같은 이미지는 한 시간 동안 같은 주소이고 받은 주소는 1시간 넘게, 최대 2시간 열린다. 기한이 지나면 화면이 목록 · 상세를 다시 불러 새 주소를 받는다 |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다. 결과 저장이 만든 다음 작업은 서비스가 커밋 뒤 발행한다. 시작(`onStart`) · 최종 실패(`onFailed`) 때 저장물 화면 상태를 바꾼다. 최종 실패 후처리(`onFailed`)가 만든 작업은 그 ID 를 돌려받아 서비스가 바로 발행한다 | `core/item/processing`의 `AnalyzeJobHandler`(ANALYZE), `EmbedJobHandler`(EMBED). 외부 연동은 경계 인터페이스로만 하므로 core에 둔다. 서비스가 아니라 Spring 애너테이션을 붙이지 않고, 빈은 `worker/job/JobHandlerConfig`가 만든다 |
-| `LinkContentFetcher` | 링크 → 제목·유튜브 채널 이름·설명·본문·대표 이미지와 플랫폼·수집 수준. 유튜브가 아닌 링크의 글쓴이 이름(페이지의 작성자, 블로그 주소의 아이디)은 외부 AI로 보내지 않으려고 뽑지 않는다. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
+| `LinkContentFetcher` | 링크 → 제목·유튜브 채널 이름·설명·본문·대표 이미지와 플랫폼·수집 수준. 유튜브가 아닌 링크의 글쓴이 이름(페이지의 작성자, 블로그 주소의 아이디)은 외부 AI로 보내지 않으려고 뽑지 않는다. 인스타그램 게시물은 카드 제목에 쓰려고 계정 이름이 든 미리보기 제목을 주고, 아이디는 주지 않는다. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)와 읽지 못했거나 글이 없는 인스타그램 게시물은 수집 누락으로 돌려준다. 인스타그램 게시물의 대표 이미지 파일도 받는다(`fetchPostImage`). robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
 | `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/link`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
 | `ChatAnswerer` | 질문 + 찾은 저장물 → 답변 글 + 답변에 쓴 저장물 번호. 후보 밖의 번호는 버린다. 검색 · 찾지 못함 · 최대 5개는 `ChatAnswerService`가 정한다 | `external/llm`의 `LlmChatAnswerer`. `LlmService`를 거치고 응답 타임아웃은 `llm.chat-timeout` |
 | `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/chat/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 상한은 Claude와 Gemini의 토큰을 합쳐 센다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분하고, 이런 일시 오류는 Gemini로 넘기지 않는다. Claude 크레딧 소진은 Anthropic 오류 문서 기준으로 HTTP 402(오류 유형과 상관없이), 429 중 `error.details.error_code`가 `enforced_spend_limit_reached`인 것(월 지출 한도), 400 `invalid_request_error` 중 Console에서 정한 지출 한도에 닿았다는 메시지이거나 선불 잔액이 부족하다는 메시지("credit balance is too low", 공식 문서에는 없다)인 것으로 판정하고 Gemini로 다시 호출한다. 사용량 기록의 모델은 실제로 응답한 모델이다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 해석기는 회원 상태를 보지 않는다. 활성 회원 확인과 방문 기록은 아래 "인증"의 필터가 이미 했다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오나 애플 로그인으로 토큰을 받는다.
+- **공유 시트 구분**: 앱 공유 시트용 액세스 토큰에만 표시(`share_session`)를 넣는다. 첫 발급과 재발급 모두 저장한 리프레시 토큰(`RefreshToken.isShareSession`)을 보고 넣는다. 표시가 없으면 웹이다. 담은 경로(`saved_item.save_route`)와 방문 기록을 웹과 나누는 데만 쓰고 권한 판단에는 쓰지 않는다. 컨트롤러는 `@FromShareSheet`로 받는다.
 - **카카오 로그인**: 웹은 인가 코드와 그 코드를 받은 콜백 주소(`redirectUri`)를 함께 보낸다. 서버는 그 주소가 환경별 허용 목록(`KAKAO_ALLOWED_REDIRECT_URIS`)의 값과 글자 그대로 같을 때만 그 주소로 카카오와 교환한다. 앞부분 일치나 패턴 일치는 쓰지 않는다. 목록에 없으면 카카오를 부르지 않고 400 `AUTH_REDIRECT_URI_NOT_ALLOWED`다. 로컬 웹이 개발 서버로 로그인할 수 있게 하려는 것이다. 카카오 호출 실패는 응답 상태로 가른다. 429(호출 한도 초과)는 토큰 발급 · 사용자 조회 · 연결 끊기 어느 호출이든 503 `AUTH_OAUTH_RATE_LIMITED`이고 WARN으로 남긴다. 토큰 발급의 5xx · 응답 시간 초과 · 연결 실패 · 빈 응답, 그리고 앱 정보 오류인 401은 503 `AUTH_OAUTH_UNAVAILABLE`이다. 그 밖의 4xx(만료 · 재사용 · 주소 불일치 등 인가 코드를 쓸 수 없음)는 400 `AUTH_INVALID_OAUTH_CODE`다. 로그에는 카카오 응답의 상태와 오류 종류(`error`) · 오류 코드(`error_code`, KOE…)만 남기고, 인가 코드 · 토큰 · 응답 본문은 남기지 않는다.
 - **애플 로그인**: 웹이 카카오와 같은 방식으로 인가 코드와 콜백 주소(`redirectUri`)를 보낸다(`POST /api/v1/auth/apple/login`). 애플이 첫 로그인 때만 주는 이름이 있으면 함께 보낸다. 콜백 주소가 허용 목록(`APPLE_ALLOWED_REDIRECT_URIS`)에 글자 그대로 없으면 애플을 부르지 않고 400 `AUTH_REDIRECT_URI_NOT_ALLOWED`다. 애플에는 사용자 정보 조회 API가 없어, 코드를 교환해 받은 신원 토큰(JWT)을 애플 공개 키(JWKS)로 검증해 사용자를 알아낸다. 서명 · 발급자 · 받는 쪽(웹 Services ID, `APPLE_WEB_CLIENT_ID`) · 만료를 보고, 하나라도 어긋나면 400 `AUTH_INVALID_OAUTH_CODE`다. 우리가 시작한 로그인인지는 카카오처럼 웹이 `state`로 확인한다. 받은 애플 리프레시 토큰을 암호화해 로그인할 때마다 덮어쓴다. 교환이나 저장이 실패하면 로그인도 실패한다. 토큰이 없으면 탈퇴할 때 애플 연결을 끊을 수 없기 때문이다. 공개 키는 캐시하고 모르는 키로 서명된 토큰이 오면 다시 받되 횟수를 제한한다. 공개 키를 받지 못해 확인하지 못한 토큰은 횟수 제한에 걸린 동안에도 400 이 아니라 503 `AUTH_OAUTH_UNAVAILABLE`이다. 호출 실패는 카카오와 같게 가르고, 코드 교환의 400만 오류 종류로 가른다: `invalid_grant`는 400 `AUTH_INVALID_OAUTH_CODE`, 앱 정보 오류나 콜백 주소 불일치(`invalid_client` 등)는 503 `AUTH_OAUTH_UNAVAILABLE`이다. 애플 값이 비어 있거나 읽을 수 없으면 카카오처럼 `dev` · `prod`는 기동을 멈추고, `local`은 경고를 남기고 뜨며 애플 호출만 503이다. 카카오와 애플로 따로 가입하면 다른 회원이다.
 - **애플 서버 알림**: 애플이 `POST /api/v1/auth/apple/notifications`로 보낸다. 애플 서명 · 발급자 · 받는 앱을 확인한다(알림에는 만료가 없다). 받는 앱은 로그인과 달리 Services ID가 아니라 그것이 묶인 앱의 App ID(`APPLE_APP_ID`)다. 사용자가 연결만 끊었으면(`consent-revoked`) 끊은 시각(`event_time`) 전에 시작한 로그인의 리프레시 토큰을 모두 지워 로그아웃시킨다. 알림이 늦게 오거나 다시 와도 끊은 뒤에 새로 한 로그인은 남는다. 끊기 전에 받은 토큰의 행이 있어야 그 로그인을 알아보므로, 만료된 행을 7일 더 둔다(`TokenService.EXPIRED_RETENTION`). 알림이 그보다 늦으면 끊기 전 로그인이 남을 수 있다. 끊은 시각이 없거나 읽을 수 없으면 모두 지운다. 다시 로그인해 이어 쓸 수 있어 탈퇴시키지 않는다. 애플 계정을 지웠으면(`account-deleted`) 다시 로그인할 방법이 없어 탈퇴시킨다. 끊을 연결이 없으므로 애플을 부르지 않고 저장한 애플 토큰을 지우며, 탈퇴 이벤트는 남기고 탈퇴 사유는 남기지 않는다. 이메일 전달 변경, 모르는 종류, 모르거나 탈퇴한 사용자는 기록만 한다. 받은 알림에는 200으로 답한다. 애플은 200이 아니면 같은 알림을 다시 보낸다. 우리가 탈퇴 때 연결을 끊어도 알림이 오고 같은 알림이 여러 번 올 수 있어, 몇 번 와도 결과가 같다.
@@ -916,13 +937,13 @@ sequenceDiagram
 - **기준은 DB**: SQS는 워커가 작업을 가져오는 방법만 대신한다. 상태, 시도 횟수, 실패 기록은 DB의 처리 작업에 둔다. 메시지에는 작업 ID만 싣고 URL 같은 사용자 데이터는 싣지 않는다.
 - **커밋 뒤 발행**: 저장물과 처리 작업을 한 트랜잭션에 저장하므로 "저장됐는데 작업이 없는" 상태가 생기지 않는다. 발행은 커밋 뒤에 한다. 커밋 전에 보내면 워커가 아직 없는 작업을 받는다.
 - **모든 전이는 조건부 UPDATE**: 상태를 바꾸는 UPDATE에는 지금 상태를 확인하는 조건을 붙이고, 갱신된 행이 없으면 그 동작을 하지 않는다. SQS 표준 큐는 같은 메시지를 두 번 줄 수 있는데, 실행을 잡는 조건이 하나만 통과시킨다. 실행을 잡은 워커는 올린 시도 횟수를 자기 차례 번호로 기억하고, 이후 전이는 그 번호가 맞을 때만 한다. 늦게 끝난 워커가 다음 차례의 결과를 덮지 않는다.
-- **재시도는 SQS 재전송**: 재시도할 수 있는 실패면 메시지를 지우지 않고, 재시도 대기(`job.retry-delay`, 기본 15초) 뒤에 다시 받도록 메시지의 가시성 제한 시간을 줄인다(`JobQueue.retryLater`). 시도 하나가 최대 약 83초(링크 수집 20초 + LLM 63초)라 15초면 시도 3번이 정리 5분 안에 모두 끝난다. 줄이지 못하면 가시성 제한 시간이 지나 SQS가 다시 보낸다. 실행 중에 인스턴스가 죽어도 같은 길로 다시 온다. 그래서 가시성 제한 시간은 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 둔다.
-- **바로 실패**: 없는 글, 볼 수 없는 글, LLM 사용량 상한 초과처럼 다시 해도 소용없는 실패는 재시도하지 않고 실패로 끝낸다. robots.txt가 막은 주소, HTML이 아닌 응답, 넘김이 너무 많은 주소, 사설망 주소는 실패가 아니라 본문 없이 진행한다.
+- **재시도는 SQS 재전송**: 재시도할 수 있는 실패면 메시지를 지우지 않고, 재시도 대기(`job.retry-delay`, 기본 15초) 뒤에 다시 받도록 메시지의 가시성 제한 시간을 줄인다(`JobQueue.retryLater`). 시도 하나가 최대 약 83초(링크 수집 20초 + LLM 63초)라 15초면 시도 3번이 정리 5분 안에 모두 끝난다(인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다). 줄이지 못하면 가시성 제한 시간이 지나 SQS가 다시 보낸다. 실행 중에 인스턴스가 죽어도 같은 길로 다시 온다. 그래서 가시성 제한 시간은 링크 수집 타임아웃 × 2(인스타그램 게시물은 대표 이미지도 받는다) + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + S3 올리기보다 길게 둔다.
+- **바로 실패**: 없는 글, 볼 수 없는 글, LLM 사용량 상한 초과처럼 다시 해도 소용없는 실패는 재시도하지 않고 실패로 끝낸다. robots.txt가 막은 주소, HTML이 아닌 응답, 넘김이 너무 많은 주소, 사설망 주소, 읽지 못했거나 글이 없는 인스타그램 게시물은 실패가 아니라 본문 없이 진행한다.
 - **실패 판정은 DB의 시도 횟수**: 다시 발행한 메시지는 SQS 수신 횟수가 0부터 시작하므로 기준으로 쓰지 않는다. SQS 최대 수신 횟수는 DB 재시도 상한보다 크게 두고, DLQ는 경보용 안전망으로 쓴다. DLQ로 간 메시지는 앱이 읽지 않고 사람이 콘솔에서 본다.
 - **재발행**: 커밋 뒤 발행이 빠졌거나(발행 실패, 재시작) 메시지를 잃은 작업은 스케줄러가 DB 상태를 보고 다시 발행한다. 메시지가 겹쳐도 실행을 잡는 조건이 하나만 통과시킨다. PENDING·QUEUED 작업은 시각을 지금으로 올린 스케줄러만 발행하므로, 여러 인스턴스가 겹쳐도 한 번만 보내고 N분이 다시 지나기 전에는 또 보내지 않는다. 발행이 실패한 작업은 시각이 이미 올라가 N분 뒤에 다시 잡힌다. 가시성 제한 시간을 넘긴 RUNNING 작업은 시각을 두고 주기마다 다시 발행한다. 그래서 멈춘 RUNNING이 묶음 크기(기본 100)만큼 쌓이면, 워커가 다시 잡아 시각을 올릴 때까지 매 주기 그 작업들이 묶음을 채워 뒤의 대기 작업은 밀린다.
 - **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 다시 시도해 새로 읽은 저장물로 분석한다. 재분류는 새로 읽은 저장물이 재분류 대상이 아니면 분석하지 않고 끝낸다. 분석 결과는 사용자가 정한 값(직접 고른 카테고리, 메모)을 덮지 않는다. 정리 전 · 정리 중 저장물의 카테고리 고르기와 정리 실패가 아닌 저장물의 다시 정리 요청은 거절한다(409). 카테고리 고르기는 처리 작업을 만들지 않는다.
 - **메모**: 메모가 바뀌면 `ItemWriteService.changeMemo`가 메모와 임베딩 작업을 함께 저장한다. 정리 실패 저장물이면 메모 자동 분류 작업도 만든다(위 메모 규칙).
-- **삭제**: 저장물 삭제 API는 행을 소프트 딜리트하고 `version`을 올리지 않는다. 이미지 저장물이면 S3 파일과 `item_image` 행은 바로 지운다(7장 "이미지 저장물"). 진행 중인 처리 작업은 워커가 작업을 수행하거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
+- **삭제**: 저장물 삭제 API는 행을 소프트 딜리트하고 `version`을 올리지 않는다. 이미지 저장물의 S3 파일 · `item_image` 행과 인스타그램 게시물의 썸네일 파일은 바로 지운다(7장 "이미지 저장물"). 진행 중인 처리 작업은 워커가 작업을 수행하거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
 - **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만들고 커밋 뒤 발행한다. 메모 자동 분류는 카테고리만 저장하고 임베딩 작업을 만들지 않는다(메모를 바꿀 때 이미 등록한다). 벡터는 제목 + 요약 + 주제어 + 메모로 만들고(Gemini `gemini-embedding-2`, 768차원), 요약도 메모도 없으면 만들지 않는다. 메모를 지워 요약도 메모도 없게 된 저장물은 그 메모 변경의 임베딩 작업이 결과를 저장하는 트랜잭션에서 예전 벡터를 지워 채팅 검색에서 빠진다(PRD 4-4). 벡터를 저장하는 작업은 저장할지 지울지를 그때 저장물 행을 잠그고(`SavedItemRepository.findByIdLocked`) 다시 읽어 정한다. 다시 읽은 저장물에 요약이나 메모가 있는데 벡터를 만든 것과 다르면 저장하지 않고 정리 완료로도 바꾸지 않으며, 그 변경이 만든 임베딩 작업에 맡긴다. 요약도 메모도 없어진 경우는 여기에 들지 않아, 이 작업이 벡터를 지우고 정리를 마무리할 작업이면 벡터 없이 완료로 바꾼다. 잠금 때문에 메모 지우기는 이 트랜잭션이 끝난 뒤에 커밋되고 그 임베딩 작업이 뒤따라 지운다. 그래서 예전 메모를 읽고 늦게 끝난 작업이 지운 메모의 벡터를 되살리지 않는다. 외부 AI 로 보낼 수 없어 건너뛰는 작업도 외부 호출 없이 이 지우기만은 한다. 이 작업은 벡터를 저장하지 않으므로 잠그지 않고 읽어, 읽은 버전 이하의 벡터만 지운다. 임베딩 작업이 돌기 전까지는(보통 곧바로, 발행에 실패하면 다시 발행될 때까지) 예전 벡터로 검색 후보에 들어올 수 있다. 처음 정리는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 처음 정리 중에 벡터를 끝내 만들지 못하면 정리 실패다. 정리가 끝난 저장물의 임베딩 실패는 화면 상태를 바꾸지 않는다.
 - **외부 AI 전송 동의**: 분석 · 임베딩 작업은 링크 수집 · LLM · 임베딩을 부르기 전에 회원이 외부 AI 로 보낼 수 있는지(`MemberConsentService.isAiTransferAllowed`) 확인한다. 필수 약관 동의가 남았거나(외부 AI 전송 동의 기록이 없는 회원 포함) 철회한 회원은 보낼 수 없다. 보낼 수 없으면 아무것도 부르지 않고 결과를 저장하지 않은 채 작업을 끝낸다. 분석 작업은 시작할 때도 확인해, 처음 정리면 저장물을 정리 중으로 바꾸지 않는다. 시작할 때 철회 상태였다가 실행 전에 다시 동의했으면 실행할 때 정리 중으로 바꾼다. 이어지는 벡터 작업은 정리 중인 저장물만 정리 완료로 바꾸고, 다시 동의할 때의 이어 가기는 이 작업이 실행 중이라 넣지 못하기 때문이다. 건너뛴 작업을 끝내는 완료 트랜잭션(DONE으로 바꾼 뒤)에서는 회원 행을 잠그고(`MemberConsentService.isAiTransferAllowedLocked`) 동의를 다시 확인한다(`core/item/processing/ProcessingPause.kt`의 `pauseForAiTransferWithdrawal`). 할 일은 저장물 상태가 아니라 건너뛴 작업의 종류와 사유로 정한다. 같은 저장물에 다른 작업(메모 벡터와 다시 정리 등)이 함께 진행 중일 수 있기 때문이다. 그사이 다시 동의했으면 저장물 상태는 그대로 두고 같은 일을 다시 넣는다. 정리 작업은 처음 정리(INITIAL)로 넣고 시작할 때 정리 중이 되며, 벡터 작업은 같은 사유로 넣는다. 진행 중인 같은 종류의 작업이 있어 넣지 못하면 그 작업이 마무리한다. 철회가 이어지면 정리를 마무리할 작업일 때만 저장물을 정리 전으로 두고, 정리 실패로는 바꾸지 않는다. 정리 작업은 처음 정리 · 다시 정리(INITIAL · RETRY)면 정리 중이던 저장물을 정리 전으로 둔다. 다시 정리는 요청(I-3) 때 이미 정리 전으로 되돌리므로 따로 볼 상태가 없다. 벡터 작업은 완료 · 실패 때와 같은 기준(`core/item/processing/EmbedFinishesProcessing.kt`의 `embedFinishesProcessing`, 상태 전이 표 4번)으로 정리를 마무리하면 정리 중인 저장물을 정리 전으로 둔다. 철회 때 정리 중이던 저장물은 정리 전으로 보이고(PRD COMMON-03), 다시 동의하면 이어 간다. 카테고리가 있는 정리 실패 저장물의 다시 정리는 건너뛰지 않고 `RETRY_WITHDRAWN`으로 끝나 정리 전으로 두지도, 다시 넣지도 않는다(위 다시 정리 API 절). 이 저장물의 메모 벡터 작업도 정리 중이 아니므로 정리 전으로 두지 않는다. 메모 수정으로 만든 정리 작업과, 정리를 마무리하지 않는 메모 수정 · 재분류 벡터 작업은 화면 상태를 바꾸지 않는다. 재분류 정리 작업은 건너뛰지 않고 다시 시도하지 않는 실패(`RECLASSIFY_WITHDRAWN`)로 끝나, 다시 넣지 않고 상세에 결과가 없다(재분류 하루 한도를 재분류 작업 수로 센다). 재분류 정리 작업은 지금 보낼 수 있는지 대신 요청부터 끝날 때까지 동의를 유지했는지(`MemberConsentService.keptAiTransferConsent`)를 봐, 철회했다가 다시 동의했어도 결과 없이 끝낸다. 실행 중에 철회한 뒤 다른 오류로 실패한 작업도 상세에서는 결과가 없다(`ReclassifyTimeLimit.withdrewBefore`). 약관 동의(A-4)를 받은 뒤 회원이 외부 AI 로 보낼 수 있으면, 새 동의 기록이 없어도 `MemberTermsService.agreeToTerms`가 `AiTransferConsentListener`를 부르고, 구현인 `ItemService`가 `resumePendingItems`로 지우지 않은 정리 전 저장물마다 처음 정리 작업(ANALYZE · INITIAL)을 넣고 발행한다. 동의 기록을 커밋한 뒤 작업 넣기가 실패해도 다시 동의하면 이어 가게 하려는 것이다. 다시 동의로 정리 작업을 넣는 경로는 둘이다. 하나는 이어 가기로, `ItemService.enqueueAnalyze`가 작업을 넣고(저장소가 커밋) 바로 발행한다. 다른 하나는 위의 건너뛴 작업의 완료로, 넣은 작업은 처리 작업 서비스가 커밋 뒤 이어지는 작업으로 발행한다. 동의 기록(회원 행 UPDATE)은 완료 트랜잭션의 잠금을 기다리므로, 다시 동의가 먼저 커밋되면 완료 트랜잭션이 넣고, 늦으면 이어 가기가 정리 전이 된 저장물을 찾아 넣는다. 정리 작업은 두 경로 모두 다시 정리 횟수에 세지 않도록 처음 정리로 넣고, 같은 저장물에 진행 중인 정리 작업이 있으면 넣지 않는다(정리 작업 유일 인덱스). 완료 트랜잭션은 작업 행(DONE으로 UPDATE) 뒤에 회원 행을 잠그고, 재분류 요청은 회원 행을 잠근 뒤 같은 저장물의 정리 작업을 넣다가 커밋 전의 작업 행을 기다릴 수 있어 둘이 교착될 수 있다. 같은 저장물에 다시 정리가 실행 중일 때 다시 동의와 재분류 요청이 겹쳐야 하는 드문 경우이고, PostgreSQL 이 한쪽을 롤백한다. 작업 완료가 롤백되면 다시 시도할 수 있는 실패(`JOB_UNEXPECTED_ERROR`)로 다시 실행되고, 재분류 요청이 롤백되면 그 요청은 500이다. 잠금 순서를 맞추지 않고 이렇게 둔다. 채팅 답변은 질문 벡터를 만들기 전에 같은 기준으로 확인하고, 보낼 수 없으면 `ERROR`로 끝낸다.
 - **동시 처리 수**: 워커의 동시 처리 수에 상한(`WORKER_CONCURRENCY`)을 두고, 한 번에 받는 메시지 수를 비어 있는 처리 칸 수로 제한한다. 처리마다 링크 본문 · LLM 응답을 메모리에 두고 단계마다 DB 커넥션을 쓰므로, worker 컨테이너의 메모리 상한과 DB 풀(6개) 안에 두기 위해서다.
@@ -942,16 +963,16 @@ sequenceDiagram
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`에서 7일이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 그 전에는 남긴다. 7일을 더 두는 이유는 "애플 서버 알림"에 있다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 | 일어난 지 90일이 지난 행동 이벤트 삭제 (`BehaviorEventCleanupScheduler`). 90일은 `BehaviorEventService.RETENTION` 하나에 둔다. 이벤트 이름을 가리지 않고 `occurred_at`만 보고 DELETE 한 문장으로 지운다. 이름별로 지우면 코드에서 뺀 이름의 행이 남는다 | 하루 한 번 (`metric.expired-behavior-event-cleanup-interval`) |
 | 탈퇴한 지 30일이 지난 회원의 데이터 삭제 (`WithdrawnMemberCleanupScheduler`, 아래 탈퇴 회원 삭제) | 매일 02:30 KST (`member.withdrawn-member-cleanup-cron`) |
-| 지운 저장물의 이미지와, 업로드만 하고 25시간 넘게 저장하지 않은 이미지 삭제 (`ItemImageCleanupScheduler`, 7장 "이미지 저장물"). 100개씩 읽어 다 지울 때까지 한다 | 매일 04:00 한국 시간 (`item.image.cleanup-cron`) |
+| 지운 저장물의 이미지 · 썸네일과, 업로드만 하고 25시간 넘게 저장하지 않은 이미지 삭제 (`ItemImageCleanupScheduler`, 7장 "이미지 저장물"). 100개씩 읽어 다 지울 때까지 한다 | 매일 04:00 한국 시간 (`item.image.cleanup-cron`) |
 
 탈퇴 회원 삭제(`WithdrawnMemberCleanupService`)는 아래를 지킨다.
 
 - 30일은 날짜가 아니라 탈퇴 시각(`withdrawn_at`)부터 잰다. 30일이 지난 뒤 처음 오는 02:30에 지운다. 서버 스냅샷(03:00)과 DB 백업(03:30)보다 먼저 돌아 그날 백업부터 빠진다. 이미 만든 백업에는 백업 보관 기간만큼 남는다.
-- 회원마다 저장물(이미지 파일 · `item_image` → 처리 작업 → 키워드 · 벡터 → 저장물)과 대화(관련 저장물 → 메시지 → 대화)를 지우고, **회원 행과 로그인 수단은 마지막에** 지운다. 저장물, 대화, 회원은 각각 한 트랜잭션이고, 이미지는 그 전에 한 장씩 지운다.
+- 회원마다 저장물(이미지 파일 · `item_image`, 썸네일 파일 → 처리 작업 → 키워드 · 벡터 → 저장물)과 대화(관련 저장물 → 메시지 → 대화)를 지우고, **회원 행과 로그인 수단은 마지막에** 지운다. 저장물, 대화, 회원은 각각 한 트랜잭션이고, 이미지는 그 전에 한 장씩 지운다.
 - 중간에 실패하면 회원 행이 남아 다음 날 다시 대상이 된다. 그래서 재시도할 일을 따로 저장하지 않는다. 한 회원이 실패해도 다음 회원을 이어서 지운다. 서버가 그 시각에 떠 있지 않았어도 다음 날 함께 지운다.
 - 탈퇴한 지 33일이 지나도 지우지 못하거나, 지울 회원 목록을 읽지 못하면 경보가 울린다([deployment.md](deployment.md) 7절 "운영 서버 관측").
 - 남기는 것: LLM 사용량(`llm_usage`, 통계), 행동 이벤트(90일 뒤 따로 지움), 탈퇴 사유(회원과 연결하지 않음), 집계 제외 회원(사람이 관리). 회원 데이터를 담는 테이블을 새로 만들면 여기에 넣어 지운다. 빠뜨리면 `WithdrawnMemberCleanupStorageTest`가 실패한다.
-- 이미지 파일처럼 DB 밖에 둔 데이터는 이 테스트가 잡지 못한다. 이미지는 `ItemService`가 파일을 먼저 지우고 `item_image` 행을 나중에 지운다. 파일 이름이 무작위라 행을 먼저 지우면 어떤 파일인지 찾을 수 없다. 파일 삭제는 외부 호출이라 트랜잭션 밖에서 한다. 파일을 지우지 못하면 그 회원은 저장물도 남기고 다음 날 다시 지운다. 저장물에 다른 파일을 붙일 때(#324)도 이렇게 한다.
+- 이미지 파일처럼 DB 밖에 둔 데이터는 이 테스트가 잡지 못한다. 이미지는 `ItemService`가 파일을 먼저 지우고 `item_image` 행을 나중에 지운다. 파일 이름이 무작위라 행을 먼저 지우면 어떤 파일인지 찾을 수 없다. 파일 삭제는 외부 호출이라 트랜잭션 밖에서 한다. 파일을 지우지 못하면 그 회원은 저장물도 남기고 다음 날 다시 지운다. 썸네일 파일(`thumbnail_key`)도 이렇게 하고, 저장물에 다른 파일을 붙일 때도 이렇게 한다.
 
 집계는 설계 기준 규모(회원 100명, 회원당 저장물 수백 건)라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
 
@@ -996,15 +1017,15 @@ sequenceDiagram
 | 헥사고날 구조를 전부 따르지 않음 | 의존 방향을 안쪽으로 모으는 것과 바깥 경계의 인터페이스는 가져온다. 서비스마다 두는 입력 인터페이스, 유스케이스별 클래스, 계층마다의 모델 변환은 가져오지 않는다. 구현이 하나뿐인 인터페이스와 변환 코드는 2명 규모에서 비용만 든다 |
 | Spring MVC + 가상 스레드, WebFlux 미사용 | JPA가 블로킹이라 WebFlux의 이점을 얻기 어렵고, 오래 걸리는 LLM 호출은 워커가 요청 밖에서 처리한다. 응답을 기다리는 동안 스레드를 잡는 문제는 가상 스레드로 푼다 |
 | 트랜잭션은 서비스의 `@Transactional`, 외부 호출이 낀 흐름은 저장소 메서드 단위 커밋 | 함께 저장할 일이 많은 요청 처리에서는 묶는 쪽이 기본이어야 실수가 적다. 외부 호출을 기다리는 동안 DB 커넥션을 잡지 않으려고 그 흐름만 끊는다 |
-| 컬렉션 현황 · 목록은 서비스의 조회 메서드에 REPEATABLE READ 읽기 전용 트랜잭션을 둠 | 정리 중인 개수는 저장물과 처리 작업을 함께 읽어야 정해지고, 카테고리별 개수와 같은 시점이어야 한다. 정리가 끝나는 순간에 나눠 읽으면 정리 중인 개수는 0인데 카테고리 개수는 정리 전 값인 응답이 나온다. 두 값은 저장소가 다르고 저장소 구현은 서로 부르지 않으므로, 둘을 함께 부르는 서비스에서 묶는 방법뿐이다 |
+| 컬렉션 현황 · 목록 · 인사이트는 서비스의 조회 메서드에 REPEATABLE READ 읽기 전용 트랜잭션을 둠 | 정리 중인 개수는 저장물과 처리 작업을 함께 읽어야 정해지고, 카테고리별 개수와 같은 시점이어야 한다. 정리가 끝나는 순간에 나눠 읽으면 정리 중인 개수는 0인데 카테고리 개수는 정리 전 값인 응답이 나온다. 두 값은 저장소가 다르고 저장소 구현은 서로 부르지 않으므로, 둘을 함께 부르는 서비스에서 묶는 방법뿐이다. 인사이트도 처리 작업으로 뺄 저장물을 정한 뒤 개수와 썸네일을 나눠 읽어 같다 |
 | 서비스 테스트는 직접 만든 가짜 구현으로, 쿼리는 실제 PostgreSQL로 | 목은 구현을 그대로 따라 적기 쉬워 틀린 코드도 통과시킨다. 쿼리는 실행해 봐야 검증된다. 상세는 [testing.md](testing.md) |
 | 상태 변경 규칙은 도메인 모델의 메서드에, 조회 전용 화면은 조회 모델로 | 전이 규칙이 서비스에 흩어지면 검사가 빠지기 쉽다. 반대로 보여 주기만 하는 조회까지 도메인 모델을 만들었다가 바꾸는 것은 비용만 든다 |
 | 서비스는 기능당 하나로 시작 | 조회용·변경용 분리의 이점(읽기 전용 DB 분리, 큰 파일 나누기)이 지금은 없다. 트랜잭션 경계 · 순환 호출, 다른 기능이 부르는 진입점이면서 바뀌는 이유가 다른 묶음, 요청마다 부르는 작은 회원 확인일 때만 나누고, 의존 수나 파일 길이만으로는 나누지 않는다(아래 두 행) |
 | 채팅 검색(`searchRelated`)만 `ItemSearchService`로 뗀다(의존: 저장물 저장소, `LlmService`, 검색 기준값). 가져오기 · 컬렉션은 `ItemService`에 함께 둠 | 채팅 검색은 채팅 답변이 부르는 진입점이고, 검색 기준값 · 벡터 방식(pgvector 등)처럼 가져오기 · 컬렉션과 다른 이유로 바뀐다. 검색만 쓰는 의존(`LlmService`, 검색 기준값)은 `ItemSearchService`만 갖는다. 가져오기와 컬렉션은 같은 저장물 상태(정리 상태, 카테고리, 컬렉션 기준)를 다뤄 함께 바뀌므로 나누지 않는다 |
 | 컨트롤러가 부르는 로그인 · 회원 서비스는 셋으로 나눈다(예약 작업만 부르는 `WithdrawnMemberCleanupService`는 7장): `AuthService`(로그인 · 가입 · 탈퇴 · 애플 서버 알림), `TokenService`(토큰 발급 · 재발급 · 로그아웃 · 만료 정리), `MemberTermsService`(약관 · 내 정보. `agreeToTerms`, `termsAgreementStatuses`, `withdrawTerms`, `myInfo`) | 셋은 바뀌는 이유가 다르다. 로그인 · 탈퇴는 로그인 제공자(카카오 · 애플의 로그인과 연결 끊기, 애플 서버 알림)를 알아야 하고 제공자가 늘거나 바뀌면 바뀐다. 토큰은 발급 · 회전 · 재사용 판정 규칙으로 바뀌고, 만료 토큰 정리 예약 작업이 토큰만 의존한다. 약관 · 내 정보는 약관 버전과 동의 규칙으로 바뀌고, 다시 동의할 때 정리를 이어 가느라 `AiTransferConsentListener`에 의존하는 것은 이쪽뿐이다 |
 | 소셜 로그인은 제공자(`AuthProvider`)와 로그인한 곳(`OAuthAuthorization`의 경우)을 나눠 받고, 연결 끊기는 로그인 수단을 통째로 받음 | 같은 제공자라도 웹과 앱 SDK 는 받는 값이 다르다. SDK 에는 리다이렉트 URI 가 없고 client_id 도 다를 수 있다. 제공자마다 클래스를 플랫폼 수만큼 두면 사용자 조회 · 연결 끊기가 겹친다. 경우를 `sealed`로 두면 로그인하는 곳을 더할 때 제공자마다 받을지를 정해야 컴파일된다. 어떤 client_id 를 쓸지와 그 설정값은 제공자 구현만 안다. 연결을 끊을 때 필요한 값은 제공자마다 다르다. 카카오는 회원번호로 끊고, 애플은 로그인할 때 받은 토큰과 그때의 client_id 가 필요하다. 그런 값은 제공자 구현이 돌려준 것을 로그인 수단에 보관만 한다. 앱은 웹뷰로 웹 로그인을 그대로 쓰므로 지금은 웹 경우만 둔다. 앱 SDK 로그인을 더할 때(적용 전)는 요청에 로그인한 곳을 받되 없으면 웹으로 보고, 그곳에 맞지 않는 값이 오거나 필요한 값이 빠지면 요청을 받는 곳에서 400 으로 거절한 뒤 해당 경우로 바꾼다 |
-| 링크 수집기(`HttpLinkContentFetcher`)는 같은 패키지 안에서 파일로 나눈다: 요청 흐름(진입점), 내부 주소 판정(`PublicAddressOnly`), robots.txt(`RobotsTxt`), HTML 추출(`HtmlExtractor`), 주소 다루기(`LinkUrls`). 패키지는 나누지 않음 | 내부 주소 판정 같은 보안 규칙을 수집기 전체를 거치지 않고 표 형태로 직접 검증하려는 것이다. 수집기 구현에만 쓰는 코드라 패키지를 나눌 이유는 없다. 나눈 파일의 판정 함수는 같은 모듈의 테스트가 직접 부르도록 `internal`로 둔다 |
-| ID 하나로 바꾸는 저장소 메서드는 회원을 받지 않음. 소유 확인은 서비스가 내 저장물 찾기로 먼저 함. 판정(누구 것인지, 살아 있는지)은 `SavedItem` 메서드, 찾기(살아 있는 것만, 지운 것 포함, 여러 개, 없으면 404)는 `core/item`의 한 파일(`FindMine.kt`) | 처리 상태 · 분석 결과를 바꾸는 메서드는 워커도 쓴다(회원 요청이 아니다). 사용자 요청 전용 메서드(메모 · 삭제 · 확인 · 북마크)에만 회원 조건을 넣으면 같은 저장소 안에서 규칙이 둘로 갈리고, 메서드 · 가짜 구현 시그니처가 모두 바뀐다. 대신 확인을 빠뜨리지 않게 찾기를 한 파일에 모은다. 다른 회원의 저장물을 없는 것과 같게 404 로 두어 남의 저장물 ID 가 있는지 드러내지 않는다. 지운 것 포함 찾기는 삭제가 이미 지운 저장물에 204 로 끝나게 하려는 것이다. 워커의 `findById`는 사용자 요청이 아니라 대상이 아니다 |
+| 링크 수집기(`HttpLinkContentFetcher`)는 같은 패키지 안에서 파일로 나눈다: 요청 흐름(진입점), 내부 주소 판정(`PublicAddressOnly`), robots.txt(`RobotsTxt`), HTML 추출(`HtmlExtractor`), 인스타그램 게시물 페이지(`InstagramPostPage`), 주소 다루기(`LinkUrls`). 패키지는 나누지 않음 | 내부 주소 판정 같은 보안 규칙을 수집기 전체를 거치지 않고 표 형태로 직접 검증하려는 것이다. 수집기 구현에만 쓰는 코드라 패키지를 나눌 이유는 없다. 나눈 파일의 판정 함수는 같은 모듈의 테스트가 직접 부르도록 `internal`로 둔다 |
+| ID 하나로 바꾸는 저장소 메서드는 회원을 받지 않음. 소유 확인은 서비스가 내 저장물 찾기로 먼저 함. 판정(누구 것인지, 살아 있는지)은 `SavedItem` 메서드, 찾기(살아 있는 것만, 지운 것 포함, 여러 개, 없으면 404)는 `core/item`의 한 파일(`FindMine.kt`) | 처리 상태 · 분석 결과를 바꾸는 메서드는 워커도 쓴다(회원 요청이 아니다). 사용자 요청 전용 메서드(메모 · 삭제 · 확인 · 북마크 · 본 횟수)에만 회원 조건을 넣으면 같은 저장소 안에서 규칙이 둘로 갈리고, 메서드 · 가짜 구현 시그니처가 모두 바뀐다. 대신 확인을 빠뜨리지 않게 찾기를 한 파일에 모은다. 다른 회원의 저장물을 없는 것과 같게 404 로 두어 남의 저장물 ID 가 있는지 드러내지 않는다. 지운 것 포함 찾기는 삭제가 이미 지운 저장물에 204 로 끝나게 하려는 것이다. 워커의 `findById`는 사용자 요청이 아니라 대상이 아니다 |
 | 저장소 인터페이스는 애그리거트 단위. 저장소는 자기 애그리거트의 테이블만 읽고 씀. 처리 작업 저장소의 저장물 화면 · 한도 조회는 `ProcessingJobRepository`에 두고 `saved_item`을 조인함. 채팅 메시지 저장소의 회원별 하루 답변 수는 같은 기능의 `chat`을 조인함 | 화면 · 한도 조회를 다른 인터페이스로 빼면 같은 테이블을 저장소 둘이 읽고 인터페이스 · 가짜 구현이 둘로 는다. 회원별 재분류 · 다시 정리 수와 컬렉션 카드 · 현황의 진행 상태를 정하는 작업(`findUnsettledByMember`)은 처리 작업 행에 회원이 없어 `saved_item` 조인이 필요하다. 처리 작업은 저장물 처리를 담는 공용 기반이라 이 조인을 예외로 둔다. 채팅 메시지 저장소의 회원별 하루 답변 수(`countAnswersSince`)도 메시지 행에 회원이 없어 같은 기능의 `chat`을 조인한다. 같은 기능 안이라 다른 기능의 규칙이 새지 않고, 메시지에 회원 번호를 두려면 컬럼을 더해야 해 예외로 둔다 |
 | 채팅 저장소는 저장물 테이블을 읽지 않는다. 채팅은 저장물 기능의 서비스(`ItemService.memberState` · `summaries`)에 회원의 저장물 상태(저장물 유무, 정리 중 여부)와 ID 목록의 요약(관련 저장물의 지금 제목 · 메모 · 메모만 여부 · 저장일 · 원문 주소(유튜브 시작 시점 포함) · 삭제 여부. 지운 저장물도 저장일을 준다)을 묻는다. 채팅 엔티티는 저장물을 ID 로만 잇는다 | 저장물 규칙("지운 저장물은 세지 않는다", 정리 중의 기준)을 저장물 기능 한 곳에 둔다. 채팅 JPQL 이 같은 조건을 다시 적으면 저장물 규칙이 바뀔 때 채팅이 따라가지 못한다. 관련 저장물은 조회 두 번(관련 저장물 ID, 그 ID 들의 요약)이고, 화면의 답변들의 ID 를 모아 한 번에 묻는다. 결정 19(읽을 때 지금 값을 준다)를 따른다 |
 | 저장소 조건이 다시 적는 도메인 판정 값(메모 · 카테고리를 바꿀 수 있는 처리 상태 등)은 `core`의 도메인 모델에 한 번 둠 | 도메인 판정(`SavedItem.canEditMemo` 등)과 저장소 조건 · 가짜 구현의 상수가 따로 있으면, 하나만 바뀔 때 서비스 검사는 통과하고 UPDATE는 0건이 된다. 메모는 이때 저장되지 않았는데 성공으로 응답할 수 있다. 저장소 구현이 도메인 값에 묶이는 것은 `infra`가 원래 `core`에 의존하므로 비용이 없다 |
@@ -1017,7 +1038,7 @@ sequenceDiagram
 | 저장물이 정하는 처리 작업 실패 코드는 `core/item`의 한 파일(`ItemJobFailures.kt`)에 두고, 에러 코드 enum 이름을 쓰는 코드는 enum을 원본으로 둠. 외부 오류(LLM · 링크 수집)를 작업 실패로 바꾸는 것도 종류마다 한 번 둠 | 서비스와 화면 상태 계산이 작업 수행 클래스의 상수를 참조하면 작업 수행 클래스를 고칠 때 화면 쪽이 함께 흔들리고, 같은 값을 두 작업 수행 클래스가 따로 두면 하나만 바뀔 수 있다. 실패 코드는 `core/job`이 아니라 기능이 정하므로 기능 패키지에 둔다. 값은 운영 경보가 문자열로 조회하므로 위치만 정하고 값은 정하지 않는다 |
 | 처리 작업의 재시도 여부는 실패 코드(`JobErrorCode`)에 붙이고 `JobFailure`는 따로 받지 않음. 외부 오류의 재시도 여부는 `LlmError` · `LinkError`가 아니라 작업을 쓰는 기능(`core/item`의 `asJobError`)이 정함 | 같은 코드의 재시도 여부는 늘 같은데 던지는 곳마다 적으면, 하나만 잘못 적어도 컴파일러가 잡지 못한다. `LlmError`는 채팅 답변도 쓰고, `link` · `llm`은 `job`을 참조하지 않으므로 오류 enum 에 붙이지 않는다 |
 | 컬렉션에 남긴 다시 정리의 동의 확인(요청한 뒤 철회했으면 결과 없이 끝냄, `checkRetryConsent`)은 실패 코드와 같은 파일(`ItemJobFailures.kt`)에 한 번 둠 | 정리 작업과 벡터 작업이 같은 기준으로 끝나야 한다. 동의 이력 판정은 `MemberConsentService.keptAiTransferConsent`가 하고, 여기서는 그 결과를 작업 실패 코드로 바꾸기만 한다. 요청을 403 으로 거절하는 확인이 아니라서 `MemberConsentService`에 두지 않는다 |
-| 외부 연동 오류 변환의 공통 매핑(429 → `*_RATE_LIMITED`, 그 밖의 응답 오류 · 응답 시간 초과 · 연결 실패 → `*_UNAVAILABLE`. 로그 수준과 남길 키는 `.claude/rules/logging.md`)은 `infra/external`의 공통 도구 하나(`ExternalErrors`)에 두고, 클라이언트별 규칙(Claude 크레딧 소진, 링크 수집의 404 · 410 · 그 밖의 4xx · 노션 404 · robots.txt 4xx · 호스트마다 다른 DNS 실패, 카카오 토큰 발급 4xx · 연결 끊기 -101, 애플 토큰 발급 `invalid_grant`)은 각 클라이언트가 공통 매핑보다 먼저 가름. Claude · Gemini 의 실패 로그는 경보 · 대시보드가 찾는 문구라 각 클라이언트가 남김 | 카카오 · 애플 · Claude · Gemini 두 종류 · 링크 수집기가 같은 모양의 변환을 따로 가지면 한 곳을 고치면 다른 곳과 어긋날 수 있다. 공통 매핑만 모으고, 벤더마다 뜻이 다른 응답(다시 해도 소용없는 거절, 인가 코드 오류 등)은 각 클라이언트가 먼저 가른다 |
+| 외부 연동 오류 변환의 공통 매핑(429 → `*_RATE_LIMITED`, 그 밖의 응답 오류 · 응답 시간 초과 · 연결 실패 → `*_UNAVAILABLE`. 로그 수준과 남길 키는 `.claude/rules/logging.md`)은 `infra/external`의 공통 도구 하나(`ExternalErrors`)에 두고, 클라이언트별 규칙(Claude 크레딧 소진, 링크 수집의 404 · 410 · 그 밖의 4xx · 노션 404 · 인스타그램 게시물의 4xx(429 포함) · robots.txt 4xx · 호스트마다 다른 DNS 실패, 카카오 토큰 발급 4xx · 연결 끊기 -101, 애플 토큰 발급 `invalid_grant`)은 각 클라이언트가 공통 매핑보다 먼저 가름. Claude · Gemini 의 실패 로그는 경보 · 대시보드가 찾는 문구라 각 클라이언트가 남김 | 카카오 · 애플 · Claude · Gemini 두 종류 · 링크 수집기가 같은 모양의 변환을 따로 가지면 한 곳을 고치면 다른 곳과 어긋날 수 있다. 공통 매핑만 모으고, 벤더마다 뜻이 다른 응답(다시 해도 소용없는 거절, 인가 코드 오류 등)은 각 클라이언트가 먼저 가른다 |
 | 잠그지 않는 조회 여러 번으로 만드는 판정은 한 방향으로 넘어가는 단계의 앞 단계부터 읽음. 읽는 순서는 KDoc 에 이유와 함께 적고 리팩터링에서 바꾸지 않음 | 다시 정리 중 판정(`RetryProgress`)은 진행 중인 다시 정리 작업, 최신 ANALYZE(DONE 여부), 진행 중인 벡터 작업을 따로 읽는다. 최신 ANALYZE 를 먼저 읽으면, 두 조회 사이에 다시 정리 작업이 끝나 벡터 작업이 이어받을 때 첫 조회는 끝나기 전 ANALYZE 를, 두 번째 조회는 진행 중 작업 없음을 보아 다시 정리 중인데도 아니라고 판정한다. 앞 단계부터 읽으면 사이에 넘어가도 둘 중 하나는 보인다. 순서는 코드 모양만으로 드러나지 않는다. 조회를 기본값 인자로 옮기면 Kotlin 이 호출하는 쪽 인자를 먼저 평가해 순서가 바뀐다 |
 | 서비스 인터페이스를 두지 않음 | 구현이 하나뿐인 인터페이스는 코드만 늘린다. 바깥 기술과 닿는 경계에만 인터페이스를 둔다. 기능 사이 참조가 서로 돌지 않게 두는 인터페이스(`AiTransferConsentListener`)는 예외다 |
 | 도메인 모델과 JPA 엔티티 분리 | `core`가 DB 기술을 모르게 하려면 필요하다. 비용은 변환 코드 |
@@ -1041,7 +1062,8 @@ sequenceDiagram
 | 링크 수집기는 카테고리를 정하지 않음 | 수집기는 받은 값만 돌려주고, 주소로 정하는 카테고리는 분석(E4-6)이 정한다. 수집과 분류 규칙이 섞이지 않는다 |
 | 유튜브는 oEmbed만 쓰고 Data API는 쓰지 않음 | Data API 정책의 파생 데이터 조항(III.E.4.h)과 부딪힌다. oEmbed로 제목·채널·썸네일을 받는다 |
 | 링크 수집은 robots.txt를 지키고, 약관이나 봇 차단으로 막는 곳은 요청하지 않음 | 사용자가 저장한 링크를 한 번 받는 봇이어도 사이트가 정한 규칙을 따른다. 요청하지 않는 곳(SNS, 지도, 쇼핑·선물, 네이버 뉴스)은 도메인 단위로 막는다 |
-| 저장물 삭제는 소프트 딜리트. 이미지 파일은 바로 지움 | 사용자에게서는 사라지고, 데이터는 남겨 분석에 쓴다. 이미지 파일은 개인 사진이라 남기지 않는다. 회원이 탈퇴하면 30일 뒤 함께 지운다 |
+| 인스타그램 게시물 · 릴스와 그 대표 이미지만 robots.txt를 확인하지 않음 | 인스타그램과 그 이미지 서버의 robots.txt는 모든 봇을 막아, 지키면 게시물을 정리할 수 없다. 사용자가 저장한 공개 게시물만 읽고, 우리 봇 이름을 밝히고, 로그인하지 않고, 정리할 때만 읽는다(보통 한 번. 정리를 다시 시도하거나 다시 정리 · 재분류하면 다시 읽는다). 막히면 우회하지 않고 링크만 남긴다. 글 원문은 저장하지 않는다. 프로필 · 스토리 등 다른 인스타그램 주소는 요청하지 않는다 |
+| 저장물 삭제는 소프트 딜리트. 이미지 파일은 바로 지움 | 사용자에게서는 사라지고, 데이터는 남겨 분석에 쓴다. 이미지 파일은 개인 사진이라, 복사한 썸네일은 남의 게시물이라 남기지 않는다. 회원이 탈퇴하면 30일 뒤 함께 지운다 |
 | 탈퇴는 카카오 · 애플 연결을 끊고 로그인 수단 · 리프레시 토큰을 정리하며, 회원 데이터는 30일 보관한 뒤 예약 작업이 지움 | PRD COMMON-04를 따른다. 보관 목적은 문의 · 분쟁 대응과 서비스 개선 분석이다. LLM 사용량(`llm_usage`)은 통계로 쓰려고 남긴다. 질문 · 저장물 내용은 없지만 회원 번호와 작업 · 답변 번호는 남는다 |
 | 애플 리프레시 토큰은 AES-256-GCM으로 암호화해 `member_credential`에 두고, 탈퇴하면 비움. `core`는 암호화한 값만 다룸 | 애플은 탈퇴할 때 토큰으로 연결을 끊어야 해 원문을 되살릴 수 있게 저장해야 한다(우리 리프레시 토큰처럼 해시로 둘 수 없다). DB만 유출되면 쓸 수 없게 키는 환경변수(`CREDENTIAL_ENCRYPTION_KEY`)에 둔다. 연결을 끊은 뒤에는 쓸 데가 없어 비운다. 끊지 못했으면 나중에 끊을 수 있게 남기고, 탈퇴 30일 뒤 로그인 수단과 함께 지운다 |
 | 애플 값이 비어 있거나 읽을 수 없으면 카카오처럼 `dev` · `prod`가 뜨지 않음 | 설정이 빠진 채 배포돼 애플 로그인만 계속 실패하는 일을 막는다. 값이 하나라도 없으면 카카오 로그인까지 멈추므로 배포하기 전에 값을 먼저 넣는다 |

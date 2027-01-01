@@ -16,6 +16,7 @@ import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -182,6 +183,30 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value(null as Any?))
             .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.recent").isEmpty)
+    }
+
+    @Test
+    fun `S-15 인사이트는 카테고리와 개수와 썸네일을 준다`() {
+        given(itemService.insight(42)).willReturn(
+            ItemInsight(Category.PLACE, 5, listOf("https://img.example.com/1.png", "https://img.example.com/2.png")),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.insight.category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.insight.count").value(5))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls.length()").value(2))
+            .andExpect(jsonPath("$.data.insight.thumbnailUrls[0]").value("https://img.example.com/1.png"))
+    }
+
+    @Test
+    fun `S-15 보여 줄 인사이트가 없으면 404 가 아니라 200 이고 insight 는 null 이다`() {
+        given(itemService.insight(42)).willReturn(null)
+
+        mockMvc.perform(authorized(get("/api/v1/items/insight")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.insight").value(nullValue()))
     }
 
     @Test

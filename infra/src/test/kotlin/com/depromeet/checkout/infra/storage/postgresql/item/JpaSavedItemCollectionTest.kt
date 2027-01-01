@@ -422,6 +422,68 @@ class JpaSavedItemCollectionTest : StorageTest() {
     }
 
     @Test
+    fun `기준 시각부터 저장한 카테고리별 개수는 정확히 기준 시각에 저장한 것까지 센다`() {
+        item(category = Category.PLACE, savedAt = NOW)
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1))
+        item(category = Category.PLACE, savedAt = NOW.minusMillis(1))
+        item(category = Category.DESIGN, savedAt = NOW.minusSeconds(1))
+
+        val counts = savedItemRepository.countByCategorySince(MEMBER, since = NOW, except = emptySet())
+
+        assertEquals(mapOf(Category.PLACE to 2L), counts)
+    }
+
+    @Test
+    fun `기준 시각부터 저장한 카테고리별 개수는 현황의 카테고리 개수와 같은 기준으로 센다`() {
+        repeat(2) { item(category = Category.PLACE) }
+        item(category = Category.PLACE, status = ProcessStatus.FAILED)
+        item(category = Category.ETC)
+        val excepted = item(category = Category.PLACE)
+        item(category = null)
+        item(category = Category.PLACE, status = ProcessStatus.PENDING)
+        item(category = Category.PLACE, status = ProcessStatus.PROCESSING)
+        item(category = Category.PLACE, deleted = true)
+        item(category = Category.PLACE, memberId = OTHER_MEMBER)
+
+        val counts = savedItemRepository.countByCategorySince(MEMBER, since = NOW, except = setOf(excepted))
+
+        assertEquals(mapOf(Category.PLACE to 3L, Category.ETC to 1L), counts)
+        val summary = savedItemRepository.findCategoryCounts(MEMBER, except = setOf(excepted))
+        assertEquals(summary.associate { it.category to it.count }, counts)
+    }
+
+    @Test
+    fun `카테고리의 최근 썸네일은 썸네일이 있는 것만 최근 저장순이고 같은 시각이면 ID 가 큰 것부터 정한 개수까지다`() {
+        item(category = Category.PLACE, savedAt = NOW, ogImageUrl = "https://a.b/4")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), ogImageUrl = "https://a.b/3")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(1), ogImageUrl = "https://a.b/2")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(2), ogImageUrl = "https://a.b/1")
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(3), ogImageUrl = null)
+        item(category = Category.PLACE, savedAt = NOW.plusSeconds(3), ogImageUrl = " ")
+
+        val found = recentWithThumbnail(limit = 3)
+
+        assertEquals(listOf("https://a.b/1", "https://a.b/2", "https://a.b/3"), found.map { it.ogImageUrl })
+    }
+
+    @Test
+    fun `카테고리의 최근 썸네일에는 기준 시각부터 센 그 카테고리의 저장물 것만 나온다`() {
+        val url = "https://a.b/image"
+        val onTime = item(category = Category.PLACE, savedAt = NOW, ogImageUrl = url)
+        val failed = item(category = Category.PLACE, status = ProcessStatus.FAILED, ogImageUrl = url)
+        val excepted = item(category = Category.PLACE, ogImageUrl = url)
+        item(category = Category.PLACE, savedAt = NOW.minusMillis(1), ogImageUrl = url)
+        item(category = Category.DESIGN, ogImageUrl = url)
+        item(category = Category.PLACE, status = ProcessStatus.PROCESSING, ogImageUrl = url)
+        item(category = Category.PLACE, deleted = true, ogImageUrl = url)
+        item(category = Category.PLACE, memberId = OTHER_MEMBER, ogImageUrl = url)
+
+        val found = recentWithThumbnail(except = setOf(excepted), limit = 10)
+
+        assertEquals(listOf(failed, onTime), found.map { it.id })
+    }
+
+    @Test
     fun `현황의 정리 중인 개수는 정리 전과 정리 중인 저장물 수다`() {
         item(status = ProcessStatus.PENDING)
         item(status = ProcessStatus.PROCESSING)
@@ -432,6 +494,9 @@ class JpaSavedItemCollectionTest : StorageTest() {
 
         assertEquals(2, savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4).inProgressCount)
     }
+
+    private fun recentWithThumbnail(except: Set<Long> = emptySet(), limit: Int) =
+        savedItemRepository.findRecentWithThumbnail(MEMBER, Category.PLACE, since = NOW, except, limit)
 
     /** 지우지 않은 내 저장물 중 도메인 판정([SavedItem.isInCollection])과 [filter] 에 맞는 것. 저장한 시각이 모두 같아 ID 내림차순이다. */
     private fun collectedIds(filter: ItemFilter, includeUnfinished: Boolean): List<Long> =

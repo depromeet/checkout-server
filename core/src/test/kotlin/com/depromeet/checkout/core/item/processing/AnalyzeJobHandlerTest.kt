@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.item.processing
 
 import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.image.FakeImageStorage
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
@@ -56,7 +57,8 @@ class AnalyzeJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), clock)
+    private val handler =
+        AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), FakeImageStorage(), clock)
 
     @Test
     fun `처음 정리를 시작하면 저장물이 정리 중이 된다`() {

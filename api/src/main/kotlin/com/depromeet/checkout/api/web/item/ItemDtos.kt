@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.item.ItemCategorySummary
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
@@ -33,7 +34,7 @@ data class ItemCardResponse(
     val cardType: ItemCardType,
     @Schema(description = "없으면 null")
     val title: String?,
-    @Schema(description = "없으면 null(대체 이미지)")
+    @Schema(description = "없으면 null(대체 이미지). 이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다")
     val thumbnailUrl: String?,
     @Schema(description = "화면에 보이는 이름은 platformName 이다")
     val platform: Platform,
@@ -122,6 +123,35 @@ data class ItemSummaryResponse(
     }
 }
 
+data class ItemInsightResponse(
+    @Schema(description = "최근 30일 동안 3개 이상 담은 카테고리가 없으면 null", types = ["object", "null"])
+    val insight: InsightResponse?,
+) {
+    companion object {
+        fun from(insight: ItemInsight?) = ItemInsightResponse(insight?.let(InsightResponse::from))
+    }
+}
+
+data class InsightResponse(
+    @Schema(description = "가장 많이 담은 카테고리. 기타는 나오지 않는다")
+    val category: CategoryResponse,
+    @Schema(description = "이 카테고리에 최근 30일 동안 담은 개수")
+    val count: Long,
+    @Schema(
+        description = "count 에 센 저장물 중 썸네일이 있는 것을 최근 저장순으로 최대 3개. 없으면 []. " +
+            "이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다",
+    )
+    val thumbnailUrls: List<String>,
+) {
+    companion object {
+        fun from(insight: ItemInsight) = InsightResponse(
+            category = CategoryResponse.from(insight.category),
+            count = insight.count,
+            thumbnailUrls = insight.thumbnailUrls,
+        )
+    }
+}
+
 data class ItemCategorySummaryResponse(
     val code: Category,
     @Schema(description = "화면에 보여 줄 이름", example = "맛집·장소")
@@ -153,7 +183,7 @@ data class ItemUnconfirmedSummaryResponse(
     @Schema(description = "미확인 저장물 중 가장 최근에 저장한 시각. 미확인이 없으면 null")
     val lastSavedAt: Instant?,
     @Schema(
-        description = "미확인 저장물 중 이미지이거나 썸네일 주소가 있는 가장 최근 저장물의 썸네일. " +
+        description = "미확인 저장물 중 이미지이거나 썸네일이 있는 가장 최근 저장물의 썸네일. " +
             "그런 저장물이 없으면(미확인 0개 포함) null(대체 그래픽)",
         types = ["string", "null"],
     )
@@ -199,6 +229,7 @@ data class ItemDetailResponse(
     val title: String?,
     @Schema(description = "정리할 때 AI 가 만든 요약. 없으면 null(원문 내용을 읽지 못한 저장물 등)")
     val summary: String?,
+    @Schema(description = "없으면 null(대체 이미지). 이미지와 인스타그램 게시물의 주소는 기한이 있어 저장해 두지 않는다")
     val thumbnailUrl: String?,
     val platform: Platform,
     @Schema(description = PLATFORM_NAME_DESCRIPTION)
@@ -228,8 +259,8 @@ data class ItemDetailResponse(
     )
     val retry: ItemRetryState,
     @Schema(
-        description = "참이면 \"링크만 담아둔 정보예요.\". 정리가 끝났고 원문을 요청하지 않아 링크만 남은 저장물이다" +
-            "(지원하지 않는 링크, 유튜브 채널 · 재생목록, 인스타그램). 지원하지 않는 링크는 사이트 이름이 제목이라 B 카드다. " +
+        description = "참이면 \"링크만 담아둔 정보예요.\". 정리가 끝났고 원문을 읽지 않았거나 읽지 못해 링크만 남은 저장물이다" +
+            "(지원하지 않는 링크, 유튜브 채널 · 재생목록, 인스타그램 프로필 · 스토리, 읽지 못했거나 글이 없는 인스타그램 게시물). 지원하지 않는 링크는 사이트 이름이 제목이라 B 카드다. " +
             "메모가 있어도 참이다. 정리 실패 저장물은 거짓이다",
     )
     val linkOnly: Boolean,

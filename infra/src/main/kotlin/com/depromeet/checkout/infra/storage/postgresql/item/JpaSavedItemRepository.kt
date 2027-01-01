@@ -13,6 +13,7 @@ import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemImage
+import com.depromeet.checkout.core.item.ItemThumbnail
 import com.depromeet.checkout.core.item.MemberItemState
 import com.depromeet.checkout.core.item.ProcessStatus
 import com.depromeet.checkout.core.item.SavedItem
@@ -55,6 +56,8 @@ class JpaSavedItemRepository(
             processStatus = item.processStatus.name,
             now = item.createdAt,
             imageId = item.imageId,
+            saveRoute = item.saveRoute.name,
+            importSource = item.importSource?.name,
         )
         if (insertedId != null) return SavedItemInsertResult.Inserted(insertedId)
 
@@ -171,6 +174,7 @@ class JpaSavedItemRepository(
                 Limit.of(1),
             )
             .firstOrNull()
+            ?.toDomain()
         return ItemCollectionSummary(
             totalCount = countCards(memberId, ItemFilter.ALL, includeUnfinished),
             unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED, includeUnfinished),
@@ -187,14 +191,14 @@ class JpaSavedItemRepository(
                 .firstOrNull(),
             unconfirmedThumbnailUrl = thumbnail?.ogImageUrl,
             unconfirmedThumbnailImageId = thumbnail?.imageId,
+            unconfirmedThumbnailKey = thumbnail?.shownThumbnailKey,
             inProgressCount = collectionJpaRepository.countByStatus(memberId, SavedItem.BEING_PROCESSED),
         )
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun findCategoryCounts(memberId: Long, except: Set<Long>): List<ItemCategoryCount> {
-        // 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 아무것도 빼지 않는다.
-        val excluded = except.ifEmpty { setOf(0L) }
+        val excluded = excluded(except)
         val latest = collectionJpaRepository
             .findLatestWithThumbnailByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY.map { it.name }, excluded)
             .map { it.toDomain() }
@@ -202,6 +206,31 @@ class JpaSavedItemRepository(
         return collectionJpaRepository.countByCategory(memberId, SavedItem.COLLECTED_WITH_CATEGORY, excluded)
             .map { ItemCategoryCount(it.category, it.count, latest[it.category]) }
     }
+
+    override fun countByCategorySince(memberId: Long, since: Instant, except: Set<Long>): Map<Category, Long> =
+        collectionJpaRepository
+            .countByCategorySince(memberId, SavedItem.COLLECTED_WITH_CATEGORY, excluded(except), since)
+            .associate { it.category to it.count }
+
+    override fun findRecentWithThumbnail(
+        memberId: Long,
+        category: Category,
+        since: Instant,
+        except: Set<Long>,
+        limit: Int,
+    ): List<SavedItem> = collectionJpaRepository
+        .findRecentWithThumbnail(
+            memberId,
+            SavedItem.COLLECTED_WITH_CATEGORY,
+            excluded(except),
+            since,
+            category,
+            Limit.of(limit),
+        )
+        .map { it.toDomain() }
+
+    /** 빈 목록은 `not in (null)` 이 되어 모든 행이 빠진다. 저장물 ID 는 1 부터라 0 은 아무것도 빼지 않는다. */
+    private fun excluded(except: Set<Long>): Set<Long> = except.ifEmpty { setOf(0L) }
 
     override fun findCards(
         memberId: Long,
@@ -254,6 +283,10 @@ class JpaSavedItemRepository(
 
     @Transactional
     override fun unbookmark(id: Long): Int = savedItemJpaRepository.updateUnbookmarked(id)
+
+    @Transactional
+    override fun addView(id: Long, now: Instant): Int =
+        savedItemJpaRepository.addView(id, now, countedBefore = now.minus(SavedItem.VIEW_COUNT_INTERVAL))
 
     private fun ItemFilter.unconfirmedOnly() = this == ItemFilter.UNCONFIRMED
 
@@ -377,6 +410,31 @@ class JpaSavedItemRepository(
     override fun deleteImage(id: UUID) {
         imageJpaRepository.deleteRow(id)
     }
+
+    @Transactional
+    override fun assignThumbnailKey(id: Long, key: ImageKey): ImageKey? {
+        savedItemJpaRepository.updateThumbnailKeyIfAbsent(id, key.value)
+        return savedItemJpaRepository.findAliveThumbnailKey(id)?.let(::ImageKey)
+    }
+
+    @Transactional
+    override fun clearThumbnailKey(id: Long) {
+        savedItemJpaRepository.clearThumbnailKey(id)
+    }
+
+    @Transactional
+    override fun restoreRemovableThumbnailKey(id: Long, key: ImageKey) {
+        savedItemJpaRepository.updateDeletedThumbnailKey(id, key.value)
+    }
+
+    override fun findRemovableThumbnails(limit: Int): List<ItemThumbnail> =
+        savedItemJpaRepository.findDeletedWithThumbnail(Limit.of(limit)).mapNotNull { it.toThumbnail() }
+
+    override fun findThumbnailsOf(memberId: Long): List<ItemThumbnail> =
+        savedItemJpaRepository.findByMemberIdAndThumbnailKeyIsNotNull(memberId).mapNotNull { it.toThumbnail() }
+
+    private fun SavedItemJpaEntity.toThumbnail(): ItemThumbnail? =
+        thumbnailKey?.let { ItemThumbnail(checkNotNull(id), ImageKey(it)) }
 
     override fun findImagesOf(memberId: Long): List<ItemImage> =
         imageJpaRepository.findByMemberId(memberId).map { it.toDomain() }

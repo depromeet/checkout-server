@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.item.processing
 
+import com.depromeet.checkout.core.image.ImageStorage
 import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.ItemFailReason
@@ -25,6 +26,7 @@ import com.depromeet.checkout.core.link.FetchMiss
 import com.depromeet.checkout.core.link.FetchedLink
 import com.depromeet.checkout.core.link.LinkContentFetcher
 import com.depromeet.checkout.core.link.LinkError
+import com.depromeet.checkout.core.link.LinkSites
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory
@@ -34,6 +36,10 @@ import java.time.Instant
 /**
  * ANALYZE 작업: 링크 수집 → LLM 분석 → 결과 · 주제어 저장과 EMBED 작업 등록. 외부 호출은 [handle] 에서 트랜잭션 밖으로 하고,
  * 저장은 [JobResult] 로 돌려줘 작업 완료와 한 트랜잭션에서 한다.
+ *
+ * 인스타그램 게시물 · 릴스는 글을 받았으면 제목도 AI 가 만들고 대표 이미지를 우리 저장소에 복사한다([ThumbnailCopier]). 읽지 못했거나 글이
+ * 없으면 정리 실패가 아니라 링크만 남는다(PRD 4-1). 전에 글로 정리한 게시물을 다시 읽지 못했거나 그사이 글이
+ * 없어졌으면 그 결과를 지킨다.
  *
  * 이미지는 받아 올 원문이 없어 수집을 건너뛴다. 이미지 내용은 아직 분석하지 않고, 내용을 받지 못한 링크처럼 메모로만 카테고리를 고른다.
  *
@@ -62,8 +68,11 @@ class AnalyzeJobHandler(
     private val fetcher: LinkContentFetcher,
     private val analyzer: ItemAnalyzer,
     private val consentService: MemberConsentService,
+    images: ImageStorage,
     private val clock: Clock,
 ) : JobHandler {
+    private val thumbnails = ThumbnailCopier(itemRepository, fetcher, images)
+
     override val jobType = JobType.ANALYZE
 
     override fun onStart(job: ProcessingJob) {
@@ -114,16 +123,29 @@ class AnalyzeJobHandler(
         // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
         // 컬렉션에 남긴 다시 정리는 AI 가 고른 카테고리(메모 자동 분류 · 기타)도 그대로 둔다.
         val found = analysis?.takeIf { item.categorySource != CategorySource.USER && !keepsCollection }
+        // 인스타그램 게시물의 제목은 AI 가 만들고, 대표 이미지는 주소가 만료돼 파일로 복사한다. 화면 상태를 바꾸는 정리에서만 복사한다.
+        val post = fetched?.takeIf { it.instagramPost }
+        if (job.changesScreenStatus()) post?.ogImageUrl?.let { thumbnails.copy(job, item, it) }
+        // 전에 글로 정리한 게시물을 다시 읽지 못했거나(막힘 · 비공개 · 지워짐) 글이 없어졌으면 있던 요약 · 주제어 · 수집 수준을 지킨다.
+        // 원문을 저장하지 않아 지우면 되살릴 수 없다. 다른 링크는 읽지 못하면 작업이 실패해 남는다. 게시물의 제목은 글로 정리했을 때만 생긴다.
+        val keepsPost = item.title != null &&
+            (fetched?.miss == FetchMiss.POST_UNREADABLE || fetched?.miss == FetchMiss.POST_WITHOUT_TEXT)
+        val fetchedTitle = if (post != null) analysis?.title else fetched?.title
+        val fetchedImageUrl = if (post != null) null else fetched?.ogImageUrl
         val result = AnalysisResult(
-            title = (fetched?.title ?: item.title)?.take(SavedItem.TITLE_MAX),
-            ogImageUrl = fetched?.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
+            title = (fetchedTitle ?: item.title)?.take(SavedItem.TITLE_MAX),
+            ogImageUrl = fetchedImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
             platform = fetched?.platform ?: item.platform,
-            collectLevel = fetched?.collectLevel ?: item.collectLevel,
+            collectLevel = fetched?.collectLevel?.takeIf { !keepsPost } ?: item.collectLevel,
             category = found?.category ?: item.category,
             categorySource = if (found != null) CategorySource.AI else item.categorySource,
-            summary = analysis?.summary,
+            summary = if (keepsPost) item.summary else analysis?.summary,
             categoryData = if (found != null) found.categoryData else item.categoryData,
-            promptVersion = analysis?.promptVersion ?: NO_LLM_VERSION,
+            promptVersion = if (keepsPost) {
+                found?.promptVersion ?: item.promptVersion
+            } else {
+                analysis?.promptVersion ?: NO_LLM_VERSION
+            },
         )
         val keywords =
             analysis?.keywords.orEmpty().map { it.take(SavedItemKeyword.KEYWORD_MAX) }.filter { it.isNotBlank() }
@@ -139,8 +161,8 @@ class AnalyzeJobHandler(
                 consentService.checkRetryConsent(job, item.memberId, log)
             }
             saveResult(item, result, now)
-            itemRepository.replaceKeywords(item.id!!, keywords, now)
-            jobRepository.create(ProcessingJob.create(item.id, JobType.EMBED, job.reason, now))?.id
+            if (!keepsPost) itemRepository.replaceKeywords(item.id!!, keywords, now)
+            jobRepository.create(ProcessingJob.create(item.id!!, JobType.EMBED, job.reason, now))?.id
         }
     }
 
@@ -210,7 +232,8 @@ class AnalyzeJobHandler(
         val request = AnalysisRequest(
             memberId = item.memberId,
             processingJobId = job.id!!,
-            url = item.originalUrl,
+            // 게시물이면 받을 때처럼 아이디와 `?` 뒤 값을 뺀다.
+            url = item.originalUrl?.let { LinkSites.instagramPostUrl(it) ?: it },
             title = null,
             author = null,
             description = null,
@@ -255,7 +278,13 @@ class AnalyzeJobHandler(
         val fetched = linkErrorAsJobFailure { fetcher.fetch(checkNotNull(item.originalUrl)) }
         val miss = fetched.miss ?: return fetched
         if (miss == FetchMiss.BLOCKED) throw JobFailure(LinkError.LINK_BLOCKED.asJobError())
-        log.info("링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}", job.id, item.id, miss)
+        log.info(
+            "링크 내용을 받지 못해 본문 없이 진행한다: jobId={}, savedItemId={}, miss={}, detail={}",
+            job.id,
+            item.id,
+            miss,
+            fetched.missDetail,
+        )
         return fetched
     }
 
@@ -277,6 +306,7 @@ class AnalyzeJobHandler(
             description = text?.description,
             body = text?.body,
             memo = item.memo,
+            instagramPost = text?.instagramPost == true,
         )
         val analysis = llmErrorAsJobFailure { analyzer.analyze(request) }
         return if (text != null) analysis else analysis.copy(summary = null)
