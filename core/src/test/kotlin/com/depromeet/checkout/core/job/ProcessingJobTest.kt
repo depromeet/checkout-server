@@ -36,7 +36,7 @@ class ProcessingJobTest {
             JobReason.entries.filter { it.isProcessing }.toSet(),
         )
         assertEquals(
-            setOf(JobReason.CATEGORY_CHANGED, JobReason.MEMO_CLASSIFY),
+            setOf(JobReason.CATEGORY_CHANGED, JobReason.MEMO_CLASSIFY, JobReason.MEMO_WRITTEN),
             JobReason.entries.filter { it.isAutoClassify }.toSet(),
         )
     }

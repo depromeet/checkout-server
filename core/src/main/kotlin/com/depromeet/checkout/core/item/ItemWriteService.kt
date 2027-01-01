@@ -213,7 +213,7 @@ class ItemWriteService(
         // 처음 정리 · 다시 정리 작업이 아직 끝나지 않았으면 그 작업이 결과를 덮을 수 있어 받지 않는다. 5분 마감은 저장물을 정리 실패로
         // 바꿀 때 작업도 함께 끝내므로([failOverdueProcessing], `AnalyzeJobHandler`) 마감으로 정리 실패가 된 저장물은 바로 받는다.
         val active = jobRepository.findLatestAnalyze(itemId)?.takeIf { it.status.isActive }
-        if (active?.reason == JobReason.MEMO_CLASSIFY) {
+        if (active?.reason?.isMemoClassify == true) {
             jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         } else if (active != null) {
             throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "진행 중인 정리 작업이 있다: savedItemId=$itemId")
@@ -296,7 +296,7 @@ class ItemWriteService(
     /** 진행 중인 메모 자동 분류 작업을 끝낸다. 끝냈으면 참이다. 0 건이면 그사이 워커가 끝낸 것이다. */
     private fun endActiveMemoClassify(itemId: Long, now: Instant): Boolean {
         val active = jobRepository.findLatestAnalyze(itemId)
-            ?.takeIf { it.status.isActive && it.reason == JobReason.MEMO_CLASSIFY }
+            ?.takeIf { it.status.isActive && it.reason.isMemoClassify }
             ?: return false
         return jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now) ==
             1
@@ -319,7 +319,7 @@ class ItemWriteService(
         }
         val active = latest?.takeIf { it.status.isActive }
         if (active != null) {
-            if (active.reason != JobReason.MEMO_CLASSIFY) return null
+            if (!active.reason.isMemoClassify) return null
             jobRepository.failUnfinished(active.id!!, ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, null, now)
         }
         return createAnalyzeJob(itemId, JobReason.MEMO_CLASSIFY, now)
