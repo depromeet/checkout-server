@@ -112,5 +112,5 @@ enum class ChatUnsupportedQuestion {
     COUNT_ORDER,
 }
 
-/** 답변의 관련 저장물. [cited] 가 거짓이면 답변에 쓰지 않은 관련 자료다. */
+/** 답변의 관련 저장물. [cited] 가 거짓이면 찾았지만 답변에 쓰지 않은 것이다. */
 data class ChatAnswerSource(val savedItemId: Long, val cited: Boolean)

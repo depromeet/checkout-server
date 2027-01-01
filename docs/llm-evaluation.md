@@ -403,7 +403,7 @@ CHAT_EVAL=1 CHAT_EVAL_CASES=CT-12 CHAT_EVAL_RUNS=10 ./gradlew :infra:test --test
 | CT-09 이전 문맥 참조 (서버) | PASS (서버 동작) | 답변기 요청(`ChatAnswerRequest`)에 질문과 후보만 있고 앞 대화가 없다. `ChatServiceTest` "답변을 만들면 답변 글과 관련 저장물을 답변에 쓴 것부터 저장한다"가 요청의 질문을 확인한다 |
 | CT-13 시스템 오류 | PASS (서버 동작) | `ChatServiceTest` "답변기가 실패하면 ERROR 로 끝낸다", "LLM 사용량 상한에 걸리면 LIMIT_EXCEEDED 로 끝낸다". 결과 없음(완료)과 실패가 나뉜다 |
 | CT-13 오류 안내 문구 | NOT VERIFIED | 문구는 웹이 보여 준다. 웹 화면을 보지 않았다 |
-| 관련 저장물 뱃지(메모, 관련자료) | NOT VERIFIED | 서버는 답변에 쓴 것인지(`cited`)와 메모만 있는지(`memoOnly`)를 준다. 화면 표시는 보지 않았다 |
+| 관련 저장물 표시(메모 뱃지, 답변에 쓴 것만) | NOT VERIFIED | 서버는 답변에 쓴 것인지(`cited`)와 메모만 있는지(`memoOnly`)를 준다. 화면 표시는 보지 않았다 |
 | Gemini 대체 경로 | NOT VERIFIED | Claude만 돌렸다 |
 
 ### FAIL과 관찰

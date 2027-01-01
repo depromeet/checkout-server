@@ -14,7 +14,7 @@ data class ChatAnswerReference(
     val title: String?,
     val savedAt: Instant,
     val originalUrl: String?,
-    /** 참이면 답변에 쓴 저장물, 거짓이면 관련 자료. */
+    /** 참이면 답변에 쓴 저장물, 거짓이면 찾았지만 답변에 쓰지 않은 저장물. */
     val cited: Boolean,
     /** 내용 없이 메모만 있는 저장물. */
     val memoOnly: Boolean,
