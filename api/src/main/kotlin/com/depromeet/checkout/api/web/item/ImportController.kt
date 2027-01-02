@@ -103,7 +103,7 @@ class ImportController(private val itemService: ItemService) {
         description =
         "입력 영역 · 저장 시트를 열 때 부르고, resetAt 이 지나면 다시 부른다. used 가 limit 이면 한도를 다 쓴 것이고, 그때의 화면은 PRD 4-1 을 따른다. " +
             "새 화면은 saveByType 을 쓴다. 링크 한도는 saveByType.link(save 와 같은 값), 이미지 한도는 saveByType.image 다. " +
-            "저장 한도(save · saveByType)는 매주 월요일 00:00(한국 시간)에, 다시 정리 · 재분류 한도는 자정에 새로 센다.",
+            "저장 한도(save · saveByType)는 매주 월요일 00:00(한국 시간)에, 다시 정리 · 메모 자동 분류 한도는 자정에 새로 센다.",
     )
     @GetMapping("/import/limits")
     fun limits(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ImportLimitsResponse> =

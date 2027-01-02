@@ -22,7 +22,7 @@ data class SavedItem(
     val platform: Platform,
     val collectLevel: CollectLevel,
     val memo: String?,
-    /** 메모를 마지막으로 쓰거나 고친 시각. 지울 때는 바꾸지 않는다. 재분류를 켤지 정한다([memoWrittenAfter]). */
+    /** 메모를 마지막으로 쓰거나 고친 시각. 지울 때는 바꾸지 않는다. 지금 메모로 이미 분류했는지 본다([memoWrittenAfter]). */
     val memoWrittenAt: Instant?,
     /** 수집하거나 만든 제목. 화면에는 [displayTitle] 을 준다. */
     val title: String?,
@@ -105,8 +105,8 @@ data class SavedItem(
     fun canChooseCategory(): Boolean = processStatus in CATEGORY_CHANGEABLE
 
     /**
-     * 재분류 대상인지. 정리가 끝났고 AI 가 고른 기타('링크만' 포함)인 저장물이다(PRD PROCESS-02). 카테고리가 없는 것은 옛 앱이 남긴 것뿐이다.
-     * 이미 재분류 중인지는 처리 작업으로, 마지막 분류 뒤 메모를 고쳤는지는 [canRequestReclassify] 로 본다.
+     * 정리가 끝났고 AI 가 고른 기타('링크만' 포함)인지. 카테고리가 없는 것은 옛 앱이 남긴 것뿐이다.
+     * 재분류 요청(S-9)은 이제 받지 않고, 앞 릴리스가 넣은 재분류 작업을 끝낼 때만 본다(`AnalyzeJobHandler`).
      */
     fun canReclassify(): Boolean = processStatus == ProcessStatus.DONE && hasReclassifiableCategory()
 
@@ -117,41 +117,38 @@ data class SavedItem(
     fun hasReclassifiableCategory(): Boolean =
         category == null || (category == Category.ETC && categorySource == CategorySource.AI)
 
-    /**
-     * 마지막 분류([lastClassifiedAt], 처음 정리 · 다시 정리 · 재분류 · 메모 자동 분류가 끝난 때) 뒤에 메모를 쓰거나 고쳤는지.
-     * 지금 메모가 없으면 아니다(메모를 지운 것은 고친 것으로 보지 않는다). 분류한 적이 없으면([lastClassifiedAt] 가 null) 메모가 있으면 그렇다.
-     */
-    fun memoWrittenAfter(lastClassifiedAt: Instant?): Boolean {
+    /** 지금 메모를 [classifiedAt] 뒤에 쓰거나 고쳤는지. 지금 메모가 없으면 아니다. [classifiedAt] 이 null 이면 메모가 있으면 그렇다. */
+    fun memoWrittenAfter(classifiedAt: Instant?): Boolean {
         if (memo == null || memoWrittenAt == null) return false
-        return lastClassifiedAt == null || memoWrittenAt.isAfter(lastClassifiedAt)
+        return classifiedAt == null || memoWrittenAt.isAfter(classifiedAt)
     }
 
-    /** 재분류(S-9)를 요청할 수 있는지. 재분류 대상이고 마지막 분류 뒤에 메모를 고쳤어야 한다(PRD PROCESS-02). */
-    fun canRequestReclassify(lastClassifiedAt: Instant?): Boolean =
-        canReclassify() && memoWrittenAfter(lastClassifiedAt)
-
     /**
-     * 자동 분류(재분류 · 메모 자동 분류)의 대상인가. 정리가 끝났으면 재분류 대상 카테고리(AI 기타)이고, 정리 실패면 직접 고른
-     * 카테고리가 없는 것이다(메모 자동 분류, [startsMemoClassify]). 분류 중 · 마지막 결과를 보이고, 자동 분류가 오류로 끝나면 카테고리를
-     * AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류'). 직접 고른 카테고리는 그대로 둔다.
+     * 자동 분류의 대상인가. 직접 고른 카테고리가 없고(기타를 직접 고른 것도 뺀다) 아래 중 하나다(PRD PROCESS-02).
+     * - 정리가 끝났고 자동으로 기타가 됐다
+     * - 링크만 저장된 자료다([isLinkOnly]). AI 가 메모로 고른 카테고리가 기타가 아니어도 된다
+     * - 정리에 실패했다. AI 가 고른 카테고리와 관계없다
+     *
+     * 분류 중 · 마지막 결과를 보이고, 자동 분류가 오류로 끝나면 카테고리를 AI 가 고른 기타로 둔다('자동 분류 오류').
      */
     fun isAutoClassifyTarget(): Boolean = when (processStatus) {
-        ProcessStatus.DONE -> hasReclassifiableCategory()
+        ProcessStatus.DONE ->
+            hasReclassifiableCategory() ||
+                (isLinkOnly(processStatus, collectLevel) && categorySource != CategorySource.USER)
         ProcessStatus.FAILED -> categorySource != CategorySource.USER
         ProcessStatus.PENDING, ProcessStatus.PROCESSING -> false
     }
 
     /**
-     * 메모를 [newMemo] 로 쓰거나 고칠 때 메모 자동 분류를 시작하는가(S-6, PRD PROCESS-02). 정리 실패 저장물이고 직접 고른 카테고리가 없으면
-     * 실패 원인 · AI 가 고른 카테고리와 관계없이 그렇다. 메모를 지우면 하지 않는다. 하루 재분류 횟수에 세지 않는다.
+     * 메모가 [newMemo] 일 때 메모 자동 분류를 할 수 있는 저장물인가(S-6). 메모를 지우면 하지 않는다. 저장물마다 한 번 · 하루 한도는
+     * 처리 작업으로 본다(`ItemWriteService.changeMemo`).
      */
-    fun startsMemoClassify(newMemo: String?): Boolean =
-        newMemo != null && processStatus == ProcessStatus.FAILED && categorySource != CategorySource.USER
+    fun startsMemoClassify(newMemo: String?): Boolean = newMemo != null && isAutoClassifyTarget()
 
     /**
      * 처음 정리 · 다시 정리가 정리 실패로 끝날 때 실패 직후 메모로 자동 분류하는가(PRD PROCESS-02, spec `be/api-import.md` 2절).
      * 메모가 있고 카테고리가 없거나 AI 가 고른 기타면 실패 원인과 관계없이 그렇다. 기타가 아닌 카테고리와 직접 고른 카테고리는 그대로 둔다.
-     * 실패로 바꾸기 전(정리 중)의 저장물로도 보므로 정리 실패 저장물에만 참인 [startsMemoClassify] 와 따로 둔다.
+     * 실패로 바꾸기 전(정리 중)의 저장물로도 보므로 정리 중이면 거짓인 [startsMemoClassify] 와 따로 둔다.
      */
     fun classifiesMemoOnFailure(): Boolean = memo != null && hasReclassifiableCategory()
 
@@ -168,7 +165,7 @@ data class SavedItem(
     /**
      * 확인이 필요한 정보(S-13)의 어느 묶음에 드는지. 들지 않으면 null 이다(PRD 4-1 '정리가 끝나지 않은 저장물'). 목록, 묶음마다의 개수,
      * 배너 개수(S-1 · S-12 `attentionCount`)가 모두 이 기준을 쓴다. 지웠는지 · 누구 것인지는 보지 않는다.
-     * 메모가 있거나 카테고리를 직접 골랐으면 들지 않는다. AI 가 고른 기타에 기타를 고르면 출처가 AI 그대로라 계속 든다. 다시 정리하는 동안에도 정리 실패라 그대로 든다.
+     * 메모가 있거나 카테고리를 직접 골랐으면 들지 않는다. AI 가 고른 기타에 기타를 골라도 직접 고른 것이다. 다시 정리하는 동안에도 정리 실패라 그대로 든다.
      */
     fun attentionGroup(): AttentionGroup? = when {
         memo != null || categorySource == CategorySource.USER -> null

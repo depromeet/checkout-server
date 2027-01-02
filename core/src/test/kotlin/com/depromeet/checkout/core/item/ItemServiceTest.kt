@@ -323,14 +323,13 @@ class ItemServiceTest {
     }
 
     @Test
-    fun `지금 카테고리와 같은 값을 고르면 아무것도 바꾸지 않는다`() {
+    fun `AI 가 고른 카테고리와 같은 값을 고르면 직접 고른 것으로 기억한다`() {
         val id = put(category = Category.CONTENT)
-        val before = assertNotNull(repository.findById(id))
 
         val chosen = service.chooseCategory(MEMBER, id, Category.CONTENT)
 
         assertEquals(Category.CONTENT, chosen)
-        assertEquals(before, repository.findById(id))
+        assertEquals(CategorySource.USER, repository.findById(id)?.categorySource)
     }
 
     @Test

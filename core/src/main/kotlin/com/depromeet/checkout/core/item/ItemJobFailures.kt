@@ -20,16 +20,15 @@ enum class ItemJobError(override val retryable: Boolean) : JobErrorCode {
     /** 결과를 저장하기 전에 저장물이 바뀌었다. 다시 실행해 새로 읽는다. */
     ITEM_VERSION_CONFLICT(retryable = true),
 
-    /** 외부 AI 로 보낼 수 없는 회원의 재분류 작업. 결과 없이 끝난다(spec `be/api-collection.md` S-9). */
+    /** 외부 AI 로 보낼 수 없는 회원의 자동 분류 작업. 결과 없이 끝난다(spec `be/api-collection.md` S-9). */
     RECLASSIFY_WITHDRAWN(retryable = false),
 
     /** 메모를 다시 고쳤거나(S-6) 다시 정리를 받아(I-3) 끝낸 메모 자동 분류 작업. 결과 없이 끝난 것이고 오류가 아니다. */
     MEMO_CLASSIFY_SUPERSEDED(retryable = false),
 
     /**
-     * 메모를 써서 시작한 분류([com.depromeet.checkout.core.job.JobReason.MEMO_WRITTEN])의 대상이 아닌 것. 메모를 지웠거나, 직접 골랐거나,
-     * 이 앱이 메모로 분류하지 않는 정리 완료 저장물이다.
-     * 결과 없이 끝난 것이고 오류가 아니다. 이 사유의 끝난(DONE) 작업은 다음 릴리스가 한 번 쓴 것으로 세므로 실패로 끝낸다.
+     * 메모를 써서 시작한 분류([com.depromeet.checkout.core.job.JobReason.MEMO_WRITTEN])를 하는 동안 메모를 지웠거나 카테고리를 직접 골라
+     * 결과 없이 끝낸 작업. 오류가 아니고 카테고리도 그대로다. DONE 이면 저장물마다 한 번과 하루 한도에 세므로 실패로 끝내 나눈다.
      */
     MEMO_CLASSIFY_NO_RESULT(retryable = false),
 

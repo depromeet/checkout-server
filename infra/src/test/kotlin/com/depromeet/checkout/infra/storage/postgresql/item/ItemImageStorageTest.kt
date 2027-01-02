@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.common.FixedClock
 import com.depromeet.checkout.core.image.ImageFolder
 import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.Category
@@ -163,6 +164,7 @@ class ItemImageStorageTest : StorageTest() {
                 ItemLimitSettings(linkWeekly = 5, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 5),
                 ProcessingDeadline(Duration.ofMinutes(5)),
                 MemberAccountService(memberRepository),
+                FixedClock(NOW),
             ),
         )
 

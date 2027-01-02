@@ -173,7 +173,8 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Query(
         """
         update SavedItemJpaEntity e set
-            e.category = :category, e.categorySource = :source, e.categoryData = null,
+            e.categoryData = case when e.category = :category then e.categoryData else null end,
+            e.category = :category, e.categorySource = :source,
             e.version = e.version + 1, e.updatedAt = :now
         where e.id = :id and e.deletedAt is null and e.processStatus in :changeable
         """,
@@ -276,7 +277,8 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         update SavedItemJpaEntity e
         set e.category = :etc, e.categorySource = :ai, e.categoryData = null, e.version = e.version + 1, e.updatedAt = :now
         where e.id = :id and e.deletedAt is null
-          and ((e.processStatus = :done and (e.category is null or (e.category = :etc and e.categorySource = :ai)))
+          and ((e.processStatus = :done and (e.category is null or (e.category = :etc and e.categorySource = :ai)
+              or (e.collectLevel = :linkMemo and e.categorySource <> :user)))
             or (e.processStatus = :failed and (e.categorySource is null or e.categorySource <> :user)))
         """,
     )
@@ -285,6 +287,7 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("etc") etc: Category,
         @Param("ai") ai: CategorySource,
         @Param("user") user: CategorySource,
+        @Param("linkMemo") linkMemo: CollectLevel,
         @Param("done") done: ProcessStatus,
         @Param("failed") failed: ProcessStatus,
         @Param("now") now: Instant,

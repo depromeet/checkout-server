@@ -26,10 +26,10 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
 
-    /** 다음 릴리스가 만든 작업이다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
+    /** AUTO_RETRY 는 다음 릴리스가 만든다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
     @ParameterizedTest
     @ValueSource(strings = ["MEMO_WRITTEN", "AUTO_RETRY"])
-    fun `다음 릴리스가 만든 사유의 작업을 읽는다`(reason: String) {
+    fun `메모를 써서 시작한 분류와 다음 릴리스가 만든 사유의 작업을 읽는다`(reason: String) {
         val savedItemId = 987_654L
         jdbcTemplate.update(
             """

@@ -107,8 +107,14 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun findEmbeds(savedItemId: Long): List<ProcessingJob> =
         jobJpaRepository.findBySavedItemIdAndJobTypeOrderByIdDesc(savedItemId, JobType.EMBED).map { it.toDomain() }
 
-    override fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long =
-        jobJpaRepository.countReclassifySince(memberIds, since)
+    override fun existsMemoWrittenResult(savedItemId: Long): Boolean =
+        jobJpaRepository.existsMemoWrittenResult(savedItemId)
+
+    override fun countMemoWrittenSince(memberIds: Collection<Long>, since: Instant): Long =
+        jobJpaRepository.countMemoWrittenSince(memberIds, since)
+
+    override fun findMemoWrittenSince(memberIds: Collection<Long>, since: Instant): List<ProcessingJob> =
+        jobJpaRepository.findMemoWrittenSince(memberIds, since).map { it.toDomain() }
 
     override fun countRetrySince(memberIds: Collection<Long>, since: Instant): Long =
         jobJpaRepository.countRetrySince(memberIds, since)

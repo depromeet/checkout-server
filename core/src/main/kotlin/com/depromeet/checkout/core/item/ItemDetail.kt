@@ -34,8 +34,7 @@ data class ItemDetail(
 ) {
     companion object {
         /**
-         * [reclassify] 는 재분류 진행 상태([ReclassifyProgress]), [lastClassifiedAt] 은 마지막 분류가 끝난 시각
-         * ([ReclassifyTimeLimit.lastClassifiedAt]), [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
+         * [reclassify] 는 자동 분류 진행 상태다([ReclassifyProgress]).
          * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지,
          * [retryInProgress] 는 카테고리가 있는 정리 실패 저장물을 다시 정리하는 중인지다([ItemRetryState.of], [RetryProgress]).
          * [imageUrl] 은 이미지 저장물의 이미지를 여는 주소다. 링크면 null 이다. [thumbnailUrl] 은 복사해 둔 썸네일을 여는 주소다.
@@ -44,8 +43,6 @@ data class ItemDetail(
             item: SavedItem,
             domains: RegistrableDomains,
             reclassify: ReclassifyProgress,
-            lastClassifiedAt: Instant?,
-            reclassifyLimitReached: Boolean,
             retryFailedToday: Boolean,
             retryLimitReached: Boolean,
             retryInProgress: Boolean,
@@ -73,12 +70,7 @@ data class ItemDetail(
                 retry = ItemRetryState.of(failReason, retryFailedToday, retryLimitReached, retryInProgress),
                 linkOnly = isLinkOnly(item.processStatus, item.collectLevel),
                 contentUnreadable = item.isContentUnreadable(),
-                reclassify = ItemReclassifyState.of(
-                    item,
-                    reclassify.inProgress,
-                    lastClassifiedAt,
-                    reclassifyLimitReached,
-                ),
+                reclassify = ItemReclassifyState.of(item, reclassify.inProgress),
                 reclassifyResult = reclassify.result,
             )
         }

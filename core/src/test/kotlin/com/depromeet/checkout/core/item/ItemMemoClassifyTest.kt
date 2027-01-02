@@ -37,6 +37,7 @@ class ItemMemoClassifyTest {
             settings,
             ProcessingDeadline(Duration.ofMinutes(5)),
             MemberAccountService(members),
+            clock,
         )
     private val memberId = members.save(agreedMember()).id!!
 
@@ -47,28 +48,9 @@ class ItemMemoClassifyTest {
         service.writeMemo(memberId, itemId, "주말에 갈 카페")
 
         val job = jobs.all().single { it.jobType == JobType.ANALYZE }
-        assertEquals(JobReason.MEMO_CLASSIFY, job.reason)
+        assertEquals(JobReason.MEMO_WRITTEN, job.reason)
         assertEquals(JobStatus.QUEUED, job.status)
         assertTrue(job.id in queue.published)
-    }
-
-    @Test
-    fun `메모 자동 분류는 하루 재분류 횟수에 세지 않는다`() {
-        val itemId = failed()
-        service.writeMemo(memberId, itemId, "주말에 갈 카페")
-        val other = items.put(
-            savedItem(
-                memberId = memberId,
-                category = null,
-                memo = "메모",
-                memoWrittenAt = SAVED_AT,
-                createdAt = SAVED_AT,
-            ),
-        ).id!!
-
-        val result = service.reclassify(memberId, other)
-
-        assertEquals(1, result.limit.used)
     }
 
     @Test
@@ -95,7 +77,7 @@ class ItemMemoClassifyTest {
         assertEquals(first.id, old.id)
         assertEquals(JobStatus.FAILED, old.status)
         assertEquals(ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, old.lastErrorCode)
-        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+        assertEquals(JobReason.MEMO_WRITTEN, new.reason)
         assertEquals(JobStatus.QUEUED, new.status)
     }
 
@@ -107,12 +89,12 @@ class ItemMemoClassifyTest {
         // 앞 분류를 끝내는 사이 같은 메모로 고친 다른 요청이 먼저 저장한다. 그 요청의 메모 자동 분류는 아직 만들어지지 않았다.
         jobs.beforeFailUnfinished = { _, now -> items.updateMemo(itemId, "고친 메모", now) }
 
-        val jobIds = writeService.changeMemo(itemId, "고친 메모", NOW)
+        val jobIds = writeService.changeMemo(memberId, itemId, "고친 메모").jobIds
 
         val (old, new) = analyzeJobs(itemId)
         assertEquals(first.id, old.id)
         assertEquals(ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, old.lastErrorCode)
-        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+        assertEquals(JobReason.MEMO_WRITTEN, new.reason)
         assertEquals(listOf(new.id), jobIds)
     }
 
@@ -139,7 +121,7 @@ class ItemMemoClassifyTest {
         val (old, new) = analyzeJobs(itemId)
         assertEquals(JobStatus.FAILED, old.status)
         assertEquals(ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, old.lastErrorCode)
-        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+        assertEquals(JobReason.MEMO_WRITTEN, new.reason)
     }
 
     @Test
@@ -200,7 +182,7 @@ class ItemMemoClassifyTest {
 
         service.writeMemo(memberId, itemId, "고친 메모")
 
-        assertEquals(listOf(JobReason.MEMO_CLASSIFY), analyzeJobs(itemId).map { it.reason })
+        assertEquals(listOf(JobReason.MEMO_WRITTEN), analyzeJobs(itemId).map { it.reason })
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
     }
 
@@ -358,12 +340,12 @@ class ItemMemoClassifyTest {
         assertEquals(created.id, jobs.findLatestAnalyze(itemId)!!.id)
     }
 
-    // 다음 릴리스가 만든 MEMO_WRITTEN 작업이 남은 채 운영을 이 앱으로 되돌려도 같은 메모 자동 분류로 다룬다.
+    // 정리 실패 직후 서버가 시작한 분류(MEMO_CLASSIFY)
 
     @Test
-    fun `다음 릴리스가 만든 메모 자동 분류 중에도 다시 정리를 받아들이고 그 분류는 끝낸다`() {
+    fun `정리 실패 직후 서버가 시작한 분류 중에도 다시 정리를 받아들이고 그 분류는 끝낸다`() {
         val itemId = failed(memo = "메모", failCode = ItemFailReason.TEMPORARY)
-        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
 
         service.retry(memberId, itemId)
 
@@ -373,21 +355,21 @@ class ItemMemoClassifyTest {
     }
 
     @Test
-    fun `다음 릴리스가 만든 메모 자동 분류 중에 메모를 고치면 그 분류를 끝내고 새 메모로 다시 분류한다`() {
+    fun `정리 실패 직후 서버가 시작한 분류 중에 메모를 고치면 그 분류를 끝내고 새 메모로 다시 분류한다`() {
         val itemId = failed(memo = "처음 메모")
-        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
 
         service.writeMemo(memberId, itemId, "고친 메모")
 
         val (old, new) = analyzeJobs(itemId)
         assertEquals(ItemJobError.MEMO_CLASSIFY_SUPERSEDED.name, old.lastErrorCode)
-        assertEquals(JobReason.MEMO_CLASSIFY, new.reason)
+        assertEquals(JobReason.MEMO_WRITTEN, new.reason)
     }
 
     @Test
-    fun `다음 릴리스가 만든 메모 자동 분류도 메모를 지우면 분류 중으로 보이지 않는다`() {
+    fun `정리 실패 직후 서버가 시작한 분류도 메모를 지우면 분류 중으로 보이지 않는다`() {
         val itemId = failed(memo = "메모")
-        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, NOW))
         assertEquals(ItemReclassifyState.IN_PROGRESS, service.detail(memberId, itemId).reclassify)
 
         service.writeMemo(memberId, itemId, null)
@@ -396,7 +378,7 @@ class ItemMemoClassifyTest {
     }
 
     @Test
-    fun `다음 릴리스가 만든 메모 자동 분류 중에 메모를 지우면 그 분류가 끝난 뒤에도 결과는 못 찾음이다`() {
+    fun `메모를 써서 시작한 분류 중에 메모를 지우면 그 분류가 끝난 뒤에도 결과는 못 찾음이다`() {
         val itemId = failed(memo = "메모")
         val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))!!
         service.writeMemo(memberId, itemId, null)
@@ -405,28 +387,6 @@ class ItemMemoClassifyTest {
         jobs.failUnfinished(job.id!!, ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, null, clock.instant())
 
         assertEquals(LastReclassifyResult.NOT_FOUND, service.detail(memberId, itemId).reclassifyResult)
-    }
-
-    @Test
-    fun `다음 릴리스가 정리 완료 저장물에 만든 메모 자동 분류가 결과 없이 끝났으면 그 메모로 재분류할 수 있다`() {
-        val itemId = items.put(
-            savedItem(
-                memberId = memberId,
-                category = Category.ETC,
-                categorySource = CategorySource.AI,
-                memo = "메모",
-                memoWrittenAt = NOW,
-                createdAt = SAVED_AT,
-            ),
-        ).id!!
-        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_WRITTEN, NOW))!!
-        clock.advance(Duration.ofSeconds(10))
-        jobs.failUnfinished(job.id!!, ItemJobError.MEMO_CLASSIFY_NO_RESULT.name, null, clock.instant())
-
-        assertEquals(ItemReclassifyState.AVAILABLE, service.detail(memberId, itemId).reclassify)
-        service.reclassify(memberId, itemId)
-
-        assertEquals(JobReason.CATEGORY_CHANGED, jobs.findLatestAnalyze(itemId)!!.reason)
     }
 
     private fun failed(

@@ -33,7 +33,6 @@ enum class ItemError(override val message: String, override val category: ErrorC
     /** 정리 전 · 정리 중에는 카테고리를 고를 수 없다. */
     ITEM_CATEGORY_NOT_EDITABLE("정리가 끝난 뒤 카테고리를 고를 수 있습니다.", ErrorCategory.CONFLICT),
 
-    /** 정리 전 · 정리 중, 정리 실패, 카테고리가 있음, 이미 재분류 중. */
+    /** 재분류 요청(S-9)이 없어져 언제나 이 코드다. */
     ITEM_RECLASSIFY_NOT_ALLOWED("재분류할 수 없는 저장물입니다.", ErrorCategory.CONFLICT),
-    ITEM_RECLASSIFY_LIMIT_EXCEEDED("오늘 재분류할 수 있는 횟수를 모두 썼습니다.", ErrorCategory.TOO_MANY_REQUESTS),
 }

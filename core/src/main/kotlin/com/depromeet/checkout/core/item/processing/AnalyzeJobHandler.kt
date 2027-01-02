@@ -56,8 +56,8 @@ import java.time.Instant
  * ([ItemJobError.RECLASSIFY_WITHDRAWN]). 둘 다 실행할 때와 결과를 저장하기 전에 보고, 철회를 먼저 본다.
  *
  * 메모 자동 분류(MEMO_CLASSIFY · MEMO_WRITTEN)는 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다. 5분 제한 · 철회는 재분류와 같다.
- * 실행할 때 저장물이 아직 메모 자동 분류 대상([SavedItem.startsMemoClassify])일 때만 분석한다(직접 골랐거나 메모를 지웠으면 결과 없이 끝난다).
- * 이때 MEMO_WRITTEN 은 다음 릴리스가 한 번 쓴 것으로 세지 않게 실패([ItemJobError.MEMO_CLASSIFY_NO_RESULT])로 끝낸다.
+ * 실행할 때 저장물이 아직 메모 자동 분류 대상([SavedItem.startsMemoClassify])일 때만 분석한다. 직접 골랐거나 메모를 지웠으면 결과 없이 끝나고,
+ * 사용자가 메모를 써서 시작한 것(MEMO_WRITTEN)은 세지 않도록 실패([ItemJobError.MEMO_CLASSIFY_NO_RESULT])로 끝낸다.
  *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
@@ -99,7 +99,7 @@ class AnalyzeJobHandler(
 
         // 메모를 지워 재료가 없으면 시간 초과 · 철회보다 먼저 카테고리를 바꾸지 않고 끝낸다(spec `be/api-collection.md` S-9 '분류하는 동안 메모를 지워').
         if (job.reason.isMemoClassify && !item.startsMemoClassify(item.memo)) {
-            // 이 사유의 끝난(DONE) 작업은 다음 릴리스가 한 번 쓴 것으로 세므로, 결과가 없으면 실패로 끝낸다.
+            // 메모를 써서 시작한 분류는 DONE 이면 한 번 쓴 것으로 세므로, 결과가 없으면 실패로 끝낸다.
             if (job.reason == JobReason.MEMO_WRITTEN) throw JobFailure(ItemJobError.MEMO_CLASSIFY_NO_RESULT)
             log.info("메모 자동 분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult.NOTHING
@@ -170,7 +170,7 @@ class AnalyzeJobHandler(
             val now = clock.instant()
             if (job.classifies()) {
                 // 분석하는 동안 철회했거나 5분이 지났으면 결과를 버린다. 회원 행은 잠그지 않는다. 이 트랜잭션은 작업 행을 먼저 바꿨고
-                // S-9 는 회원 행을 잠근 뒤 작업 행을 바꿔, 잠그면 서로 기다릴 수 있다. 저장과 같은 순간 커밋된 철회는 놓칠 수 있다.
+                // S-6 · I-3 은 회원 행을 잠근 뒤 작업 행을 바꿔, 잠그면 서로 기다릴 수 있다. 저장과 같은 순간 커밋된 철회는 놓칠 수 있다.
                 checkReclassify(job, item.memberId)
             } else if (keepsCollection) {
                 // 분석하는 동안 철회했으면 결과를 버린다. 회원 행을 잠그지 않는 이유는 재분류와 같다.
@@ -224,7 +224,8 @@ class AnalyzeJobHandler(
 
     /**
      * 메모로만 카테고리를 고르고 카테고리만 저장한다. 제목 · 요약 · 주제어 · 처리 상태 · 실패 원인은 그대로 둔다. 메모가 없으면 분석하지 않고 카테고리를 바꾸지 않은 채 끝난다.
-     * 메모가 바뀌면 새 작업이 이 작업을 끝내므로(`ItemWriteService.changeMemo`) 저장할 때 version 이 어긋나면 다시 실행해 새로 읽는다.
+     * 그사이 메모가 바뀌면 새 작업이 이 작업을 끝내거나, 새로 시작하지 않으면 이 작업이 새 메모로 고른다(`ItemWriteService.changeMemo`).
+     * 그래서 저장할 때 version 이 어긋나면 다시 실행해 새로 읽는다.
      */
     private fun classifyByMemo(job: ProcessingJob, item: SavedItem): JobResult {
         val request = AnalysisRequest(

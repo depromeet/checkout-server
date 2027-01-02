@@ -72,7 +72,7 @@ class ItemImportInCollectionTest {
     fun `이미 저장한 링크가 재분류 중인 미분류면 칩이 정리 중이어도 컬렉션에 있다`() {
         val itemId = saved(ProcessStatus.DONE, category = null, memo = "메모")
         clock.advance(Duration.ofMinutes(10))
-        service.reclassify(memberId, itemId)
+        service.writeMemo(memberId, itemId, "고친 메모")
 
         val card = saveAgain()
 

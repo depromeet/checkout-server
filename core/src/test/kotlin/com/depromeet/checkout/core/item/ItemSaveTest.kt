@@ -282,7 +282,7 @@ class ItemSaveTest {
     }
 
     @Test
-    fun `남은 한도는 링크 · 이미지 저장을 이번 주로, 다시 정리 · 재분류를 오늘로 준다`() {
+    fun `남은 한도는 링크 · 이미지 저장을 이번 주로, 다시 정리 · 메모 자동 분류를 오늘로 준다`() {
         service.save(memberId, "https://example.com/a", null)
 
         val limits = service.limits(memberId)

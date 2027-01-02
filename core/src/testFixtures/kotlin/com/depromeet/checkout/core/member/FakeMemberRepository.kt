@@ -26,7 +26,13 @@ class FakeMemberRepository : MemberRepository {
     override fun findById(id: Long): Member? = members[id]
 
     /** 메모리 구현은 한 스레드에서 쓰므로 잠그지 않는다. */
-    override fun lockById(id: Long): Member? = members[id]
+    /** [lockById] 가 행을 잠그고 돌아오기 직전에 부른다. 잠금을 기다리는 사이 다른 쪽이 먼저 끝난 경합을 흉내 낸다. */
+    var beforeLocked: ((id: Long) -> Unit)? = null
+
+    override fun lockById(id: Long): Member? {
+        beforeLocked?.invoke(id)
+        return members[id]
+    }
 
     override fun saveCredential(credential: MemberCredential): MemberCredential {
         if (credential.revokedAt == null) {

@@ -63,12 +63,14 @@ enum class JobType {
 enum class JobReason(
     /** 처음 정리 · 다시 정리인가. */
     val isProcessing: Boolean,
-    /** 자동 분류(재분류 S-9 · 메모 자동 분류 S-6)의 사유인가. 이 사유의 ANALYZE 작업은 5분 제한과 철회 규칙을 따른다. */
+    /** 자동 분류(메모 자동 분류 S-6, 앞 릴리스가 넣은 재분류 S-9)의 사유인가. 이 사유의 ANALYZE 작업은 5분 제한과 철회 규칙을 따른다. */
     val isAutoClassify: Boolean,
     /** 메모로만 카테고리를 고르는 메모 자동 분류인가. [isAutoClassify] 의 일부다. */
     val isMemoClassify: Boolean,
 ) {
     INITIAL(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
+
+    /** 재분류 요청(S-9). 이제 만들지 않고, 앞 릴리스가 넣은 작업만 끝낸다. */
     CATEGORY_CHANGED(isProcessing = false, isAutoClassify = true, isMemoClassify = false),
     RETRY(isProcessing = true, isAutoClassify = false, isMemoClassify = false),
 
@@ -83,16 +85,14 @@ enum class JobReason(
     MEMO_CHANGED(isProcessing = false, isAutoClassify = false, isMemoClassify = false),
 
     /**
-     * 정리 실패 저장물에 메모를 쓰거나 고쳐 메모로 카테고리를 고른다(S-6, PRD PROCESS-02). ANALYZE 작업만 이 사유로 만든다.
-     * 화면에서는 재분류와 같이 분류 중 · 결과로 보이지만 하루 재분류 횟수에 세지 않는다.
+     * 정리에 실패한 직후 서버가 저장된 메모로 카테고리를 고른다(PRD PROCESS-02). ANALYZE 작업만 이 사유로 만든다.
+     * 저장물마다 한 번과 하루 한도에 세지 않는다. 앞 릴리스에서는 사용자가 정리 실패 저장물에 메모를 써서 시작한 분류도 이 사유였다.
      */
     MEMO_CLASSIFY(isProcessing = false, isAutoClassify = true, isMemoClassify = true),
 
     /**
-     * 사용자가 메모를 써서 시작한 메모 자동 분류(PRD PROCESS-02). 이 앱은 만들지 않고, 남은 작업을 [MEMO_CLASSIFY] 와 같게 다룬다.
-     * 정리 실패 저장물이면 분류하고, 정리 완료 저장물은 이 앱의 메모 자동 분류 대상이 아니라 분류하지 않는다.
-     * 다만 대상이 아니게 되어 결과가 없으면 다음 릴리스가 한 번 쓴 것으로 세지 않게 실패로 끝낸다.
-     * 이 사유를 만드는 다음 릴리스에서 운영을 이 앱으로 되돌려도 작업을 읽고 끝낼 수 있게 하려는 것이라, 이 앱이 먼저 운영에 나가야 한다.
+     * 사용자가 메모를 써서 시작한 메모 자동 분류(S-6, PRD PROCESS-02). ANALYZE 작업만 이 사유로 만든다. 결과가 나와 DONE 이 된 작업이
+     * 저장물마다 한 번과 하루 한도에 센 기록이다. 결과 없이 끝나면 FAILED 로 끝낸다.
      */
     MEMO_WRITTEN(isProcessing = false, isAutoClassify = true, isMemoClassify = true),
 }

@@ -57,10 +57,10 @@ interface ProcessingJobRepository {
 
     /**
      * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
-     * 저장 · 다시 정리 · 재분류와, 정리 전(PENDING)으로 멈춘 저장물의 이어 가기(다시 동의 · 예약 작업)가 정리 작업을 만들므로, 정리를 마지막으로 요청하거나 이어 간 시각이다.
+     * 저장 · 다시 정리와, 정리 전(PENDING)으로 멈춘 저장물의 이어 가기(다시 동의 · 예약 작업)가 정리 작업을 만들므로, 정리를 마지막으로 요청하거나 이어 간 시각이다.
      * 처음 정리 · 다시 정리의 벡터 단계에서 철회로 건너뛰고 다시 동의해 벡터(EMBED) 작업만 다시 넣었으면 그 벡터 작업을 만든 시각이다(멈춘 정리가 이어진 시각).
      * 처음 정리 · 다시 정리의 벡터 작업 바로 앞의 처음 정리 · 다시 정리 작업이 정리가 아니라 벡터 작업이면 다시 넣은 것이다.
-     * 정리에 바로 이어진 벡터 작업과 메모 변경 · 재분류의 벡터 작업(정리를 이어받아 철회 뒤 다시 넣은 것도)은 세지 않는다.
+     * 정리에 바로 이어진 벡터 작업과 메모 변경 · 앞 릴리스가 넣은 재분류의 벡터 작업(정리를 이어받아 철회 뒤 다시 넣은 것도)은 세지 않는다.
      * 메모 자동 분류([JobReason.isMemoClassify]) 작업은 정리 요청이 아니라 세지 않는다(spec `be/api-import.md` 2절 `requestedAt`).
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
@@ -104,8 +104,8 @@ interface ProcessingJobRepository {
     /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 벡터(EMBED) 작업이 있는가. 사유는 가리지 않는다. */
     fun existsActiveEmbed(savedItemId: Long): Boolean
 
-    // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
-    // 메모 자동 분류(S-6) 작업은 ANALYZE · MEMO_CLASSIFY(MEMO_WRITTEN) 다. 화면의 분류 중은 둘을 함께 보고, 하루 재분류 횟수는 재분류만 센다.
+    // 메모 자동 분류 작업은 ANALYZE 이고, 정리 실패 직후 서버가 시작하면 MEMO_CLASSIFY, 사용자가 메모를 써서(S-6) 시작하면 MEMO_WRITTEN 이다.
+    // 화면의 분류 중은 둘과 앞 릴리스가 넣은 재분류(CATEGORY_CHANGED)를 함께 보고, 저장물마다 한 번 · 하루 한도는 MEMO_WRITTEN 만 센다.
 
     /**
      * [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 자동 분류 작업(재분류 · 메모 자동 분류). 저장물마다 많아야 하나다
@@ -113,8 +113,20 @@ interface ProcessingJobRepository {
      */
     fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob>
 
-    /** [memberIds] 회원들의 저장물에 [since] 이후 만든 재분류 작업 수. 메모 자동 분류는 세지 않는다. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
-    fun countReclassifySince(memberIds: Collection<Long>, since: Instant): Long
+    /** 저장물에 메모를 써서 시작한 분류가 결과를 낸 적이 있는가(DONE 인 `MEMO_WRITTEN`). 저장물마다 한 번을 이미 쓴 것이다. */
+    fun existsMemoWrittenResult(savedItemId: Long): Boolean
+
+    /**
+     * [memberIds] 회원들의 저장물에 [since] 이후 시작한 메모를 써서 한 분류(`MEMO_WRITTEN`) 수. 결과가 나온 것(DONE)만 세고, 지운 저장물의
+     * 작업도 센다(하루 한도).
+     */
+    fun countMemoWrittenSince(memberIds: Collection<Long>, since: Instant): Long
+
+    /**
+     * [countMemoWrittenSince] 가 세는 작업과 아직 끝나지 않은 같은 작업. 새로 시작할 자리가 있는지 볼 때 쓴다. 따로 읽으면 그사이 끝난
+     * 작업을 빠뜨리거나 두 번 세므로 한 번에 읽는다.
+     */
+    fun findMemoWrittenSince(memberIds: Collection<Long>, since: Instant): List<ProcessingJob>
 
     // 다시 정리(I-3) 작업은 ANALYZE · RETRY 다. 이 사유의 작업은 다시 정리 요청만 만든다. 이어지는 벡터 작업은 EMBED · RETRY 다.
 
