@@ -62,14 +62,15 @@ object ReclassifyTimeLimit {
 
 /**
  * 저장물의 자동 분류(재분류 · 메모 자동 분류) 진행 상태. 자동 분류 대상([SavedItem.isAutoClassifyTarget], 정리가 끝났거나 실패한
- * 미분류 · AI 기타)만 가장 최근 정리 작업으로 정한다. 그 작업이 자동 분류 작업이 아니거나 대상이 아니면 분류 중도 결과도 아니다.
+ * AI 기타)만 가장 최근 정리 작업으로 정한다. 그 작업이 자동 분류 작업이 아니거나 대상이 아니면 분류 중도 결과도 아니다.
  *
  * - 진행 중인 작업: 요청부터 끝날 때까지 철회했으면([ReclassifyTimeLimit.endsByWithdrawal]) 결과 없이 끝날 작업이라 재분류 중도
  *   결과도 아니다. 철회를 먼저 본다. 그다음 요청하고 5분이 지났으면 분류 중 오류다. 5분이 지난 뒤의 철회는 오류를 바꾸지 않는다
  * - 실패한 작업: 동의 철회로 끝났거나 끝나기 전에 철회했으면([ReclassifyTimeLimit.withdrewBefore]) 결과가 없고, 그 밖은 분류 중 오류다
  *   (카테고리는 기타가 된다, `AnalyzeJobHandler`)
- * - 끝난 작업: 아직 미분류면 못 찾음이고, AI 가 기타를 찾았으면 결과가 없다
- * - 메모를 지운 메모 자동 분류: 상태보다 먼저 본다. 미분류면 못 찾음이고, 카테고리가 있으면 그대로 두어 결과가 없다(spec S-9)
+ * - 끝난 작업: 결과가 없다. 기타를 찾은 것도 같다
+ * - 메모를 지운 메모 자동 분류: 상태보다 먼저 본다. 카테고리를 그대로 두어 결과가 없다(spec S-9)
+ * - 위 둘에서 카테고리가 없으면 못 찾음이다. 카테고리를 정하지 못하면 기타로 두므로 옛 앱이 카테고리 없이 남긴 저장물에만 나온다
  *
  * [member] 는 저장물 주인이다. 없으면 보낼 수 없는 회원으로 본다.
  */
@@ -124,7 +125,7 @@ data class ReclassifyProgress(val inProgress: Boolean, val result: LastReclassif
             }
         }
 
-        /** 재료가 없어 결과 없이 끝난 자동 분류. 미분류면 못 찾음이고, 카테고리가 있으면 그대로 두어 결과가 없다. */
+        /** 재료가 없어 결과 없이 끝난 자동 분류. 카테고리를 그대로 두어 결과가 없다. 카테고리가 없으면(옛 앱이 남긴 것) 못 찾음이다. */
         private fun noMaterial(item: SavedItem): ReclassifyProgress =
             if (item.category == null) NONE.copy(result = LastReclassifyResult.NOT_FOUND) else NONE
     }

@@ -49,7 +49,7 @@ interface SavedItemRepository {
 
     /**
      * 자동 분류가 오류로 끝나 카테고리를 AI 가 고른 기타로 둔다([SavedItem.isAutoClassifyTarget]). 지우지 않았고 자동 분류 대상일 때만
-     * 바꾼다(정리 완료는 미분류 · AI 기타, 정리 실패는 직접 고르지 않은 것). 상세 정보는 비우고 version 을 올린다. 처리 상태는 그대로다. 갱신한 행 수를 돌려준다.
+     * 바꾼다(정리 완료는 AI 기타, 정리 실패는 직접 고르지 않은 것). 상세 정보는 비우고 version 을 올린다. 처리 상태는 그대로다. 갱신한 행 수를 돌려준다.
      */
     fun fallBackToEtc(id: Long, now: Instant): Int
 

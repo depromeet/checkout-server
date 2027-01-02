@@ -58,7 +58,7 @@ class ImportController(private val itemService: ItemService) {
         description =
         "지운 저장물은 빠진다. 최근 저장순. " +
             "카테고리가 생기면(AI 분류, 메모 자동 분류, 직접 고르기) 두 목록에서 모두 빠진다. " +
-            "정리에 실패한 저장물은 카테고리를 못 정했으면 기타로 저장해 정리 실패인 채로 컬렉션에 들어가므로 두 목록에 없다. " +
+            "카테고리를 정하지 못한 저장물은 기타로 저장하므로 정리가 끝나거나 실패하면 두 목록에서 빠지고, 미분류는 새로 생기지 않는다. " +
             "counts 는 두 목록의 개수이고 첫 페이지에만 준다. " +
             "가져오기 탭을 보는 동안 바뀐 카드는 I-5 로 받는다. 동의를 철회해도 부를 수 있다. " +
             "400 INVALID_INPUT(잘못된 filter · cursor · size).",
@@ -66,7 +66,7 @@ class ImportController(private val itemService: ItemService) {
     @GetMapping("/import/items")
     fun list(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
-        @Parameter(description = "ALL 전체(기본), UNCLASSIFIED 미분류")
+        @Parameter(description = "ALL 전체(기본), UNCLASSIFIED 미분류(카테고리를 정하지 못하면 기타라 새로 들어가는 것이 없다)")
         @RequestParam(defaultValue = "ALL") filter: ImportFilter,
         @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
         @RequestParam(required = false) cursor: String?,

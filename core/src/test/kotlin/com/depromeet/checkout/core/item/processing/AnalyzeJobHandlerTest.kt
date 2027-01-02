@@ -137,13 +137,14 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `메모가 없는 이미지의 재분류는 분석하지 않고 미분류로 끝난다`() {
+    fun `메모가 없는 이미지의 재분류는 분석하지 않고 기타로 끝난다`() {
         val item = items.put(savedItem(imageId = UUID.randomUUID(), category = null))
 
         handler.handle(jobFor(item, JobReason.CATEGORY_CHANGED)).save()
 
         assertTrue(fetcher.requests.isEmpty() && analyzer.requests.isEmpty())
-        assertNull(items.findById(item.id!!)!!.category)
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource)
     }
 
     @Test
@@ -455,7 +456,7 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `수집한 텍스트도 메모도 없으면 분석기를 부르지 않고 미분류로 둔다`() {
+    fun `수집한 텍스트도 메모도 없으면 분석기를 부르지 않고 AI 가 고른 기타로 둔다`() {
         val item = pendingItem(memo = null)
         fetcher.result =
             { fetchedLink(it, title = null, description = null, body = null, miss = FetchMiss.NOT_REQUESTED) }
@@ -464,8 +465,7 @@ class AnalyzeJobHandlerTest {
 
         assertTrue(analyzer.requests.isEmpty())
         val saved = items.findById(item.id!!)!!
-        assertNull(saved.category)
-        assertNull(saved.categorySource)
+        assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource)
         assertNull(saved.categoryData)
         assertNull(saved.summary)
         assertTrue(items.findKeywords(item.id).isEmpty())

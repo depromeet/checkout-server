@@ -299,7 +299,8 @@ class InstagramPostAnalyzeTest {
 
             val saved = reload(item)
             assertEquals(CollectLevel.LINK_MEMO, saved.collectLevel, "$miss")
-            assertEquals(listOf(null, null, null), listOf(saved.title, saved.category, saved.thumbnailKey), "$miss")
+            assertEquals(listOf(null, null), listOf(saved.title, saved.thumbnailKey), "$miss")
+            assertEquals(Category.ETC to CategorySource.AI, saved.category to saved.categorySource, "$miss")
             assertEquals(JobType.EMBED, jobs.findById(next!!)!!.jobType, "$miss")
         }
         assertTrue(analyzer.requests.isEmpty())

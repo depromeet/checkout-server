@@ -53,12 +53,12 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         value = """
             insert into saved_item (
                 member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level, memo,
-                memo_written_at, title, og_image_url, video_start_seconds, process_status, version, created_at,
-                updated_at, image_id, save_route, import_source
+                memo_written_at, title, og_image_url, video_start_seconds, process_status, category, category_source,
+                version, created_at, updated_at, image_id, save_route, import_source
             ) values (
                 :memberId, :originalUrl, :normalizedUrl, :normalizedUrlHash, :platform, :collectLevel, :memo,
-                :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, 0, :now, :now, :imageId,
-                :saveRoute, :importSource
+                :memoWrittenAt, :title, :ogImageUrl, :videoStartSeconds, :processStatus, :category, :categorySource,
+                0, :now, :now, :imageId, :saveRoute, :importSource
             )
             on conflict (member_id, normalized_url_hash) where deleted_at is null do nothing
             returning id
@@ -78,6 +78,8 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("ogImageUrl") ogImageUrl: String?,
         @Param("videoStartSeconds") videoStartSeconds: Int?,
         @Param("processStatus") processStatus: String,
+        @Param("category") category: String?,
+        @Param("categorySource") categorySource: String?,
         @Param("now") now: Instant,
         @Param("imageId") imageId: UUID?,
         @Param("saveRoute") saveRoute: String,
@@ -428,7 +430,7 @@ private const val MATCHES_CONDITION =
 
 /**
  * 가져오기 전체 목록에 들어가는([com.depromeet.checkout.core.item.SavedItem.isInImportList]) 지우지 않은 회원의 저장물.
- * 파라미터는 memberId, collected 다. 정리가 끝난 미분류는 컬렉션과 이 목록에 모두 들어가므로 [IN_COLLECTION] 의 반대가 아니다.
+ * 파라미터는 memberId, collected 다. 옛 앱이 카테고리 없이 정리를 끝낸 저장물은 컬렉션과 이 목록에 모두 들어가므로 [IN_COLLECTION] 의 반대가 아니다.
  */
 private const val IN_IMPORT_LIST =
     "e.memberId = :memberId and e.deletedAt is null and (e.category is null or e.processStatus not in :collected)"

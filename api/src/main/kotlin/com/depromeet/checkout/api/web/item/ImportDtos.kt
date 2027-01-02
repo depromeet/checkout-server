@@ -77,7 +77,7 @@ data class ImportCardResponse(
     )
     val reclassifying: Boolean,
     @Schema(
-        description = "참이면 컬렉션(includeUnfinished 를 보내지 않은 S-1 · S-2)에 들어가 있다. 정리 상태 목록에 함께 보이는 정리가 끝난 미분류도 참이다" +
+        description = "참이면 컬렉션(includeUnfinished 를 보내지 않은 S-1 · S-2)에 들어가 있다" +
             "(재분류 중이라 chip 이 PROCESSING 이어도 같다). 이미 저장한 링크(I-1)의 [보러 가기]는 참이면 상세로, " +
             "거짓이면 가져오기 탭 정리 상태 목록(전체)으로 간다",
     )
@@ -137,7 +137,7 @@ data class ItemSaveResponse(
 data class ImportCountsResponse(
     @Schema(description = "전체 목록 개수", example = "7")
     val all: Long,
-    @Schema(description = "미분류 목록 개수", example = "5")
+    @Schema(description = "미분류 목록 개수. 카테고리를 정하지 못하면 기타라 새로 늘지 않는다", example = "0")
     val unclassified: Long,
 ) {
     companion object {
