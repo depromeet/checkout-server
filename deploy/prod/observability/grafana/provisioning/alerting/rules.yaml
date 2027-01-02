@@ -155,7 +155,8 @@ groups:
       datasourceUid: prometheus
       model:
         refId: A
-        expr: max(container_memory_swap{name="checkout-worker-1"}) / 1024 / 1024
+        # swap 으로 밀려난 페이지는 다시 쓰이기 전까지 남아 사용량이 0 으로 돌아오지 않는다. 그래서 쓰는 양이 아니라 10분 사이 늘어난 양을 본다.
+        expr: max(delta(container_memory_swap{name="checkout-worker-1"}[10m])) / 1024 / 1024
         instant: true
         intervalMs: 60000
         maxDataPoints: 43200
@@ -169,14 +170,14 @@ groups:
         - evaluator:
             type: gt
             params:
-            - 0
+            - 1
     noDataState: OK
     execErrState: Error
     for: 5m
     labels:
       severity: warning
     annotations:
-      summary: worker 가 메모리 상한(768MB)을 다 쓰고 swap 을 쓴다(최대 256MB). 작업이 느려지고, swap 까지 차면 OOM 으로 죽는다. 대시보드에서 worker 메모리가 계속 오르는지 보고 상한이나 힙을 다시 정한다.
+      summary: worker 가 메모리 상한(768MB)을 넘어 swap 사용이 10분 사이 1MB 넘게 늘었다(최대 256MB). 작업이 느려지고, swap 까지 차면 OOM 으로 죽는다. 대시보드에서 worker 메모리가 계속 오르는지 보고 상한이나 힙을 다시 정한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
   - uid: oom-kill
     title: 메모리 부족으로 프로세스가 죽음

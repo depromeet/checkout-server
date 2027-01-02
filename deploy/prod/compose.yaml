@@ -15,7 +15,7 @@ x-logging: &logging
 # memswap_limit 을 mem_limit 과 같게 둬 컨테이너가 swap 을 쓰지 못하게 한다. 상한을 넘으면 그 컨테이너만 OOM 으로 죽고 다시 뜬다.
 # 두지 않으면 Docker 가 상한만큼 swap 을 더 허용해(서버 swap 2GB), 넘쳐도 죽지 않고 서버 전체가 느려진다.
 # worker 만 swap 256 을 허용한다(memswap_limit = mem_limit + 256). 뒤에서 도는 작업이라 느려지는 편이 OOM 으로 작업이 끊기는 것보다 낫다.
-# swap 은 디스크라 아래 합에 넣지 않는다. 쓰기 시작하면 경보(worker-swap-used)가 울린다.
+# swap 은 디스크라 아래 합에 넣지 않는다. swap 사용이 늘면 경보(worker-swap-used)가 울린다.
 # 호스트 512 + app 896 + worker 768 + postgres 384 + caddy 128 + 관측 도구 1,024(alloy 224, loki 192, prometheus 192, tempo 192, grafana 224)
 # + oauth2-proxy 64 + 여유 56 = 3,832.
 #

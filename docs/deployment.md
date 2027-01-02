@@ -470,7 +470,7 @@ pbcopy </dev/null
 | 여유 | 56MB | |
 
 - `worker`를 뺀 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트와 `worker`(최대 256MB)가 함께 쓴다.
-- `worker`만 swap을 256MB까지 쓴다(`memswap_limit` = `mem_limit` + 256). 뒤에서 도는 작업이라 느려지는 편이 OOM으로 처리 중인 작업이 끊기는 것보다 낫다. swap은 디스크라 아래 상한 합에 넣지 않는다. 쓰기 시작하면 경보 "워커 swap 사용"이 울린다. API는 느려지면 사용자가 바로 느끼므로 `app`에는 허용하지 않는다.
+- `worker`만 swap을 256MB까지 쓴다(`memswap_limit` = `mem_limit` + 256). 뒤에서 도는 작업이라 느려지는 편이 OOM으로 처리 중인 작업이 끊기는 것보다 낫다. swap은 디스크라 아래 상한 합에 넣지 않는다. swap 사용이 늘면 경보 "워커 swap 사용"이 울린다. API는 느려지면 사용자가 바로 느끼므로 `app`에는 허용하지 않는다.
 - 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. `worker` 몫은 운영 실측 최대값(위 표)이 작은 `postgres`·`tempo`, 호스트 몫, 여유에서 덜어 냈다.
 
 ```text
@@ -658,7 +658,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 디스크 70%·85% | 루트 디스크 사용률, 10분·5분 이어질 때 |
 | 메모리 90% | 서버 메모리 사용률, 10분 이어질 때 |
 | swap 사용 | 서버 swap 256MB 초과, 10분 이어질 때. "워커 swap 사용"이 함께 울리지 않았으면 호스트 쪽을 본다(`worker` 말고는 swap을 못 쓴다) |
-| 워커 swap 사용 | `worker` 컨테이너가 swap을 쓰기 시작해(메모리 상한 768MB를 다 씀) 5분 이어질 때 |
+| 워커 swap 사용 | `worker` 컨테이너의 swap 사용이 10분 사이 1MB 넘게 늘어난 상태가 5분 이어질 때(메모리 상한 768MB를 넘음). swap으로 밀려난 페이지는 메모리가 남아도 바로 돌아오지 않아, 쓰는 양이 아니라 늘어난 양을 본다 |
 | 메모리 부족으로 프로세스가 죽음 | 커널 OOM 횟수(`node_vmstat_oom_kill`)가 10분 안에 늘어남. 컨테이너 상한 초과도 여기 잡힌다. 어느 컨테이너인지는 대시보드와 `docker compose ps`로 본다 |
 | 지표 수집 멈춤 | Alloy가 서버 지표를 보내지 않음(다른 경보도 울리지 않을 수 있다) |
 | 앱 컨테이너 지표 없음 | cAdvisor가 앱 컨테이너(`checkout-app-1`, `checkout-worker-1`) 중 하나라도 메모리 지표를 10분 넘게 내지 않음. 컨테이너가 죽어도 울리므로 상태 검사 실패와 함께 올 수 있다 |
@@ -698,7 +698,7 @@ aws ssm start-session --profile checkout-prod --region ap-northeast-2 --target <
 | 하루 전체 토큰 상한 도달 | 한국 시간 자정까지 모든 사용자의 새 정리·채팅이 막힌다. 비정상 사용(한 사람이 몰아 씀)인지 `llm_usage`를 회원별로 합쳐 본다. 정상 사용이 늘어난 것이면 상한(`LLM_GLOBAL_DAILY_TOKEN_LIMIT`, 기본 500만)을 올리는 것을 팀과 정한다 |
 | 탈퇴 회원 삭제가 밀림 | `운영 로그`에서 검색어 `보관 기한이 3일 지난 탈퇴 회원을 지우지 못했다`, `탈퇴 회원 목록을 읽지 못해 아무도 지우지 못했다`로 줄을 찾아 펼치고, 스택으로 어느 데이터를 지우거나 읽다 실패했는지 본다. 목록을 읽지 못한 것이 그날만의 DB 오류였으면 다음 날 저절로 지워진다. 원인을 고쳐 배포하면 다음 02:30(KST)에 처음부터 다시 지운다. DB에서 손으로 지우지 않는다. 일부만 지우고 회원 행을 먼저 없애면 남은 데이터가 대상에서 빠진다 |
 | 앱 컨테이너 지표 없음 | 앱 · 워커 상태 검사 실패도 울렸으면 그 컨테이너부터 본다. 둘 다 떠 있는데 이것만 울리면 cAdvisor가 컨테이너를 등록하지 못한 것이다. 대시보드 "컨테이너 메모리"에서 빠진 쪽을 본다. `docker compose logs alloy`에서 `containerd.sock` 오류를 찾고, 서버의 `stat -c %i /run/containerd/containerd.sock`과 `docker compose exec -T alloy stat -c %i /run/containerd/containerd.sock`이 같은지 본다. 다르면 `docker compose up -d --force-recreate alloy`로 다시 만든다. Alloy는 containerd 소켓을 폴더(`/run/containerd`)로 연결해 containerd가 다시 시작해도 새 소켓을 보므로, 이 숫자가 다르면 compose 연결부터 확인한다 |
-| 워커 swap 사용 | 대시보드 "컨테이너 메모리"에서 `worker`가 작업이 몰린 동안만 올랐는지, 작업이 없어도 계속 오르는지 본다. 몰린 동안만이면 작업이 끝난 뒤 swap이 줄어드는지 지켜본다. 계속 오르면 swap(256MB)까지 차서 OOM으로 죽기 전에 새벽에 `docker compose up -d --no-deps worker`로 다시 띄우고, 상한이나 힙(`JAVA_TOOL_OPTIONS`)을 다시 정한다 |
+| 워커 swap 사용 | 대시보드 "컨테이너 메모리"에서 `worker`가 작업이 몰린 동안만 올랐는지, 작업이 없어도 계속 오르는지 본다. 몰린 동안만이면 작업이 끝난 뒤 swap이 더 늘지 않는지 지켜본다(밀려난 페이지는 바로 돌아오지 않아 줄지 않을 수 있다). 계속 오르면 swap(256MB)까지 차서 OOM으로 죽기 전에 새벽에 `docker compose up -d --no-deps worker`로 다시 띄우고, 상한이나 힙(`JAVA_TOOL_OPTIONS`)을 다시 정한다 |
 | 워커 상태 검사 실패 | `docker compose ps`로 `worker`가 재시작을 반복하는지 보고, `journalctl CONTAINER_NAME=checkout-worker-1 -n 100`이나 `운영 로그`(컨테이너 worker)에서 기동 오류를 본다. 메모리 부족이면 "메모리 부족으로 프로세스가 죽음"도 함께 온다. 컨테이너만 멈췄으면 `docker compose up -d --no-deps worker`로 띄운다(이미지 태그는 `.env` 그대로라 app과 같다) |
 | `checkout-prod-jobs-oldest-age` | `worker`가 떠 있는지(`docker compose ps`), 워커 로그(컨테이너 `checkout-worker-1`)에 SQS 받기 오류가 있는지 본다. ERROR 줄 `SQS 호출이 실패했다`가 있으면 SQS 권한 · 인증 · 설정 오류이므로 위 "앱 에러 로그 급증"대로 앱 SQS 키 · IP 조건 · 큐 주소를 확인한다 |
 | `checkout-prod-jobs-dlq-messages` | 앱이 작업 메시지를 받은 뒤 지우지 못하고 5번 넘게 다시 받았다. 콘솔에서 DLQ 메시지를 열어 작업 번호를 보고 DB의 `processing_job` 상태를 확인한다. 원인을 고친 뒤 메시지는 지운다(작업은 DB 기준으로 다시 발행된다) |
