@@ -52,7 +52,7 @@ import java.time.Instant
  * 실행할 때 저장물이 아직 메모 자동 분류 대상([SavedItem.startsMemoClassify])일 때만 분석한다(직접 골랐거나 메모를 지웠으면 결과 없이 끝난다).
  * 이때 MEMO_WRITTEN 은 다음 릴리스가 한 번 쓴 것으로 세지 않게 실패([ItemJobError.MEMO_CLASSIFY_NO_RESULT])로 끝낸다.
  *
- * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
+ * 처음 정리 · 다시 정리(INITIAL · RETRY · AUTO_RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리([SavedItem.keepsCollectionOnRetry], 실행할 때의 저장물로 본다)는 정리 중으로 바꾸지 않고
  * 원문 결과를 저장한다. 카테고리(출처 · 카테고리 정보 포함)는 AI 가 고른 기타일 때만 새로 찾은 것으로 바꾸고 그 밖에는 그대로 둔다.
@@ -329,7 +329,7 @@ class AnalyzeJobHandler(
     }
 
     /**
-     * 자동 분류가 오류로 끝나면(시도 3번 뒤 실패, 5분 제한) 카테고리를 AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류').
+     * 자동 분류가 오류로 끝나면(시도 3번 뒤 실패, 시간 제한) 카테고리를 AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류').
      * 동의 철회 · 메모 지움으로 결과 없이 끝났거나 새 메모로 다시 분류하려고 끝낸 작업이면 그대로 둔다. 그사이 카테고리를 직접 골랐으면 저장소 조건에서 걸러진다.
      */
     private fun fallBackToEtc(job: ProcessingJob, failure: JobFailure) {

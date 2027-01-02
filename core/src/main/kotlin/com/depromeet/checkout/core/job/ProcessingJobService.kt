@@ -129,26 +129,29 @@ class ProcessingJobService(
      * [SINGLE_FIRST_FOR] 넘게 기다린 작업은 메시지를 잃은 것일 수 있어 보지 않는다. 여기에 막혀 묶음이 멈추면 안 된다.
      *
      * 두 스케줄러가 겹쳐 같은 작업을 두 번 발행해도 실행은 한 번만 잡힌다([ProcessingJobRepository.start]).
+     *
+     * 하나라도 발행하지 못하면 이번 주기는 거기서 멈춘다. 큐 장애면 나머지도 실패하고, 간격으로 도는 예약 작업은 스레드 하나를 나눠 써서
+     * 응답을 기다리는 동안 정리 마감과 멈춘 채팅 답변 정리까지 밀린다.
      */
     fun publishWaiting(): Int {
         val now = clock.instant()
         if (jobRepository.existsWaitingSingle(since = now.minus(SINGLE_FIRST_FOR))) return 0
         val room = settings.waitingInFlight - jobRepository.countInFlightAfterWaiting()
         if (room <= 0) return 0
-        return jobRepository.findNextWaiting(now, room).count { job ->
-            try {
-                publish(job.id!!)
-                true
-            } catch (e: Exception) {
-                log.warn(
-                    "차례가 된 작업을 발행하지 못해 다음에 다시 한다: jobId={}, savedItemId={}, cause={}",
-                    job.id,
-                    job.savedItemId,
-                    causeName(e),
-                )
-                false
-            }
-        }
+        return jobRepository.findNextWaiting(now, room).takeWhile(::publishInTurn).size
+    }
+
+    private fun publishInTurn(job: ProcessingJob): Boolean = try {
+        publish(job.id!!)
+        true
+    } catch (e: Exception) {
+        log.warn(
+            "차례가 된 작업을 발행하지 못해 다음에 다시 한다: jobId={}, savedItemId={}, cause={}",
+            job.id,
+            job.savedItemId,
+            causeName(e),
+        )
+        false
     }
 
     /**

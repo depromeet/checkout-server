@@ -14,6 +14,7 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -287,6 +288,19 @@ class ItemBatchSaveTest {
         val grouped = resumed.filter { it.savedItemId != single }
         assertEquals(listOf(50, 10), grouped.groupBy { it.groupId!! }.values.map { it.size })
         assertEquals(links(60), grouped.map { items.findById(it.savedItemId)!!.originalUrl })
+    }
+
+    @Test
+    fun `앞선 요청을 기다리다 주가 바뀌면 바뀐 주의 개수로 센다`() {
+        clock.advance(Duration.between(NOW, NEXT_MONDAY.minusSeconds(1)))
+        save(links(120))
+        settle(ProcessStatus.DONE, 120)
+        members.beforeLock = { clock.advance(Duration.ofSeconds(1)) }
+
+        val result = save(listOf("https://example.com/next-week"))
+
+        assertEquals(ItemDailyLimit(1, 120, NEXT_MONDAY.plus(Duration.ofDays(7))), result.limit)
+        assertEquals(NEXT_MONDAY, result.batch?.createdAt)
     }
 
     private fun save(

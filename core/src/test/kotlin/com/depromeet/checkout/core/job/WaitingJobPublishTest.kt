@@ -123,6 +123,31 @@ class WaitingJobPublishTest {
         assertEquals(emptyList(), jobs.createGroup(listOf(busy)))
     }
 
+    @Test
+    fun `발행에 실패하면 나머지는 이번에 시도하지 않고 다음 주기에 같은 작업부터 다시 발행한다`() {
+        val waiting = group(3)
+        val tried = mutableListOf<Long>()
+        val failing = object : JobQueue by queue {
+            override fun publish(jobId: Long) {
+                tried += jobId
+                if (jobId == waiting[1]) throw JobQueueException("작업 큐 발행 실패", IllegalStateException())
+                queue.publish(jobId)
+            }
+        }
+        val blocked =
+            ProcessingJobService(jobs, failing, emptyList(), JobCompletionService(jobs, clock), settings, clock)
+
+        assertEquals(1, blocked.publishWaiting())
+
+        assertEquals(waiting.take(2), tried)
+        assertEquals(
+            listOf(JobStatus.QUEUED, JobStatus.PENDING, JobStatus.PENDING),
+            waiting.map { jobs.findById(it)!!.status },
+        )
+        assertEquals(2, service.publishWaiting())
+        assertEquals(waiting, queue.published)
+    }
+
     private fun group(size: Int): List<Long> = jobs.createGroup(List(size) { job() }).map { it.id!! }
 
     private fun job(reason: JobReason = JobReason.INITIAL, at: Instant = clock.instant()) =

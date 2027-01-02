@@ -85,5 +85,11 @@ data class ImportBatchSaveResult(
     val limit: ItemDailyLimit,
 )
 
-/** [ItemWriteService.saveBatch] 의 결과. [used] 는 이번 주에 담은 링크 수다. */
-data class ImportBatchOutcome(val batch: ImportBatch?, val created: Boolean, val duplicateCount: Int, val used: Int)
+/** [ItemWriteService.saveBatch] 의 결과. [used] 는 [countedAt] 이 든 주에 담은 링크 수다. */
+data class ImportBatchOutcome(
+    val batch: ImportBatch?,
+    val created: Boolean,
+    val duplicateCount: Int,
+    val used: Int,
+    val countedAt: Instant,
+)
