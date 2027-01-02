@@ -1318,6 +1318,15 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               }
+            },
+            {
+              "expr": "container_memory_swap{name=\"checkout-worker-1\"}",
+              "legendFormat": "{{name}} swap",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
             }
           ],
           "fieldConfig": {
