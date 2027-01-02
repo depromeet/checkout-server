@@ -584,6 +584,9 @@ worker_mem=$(sed -nE 's/^    mem_limit: ([0-9]+)m$/\1/p' "$work/svc-worker")
 [[ -n $worker_mem ]] || fail "compose: worker 메모리 상한을 둠"
 has_line "$work/svc-worker" "memswap_limit: $(( ${worker_mem:-0} + 256 ))m" "compose: worker 는 swap 256 까지만 씀(memswap_limit = mem_limit + 256)"
 contains "$here/observability/grafana/provisioning/alerting/rules.yaml" "uid: worker-swap-used" "grafana: worker 가 swap 을 쓰면 경보"
+# 값이 없으면 OK 라(noDataState) 지표 · 컨테이너 이름이 틀리면 오류 없이 조용해진다. 조회식의 지표와 컨테이너 이름을 함께 본다.
+awk '/uid: worker-swap-used/{f = 1} f {print} f && /uid: oom-kill/ {exit}' "$here/observability/grafana/provisioning/alerting/rules.yaml" >"$work/rule-worker-swap"
+[[ $(grep -oF 'container_memory_swap{name="checkout-worker-1"}' "$work/rule-worker-swap" | wc -l) -eq 2 ]] || fail "grafana: 워커 swap 경보는 checkout-worker-1 의 container_memory_swap 을 늘어난 양 · 쓰는 양 두 번 봄"
 # 작업 실패 · 예약 작업 로그는 worker 에서, 발행 · API 로그는 app 에서 나온다. app 만 보는 질의가 남으면 경보가 오류 없이 조용해진다.
 contains "$here/observability/alloy/config.alloy" 'selector = "{container=~\"checkout-(app|worker)-1\"}"' "alloy: worker 로그도 수준(level) 라벨을 꺼냄"
 contains "$here/observability/alloy/config.alloy" 'address = "http://worker:8080/actuator/health"' "alloy: worker 상태를 서버 안에서 봄"
