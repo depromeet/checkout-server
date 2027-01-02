@@ -61,6 +61,12 @@ class FakeSavedItemRepository : SavedItemRepository {
         it.memberId == memberId && it.normalizedUrlHash == normalizedUrlHash && it.deletedAt == null
     }
 
+    override fun findActiveUrlHashes(memberId: Long, normalizedUrlHashes: Set<String>): Set<String> = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null }
+        .mapNotNull { it.normalizedUrlHash }
+        .filter { it in normalizedUrlHashes }
+        .toSet()
+
     override fun countCreatedSince(memberIds: Collection<Long>, since: Instant): Long = items.values.count {
         it.imageId == null && it.memberId in memberIds && !it.createdAt.isBefore(since)
     }.toLong()
