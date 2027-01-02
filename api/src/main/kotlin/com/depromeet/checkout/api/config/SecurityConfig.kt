@@ -72,7 +72,8 @@ class SecurityConfig {
     companion object {
         /**
          * 토큰 없이 부르는 경로. Swagger 는 prod 에서 꺼져 있다.
-         * 앱 지표(`/actuator/prometheus`)는 prod 에서만 열고, 서버 안 Alloy 만 읽는다. 바깥 요청은 Caddy 가 막는다(deploy/prod/Caddyfile).
+         * 앱 지표(`/actuator/prometheus`)는 운영(prod 프로필)과 개발 서버(Compose 환경변수)에서만 열고, 서버 안 Alloy 만 읽는다.
+         * 바깥 요청은 각 서버의 Caddy 가 막는다(deploy/prod/Caddyfile, deploy/Caddyfile).
          */
         private val PUBLIC_PATHS = arrayOf(
             "/actuator/health",

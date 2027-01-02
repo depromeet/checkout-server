@@ -18,7 +18,32 @@
 		}
 	}
 
+	# 운영 Grafana 가 개발 지표를 읽는 길(docs/deployment.md 7절 "개발 서버 지표"). 위 Loki 경로와 같은 순서 · 같은 값으로 지킨다.
+	# Prometheus 의 읽기 API(/api/v1/*)만 넘긴다. 지표 쓰기(remote write)는 POST 라 막힌다. 관리 API 는 켜지 않았다.
+	handle /prometheus/api/v1/* {
+		route {
+			@outside not remote_ip {$LOKI_READER_IP}
+			respond @outside 403
+
+			@notRead not method GET
+			respond @notRead 405
+
+			basic_auth {
+				grafana {$LOKI_READER_PASSWORD_HASH}
+			}
+			uri strip_prefix /prometheus
+			reverse_proxy prometheus:9090
+		}
+	}
+
 	handle {
+		# 앱 지표(/actuator/prometheus) 등 /actuator 는 상태 확인(/actuator/health)만 바깥으로 넘긴다. 지표는 서버 안 Alloy 만 app:8080 에서 읽는다.
+		@actuator {
+			path /actuator /actuator/*
+			not path /actuator/health
+		}
+		respond @actuator 404
+
 		reverse_proxy app:8080
 	}
 }

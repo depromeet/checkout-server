@@ -1,0 +1,442 @@
+{
+  "uid": "checkout-dev-resources",
+  "title": "개발 서버 자원",
+  "description": "개발 서버의 컨테이너 · 서버 · JVM 지표(7일 보관). 부하를 줄 때 app · worker 메모리가 운영 상한 안에 드는지, 힙 밖이 얼마나 느는지 본다. docs/deployment.md 7절 \"개발 서버 지표\".",
+  "timezone": "Asia/Seoul",
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "tags": [
+    "개발"
+  ],
+  "templating": {
+    "list": []
+  },
+  "editable": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "컨테이너 메모리 · swap",
+      "description": "컨테이너마다 실제로 쓰는 메모리(working set)와 swap. 판정은 app · worker 의 메모리 + swap 을 운영 상한(app 896MB, worker 768MB)과 견준다. 개발 worker 상한은 512MB 라 넘는 만큼 swap 을 쓴다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "container_memory_working_set_bytes{name!=\"\"}",
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "container_memory_swap{name!=\"\"} > 0",
+          "legendFormat": "{{name}} swap",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 2,
+      "title": "app · worker 메모리 + swap",
+      "description": "운영 상한과 바로 견주는 값. 함께 그린 가로선이 운영 메모리 상한(app 896MB, worker 768MB)이다. 운영 worker 는 768MB 를 넘으면 swap 을 쓰고(최대 256MB), 1,024MB 를 넘으면 OOM 으로 죽는다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "(sum by (name) (container_memory_working_set_bytes{name=~\"checkout-(app|worker)-1\"}) + sum by (name) (container_memory_swap{name=~\"checkout-(app|worker)-1\"}))",
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "vector(896*1024*1024)",
+          "legendFormat": "운영 app 메모리 상한",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "vector(768*1024*1024)",
+          "legendFormat": "운영 worker 메모리 상한(넘으면 swap)",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 3,
+      "title": "컨테이너 CPU",
+      "description": "컨테이너마다 쓰는 CPU(코어 수). 서버 CPU 는 2개다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name!=\"\"}[1m]))",
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 4,
+      "title": "서버 메모리 · swap",
+      "description": "서버 전체 메모리 사용량과 swap 사용량.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes",
+          "legendFormat": "메모리 사용",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes",
+          "legendFormat": "swap 사용",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "title": "JVM 힙",
+      "description": "힙을 쓰는 양(used), 운영체제에서 잡아 둔 양(committed), 상한(max). worker 힙 상한은 운영과 같은 약 384MB 다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job) (jvm_memory_used_bytes{area=\"heap\"})",
+          "legendFormat": "{{job}} 사용",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "sum by (job) (jvm_memory_committed_bytes{area=\"heap\"})",
+          "legendFormat": "{{job}} 잡아 둠",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "sum by (job) (jvm_memory_max_bytes{area=\"heap\"})",
+          "legendFormat": "{{job}} 상한",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 6,
+      "title": "힙 밖 전체(추정)",
+      "description": "컨테이너 메모리 + swap 에서 잡아 둔 힙을 뺀 값. 메타스페이스 · 코드 캐시 · 스레드 · 네이티브를 모두 합친 것이다. 부하 뒤에 내려오지 않고 계속 오르는지 본다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "label_replace((sum by (name) (container_memory_working_set_bytes{name=~\"checkout-(app|worker)-1\"}) + sum by (name) (container_memory_swap{name=~\"checkout-(app|worker)-1\"})), \"job\", \"$1\", \"name\", \"checkout-(app|worker)-1\") - on (job) sum by (job) (jvm_memory_committed_bytes{area=\"heap\"})",
+          "legendFormat": "{{job}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 7,
+      "title": "힙 밖 영역(JVM 이 아는 것)",
+      "description": "메타스페이스 · 코드 캐시 · 압축 클래스 공간과 다이렉트 버퍼. 스레드 스택과 그 밖의 네이티브는 JVM 지표에 없어 위 추정에만 들어간다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job, id) (jvm_memory_used_bytes{area=\"nonheap\"})",
+          "legendFormat": "{{job}} {{id}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "sum by (job) (jvm_buffer_memory_used_bytes{id=\"direct\"})",
+          "legendFormat": "{{job}} direct buffer",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 8,
+      "title": "JVM 스레드",
+      "description": "살아 있는 스레드 수. 작업이 몰리면 스레드 풀이 늘어 스레드 스택(힙 밖)도 는다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job) (jvm_threads_live_threads)",
+          "legendFormat": "{{job}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 9,
+      "title": "DB 커넥션",
+      "description": "사용 중(active) · 기다림(pending) 커넥션과 풀 크기(max). pending 이 이어지면 풀이 모자란 것이다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job) (hikaricp_connections_active)",
+          "legendFormat": "{{job}} 사용 중",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "sum by (job) (hikaricp_connections_pending)",
+          "legendFormat": "{{job}} 기다림",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        },
+        {
+          "expr": "sum by (job) (hikaricp_connections_max)",
+          "legendFormat": "{{job}} 풀 크기",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 10,
+      "title": "GC 멈춤",
+      "description": "1초마다 GC 로 멈춘 시간(초). 힙이 좁으면 늘어난다.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-dev"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job) (rate(jvm_gc_pause_seconds_sum[1m]))",
+          "legendFormat": "{{job}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-dev"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {}
+    }
+  ]
+}
