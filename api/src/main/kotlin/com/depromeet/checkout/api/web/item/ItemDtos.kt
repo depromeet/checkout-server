@@ -61,7 +61,7 @@ data class ItemCardResponse(
     val confirmed: Boolean,
     val bookmarked: Boolean,
     @Schema(
-        description = "없으면 null(정리 전 · 정리 중, 정리가 끝난 미분류, 카테고리가 없는 정리 실패). " +
+        description = "없으면 null(정리 전 · 정리 중). 정리가 끝났거나 실패하면 카테고리를 정하지 못해도 기타다. 옛 앱이 남긴 저장물만 그 뒤에도 null 일 수 있다. " +
             "정리가 끝나기 직전에는 정리 중이어도 값이 있을 수 있어, 정리 중인지는 이 값이 아니라 processStatus 로 본다. " +
             "자동 분류가 오류로 끝나면(5분을 넘긴 것 포함) 기타다",
         types = ["object", "null"],
@@ -361,7 +361,8 @@ data class ItemDetailResponse(
     )
     val contentUnreadable: Boolean,
     @Schema(
-        description = "메모 자동 분류 상태. IN_PROGRESS 메모로 분류하는 중(끝날 때까지 5초마다 다시 부른다), NOT_READY 정리 전 · 정리 중, HIDDEN 그 밖. " +
+        description = "메모 자동 분류 상태. IN_PROGRESS 메모로 분류하는 중(끝날 때까지 5초마다 다시 부른다), " +
+            "NOT_READY 정리 전 · 정리 중, HIDDEN 그 밖(정리 중이어도 기타가 아닌 카테고리가 이미 정해졌으면 HIDDEN). " +
             "분류하는 중에 동의를 철회하면 IN_PROGRESS 가 아니다",
     )
     val reclassify: ItemReclassifyState,
@@ -431,7 +432,8 @@ data class ItemMemoResponse(
     val memo: String?,
     @Schema(
         description = "이 메모로 분류하는지. STARTED 시작했거나 이미 하는 중(S-3 reclassify 가 IN_PROGRESS), " +
-            "LIMIT_REACHED 하루 한도를 다 써서 메모만 저장함(다음 날 메모를 다시 저장하면 분류한다), " +
+            "LIMIT_REACHED 하루 한도를 다 써서 메모만 저장함(다음 날 메모를 다시 저장하면 분류한다. " +
+            "분류 중인 것도 자리를 차지해 I-4 reclassify.used 가 한도보다 작아도 나올 수 있다), " +
             "NONE 분류하지 않음(직접 고른 카테고리, 이미 한 번 분류함, 메모를 지움, 다시 정리하는 중 등)",
     )
     val classification: MemoClassification,

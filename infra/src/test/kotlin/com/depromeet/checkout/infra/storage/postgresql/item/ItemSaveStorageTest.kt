@@ -23,6 +23,7 @@ import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.link.CollectLevel
 import com.depromeet.checkout.core.link.Platform
@@ -39,7 +40,9 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -71,27 +74,27 @@ class ItemSaveStorageTest : StorageTest() {
     @Autowired
     private lateinit var beanFactory: AutowireCapableBeanFactory
 
-    private val writeService by lazy {
-        beanFactory.transactionalProxy(
-            ItemWriteService(
-                memberRepository,
-                MemberConsentService(memberRepository),
-                savedItemRepository,
-                batchRepository,
-                jobRepository,
-                ItemLimitSettings(
-                    LIMIT,
-                    retryDaily = LIMIT,
-                    reclassifyDaily = LIMIT,
-                    imageWeekly = LIMIT,
-                    imageBatch = 20,
-                ),
-                ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
-                MemberAccountService(memberRepository),
-                FixedClock(NOW),
+    private val writeService by lazy { writeService(jobRepository) }
+
+    private fun writeService(jobs: ProcessingJobRepository): ItemWriteService = beanFactory.transactionalProxy(
+        ItemWriteService(
+            memberRepository,
+            MemberConsentService(memberRepository),
+            savedItemRepository,
+            batchRepository,
+            jobs,
+            ItemLimitSettings(
+                LIMIT,
+                retryDaily = LIMIT,
+                reclassifyDaily = LIMIT,
+                imageWeekly = LIMIT,
+                imageBatch = 20,
             ),
-        )
-    }
+            ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
+            MemberAccountService(memberRepository),
+            FixedClock(NOW),
+        ),
+    )
 
     @Test
     fun `같은 회원이 동시에 한도보다 많이 보내도 한도만큼만 저장한다`() {
@@ -228,6 +231,31 @@ class ItemSaveStorageTest : StorageTest() {
         assertEquals(2, results.count { it == MemoClassification.LIMIT_REACHED })
         assertEquals(LIMIT, itemIds.count { jobRepository.findLatestAnalyze(it) != null })
         assertTrue(itemIds.all { savedItemRepository.findById(it)!!.memo == "고친 메모" })
+    }
+
+    @Test
+    fun `분류하지 못한 메모를 그대로 다시 저장하는 사이 카테고리를 직접 고르거나 지우면 분류를 시작하지 않는다`() {
+        val memberId = agreedMember()
+        val changes = listOf<(Long) -> Unit>(
+            { savedItemRepository.changeCategory(it, Category.SHOPPING, NOW) },
+            { savedItemRepository.delete(it, NOW) },
+        )
+
+        changes.forEachIndexed { i, change ->
+            val itemId = linkOnlyItem(memberId, i + 1)
+            // 분류하기로 정하면서 저장물을 읽은 뒤, 작업을 만들기 전에 다른 요청이 먼저 끝난다.
+            val jobs = object : ProcessingJobRepository by jobRepository {
+                override fun findMemoWrittenSince(memberIds: Collection<Long>, since: Instant): List<ProcessingJob> {
+                    CompletableFuture.runAsync { change(itemId) }.get(5, TimeUnit.SECONDS)
+                    return jobRepository.findMemoWrittenSince(memberIds, since)
+                }
+            }
+
+            val outcome = writeService(jobs).changeMemo(memberId, itemId, "메모")
+
+            assertEquals(MemoClassification.NONE, outcome.classification, "$i")
+            assertEquals(null, jobRepository.findLatestAnalyze(itemId), "$i")
+        }
     }
 
     @Test

@@ -508,17 +508,21 @@ class ItemMemoWrittenClassifyTest {
         repeat(2) { write(etc(), "메모 $it") }
         processAll()
         val itemId = put(category = Category.ETC, status = ProcessStatus.FAILED, memo = "옛 메모")
-        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()))!!
-        jobs.afterFindLatestAnalyze = {
-            jobs.afterFindLatestAnalyze = null
-            clock.advance(Duration.ofSeconds(1))
-            jobs.complete(job.id!!, jobs.start(job.id, clock.instant(), clock.instant())!!, clock.instant())
-            clock.advance(Duration.ofSeconds(1))
-        }
-        write(itemId, "새 메모")
+        classifiedByServerWhileWriting(itemId)
+        assertEquals(MemoClassification.LIMIT_REACHED, write(itemId, "새 메모").classification)
         clock.advance(Duration.ofDays(1))
 
         assertEquals(MemoClassification.STARTED, write(itemId, "새 메모").classification)
+    }
+
+    @Test
+    fun `이미 한 번 쓴 저장물의 메모를 고치는 사이 워커가 옛 메모로 분류를 끝냈으면 시작했다고 답하지 않는다`() {
+        val itemId = put(category = Category.ETC, status = ProcessStatus.FAILED, memo = "옛 메모")
+        finished(itemId, JobReason.MEMO_WRITTEN)
+        classifiedByServerWhileWriting(itemId)
+
+        assertEquals(ItemMemoResult("새 메모", MemoClassification.NONE), write(itemId, "새 메모"))
+        assertEquals(1, classifyJobs(itemId).size)
     }
 
     @Test
@@ -599,6 +603,17 @@ class ItemMemoWrittenClassifyTest {
         val now = clock.instant()
         val jobId = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, reason, now))!!.id!!
         jobs.complete(jobId, jobs.start(jobId, now, now)!!, now)
+    }
+
+    /** 정리 실패 직후 서버가 시작한 분류를, 메모를 고치려고 진행 중인지 읽은 직후 워커가 옛 메모로 끝내게 한다. */
+    private fun classifiedByServerWhileWriting(itemId: Long) {
+        val job = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.MEMO_CLASSIFY, clock.instant()))!!
+        jobs.afterFindLatestAnalyze = {
+            jobs.afterFindLatestAnalyze = null
+            clock.advance(Duration.ofSeconds(1))
+            jobs.complete(job.id!!, jobs.start(job.id, clock.instant(), clock.instant())!!, clock.instant())
+            clock.advance(Duration.ofSeconds(1))
+        }
     }
 
     private fun analysisOf(category: Category) = ItemAnalysis(
