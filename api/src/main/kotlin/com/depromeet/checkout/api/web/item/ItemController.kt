@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-13, S-15).
+ * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-15).
  */
 @Tag(
     name = "컬렉션",
@@ -38,7 +38,7 @@ class ItemController(private val itemService: ItemService) {
         summary = "S-1 현황 카드",
         description = "저장물이 0개면 개수는 모두 0, recent 는 [], lastSavedAt 은 null 이고 categories 는 모든 카테고리를 0개로 준다. " +
             "모든 값은 같은 시점에 읽는다. 정리 전 · 정리 중 저장물만 있어도 같고 정리 실패는 센다. 다만 inProgressCount 는 정리 전 · 정리 중이거나 " +
-            "분류 중 · 다시 정리 중인 것을 센다. " +
+            "분류 중 · 다시 정리 중인 것을 센다. 자동으로 한 번 더 정리하기를 기다리는 것은 세지 않고, 정리를 시작하면 센다. " +
             "includeUnfinished 가 참이면 그 저장물도 개수와 recent 에 넣는다. 400 INVALID_INPUT(잘못된 includeUnfinished).",
     )
     @GetMapping("/items/summary")

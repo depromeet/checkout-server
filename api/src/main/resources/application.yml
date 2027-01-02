@@ -92,9 +92,9 @@ job:
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
   # 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. 정리 5분(item.processing-deadline) 안에 시도 3번이 모두 끝나게 둔다.
   # 시도 하나는 최대 약 83초(링크 수집 20초 + LLM 연결 3초 + 응답 60초)라 83초 × 3 + 대기 × 2 가 5분보다 짧아야 한다.
-  # 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다(docs/deployment.md JOB_RETRY_DELAY).
+  # 묶음에서 늦게 시작한 작업은 3번을 다 시도하지 못할 수 있고, 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다(docs/deployment.md JOB_RETRY_DELAY).
   retry-delay: ${JOB_RETRY_DELAY:PT15S}
-  # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
+  # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다. 차례를 기다리는 작업의 PENDING 은 뺀다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}
   republish-interval: PT5M
   republish-batch-size: 100
@@ -119,6 +119,7 @@ worker:
 
 item:
   # 처음 정리 · 다시 정리를 시작하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다(PRD IMPORT-03).
+  # 한 번에 담은 것은 50개 묶음에서 하나가 처음 시작한 때부터 함께 센다.
   processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
   # 요청하고 이 시간 안에 정리를 시작하지 못해도 정리 실패(일시적 오류)로 끝낸다. 차례를 기다린 시간은 위 5분에 넣지 않는다.
   processing-start-deadline: PT1H

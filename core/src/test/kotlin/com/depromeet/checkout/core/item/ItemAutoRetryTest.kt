@@ -105,6 +105,32 @@ class ItemAutoRetryTest {
     }
 
     @Test
+    fun `현황의 정리 중인 개수는 자동 정리를 기다리는 동안 세지 않고 시작하면 센다`() {
+        val itemId = saveOne()
+        assertEquals(1, service.summary(memberId).inProgressCount)
+
+        failAnalyze(itemId)
+        assertEquals(0, service.summary(memberId).inProgressCount)
+
+        clock.advance(Duration.ofMinutes(30))
+        assertEquals(0, service.summary(memberId).inProgressCount)
+        start(itemId)
+        assertEquals(1, service.summary(memberId).inProgressCount)
+    }
+
+    @Test
+    fun `자동으로 정리하다 잠시 멈춰 다시 시도를 기다리는 것은 정리 중인 개수에 센다`() {
+        val itemId = saveOne()
+        failAnalyze(itemId)
+        clock.advance(Duration.ofMinutes(30))
+        val job = start(itemId)
+
+        jobs.requeue(job.id!!, job.attemptCount, "LINK_UNAVAILABLE", null, clock.instant())
+
+        assertEquals(1, service.summary(memberId).inProgressCount)
+    }
+
+    @Test
     fun `한 번 더 정리한 것이 또 실패하면 정리 실패이고 다시 만들지 않는다`() {
         val itemId = saveOne()
         failAnalyze(itemId)

@@ -109,6 +109,7 @@ data class ItemSummaryResponse(
     val categories: List<ItemCategorySummaryResponse>,
     @Schema(
         description = "정리 중인 저장물 수. 카드의 processStatus 가 PENDING · PROCESSING 이거나 classifying · retrying 이 참인 것이다. " +
+            "자동으로 한 번 더 정리하기를 기다리는 것은 processStatus 가 PENDING 이어도 세지 않고, 정리를 시작하면 센다. " +
             "여러 개에 해당해도 한 번만 세고, includeUnfinished 와 상관없이 같다",
     )
     val inProgressCount: Long,

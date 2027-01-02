@@ -96,7 +96,9 @@ data class ItemCollectionSummary(
     val unconfirmedThumbnailImageId: UUID? = null,
     /** 위 저장물의 썸네일이 복사해 둔 파일이면 그 파일. 서비스가 [unconfirmedThumbnailUrl] 을 채운다. */
     val unconfirmedThumbnailKey: ImageKey? = null,
-    /** 정리 중인 저장물 수. 저장소는 정리 전 · 정리 중만 세고, 서비스가 분류 중 · 다시 정리 중을 더한다. */
+    /**
+     * 정리 중인 저장물 수. 저장소는 정리 전 · 정리 중만 세고, 서비스가 분류 중 · 다시 정리 중을 더하고 자동으로 한 번 더 정리하기를 기다리는 것을 뺀다.
+     */
     val inProgressCount: Long = 0,
     /** 카테고리마다 하나, [Category] 순서. 0개인 것도 있다. 저장소는 비워 주고 서비스가 [ItemCategoryCount] 로 채운다. */
     val categories: List<ItemCategorySummary> = emptyList(),
@@ -123,6 +125,8 @@ data class ItemCollectionProgress(
     val retrying: Set<Long>,
     /** 자동 분류가 오류로 끝나(5분을 넘긴 것 포함) 기타로 보이지만 아직 그렇게 저장하지 않은 저장물. */
     val fallenToEtc: Set<Long>,
+    /** 자동으로 한 번 더 정리하기를 기다리는 정리 전 저장물. 정리를 시작하면 빠진다. */
+    val waitingAutoRetry: Set<Long>,
 ) {
     /** 분류 중이거나 다시 정리 중인 저장물 수. 둘 다여도 한 번만 센다. */
     val count: Int get() = (classifying + retrying).size

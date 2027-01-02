@@ -107,6 +107,7 @@ interface SavedItemRepository {
     /**
      * 현황 카드(S-1). 개수 셋, 최근 목록, 미확인 저장 시각과 썸네일, 정리 중인 개수를 한 시점(같은 스냅샷)에서 읽는다.
      * 정리 중인 개수는 [includeUnfinished] 와 상관없이 정리 전 · 정리 중([SavedItem.BEING_PROCESSED])을 센다.
+     * 자동으로 한 번 더 정리하기를 기다리는 것도 세어 주고, 서비스가 뺀다.
      */
     fun findCollectionSummary(
         memberId: Long,

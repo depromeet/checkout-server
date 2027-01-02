@@ -394,7 +394,7 @@ class ItemService(
                 ?.let { imageUrls(listOf(it))[it] }
                 ?: summary.unconfirmedThumbnailKey?.let(imageStorage::viewUrl)
                 ?: summary.unconfirmedThumbnailUrl,
-            inProgressCount = summary.inProgressCount + progress.count,
+            inProgressCount = summary.inProgressCount + progress.count - progress.waitingAutoRetry.size,
             categories = categorySummaries(
                 memberId,
                 fallenToEtc = unsettled.keys.filter { it.id in progress.fallenToEtc },
@@ -485,6 +485,16 @@ class ItemService(
             retrying = jobRepository.findRetriesInProgress(retried, deadline, now, member),
             fallenToEtc = unsettled.keys
                 .filter { it.category != Category.ETC && reclassify[it.id]?.result == LastReclassifyResult.ERROR }
+                .mapNotNull { it.id }
+                .toSet(),
+            waitingAutoRetry = unsettled
+                .filter { (item, jobs) ->
+                    item.processStatus in SavedItem.BEING_PROCESSED &&
+                        jobs.any {
+                            it.jobType == JobType.ANALYZE && it.reason == JobReason.AUTO_RETRY && it.countedFrom == null
+                        }
+                }
+                .keys
                 .mapNotNull { it.id }
                 .toSet(),
         )
