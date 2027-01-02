@@ -26,6 +26,7 @@ import com.depromeet.checkout.core.item.SavedItemInsertResult
 import com.depromeet.checkout.core.item.SavedItemKeyword
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.link.CollectLevel
+import jakarta.persistence.EntityManager
 import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Isolation
@@ -42,6 +43,7 @@ class JpaSavedItemRepository(
     private val importJpaRepository: SavedItemImportJpaRepository,
     private val attentionJpaRepository: SavedItemAttentionJpaRepository,
     private val imageJpaRepository: ItemImageJpaRepository,
+    private val entityManager: EntityManager,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
     @Transactional
@@ -78,7 +80,9 @@ class JpaSavedItemRepository(
 
     override fun findById(id: Long): SavedItem? = savedItemJpaRepository.findById(id).orElse(null)?.toDomain()
 
-    override fun findByIdLocked(id: Long): SavedItem? = savedItemJpaRepository.lockById(id)?.toDomain()
+    /** 이 트랜잭션에서 이미 읽은 엔티티면 잠금 조회도 그때 값을 그대로 주므로, 잠근 뒤 DB 에서 새로 읽는다. */
+    override fun findByIdLocked(id: Long): SavedItem? =
+        savedItemJpaRepository.lockById(id)?.also(entityManager::refresh)?.toDomain()
 
     override fun findByIds(ids: Collection<Long>): List<SavedItem> {
         if (ids.isEmpty()) return emptyList()

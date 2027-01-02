@@ -165,7 +165,7 @@ data class SavedItem(
     /**
      * 확인이 필요한 정보(S-13)의 어느 묶음에 드는지. 들지 않으면 null 이다(PRD 4-1 '정리가 끝나지 않은 저장물'). 목록, 묶음마다의 개수,
      * 배너 개수(S-1 · S-12 `attentionCount`)가 모두 이 기준을 쓴다. 지웠는지 · 누구 것인지는 보지 않는다.
-     * 메모가 있거나 카테고리를 직접 골랐으면 들지 않는다. AI 가 고른 기타에 기타를 고르면 출처가 AI 그대로라 계속 든다. 다시 정리하는 동안에도 정리 실패라 그대로 든다.
+     * 메모가 있거나 카테고리를 직접 골랐으면 들지 않는다. AI 가 고른 기타에 기타를 골라도 직접 고른 것이다. 다시 정리하는 동안에도 정리 실패라 그대로 든다.
      */
     fun attentionGroup(): AttentionGroup? = when {
         memo != null || categorySource == CategorySource.USER -> null

@@ -211,7 +211,7 @@ class ItemWriteService(
      *
      * 분류할지는 [decideMemoClassify] 가 정한다. 진행 중인 메모 자동 분류가 있으면 끝내고([endActiveMemoClassify]) 새 메모로
      * 다시 분류해, 합쳐서 한 번이다. 새로 시작하지 않으면(하루 한도 · 이미 한 번 씀) 진행 중인 분류를 끊지 않는다. 워커가 새 메모를 읽어 고르므로
-     * 시작했다고 답한다.
+     * 시작했다고 답한다. 메모를 바꾸기 전에 그 분류가 옛 메모로 끝났으면 다시 정해 답한다.
      *
      * 회원 행을 잠가 같은 회원의 메모 쓰기를 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다. 그다음 작업 행 → 저장물 행 순서로 바꾼다.
      * 같은 순서로 잠그는 작업 완료 트랜잭션(JobCompletionService → 결과 저장)과 교착되지 않게 한다.
@@ -230,10 +230,16 @@ class ItemWriteService(
             decision = decideMemoClassify(before, memo, member, now)
         }
         // 메모 시각은 바꾸기 직전에 다시 읽는다. 앞에서 기다리는 사이 워커가 옛 메모로 끝낸 분류보다 이르면, 다시 저장할 때 이미 분류한 메모로 본다.
-        val embedJobId = if (before.memo == memo) null else updateMemo(itemId, memo, clock.instant())
-        // 그사이 카테고리를 직접 골랐을 수 있어 다시 읽는다. 갱신이 영속성 컨텍스트를 비워 다시 읽으면 DB 값이다.
+        val memoChanged = before.memo != memo
+        val embedJobId = if (memoChanged) updateMemo(itemId, memo, clock.instant()) else null
+        // 새 메모를 맡기려던 분류가 메모를 바꾸기 전에 옛 메모로 끝났을 수 있어 다시 정한다. 메모를 바꾼 뒤에 끝내려는 분류는 version 이
+        // 어긋나 새 메모로 다시 고른다.
+        if (memoChanged && decision == MemoClassifyDecision.KEEP_RUNNING) {
+            decision = decideMemoClassify(savedItemRepository.getMine(memberId, itemId), memo, member, now)
+        }
+        // 그사이 카테고리를 직접 골랐거나 지웠을 수 있어, 잠그고 DB 에서 새로 읽는다.
         val starts = decision == MemoClassifyDecision.START &&
-            savedItemRepository.findById(itemId)?.startsMemoClassify(memo) == true
+            savedItemRepository.findByIdLocked(itemId)?.let { it.isAlive() && it.startsMemoClassify(memo) } == true
         val classifyJobId = if (starts) createAnalyzeJob(itemId, JobReason.MEMO_WRITTEN, now) else null
         val classification = when {
             decision == MemoClassifyDecision.LIMIT_REACHED -> MemoClassification.LIMIT_REACHED
