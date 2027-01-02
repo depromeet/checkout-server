@@ -25,10 +25,11 @@ class LlmServiceTest {
         embeddingClient,
         repository,
         MemberAccountService(members),
-        LlmUsageSettings(memberDailyTokenLimit = 1_000, globalDailyTokenLimit = 5_000),
+        llmUsageSettings(memberDailyTokenLimit = 1_000, globalDailyTokenLimit = 5_000),
         clock,
     )
     private val request = LlmRequest(systemInstruction = "지시문", prompt = "프롬프트")
+    private val embedding = EmbeddingRequest(EmbeddingTask.QUERY, "질문")
 
     @Test
     fun `호출하고 응답을 돌려준다`() {
@@ -75,6 +76,15 @@ class LlmServiceTest {
         assertEquals(LlmError.LLM_LIMIT_EXCEEDED, e.errorCode)
         assertTrue(client.requests.isEmpty())
         assertEquals(1, repository.all().size)
+    }
+
+    @Test
+    fun `저장물이 상한에 걸려도 채팅의 질문 벡터와 답변은 부른다`() {
+        repository.save(LlmUsage(null, 1, LlmPurpose.EMBED, "model-a", 5_000, 0, 7, null, NOW))
+
+        assertFailsWith<AppException> { service.embed(memberId = 1, request = embedding, processingJobId = 7) }
+        service.embed(memberId = 1, request = embedding, chatMessageId = 9)
+        service.generate(memberId = 1, purpose = LlmPurpose.CHAT, request = request, chatMessageId = 9)
     }
 
     @Test

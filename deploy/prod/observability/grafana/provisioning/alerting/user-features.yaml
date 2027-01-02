@@ -114,7 +114,7 @@ groups:
     labels:
       severity: critical
     annotations:
-      summary: 오늘 전체 LLM 토큰 상한에 걸려 모든 사용자의 새 정리·채팅이 한국 시간 자정까지 막힌다.
+      summary: 오늘 전체 LLM 토큰 상한에 걸려 모든 사용자의 새 정리나 채팅이 한국 시간 자정까지 막힌다. 어느 쪽인지는 로그의 kind(ITEM 정리, CHAT 채팅)로 본다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
   - uid: withdrawn-member-overdue
     title: 탈퇴 회원 삭제가 밀림

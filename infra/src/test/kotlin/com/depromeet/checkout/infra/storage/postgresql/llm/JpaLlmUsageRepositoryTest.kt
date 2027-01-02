@@ -2,6 +2,7 @@ package com.depromeet.checkout.infra.storage.postgresql.llm
 
 import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmUsage
+import com.depromeet.checkout.core.llm.LlmUsageKind
 import com.depromeet.checkout.core.llm.LlmUsageRepository
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
@@ -30,7 +31,7 @@ class JpaLlmUsageRepositoryTest : StorageTest() {
         save(memberId = 1, input = 1_000, output = 200, at = since)
         save(memberId = 1, input = 300, output = 0, at = NOW)
 
-        assertEquals(1_500, llmUsageRepository.sumTokensByMembersSince(setOf(1), since))
+        assertEquals(1_500, llmUsageRepository.sumTokensByMembersSince(setOf(1), since, LlmUsageKind.ITEM))
     }
 
     @Test
@@ -39,7 +40,7 @@ class JpaLlmUsageRepositoryTest : StorageTest() {
         save(memberId = 1, input = 5_000, output = 0, at = since.minusSeconds(1))
         save(memberId = 2, input = 7_000, output = 0, at = NOW)
 
-        assertEquals(100, llmUsageRepository.sumTokensByMembersSince(setOf(1), since))
+        assertEquals(100, llmUsageRepository.sumTokensByMembersSince(setOf(1), since, LlmUsageKind.ITEM))
     }
 
     @Test
@@ -48,12 +49,12 @@ class JpaLlmUsageRepositoryTest : StorageTest() {
         save(memberId = 3, input = 200, output = 10, at = NOW)
         save(memberId = 2, input = 7_000, output = 0, at = NOW)
 
-        assertEquals(310, llmUsageRepository.sumTokensByMembersSince(setOf(1, 3), since))
+        assertEquals(310, llmUsageRepository.sumTokensByMembersSince(setOf(1, 3), since, LlmUsageKind.ITEM))
     }
 
     @Test
     fun `사용량이 없으면 사용자별 합은 0 이다`() {
-        assertEquals(0, llmUsageRepository.sumTokensByMembersSince(setOf(1), since))
+        assertEquals(0, llmUsageRepository.sumTokensByMembersSince(setOf(1), since, LlmUsageKind.ITEM))
     }
 
     @Test
@@ -62,12 +63,12 @@ class JpaLlmUsageRepositoryTest : StorageTest() {
         save(memberId = 2, input = 200, output = 20, at = since)
         save(memberId = 3, input = 9_000, output = 0, at = since.minusSeconds(1))
 
-        assertEquals(330, llmUsageRepository.sumTokensSince(since))
+        assertEquals(330, llmUsageRepository.sumTokensSince(since, LlmUsageKind.ITEM))
     }
 
     @Test
     fun `사용량이 없으면 전체 합은 0 이다`() {
-        assertEquals(0, llmUsageRepository.sumTokensSince(since))
+        assertEquals(0, llmUsageRepository.sumTokensSince(since, LlmUsageKind.ITEM))
     }
 
     @Test
@@ -75,10 +76,23 @@ class JpaLlmUsageRepositoryTest : StorageTest() {
         save(memberId = 1, input = Int.MAX_VALUE, output = 0, at = NOW)
         save(memberId = 1, input = Int.MAX_VALUE, output = 0, at = NOW)
 
-        assertEquals(2L * Int.MAX_VALUE, llmUsageRepository.sumTokensSince(since))
+        assertEquals(2L * Int.MAX_VALUE, llmUsageRepository.sumTokensSince(since, LlmUsageKind.ITEM))
     }
 
-    private fun save(memberId: Long, input: Int, output: Int, at: Instant) {
-        llmUsageRepository.save(LlmUsage(null, memberId, LlmPurpose.ANALYZE, "model-a", input, output, null, null, at))
+    @Test
+    fun `저장물과 채팅이 쓴 토큰을 따로 더한다`() {
+        save(memberId = 1, input = 100, output = 10, at = NOW)
+        save(memberId = 1, input = 2_000, output = 20, at = NOW, chatMessageId = 9)
+
+        assertEquals(110, llmUsageRepository.sumTokensByMembersSince(setOf(1), since, LlmUsageKind.ITEM))
+        assertEquals(2_020, llmUsageRepository.sumTokensByMembersSince(setOf(1), since, LlmUsageKind.CHAT))
+        assertEquals(110, llmUsageRepository.sumTokensSince(since, LlmUsageKind.ITEM))
+        assertEquals(2_020, llmUsageRepository.sumTokensSince(since, LlmUsageKind.CHAT))
+    }
+
+    private fun save(memberId: Long, input: Int, output: Int, at: Instant, chatMessageId: Long? = null) {
+        llmUsageRepository.save(
+            LlmUsage(null, memberId, LlmPurpose.ANALYZE, "model-a", input, output, null, chatMessageId, at),
+        )
     }
 }

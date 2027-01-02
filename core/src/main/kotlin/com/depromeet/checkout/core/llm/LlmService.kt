@@ -36,7 +36,7 @@ class LlmService(
         processingJobId: Long? = null,
         chatMessageId: Long? = null,
     ): LlmResponse {
-        usageGuard.check(memberId)
+        usageGuard.check(memberId, LlmUsageKind.of(chatMessageId))
         val response = llmClient.generate(request)
         usageRepository.save(
             LlmUsage(
@@ -69,7 +69,7 @@ class LlmService(
         processingJobId: Long? = null,
         chatMessageId: Long? = null,
     ): EmbeddingResponse {
-        usageGuard.check(memberId)
+        usageGuard.check(memberId, LlmUsageKind.of(chatMessageId))
         val response = embeddingClient.embed(request)
         usageRepository.save(
             LlmUsage(

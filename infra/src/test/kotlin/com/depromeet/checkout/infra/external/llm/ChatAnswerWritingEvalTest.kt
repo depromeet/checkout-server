@@ -12,7 +12,7 @@ import com.depromeet.checkout.core.llm.LlmClient
 import com.depromeet.checkout.core.llm.LlmRequest
 import com.depromeet.checkout.core.llm.LlmResponse
 import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.llm.llmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberAccountService
 import com.depromeet.checkout.infra.external.llm.claude.ClaudeLlmClient
@@ -53,7 +53,7 @@ class ChatAnswerWritingEvalTest {
             FakeEmbeddingClient(),
             FakeLlmUsageRepository(),
             MemberAccountService(FakeMemberRepository()),
-            LlmUsageSettings(memberDailyTokenLimit = 10_000_000, globalDailyTokenLimit = 10_000_000),
+            llmUsageSettings(memberDailyTokenLimit = 10_000_000, globalDailyTokenLimit = 10_000_000),
             FixedClock(NOW),
         )
         val answerer = LlmChatAnswerer(llmService, CHAT_TIMEOUT)
