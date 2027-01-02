@@ -14,8 +14,10 @@ x-logging: &logging
 # 메모리 상한(MB). 4GB 서버에서 쓸 수 있는 메모리 3,832 를 상한 합으로 나눈다(docs/deployment.md 7절 "운영 서버").
 # memswap_limit 을 mem_limit 과 같게 둬 컨테이너가 swap 을 쓰지 못하게 한다. 상한을 넘으면 그 컨테이너만 OOM 으로 죽고 다시 뜬다.
 # 두지 않으면 Docker 가 상한만큼 swap 을 더 허용해(서버 swap 2GB), 넘쳐도 죽지 않고 서버 전체가 느려진다.
-# 호스트 572 + app 896 + worker 512 + postgres 512 + caddy 128 + 관측 도구 1,024(alloy 224, loki 192, prometheus 192, tempo 192, grafana 224)
-# + oauth2-proxy 64 + 여유 124 = 3,832.
+# worker 만 swap 256 을 허용한다(memswap_limit = mem_limit + 256). 뒤에서 도는 작업이라 느려지는 편이 OOM 으로 작업이 끊기는 것보다 낫다.
+# swap 은 디스크라 아래 합에 넣지 않는다. 쓰기 시작하면 경보(worker-swap-used)가 울린다.
+# 호스트 512 + app 896 + worker 768 + postgres 384 + caddy 128 + 관측 도구 1,024(alloy 224, loki 192, prometheus 192, tempo 192, grafana 224)
+# + oauth2-proxy 64 + 여유 56 = 3,832.
 #
 # app 과 worker 는 같은 이미지를 역할 플래그(WORKER_ENABLED, SCHEDULER_ENABLED)만 달리해 띄운다(docs/architecture.md 4장).
 # 이미지 태그는 둘이 같아야 하므로 deploy.sh 가 함께 바꾼다. 하나만 다시 만들지 않는다.
@@ -46,16 +48,18 @@ services:
     env_file: .env
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:?.env 에 DB_NAME 이 없습니다}
-      # 컨테이너 메모리 상한(512MB)의 55%, 약 280MB 를 힙 상한으로 둔다.
-      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=55
+      # 컨테이너 메모리 상한(768MB)의 50%, 약 384MB 를 힙 상한으로 둔다. 힙 밖(약 370MB)과 더해도 768 안에 들어,
+      # swap 은 힙 밖이 늘 때만 쓰인다. 55% 면 힙이 상한까지 늘기만 해도 swap 을 써 경보(worker-swap-used)가 평소에도 울린다.
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=50
       WORKER_ENABLED: "true"
       SCHEDULER_ENABLED: "true"
       # 트레이스의 서비스 이름. app(checkout-server)과 갈라 본다.
       SPRING_APPLICATION_NAME: checkout-worker
       # 동시 처리(WORKER_CONCURRENCY 기본 4) + 예약 작업. app 풀(기본 10)과 더해 postgres max_connections=30 안에 둔다.
       SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "6"
-    mem_limit: 512m
-    memswap_limit: 512m
+    # 512 에서 운영 실측이 상한에 닿아 OOM 으로 거듭 죽었다. 켜 둔 채 작업이 없어도 약 500MB 를 쓰고(힙 밖 메타스페이스 · 코드 캐시 · 스레드 · 네이티브 약 370MB) 천천히 늘어난다.
+    mem_limit: 768m
+    memswap_limit: 1024m
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,8 +76,8 @@ services:
     # app 풀(Hikari 기본 10) + worker 풀 6 + 백업·수동 접속 여유.
     command: ["postgres", "-c", "max_connections=30"]
     # 운영 실측 최대 77MB(백업 중 포함, DB 9.5MB).
-    mem_limit: 512m
-    memswap_limit: 512m
+    mem_limit: 384m
+    memswap_limit: 384m
     # 서버 안(127.0.0.1)에서만 연다. 바깥에서는 SSM 포트 포워딩으로만 닿는다(docs/deployment.md 7절 "DB 조회").
     ports:
       - "127.0.0.1:5432:5432"

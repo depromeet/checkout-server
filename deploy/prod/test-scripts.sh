@@ -576,11 +576,14 @@ done
 cp "$work/svc-prod-app" "$work/svc-app"
 cp "$work/svc-prod-worker" "$work/svc-worker"
 lacks "$here/Caddyfile" "worker:" "Caddyfile: worker 로는 넘기지 않음"
-for svc in app worker; do
-  mem=$(sed -nE 's/^    mem_limit: ([0-9]+m)$/\1/p' "$work/svc-$svc")
-  [[ -n $mem ]] || fail "compose: $svc 메모리 상한을 둠"
-  has_line "$work/svc-$svc" "memswap_limit: ${mem:-없음}" "compose: $svc 는 swap 을 쓰지 않음(memswap_limit = mem_limit)"
-done
+mem=$(sed -nE 's/^    mem_limit: ([0-9]+m)$/\1/p' "$work/svc-app")
+[[ -n $mem ]] || fail "compose: app 메모리 상한을 둠"
+has_line "$work/svc-app" "memswap_limit: ${mem:-없음}" "compose: app 은 swap 을 쓰지 않음(memswap_limit = mem_limit)"
+# worker 만 swap 256 을 허용한다. 뒤에서 도는 작업이라 느려지는 편이 OOM 으로 작업이 끊기는 것보다 낫고, 쓰기 시작하면 경보가 울린다.
+worker_mem=$(sed -nE 's/^    mem_limit: ([0-9]+)m$/\1/p' "$work/svc-worker")
+[[ -n $worker_mem ]] || fail "compose: worker 메모리 상한을 둠"
+has_line "$work/svc-worker" "memswap_limit: $(( ${worker_mem:-0} + 256 ))m" "compose: worker 는 swap 256 까지만 씀(memswap_limit = mem_limit + 256)"
+contains "$here/observability/grafana/provisioning/alerting/rules.yaml" "uid: worker-swap-used" "grafana: worker 가 swap 을 쓰면 경보"
 # 작업 실패 · 예약 작업 로그는 worker 에서, 발행 · API 로그는 app 에서 나온다. app 만 보는 질의가 남으면 경보가 오류 없이 조용해진다.
 contains "$here/observability/alloy/config.alloy" 'selector = "{container=~\"checkout-(app|worker)-1\"}"' "alloy: worker 로그도 수준(level) 라벨을 꺼냄"
 contains "$here/observability/alloy/config.alloy" 'address = "http://worker:8080/actuator/health"' "alloy: worker 상태를 서버 안에서 봄"

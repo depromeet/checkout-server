@@ -142,7 +142,41 @@ groups:
     labels:
       severity: warning
     annotations:
-      summary: 서버가 swap 을 256MB 넘게 쓴다. 컨테이너는 swap 을 못 쓰게 막았으므로 호스트(OS·Docker·스크립트) 쪽 메모리를 본다.
+      summary: 서버가 swap 을 256MB 넘게 쓴다. worker 가 아닌 컨테이너는 swap 을 못 쓰므로, 워커 swap 사용 경보가 함께 울리지 않았으면 호스트(OS·Docker·스크립트) 쪽 메모리를 본다.
+      runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
+  - uid: worker-swap-used
+    title: 워커 swap 사용
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: max(container_memory_swap{name="checkout-worker-1"}) / 1024 / 1024
+        instant: true
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    noDataState: OK
+    execErrState: Error
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: worker 가 메모리 상한(768MB)을 다 쓰고 swap 을 쓴다(최대 256MB). 작업이 느려지고, swap 까지 차면 OOM 으로 죽는다. 대시보드에서 worker 메모리가 계속 오르는지 보고 상한이나 힙을 다시 정한다.
       runbook_url: https://github.com/depromeet/checkout-server/blob/main/docs/deployment.md#운영-서버-관측
   - uid: oom-kill
     title: 메모리 부족으로 프로세스가 죽음
