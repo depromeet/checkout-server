@@ -230,8 +230,7 @@ class AnalyzeJobHandler(
         val request = AnalysisRequest(
             memberId = item.memberId,
             processingJobId = job.id!!,
-            // 게시물이면 받을 때처럼 아이디와 `?` 뒤 값을 뺀다.
-            url = item.originalUrl?.let { LinkSites.instagramPostUrl(it) ?: it },
+            url = item.originalUrl?.let(::urlForAi),
             title = null,
             author = null,
             description = null,
@@ -314,6 +313,9 @@ class AnalyzeJobHandler(
         miss = FetchMiss.BLOCKED,
     )
 
+    /** 외부 AI 로 보낼 주소. 인스타그램 게시물이면 받을 때처럼 아이디와 `?` 뒤 값을 뺀다. */
+    private fun urlForAi(url: String): String = LinkSites.instagramPostUrl(url) ?: url
+
     /**
      * 수집한 텍스트가 없으면(이미지면 [fetched] 가 null) 메모로만 분석하고 요약은 비운다. 메모도 없으면 LLM 을 부르지 않고 null 이다.
      * 그러면 카테고리를 정할 재료가 없어, 카테고리가 없던 저장물은 AI 가 고른 기타가 된다(PRD PROCESS-02).
@@ -326,7 +328,7 @@ class AnalyzeJobHandler(
         val request = AnalysisRequest(
             memberId = item.memberId,
             processingJobId = job.id!!,
-            url = fetched?.finalUrl,
+            url = fetched?.finalUrl?.let(::urlForAi),
             title = text?.title,
             author = text?.author,
             description = text?.description,
