@@ -48,7 +48,7 @@ class ItemProcessingDeadlineTest {
     private val queue = FakeJobQueue()
     private val service = itemService(items, members, jobs, queue, clock = clock)
     private val memberId = members.save(agreedMember()).id!!
-    private val deadline = ProcessingDeadline(LIMIT)
+    private val deadline = ProcessingDeadline(LIMIT, START_LIMIT)
     private val embedHandler = EmbedJobHandler(
         items,
         jobs,
@@ -77,7 +77,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `처음 정리를 요청하고 5분이 지나도 정리 중이면 남은 작업을 끝내고 정리 실패가 된다`() {
         val itemId = item(ProcessStatus.PROCESSING)
-        val analyze = job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        val analyze = started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         clock.advance(LIMIT)
 
         val ended = service.failOverdueProcessing()
@@ -97,7 +97,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `메모가 있고 카테고리가 없는 저장물이 마감으로 정리 실패가 되면 메모 자동 분류와 메모 벡터 작업을 만들어 발행한다`() {
         val itemId = item(ProcessStatus.PROCESSING, memo = "나트랑 숙소")
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         clock.advance(LIMIT)
 
         service.failOverdueProcessing()
@@ -114,7 +114,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `AI 가 고른 기타인 정리 실패 저장물의 다시 정리가 마감으로 끝나도 메모 자동 분류를 시작한다`() {
         val itemId = failedWithCategory(ItemFailReason.TEMPORARY, Category.ETC, memo = "나트랑 숙소")
-        service.retry(memberId, itemId)
+        retryStarted(itemId)
         clock.advance(LIMIT)
 
         service.failOverdueProcessing()
@@ -126,7 +126,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `메모가 있어도 기타가 아닌 카테고리가 있으면 다시 정리가 마감으로 끝날 때 메모 자동 분류를 만들지 않는다`() {
         val itemId = failedWithCategory(ItemFailReason.TEMPORARY, Category.PLACE, memo = "나트랑 숙소")
-        service.retry(memberId, itemId)
+        retryStarted(itemId)
         clock.advance(LIMIT)
 
         service.failOverdueProcessing()
@@ -151,10 +151,41 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
-    fun `차례를 기다리던 정리 전 저장물도 5분이 지나면 정리 실패가 된다`() {
+    fun `차례를 기다린 시간은 5분에 넣지 않는다`() {
+        val itemId = item(ProcessStatus.PENDING)
+        val analyze = job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        clock.advance(Duration.ofMinutes(59))
+        assertEquals(0, service.failOverdueProcessing())
+        jobs.start(analyze.id!!, clock.instant(), clock.instant())
+        items.startProcessing(itemId, clock.instant())
+
+        clock.advance(LIMIT.minusSeconds(1))
+        assertEquals(0, service.failOverdueProcessing())
+        clock.advance(Duration.ofSeconds(1))
+        assertEquals(1, service.failOverdueProcessing())
+
+        assertFailedTemporary(itemId)
+    }
+
+    @Test
+    fun `다시 시도해도 5분은 처음 시작한 때부터 센다`() {
+        val itemId = item(ProcessStatus.PROCESSING)
+        val analyze = started(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        clock.advance(Duration.ofMinutes(4))
+        jobs.requeue(analyze.id!!, 1, "LLM_UNAVAILABLE", null, clock.instant())
+        jobs.start(analyze.id, clock.instant(), clock.instant())
+        clock.advance(Duration.ofMinutes(1))
+
+        service.failOverdueProcessing()
+
+        assertFailedTemporary(itemId)
+    }
+
+    @Test
+    fun `차례를 기다리던 정리 전 저장물은 1시간이 지나도 시작하지 못하면 정리 실패가 된다`() {
         val itemId = item(ProcessStatus.PENDING)
         job(itemId, JobType.ANALYZE, JobReason.INITIAL)
-        clock.advance(LIMIT)
+        clock.advance(START_LIMIT)
 
         service.failOverdueProcessing()
 
@@ -166,7 +197,7 @@ class ItemProcessingDeadlineTest {
         val itemId = item(ProcessStatus.PROCESSING)
         done(job(itemId, JobType.ANALYZE, JobReason.INITIAL))
         clock.advance(Duration.ofMinutes(4))
-        val embed = job(itemId, JobType.EMBED, JobReason.INITIAL)
+        val embed = followUpEmbed(itemId)
         clock.advance(Duration.ofMinutes(1))
 
         service.failOverdueProcessing()
@@ -189,7 +220,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `5분이 지나지 않은 저장물은 그대로다`() {
         val itemId = item(ProcessStatus.PROCESSING)
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         clock.advance(LIMIT.minusSeconds(1))
 
         val ended = service.failOverdueProcessing()
@@ -214,7 +245,7 @@ class ItemProcessingDeadlineTest {
     fun `동의를 철회한 회원의 정리 중 저장물은 워커가 멈추기 전이라도 실패시키지 않는다`() {
         val withdrawn = members.save(aiTransferWithdrawnMember()).id!!
         val itemId = item(ProcessStatus.PROCESSING, withdrawn)
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         clock.advance(Duration.ofHours(1))
 
         service.failOverdueProcessing()
@@ -225,7 +256,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `마감으로 정리 실패가 된 저장물의 다시 정리는 바로 받고 기타로 컬렉션에 남긴다`() {
         val itemId = item(ProcessStatus.PROCESSING)
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         clock.advance(LIMIT)
         service.failOverdueProcessing()
 
@@ -239,7 +270,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `메모 벡터 작업은 끝내지 않는다`() {
         val itemId = item(ProcessStatus.PROCESSING)
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         val memo = job(itemId, JobType.EMBED, JobReason.MEMO_CHANGED)
         clock.advance(LIMIT)
 
@@ -252,7 +283,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `재분류 벡터 작업은 끝내지 않는다`() {
         val itemId = item(ProcessStatus.PROCESSING)
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         val reclassified = job(itemId, JobType.EMBED, JobReason.CATEGORY_CHANGED)
         clock.advance(LIMIT)
 
@@ -263,10 +294,10 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
-    fun `다시 정리로 차례를 기다리던 정리 전 저장물도 5분이 지나면 정리 실패가 된다`() {
+    fun `다시 정리로 차례를 기다리던 정리 전 저장물도 1시간이 지나면 정리 실패가 된다`() {
         val itemId = item(ProcessStatus.PENDING)
         val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)
-        clock.advance(LIMIT)
+        clock.advance(START_LIMIT)
 
         service.failOverdueProcessing()
 
@@ -275,17 +306,22 @@ class ItemProcessingDeadlineTest {
     }
 
     @Test
-    fun `다음 릴리스가 만든 자동으로 한 번 더 하는 정리는 정리할 때로 둔 시각부터 5분을 센다`() {
+    fun `자동으로 한 번 더 하는 정리는 기다린 시간을 세지 않고 시작한 때부터 5분을 센다`() {
         val itemId = item(ProcessStatus.PENDING)
         fail(job(itemId, JobType.ANALYZE, JobReason.INITIAL))
         val at = clock.instant().plus(Duration.ofMinutes(30))
         val auto = jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.AUTO_RETRY, at))!!
 
-        clock.advance(Duration.ofMinutes(30))
+        clock.advance(Duration.ofMinutes(40))
         service.failOverdueProcessing()
         assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
 
-        clock.advance(LIMIT)
+        jobs.start(auto.id!!, clock.instant(), clock.instant())
+        clock.advance(LIMIT.minusSeconds(1))
+        service.failOverdueProcessing()
+        assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+
+        clock.advance(Duration.ofSeconds(1))
         service.failOverdueProcessing()
         assertFailedTemporary(itemId)
         assertEquals(JobStatus.FAILED, jobs.findById(auto.id!!)!!.status)
@@ -295,7 +331,7 @@ class ItemProcessingDeadlineTest {
     fun `카테고리가 있는 정리 실패 저장물의 다시 정리도 5분이 지나면 남은 작업을 끝내고 일시적 오류로 둔다`() {
         val itemId = failedWithCategory(ItemFailReason.DAILY_LIMIT)
         clock.advance(Duration.ofDays(1))
-        service.retry(memberId, itemId)
+        retryStarted(itemId)
         clock.advance(LIMIT)
 
         service.failOverdueProcessing()
@@ -357,7 +393,7 @@ class ItemProcessingDeadlineTest {
         ).id!!
         done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
         clock.advance(LIMIT)
-        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        val retryEmbed = followUpEmbed(itemId)
 
         runEmbed(retryEmbed)
 
@@ -367,10 +403,10 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `다시 정리의 정리가 마감 직전에 끝나 벡터 작업이 늦게 생겨도 요청하고 5분이 지나면 일시적 오류가 된다`() {
         val itemId = failedWithCategory(ItemFailReason.DAILY_LIMIT)
-        val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)
+        val retry = started(itemId, JobType.ANALYZE, JobReason.RETRY)
         clock.advance(LIMIT.minusSeconds(10))
-        done(retry)
-        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        jobs.complete(retry.id!!, retry.attemptCount, clock.instant())
+        val retryEmbed = followUpEmbed(itemId)
         clock.advance(Duration.ofSeconds(10))
 
         val ended = service.failOverdueProcessing()
@@ -384,7 +420,7 @@ class ItemProcessingDeadlineTest {
     fun `다시 정리의 벡터를 만드는 동안 메모를 고쳐 메모 벡터 작업이 이어받아도 요청하고 5분이 지나면 일시적 오류가 된다`() {
         val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
         done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
-        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        val retryEmbed = followUpEmbed(itemId)
         val attempt = jobs.start(retryEmbed.id!!, clock.instant(), clock.instant())!!
         clock.advance(Duration.ofMinutes(2))
         job(itemId, JobType.EMBED, JobReason.MEMO_CHANGED)
@@ -402,7 +438,7 @@ class ItemProcessingDeadlineTest {
     fun `다시 정리의 벡터가 하루 한도로 실패한 뒤 메모를 고쳐도 예약 작업이 바로 실패 원인을 바꾸지 않는다`() {
         val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
         done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
-        fail(job(itemId, JobType.EMBED, JobReason.RETRY))
+        fail(followUpEmbed(itemId))
         clock.advance(Duration.ofMinutes(6))
         job(itemId, JobType.EMBED, JobReason.MEMO_CHANGED)
 
@@ -415,10 +451,10 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `예약 작업보다 먼저 끝난 다시 정리의 벡터 작업은 마감이 지났으면 일시적 오류로 끝낸다`() {
         val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
-        val retry = job(itemId, JobType.ANALYZE, JobReason.RETRY)
+        val retry = started(itemId, JobType.ANALYZE, JobReason.RETRY)
         clock.advance(LIMIT.minusSeconds(10))
-        done(retry)
-        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        jobs.complete(retry.id!!, retry.attemptCount, clock.instant())
+        val retryEmbed = followUpEmbed(itemId)
         clock.advance(Duration.ofSeconds(10))
 
         runEmbed(retryEmbed)
@@ -430,7 +466,7 @@ class ItemProcessingDeadlineTest {
     fun `마감이 지난 다시 정리의 벡터 작업이 하루 한도로 실패해도 일시적 오류로 끝낸다`() {
         val itemId = failedWithSummary(ItemFailReason.DAILY_LIMIT)
         done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
-        val retryEmbed = job(itemId, JobType.EMBED, JobReason.RETRY)
+        val retryEmbed = followUpEmbed(itemId)
         clock.advance(LIMIT)
 
         embedHandler.onFailed(retryEmbed, jobFailure(LlmError.LLM_LIMIT_EXCEEDED.name, retryable = false))
@@ -442,7 +478,7 @@ class ItemProcessingDeadlineTest {
     fun `다시 정리의 벡터가 실패한 뒤 마감이 지나 메모를 고쳐 만든 벡터 작업은 정리 완료로 되살린다`() {
         val itemId = failedWithSummary(ItemFailReason.TEMPORARY)
         done(job(itemId, JobType.ANALYZE, JobReason.RETRY))
-        fail(job(itemId, JobType.EMBED, JobReason.RETRY))
+        fail(followUpEmbed(itemId))
         clock.advance(Duration.ofMinutes(6))
         val memoEmbed = job(itemId, JobType.EMBED, JobReason.MEMO_CHANGED)
 
@@ -455,10 +491,9 @@ class ItemProcessingDeadlineTest {
     fun `실행 중이던 정리 작업은 마감으로 정리 실패가 된 저장물을 정리 중으로 되돌리지 않는다`() {
         val itemId = item(ProcessStatus.PENDING)
         val analyze = job(itemId, JobType.ANALYZE, JobReason.INITIAL)
-        clock.advance(LIMIT.minusSeconds(1))
         val attempt = jobs.start(analyze.id!!, clock.instant(), clock.instant())!!
         val running = jobs.findById(analyze.id)!!
-        clock.advance(Duration.ofSeconds(1))
+        clock.advance(LIMIT)
         service.failOverdueProcessing()
 
         analyzeHandler.onStart(running)
@@ -471,7 +506,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `정리 실패로 바꿀 것이 없으면 다시 세지 않는다`() {
         val itemId = item(ProcessStatus.PROCESSING)
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         clock.advance(LIMIT)
         service.failOverdueProcessing()
 
@@ -483,7 +518,7 @@ class ItemProcessingDeadlineTest {
     @Test
     fun `지운 저장물은 그대로다`() {
         val itemId = item(ProcessStatus.PROCESSING)
-        job(itemId, JobType.ANALYZE, JobReason.INITIAL)
+        started(itemId, JobType.ANALYZE, JobReason.INITIAL)
         items.delete(itemId, clock.instant())
         clock.advance(LIMIT)
 
@@ -526,6 +561,23 @@ class ItemProcessingDeadlineTest {
     private fun job(itemId: Long, type: JobType, reason: JobReason): ProcessingJob =
         jobs.create(ProcessingJob.create(itemId, type, reason, clock.instant()))!!
 
+    /** 워커가 실행을 잡은 작업. 이때부터 5분을 센다. */
+    private fun started(itemId: Long, type: JobType, reason: JobReason): ProcessingJob {
+        val job = job(itemId, type, reason)
+        jobs.start(job.id!!, clock.instant(), clock.instant())
+        return jobs.findById(job.id)!!
+    }
+
+    /** 정리가 끝나며 이어서 만든 벡터 작업. */
+    private fun followUpEmbed(itemId: Long): ProcessingJob =
+        jobs.create(jobs.findLatestAnalyze(itemId)!!.followUp(JobType.EMBED, clock.instant()))!!
+
+    /** 다시 정리를 받고 워커가 바로 실행을 잡는다. */
+    private fun retryStarted(itemId: Long) {
+        service.retry(memberId, itemId)
+        jobs.start(jobs.findLatestAnalyze(itemId)!!.id!!, clock.instant(), clock.instant())
+    }
+
     private fun done(job: ProcessingJob) {
         val attempt = jobs.start(job.id!!, clock.instant(), clock.instant())!!
         jobs.complete(job.id, attempt, clock.instant())
@@ -552,5 +604,6 @@ class ItemProcessingDeadlineTest {
     companion object {
         private val NOW = Instant.parse("2026-12-12T03:00:00Z")
         private val LIMIT = Duration.ofMinutes(5)
+        private val START_LIMIT = Duration.ofHours(1)
     }
 }

@@ -41,6 +41,7 @@ import java.util.UUID
 @Service
 class ItemService(
     private val savedItemRepository: SavedItemRepository,
+    private val batchRepository: ImportBatchRepository,
     private val writeService: ItemWriteService,
     private val jobService: ProcessingJobService,
     private val jobRepository: ProcessingJobRepository,
@@ -70,6 +71,40 @@ class ItemService(
             // 이미 저장한 링크면 기존 저장물이 재분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
             card = importCards(listOf(outcome.item)).single(),
             saveLimit = linkLimit(outcome.used, now),
+        )
+    }
+
+    /** I-7 링크를 한 번에 담는다([ItemWriteService.saveBatch]). 정리 작업은 차례가 되면 예약 작업이 발행한다. */
+    fun saveBatch(memberId: Long, request: ImportBatchRequest): ImportBatchSaveResult {
+        val outcome = writeService.saveBatch(memberId, request, clock)
+        return ImportBatchSaveResult(
+            batch = outcome.batch?.let { batchProgress(it, outcome.countedAt) },
+            created = outcome.created,
+            duplicateCount = outcome.duplicateCount,
+            limit = linkLimit(outcome.used, outcome.countedAt),
+        )
+    }
+
+    /** I-8 가장 최근에 한 번에 담은 것의 진행 상황. 담은 적이 없거나 결과를 확인했으면(I-9) null 이다. */
+    fun currentBatch(memberId: Long): ImportBatchProgress? = batchRepository.findLatest(memberId)?.takeIf {
+        it.confirmedAt == null
+    }?.let { batchProgress(it, clock.instant()) }
+
+    /** I-9 완료 배너에서 결과를 봤다. 그 뒤 I-8 이 주지 않는다. */
+    fun confirmBatch(memberId: Long, batchId: Long) = writeService.confirmBatch(memberId, batchId, clock.instant())
+
+    private fun batchProgress(batch: ImportBatch, now: Instant): ImportBatchProgress {
+        val batchId = batch.id!!
+        val unfinished = writeService.countUnfinished(batch, now)
+        return ImportBatchProgress(
+            batchId = batchId,
+            itemType = batch.itemType,
+            status = if (unfinished == 0) ImportBatchStatus.DONE else ImportBatchStatus.PROCESSING,
+            totalCount = batch.totalCount,
+            finishedCount = batch.totalCount - unfinished,
+            failedCount = savedItemRepository.countFailedInBatch(batch.memberId, batchId).toInt(),
+            attentionCount = savedItemRepository.countAttention(batch.memberId, batchId).total.toInt(),
+            createdAt = batch.createdAt,
         )
     }
 
@@ -267,7 +302,7 @@ class ItemService(
     /**
      * 저장물을 정리(ANALYZE) 작업에 넣고, 작업이 커밋된 뒤 발행한다. 만든 작업 ID 를 돌려준다.
      * 같은 저장물에 진행 중인 정리 작업이 있으면 만들지도 발행하지도 않고 null 이다.
-     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY)는 작업이 시작될 때 정리 중이 된다(`AnalyzeJobHandler`).
+     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY · AUTO_RETRY)는 작업이 시작될 때 정리 중이 된다(`AnalyzeJobHandler`).
      *
      * 검사(약관 동의, 한도, 저장물 상태)는 부르는 쪽이 먼저 한다. 발행이 있어 트랜잭션 밖에서 부른다.
      * 트랜잭션 안에서 부르면 커밋 전에 발행돼 워커가 작업을 찾지 못하고, 재발행 예약 작업이 보낼 때까지 늦어진다.
@@ -278,9 +313,15 @@ class ItemService(
     /**
      * 외부 AI 전송에 다시 동의한 회원의, 정리 전(PENDING)에 멈춘 저장물을 이어서 정리한다(PRD COMMON-03). 넣은 작업 수를 돌려준다.
      * 철회 동안 정리 작업은 저장물을 정리 전에 둔 채 끝나므로(`AnalyzeJobHandler`), 정리 전 저장물마다 처음 정리 작업을 다시 넣는다.
+     * 한 번에 담은 것은 담을 때처럼 묶어 보낸 순서로 차례를 기다리게 한다. 한꺼번에 발행하면 하나씩 담은 링크가 뒤로 밀린다.
      */
-    fun resumePendingItems(memberId: Long): Int =
-        savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
+    fun resumePendingItems(memberId: Long): Int {
+        val pending = savedItemRepository.findByIds(savedItemRepository.findPendingIds(memberId))
+        val (inBatch, singles) = pending.partition { it.importBatchId != null }
+        val order = compareBy<SavedItem> { it.createdAt }.thenByDescending { it.id }
+        return singles.count { enqueueAnalyze(it.id!!, JobReason.INITIAL) != null } +
+            writeService.resumeInGroups(inBatch.sortedWith(order).map { it.id!! }, clock.instant())
+    }
 
     /** 약관 동의로 외부 AI 로 보낼 수 있게 된 회원의 멈춘 정리를 이어 간다. */
     override fun onAiTransferAgreed(memberId: Long) {
@@ -313,6 +354,16 @@ class ItemService(
         )
     }
 
+    /** S-14 모두 다시 정리([ItemWriteService.retryAll]). 정리 작업은 차례가 되면 예약 작업이 발행한다. */
+    fun retryAll(memberId: Long): ItemRetryAllResult {
+        val outcome = writeService.retryAll(memberId, clock)
+        return ItemRetryAllResult(
+            acceptedCount = outcome.acceptedCount,
+            retryLimit =
+            ItemDailyLimit(outcome.used, limitSettings.retryDaily, KoreanDay.nextStart(outcome.countedAt)),
+        )
+    }
+
     private fun publish(jobId: Long, savedItemId: Long) {
         try {
             jobService.publish(jobId)
@@ -342,7 +393,7 @@ class ItemService(
                 ?.let { imageUrls(listOf(it))[it] }
                 ?: summary.unconfirmedThumbnailKey?.let(imageStorage::viewUrl)
                 ?: summary.unconfirmedThumbnailUrl,
-            inProgressCount = summary.inProgressCount + progress.count,
+            inProgressCount = summary.inProgressCount + progress.count - progress.waitingAutoRetry.size,
             categories = categorySummaries(
                 memberId,
                 fallenToEtc = unsettled.keys.filter { it.id in progress.fallenToEtc },
@@ -424,16 +475,25 @@ class ItemService(
             val latestAnalyze = jobs.filter { it.jobType == JobType.ANALYZE }.maxByOrNull { it.id!! }
             item.id!! to ReclassifyProgress.of(item, latestAnalyze, member, now)
         }
+        // 다시 정리는 끝날 때까지 진행 중인 작업이 있다. 정리 작업이 끝나는 트랜잭션에서 벡터 작업을 만든다.
+        val retried = unsettled.filter { (item, jobs) ->
+            item.keepsCollectionOnRetry() && jobs.any { it.status.isActive }
+        }
         return ItemCollectionProgress(
             classifying = reclassify.filterValues { it.inProgress }.keys,
-            // 다시 정리는 끝날 때까지 진행 중인 작업이 있다. 정리 작업이 끝나는 트랜잭션에서 벡터 작업을 만든다.
-            retrying = unsettled.filter { (item, jobs) ->
-                item.keepsCollectionOnRetry() &&
-                    jobs.any { it.status.isActive } &&
-                    jobRepository.isRetryInProgress(item, deadline, now) { member }
-            }.keys.mapNotNull { it.id }.toSet(),
+            retrying = jobRepository.findRetriesInProgress(retried, deadline, now, member),
             fallenToEtc = unsettled.keys
                 .filter { it.category != Category.ETC && reclassify[it.id]?.result == LastReclassifyResult.ERROR }
+                .mapNotNull { it.id }
+                .toSet(),
+            waitingAutoRetry = unsettled
+                .filter { (item, jobs) ->
+                    item.processStatus in SavedItem.BEING_PROCESSED &&
+                        jobs.any {
+                            it.jobType == JobType.ANALYZE && it.reason == JobReason.AUTO_RETRY && it.countedFrom == null
+                        }
+                }
+                .keys
                 .mapNotNull { it.id }
                 .toSet(),
         )
@@ -494,21 +554,28 @@ class ItemService(
     /**
      * S-13 확인이 필요한 정보. [group] 에 드는 저장물([SavedItem.attentionGroup])을 최근 저장순으로 준다. [cursor] 가 없으면 첫 페이지이고,
      * 첫 페이지에만 두 묶음의 개수를 준다. 실패한 이유와 다시 정리할 수 있는지는 상세([detail])와 같은 판정을 쓴다.
-     * 읽는 시점은 현황([summary])과 같다.
+     * 읽는 시점은 현황([summary])과 같다. [batchId] 가 있으면 그때 한 번에 담은(I-7) 것만 보고 센다.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    fun attention(memberId: Long, group: AttentionGroup, cursor: String?, size: Int): ItemAttentionPage {
+    fun attention(
+        memberId: Long,
+        group: AttentionGroup,
+        cursor: String?,
+        size: Int,
+        batchId: Long? = null,
+    ): ItemAttentionPage {
         if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
         val after = cursor?.let { ItemCursor.parse(it) }
+        batchId?.let { writeService.getMyBatch(memberId, it) }
         val now = clock.instant()
-        val found = savedItemRepository.findAttentionItems(memberId, group, after, size + 1)
+        val found = savedItemRepository.findAttentionItems(memberId, group, after, size + 1, batchId)
         val page = found.take(size)
         val items = page.associateBy { it.id }
         val failedToday = retryFailedToday(page, now)
         val limitReached = page.any { it.failReason() != null } &&
             retriedToday(memberId, now) >= limitSettings.retryDaily
         return ItemAttentionPage(
-            counts = if (after == null) savedItemRepository.countAttention(memberId) else null,
+            counts = if (after == null) savedItemRepository.countAttention(memberId, batchId) else null,
             items = completeCards(page.map { ItemCard.of(it) }, collectionProgress(memberId)).map { card ->
                 val failReason = items.getValue(card.itemId).failReason()
                 ItemAttention(
@@ -758,7 +825,7 @@ class ItemService(
     private fun importCards(items: List<SavedItem>): List<ImportCard> {
         val now = clock.instant()
         val ids = items.mapNotNull { it.id }
-        // 재분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 요청하고 5분이 지난 재분류는 재분류 중이 아니다([ReclassifyProgress]).
+        // 재분류 중은 상세(S-3)와 같은 기준이다. 철회했거나 시간을 넘긴 자동 분류는 재분류 중이 아니다([ReclassifyProgress]).
         val activeReclassify = jobRepository.findActiveReclassify(ids).associateBy { it.savedItemId }
         val member = items.firstOrNull()?.let { memberRepository.findById(it.memberId) }
         val reclassifying = items
@@ -802,9 +869,9 @@ class ItemService(
     }
 
     /**
-     * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리를 요청하고 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
-     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 요청한 진행 중인 정리 · 벡터
-     * 작업이 있는 저장물이다. 저장물마다 따로 커밋하고, 정리 실패 직후 메모 자동 분류 작업을 만들었으면 커밋 뒤 발행한다. 끝낸 저장물 수를 돌려준다.
+     * 정리 5분 마감 예약 작업. 처음 정리 · 다시 정리의 마감([ProcessingDeadline])이 지났는데 정리 완료가 아닌 저장물을 정리 실패
+     * (일시적 오류)로 끝낸다([ItemWriteService.failOverdueProcessing]). 후보는 정리 중인 저장물과, 마감만큼 전에 시작했거나 시작하지 못한 정리 ·
+     * 벡터 작업이 있는 저장물이다. 저장물마다 따로 커밋하고, 정리 실패 직후 메모 자동 분류 작업을 만들었으면 커밋 뒤 발행한다. 끝낸 저장물 수를 돌려준다.
      *
      * 끝낸 저장물은 다른 실패와 나눠 셀 수 있게 따로 로그를 남긴다. 사용자가 저장한 내용(주소 · 메모)은 남기지 않는다.
      */
@@ -812,7 +879,11 @@ class ItemService(
         val now = clock.instant()
         val candidates = (
             savedItemRepository.findProcessingIds(DEADLINE_BATCH_SIZE) +
-                jobRepository.findSavedItemIdsWithActiveProcessing(now.minus(deadline.limit), DEADLINE_BATCH_SIZE)
+                jobRepository.findSavedItemIdsWithActiveProcessing(
+                    startedUntil = now.minus(deadline.limit),
+                    requestedUntil = now.minus(deadline.startLimit),
+                    limit = DEADLINE_BATCH_SIZE,
+                )
             ).distinct()
         return candidates.count { itemId ->
             val ended = try {

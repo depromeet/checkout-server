@@ -140,8 +140,11 @@ class ItemCollectionSnapshotTest : StorageTest() {
                     group: AttentionGroup,
                     after: ItemCursor?,
                     limit: Int,
+                    batchId: Long?,
                 ): List<SavedItem> =
-                    savedItemRepository.findAttentionItems(memberId, group, after, limit).also { afterAttention() }
+                    savedItemRepository.findAttentionItems(memberId, group, after, limit, batchId).also {
+                        afterAttention()
+                    }
 
                 override fun findCards(
                     memberId: Long,

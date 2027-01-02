@@ -57,6 +57,8 @@ data class SavedItem(
     val saveRoute: SaveRoute = SaveRoute.DIRECT,
     /** 한 번에 가져올 때 고른 곳. 그 밖의 방법이거나 고른 곳을 모르면 null 이다. */
     val importSource: ImportSource? = null,
+    /** 여러 개 한 번에 담았으면 그 [ImportBatch.id]. 하나씩 담았으면 null 이다. */
+    val importBatchId: Long? = null,
 ) {
     init {
         if (imageId == null) {
@@ -78,6 +80,7 @@ data class SavedItem(
         require(videoStartSeconds == null || videoStartSeconds >= 0) { "영상 시작 시점은 0초 이상이다" }
         require(version >= 0) { "version 은 0 이상이다" }
         require(importSource == null || saveRoute == SaveRoute.BATCH) { "가져온 곳은 한 번에 가져온 저장물에만 있다" }
+        require(importBatchId == null || saveRoute == SaveRoute.BATCH) { "하나씩 담은 저장물에는 한 번에 담은 기록이 없다" }
     }
 
     val itemType: ItemType get() = ItemType.of(imageId)
@@ -261,6 +264,7 @@ data class SavedItem(
             videoStartSeconds: Int? = null,
             saveRoute: SaveRoute = SaveRoute.DIRECT,
             importSource: ImportSource? = null,
+            importBatchId: Long? = null,
         ): SavedItem = SavedItem(
             id = null,
             memberId = memberId,
@@ -289,6 +293,7 @@ data class SavedItem(
             deletedAt = null,
             saveRoute = saveRoute,
             importSource = importSource,
+            importBatchId = importBatchId,
         )
 
         /**

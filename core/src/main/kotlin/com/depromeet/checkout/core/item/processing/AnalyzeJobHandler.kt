@@ -48,11 +48,11 @@ import java.time.Instant
  * 분석하지 않고 결과도 저장하지 않는다([ReclassifyTimeLimit]). 요청한 뒤 외부 AI 전송 동의를 철회한 적이 있으면 결과 없이 끝낸다
  * ([ItemJobError.RECLASSIFY_WITHDRAWN]). 둘 다 실행할 때와 결과를 저장하기 전에 보고, 철회를 먼저 본다.
  *
- * 메모 자동 분류(MEMO_CLASSIFY · MEMO_WRITTEN)는 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다. 5분 제한 · 철회는 재분류와 같다.
+ * 메모 자동 분류(MEMO_CLASSIFY · MEMO_WRITTEN)는 링크를 다시 받지 않고 메모로만 카테고리를 골라 카테고리만 저장한다. 5분은 시작한 때부터 세고, 철회는 재분류와 같다.
  * 실행할 때 저장물이 아직 메모 자동 분류 대상([SavedItem.startsMemoClassify])일 때만 분석한다(직접 골랐거나 메모를 지웠으면 결과 없이 끝난다).
  * 이때 MEMO_WRITTEN 은 다음 릴리스가 한 번 쓴 것으로 세지 않게 실패([ItemJobError.MEMO_CLASSIFY_NO_RESULT])로 끝낸다.
  *
- * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
+ * 처음 정리 · 다시 정리(INITIAL · RETRY · AUTO_RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
  * 카테고리가 있는 정리 실패 저장물의 다시 정리([SavedItem.keepsCollectionOnRetry], 실행할 때의 저장물로 본다)는 정리 중으로 바꾸지 않고
  * 원문 결과를 저장한다. 카테고리(출처 · 카테고리 정보 포함)는 AI 가 고른 기타일 때만 새로 찾은 것으로 바꾸고 그 밖에는 그대로 둔다.
@@ -167,7 +167,7 @@ class AnalyzeJobHandler(
             }
             saveResult(item, result, now)
             if (!keepsPost) itemRepository.replaceKeywords(item.id!!, keywords, now)
-            jobRepository.create(ProcessingJob.create(item.id!!, JobType.EMBED, job.reason, now))?.id
+            jobRepository.create(job.followUp(JobType.EMBED, now))?.id
         }
     }
 
@@ -207,7 +207,7 @@ class AnalyzeJobHandler(
         log.info("벡터 만들기만 실패한 저장물이라 수집 · 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
         return JobResult {
             consentService.checkRetryConsent(job, item.memberId, log)
-            jobRepository.create(ProcessingJob.create(item.id!!, JobType.EMBED, job.reason, clock.instant()))?.id
+            jobRepository.create(job.followUp(JobType.EMBED, clock.instant()))?.id
         }
     }
 
@@ -301,12 +301,12 @@ class AnalyzeJobHandler(
 
     /**
      * 재분류가 끝났는지 본다. 요청부터 끝날 때까지 철회했으면 결과 없이([ItemJobError.RECLASSIFY_WITHDRAWN], 다시 동의해도 이어 가지 않는다),
-     * 요청하고 5분이 지났으면 시간 초과([ItemJobError.RECLASSIFY_TIME_LIMIT])로 끝난다(spec `be/api-collection.md` S-9). 철회를 먼저 보고,
-     * 5분이 지난 뒤의 철회는 보지 않는다([ReclassifyTimeLimit.endsByWithdrawal]). 상세가 결과를 나누도록 실패 코드로 남긴다.
+     * 시간을 넘겼으면([ReclassifyTimeLimit.endsAt]) 시간 초과([ItemJobError.RECLASSIFY_TIME_LIMIT])로 끝난다. 철회를 먼저 보고,
+     * 시간을 넘긴 뒤의 철회는 보지 않는다([ReclassifyTimeLimit.endsByWithdrawal]). 상세가 결과를 나누도록 실패 코드로 남긴다.
      */
     private fun checkReclassify(job: ProcessingJob, memberId: Long) {
         val now = clock.instant()
-        val until = ReclassifyTimeLimit.consentUntil(job.createdAt, now)
+        val until = ReclassifyTimeLimit.consentUntil(job, now)
         if (!consentService.keptAiTransferConsent(memberId, job.createdAt, until)) {
             log.info("재분류를 요청한 뒤 철회해 결과 없이 끝낸다: jobId={}, savedItemId={}", job.id, job.savedItemId)
             throw JobFailure(ItemJobError.RECLASSIFY_WITHDRAWN)
@@ -329,7 +329,7 @@ class AnalyzeJobHandler(
     }
 
     /**
-     * 자동 분류가 오류로 끝나면(시도 3번 뒤 실패, 5분 제한) 카테고리를 AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류').
+     * 자동 분류가 오류로 끝나면(시도 3번 뒤 실패, 시간 제한) 카테고리를 AI 가 고른 기타로 둔다(PRD PROCESS-02 '자동 분류 오류').
      * 동의 철회 · 메모 지움으로 결과 없이 끝났거나 새 메모로 다시 분류하려고 끝낸 작업이면 그대로 둔다. 그사이 카테고리를 직접 골랐으면 저장소 조건에서 걸러진다.
      */
     private fun fallBackToEtc(job: ProcessingJob, failure: JobFailure) {
@@ -343,8 +343,8 @@ class AnalyzeJobHandler(
         if (item.deletedAt != null || !item.isAutoClassifyTarget()) return
         // 실패를 기록한 뒤 후처리 전에 새 분류 작업이 생겼으면 그 작업이 결과를 정한다. 앞 작업의 실패로 새 결과를 덮지 않는다.
         if (jobRepository.findLatestAnalyze(item.id!!)?.id != job.id) return
-        // 요청부터 실패까지(5분을 넘었으면 5분까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다(`ReclassifyProgress` 와 같은 기준).
-        val failedAt = minOf(clock.instant(), job.createdAt.plus(ReclassifyTimeLimit.LIMIT))
+        // 요청부터 실패까지(시간을 넘겼으면 그때까지) 철회했으면 다른 오류로 실패했어도 결과 없이 끝난 것이다(`ReclassifyProgress` 와 같은 기준).
+        val failedAt = minOf(clock.instant(), ReclassifyTimeLimit.endsAt(job))
         if (!consentService.keptAiTransferConsent(item.memberId, job.createdAt, failedAt)) return
         // 메모를 지워 재료가 없어진 메모 자동 분류는 오류가 아니다. 카테고리를 그대로 둔다(미분류면 `ReclassifyProgress` 의 못 찾음).
         if (job.reason.isMemoClassify && !item.startsMemoClassify(item.memo)) return

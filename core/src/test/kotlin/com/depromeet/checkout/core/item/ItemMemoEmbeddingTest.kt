@@ -47,7 +47,7 @@ class ItemMemoEmbeddingTest {
             clock,
         ),
         MemberConsentService(members),
-        ProcessingDeadline(Duration.ofMinutes(5)),
+        ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
         clock,
     )
     private val memberId = members.save(agreedMember()).id!!

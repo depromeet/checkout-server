@@ -28,7 +28,7 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
 
     /** 다음 릴리스가 만든 작업이다. 운영을 이 앱으로 되돌려도 상세 · 재발행이 읽을 수 있어야 한다. */
     @ParameterizedTest
-    @ValueSource(strings = ["MEMO_WRITTEN", "AUTO_RETRY"])
+    @ValueSource(strings = ["MEMO_WRITTEN"])
     fun `다음 릴리스가 만든 사유의 작업을 읽는다`(reason: String) {
         val savedItemId = 987_654L
         jdbcTemplate.update(
@@ -376,8 +376,12 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     @Test
     fun `자동으로 한 번 더 하는 정리의 벡터 작업만 다시 넣었어도 정리 작업 시각은 그 벡터 작업을 만든 시각이다`() {
         val itemId = SAVED_ITEM_ID + 23
-        listOf(JobType.ANALYZE to NOW, JobType.EMBED to NOW.plusSeconds(10)).forEach { (type, at) ->
-            val job = jobRepository.create(ProcessingJob.create(itemId, type, JobReason.AUTO_RETRY, at))!!
+        listOf(
+            Triple(JobType.ANALYZE, JobReason.INITIAL, NOW),
+            Triple(JobType.ANALYZE, JobReason.AUTO_RETRY, NOW.plusSeconds(5)),
+            Triple(JobType.EMBED, JobReason.AUTO_RETRY, NOW.plusSeconds(10)),
+        ).forEach { (type, reason, at) ->
+            val job = jobRepository.create(ProcessingJob.create(itemId, type, reason, at))!!
             jobRepository.complete(job.id!!, jobRepository.start(job.id!!, at, at)!!, at)
         }
         val beforeResume = jobRepository.findLatestAnalyzeCreatedAt(listOf(itemId))

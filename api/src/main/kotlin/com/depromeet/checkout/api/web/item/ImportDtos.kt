@@ -1,10 +1,15 @@
 package com.depromeet.checkout.api.web.item
 
+import com.depromeet.checkout.core.item.ImportBatchProgress
+import com.depromeet.checkout.core.item.ImportBatchRequest
+import com.depromeet.checkout.core.item.ImportBatchSaveResult
+import com.depromeet.checkout.core.item.ImportBatchStatus
 import com.depromeet.checkout.core.item.ImportCard
 import com.depromeet.checkout.core.item.ImportCardPage
 import com.depromeet.checkout.core.item.ImportChip
 import com.depromeet.checkout.core.item.ImportCounts
 import com.depromeet.checkout.core.item.ImportLimits
+import com.depromeet.checkout.core.item.ImportSource
 import com.depromeet.checkout.core.item.ImportStatus
 import com.depromeet.checkout.core.item.ItemDailyLimit
 import com.depromeet.checkout.core.item.ItemFailReason
@@ -41,7 +46,7 @@ data class LinkCheckRequest(
         example = "[\"https://youtu.be/abc123\", \"https://blog.naver.com/abc/223456\"]",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
-    @param:JsonDeserialize(using = LinkUrlsDeserializer::class)
+    @param:JsonDeserialize(using = CappedStringsDeserializer::class)
     val urls: List<String?>?,
 )
 
@@ -256,5 +261,108 @@ data class ImportStatusResponse(
             items = status.items.map { ImportCardResponse.from(it) },
             completedItemIds = status.completedItemIds,
         )
+    }
+}
+
+/** 약관 동의(403)를 형식(400)보다 먼저 보려고 [type] 과 [source] 를 문자열로 받는다. */
+data class ImportBatchSaveRequest(
+    @Schema(
+        description = "웹이 만드는 UUID. 응답을 받지 못해 다시 보낼 때 같은 값을 쓴다. 회원마다 따로 본다",
+        example = "5f0c6a0e-6a53-4f43-9d5c-0b6a1f6f7c11",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val requestId: String?,
+    @Schema(
+        description = "담을 종류. 지금은 LINK 만 받는다. IMAGE 는 400 이다",
+        allowableValues = ["LINK", "IMAGE"],
+        example = "LINK",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val type: String?,
+    @Schema(description = "담을 링크. 화면에 보일 순서대로 보낸다. 1개부터 일주일 링크 한도(500개)까지")
+    @param:JsonDeserialize(using = CappedBatchLinksDeserializer::class)
+    val links: List<ImportBatchLinkRequest?>?,
+    @Schema(description = "담을 이미지. 아직 받지 않는다. 보내면 400 이다")
+    @param:JsonDeserialize(using = CappedStringsDeserializer::class)
+    val imageIds: List<String?>?,
+    @Schema(
+        description = "링크를 가져온 곳. 지표에만 쓴다. 없거나 모르는 값이면 담기는 그대로 하고 기록만 비운다",
+        allowableValues = ["KAKAO_TALK", "NOTION", "BROWSER_BOOKMARK"],
+        example = "KAKAO_TALK",
+    )
+    val source: String?,
+) {
+    fun toCore() = ImportBatchRequest(
+        requestId = requestId,
+        itemType = ItemType.entries.find { it.name == type },
+        urls = links?.map { it?.url },
+        imageIds = imageIds,
+        source = ImportSource.entries.find { it.name == source },
+    )
+}
+
+data class ImportBatchLinkRequest(
+    @Schema(
+        description = "링크. 읽는 법은 I-1 과 같다",
+        example = "https://youtu.be/abc123",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val url: String?,
+)
+
+data class ImportBatchResponse(
+    val batchId: Long,
+    @Schema(description = "LINK 링크, IMAGE 이미지")
+    val type: ItemType,
+    @Schema(description = "PROCESSING 정리 중, DONE 모두 끝남. 자동으로 한 번 더 정리하는 것은 기다리지 않는다. 한 번 DONE 이면 바뀌지 않는다")
+    val status: ImportBatchStatus,
+    @Schema(description = "담은 개수. 이미 담은 것과 겹치는 것은 뺀 수다")
+    val totalCount: Int,
+    @Schema(description = "정리가 끝난 개수. 실패, 자동으로 한 번 더 정리하는 것, 정리 중에 지운 것도 센다. 줄어들지 않는다")
+    val finishedCount: Int,
+    @Schema(description = "지금 정리 실패인 개수. 자동으로 한 번 더 정리하는 것은 세지 않아 DONE 뒤에도 늘 수 있다")
+    val failedCount: Int,
+    @Schema(description = "이번에 담은 것 중 지금 확인이 필요한 정보(S-13) 수")
+    val attentionCount: Int,
+    @Schema(description = "담은 시각")
+    val createdAt: Instant,
+) {
+    companion object {
+        fun from(batch: ImportBatchProgress) = ImportBatchResponse(
+            batchId = batch.batchId,
+            type = batch.itemType,
+            status = batch.status,
+            totalCount = batch.totalCount,
+            finishedCount = batch.finishedCount,
+            failedCount = batch.failedCount,
+            attentionCount = batch.attentionCount,
+            createdAt = batch.createdAt,
+        )
+    }
+}
+
+data class ImportBatchSaveResponse(
+    @Schema(description = "담은 것의 지금 진행 상황. 모두 겹쳐 담지 않았으면 null")
+    val batch: ImportBatchResponse?,
+    @Schema(description = "이미 담았거나 요청 안에서 겹쳐 뺀 수. 같은 requestId 로 다시 보내면 처음 요청 때의 값이다")
+    val duplicateCount: Int,
+    @Schema(description = "담은 종류의 이번 주 한도. 지금 값이다")
+    val limit: ItemDailyLimitResponse,
+) {
+    companion object {
+        fun from(result: ImportBatchSaveResult) = ImportBatchSaveResponse(
+            batch = result.batch?.let { ImportBatchResponse.from(it) },
+            duplicateCount = result.duplicateCount,
+            limit = ItemDailyLimitResponse.from(result.limit),
+        )
+    }
+}
+
+data class CurrentImportBatchResponse(
+    @Schema(description = "가장 최근에 담은 것. 담은 적이 없거나 결과를 확인했으면(I-9) null")
+    val batch: ImportBatchResponse?,
+) {
+    companion object {
+        fun from(batch: ImportBatchProgress?) = CurrentImportBatchResponse(batch?.let { ImportBatchResponse.from(it) })
     }
 }

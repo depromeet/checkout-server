@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-13, S-15).
+ * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-15).
  */
 @Tag(
     name = "컬렉션",
@@ -38,7 +38,7 @@ class ItemController(private val itemService: ItemService) {
         summary = "S-1 현황 카드",
         description = "저장물이 0개면 개수는 모두 0, recent 는 [], lastSavedAt 은 null 이고 categories 는 모든 카테고리를 0개로 준다. " +
             "모든 값은 같은 시점에 읽는다. 정리 전 · 정리 중 저장물만 있어도 같고 정리 실패는 센다. 다만 inProgressCount 는 정리 전 · 정리 중이거나 " +
-            "분류 중 · 다시 정리 중인 것을 센다. " +
+            "분류 중 · 다시 정리 중인 것을 센다. 자동으로 한 번 더 정리하기를 기다리는 것은 세지 않고, 정리를 시작하면 센다. " +
             "includeUnfinished 가 참이면 그 저장물도 개수와 recent 에 넣는다. 400 INVALID_INPUT(잘못된 includeUnfinished).",
     )
     @GetMapping("/items/summary")
@@ -117,7 +117,10 @@ class ItemController(private val itemService: ItemService) {
             "원문 접근 제한으로 실패한 것과 PDF 처럼 내용을 받아 오지 않는 링크도 없다. " +
             "[다시 정리하기]를 누른 저장물은 정리하는 동안에도 RETRY 에 남고 retry 가 IN_PROGRESS 다. " +
             "group 이 앞 응답과 달라졌는지는 검사하지 않으니, group 을 바꾸면 cursor 없이 처음부터 부른다. " +
-            "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(group 없음 · 잘못된 group · cursor · size).",
+            "한 번에 담은 것이 자동으로 한 번 더 정리하기를 기다리는 동안에도 없다. " +
+            "batchId 를 보내면 counts 도 그때 담은 것만 센다. " +
+            "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(group 없음 · 잘못된 group · cursor · size), " +
+            "404 ITEM_BATCH_NOT_FOUND(없거나 다른 회원의 batchId).",
     )
     @GetMapping("/items/attention")
     fun attention(
@@ -127,8 +130,22 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
         @RequestParam(required = false) cursor: String?,
         @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
+        @Parameter(description = "그때 한 번에 담은 것(I-7)만 본다. 없으면 모두 본다")
+        @RequestParam(required = false) batchId: Long?,
     ): ApiResponse<ItemAttentionPageResponse> =
-        ApiResponse(ItemAttentionPageResponse.from(itemService.attention(memberId, group, cursor, size)))
+        ApiResponse(ItemAttentionPageResponse.from(itemService.attention(memberId, group, cursor, size, batchId)))
+
+    @Operation(
+        summary = "S-14 모두 다시 정리",
+        description = "요청 본문은 없다. S-13 의 RETRY 묶음에서 retry 가 AVAILABLE 인 것을 모두 다시 정리한다. 메모가 있는 정리 실패는 넣지 않는다. " +
+            "몇 개든 다시 정리 하루 5회 중 한 번으로 센다. 다시 정리할 것이 없으면 acceptedCount 가 0 이고 세지 않는다. " +
+            "정리는 50개씩 나눠 차례로 하고 진행 상황은 S-12 로 본다. " +
+            "403 AUTH_TERMS_AGREEMENT_REQUIRED, 429 ITEM_RETRY_LIMIT_EXCEEDED(다시 정리할 것이 있는데 오늘 5번을 이미 씀).",
+    )
+    @PostMapping("/items/retry-all")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    fun retryAll(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ItemRetryAllResponse> =
+        ApiResponse(ItemRetryAllResponse.from(itemService.retryAll(memberId)))
 
     @Operation(
         summary = "S-3 저장물 상세",
@@ -178,7 +195,8 @@ class ItemController(private val itemService: ItemService) {
         description = "지금 메모와 같은 값이면 아무것도 바꾸지 않고 200 이다. 메모를 바꿔도 직접 고른 카테고리는 그대로다. " +
             "정리 실패 · 재분류 중에도 쓸 수 있다. 정리 실패 저장물에 메모를 쓰거나 고치면 실패 원인과 관계없이 메모로 카테고리를 고른다" +
             "(직접 고른 카테고리가 있거나 메모를 지우면 하지 않는다). 하루 재분류 횟수에 세지 않고, 분류 중에 다시 고치면 새 메모로 다시 고른다. " +
-            "5분 안에 끝나지 않거나 실패하면 기타다. 정리 실패 저장물은 분류하기 전에도 컬렉션에 있다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
+            "시작하고 5분 안에 끝나지 않거나, 1시간 안에 시작하지 못하거나, 실패하면 기타다. " +
+            "정리 실패 저장물은 분류하기 전에도 컬렉션에 있다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, 409 ITEM_MEMO_NOT_EDITABLE(정리 전 · 정리 중).",
     )
     @PostMapping("/items/{itemId}/memo")

@@ -16,6 +16,7 @@ import com.depromeet.checkout.core.item.ItemInsight
 import com.depromeet.checkout.core.item.ItemListCounts
 import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
+import com.depromeet.checkout.core.item.ItemRetryAllResult
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemType
 import com.depromeet.checkout.core.item.LastReclassifyResult
@@ -108,6 +109,7 @@ data class ItemSummaryResponse(
     val categories: List<ItemCategorySummaryResponse>,
     @Schema(
         description = "정리 중인 저장물 수. 카드의 processStatus 가 PENDING · PROCESSING 이거나 classifying · retrying 이 참인 것이다. " +
+            "자동으로 한 번 더 정리하기를 기다리는 것은 processStatus 가 PENDING 이어도 세지 않고, 정리를 시작하면 센다. " +
             "여러 개에 해당해도 한 번만 세고, includeUnfinished 와 상관없이 같다",
     )
     val inProgressCount: Long,
@@ -365,7 +367,8 @@ data class ItemDetailResponse(
     val reclassify: ItemReclassifyState,
     @Schema(
         description = "마지막 자동 분류(재분류, 정리 실패 저장물의 메모 자동 분류) 결과. " +
-            "ERROR 오류로 끝나 카테고리를 기타로 둠(작업 실패, 요청하고 5분 안에 끝나지 않음), " +
+            "ERROR 오류로 끝나 카테고리를 기타로 둠(작업 실패, 시간 안에 끝나지 않음. 재분류는 요청하고 5분, " +
+            "메모 자동 분류는 시작하고 5분이고 1시간 안에 시작하지 못해도 같다), " +
             "NOT_FOUND 분류할 재료가 없어 미분류로 끝남. " +
             "카테고리를 찾았거나, 직접 골랐거나, 자동 분류 중이거나, 자동 분류한 적이 없거나, 동의 철회로 결과 없이 끝났거나, " +
             "메모를 지워 재료 없이 끝났는데 카테고리가 이미 있거나, 자동 분류 뒤에 다시 정리를 요청했으면 null",
@@ -487,3 +490,17 @@ internal const val PLATFORM_NAME_DESCRIPTION =
         "표의 도메인을 흉내 낸 주소는 실제 주인의 이름이다(coupang.com.evil.xyz → \"evil\"). " +
         "이름 부분이 표의 사이트와 같은데 표에 없는 도메인은 접미사까지 준다(coupang.shop → \"coupang.shop\"). " +
         "IP 주소처럼 도메인이 없는 주소는 null 이다"
+
+data class ItemRetryAllResponse(
+    @Schema(description = "이번에 다시 정리하기로 한 개수. 이미 다시 정리하는 중인 것은 넣지 않는다")
+    val acceptedCount: Int,
+    @Schema(description = "다시 정리 한도")
+    val retryLimit: ItemDailyLimitResponse,
+) {
+    companion object {
+        fun from(result: ItemRetryAllResult) = ItemRetryAllResponse(
+            acceptedCount = result.acceptedCount,
+            retryLimit = ItemDailyLimitResponse.from(result.retryLimit),
+        )
+    }
+}

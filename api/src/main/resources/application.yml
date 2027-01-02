@@ -92,12 +92,16 @@ job:
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
   # 재시도할 수 있는 실패 뒤 다시 실행하기까지 기다리는 시간. 정리 5분(item.processing-deadline) 안에 시도 3번이 모두 끝나게 둔다.
   # 시도 하나는 최대 약 83초(링크 수집 20초 + LLM 연결 3초 + 응답 60초)라 83초 × 3 + 대기 × 2 가 5분보다 짧아야 한다.
-  # 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다(docs/deployment.md JOB_RETRY_DELAY).
+  # 묶음에서 늦게 시작한 작업은 3번을 다 시도하지 못할 수 있고, 인스타그램 게시물은 썸네일 복사 시간이 더 들어 넘길 수 있다(docs/deployment.md JOB_RETRY_DELAY).
   retry-delay: ${JOB_RETRY_DELAY:PT15S}
-  # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
+  # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다. 차례를 기다리는 작업의 PENDING 은 뺀다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}
   republish-interval: PT5M
   republish-batch-size: 100
+  # 차례를 기다리는 작업(여러 개 한 번에 담기 · 모두 다시 정리 · 자동으로 한 번 더 정리)을 큐와 워커에 한꺼번에 올려 두는 수.
+  # 동시에 실행하는 수(worker.concurrency 기본 4)보다 조금 크게 둔다. 크면 하나씩 담은 링크가 뒤에서 기다리고, 작으면 워커가 논다.
+  waiting-in-flight: 6
+  waiting-publish-interval: PT1S
 
 image:
   storage:
@@ -114,8 +118,11 @@ worker:
   concurrency: ${WORKER_CONCURRENCY:4}
 
 item:
-  # 처음 정리 · 다시 정리를 요청하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다(spec be/api-import.md 2절).
+  # 처음 정리 · 다시 정리를 시작하고 이 시간 안에 정리 완료가 되지 않으면 정리 실패(일시적 오류)로 끝낸다(PRD IMPORT-03).
+  # 한 번에 담은 것은 50개 묶음에서 하나가 처음 시작한 때부터 함께 센다.
   processing-deadline: ${ITEM_PROCESSING_DEADLINE:PT5M}
+  # 요청하고 이 시간 안에 정리를 시작하지 못해도 정리 실패(일시적 오류)로 끝낸다. 차례를 기다린 시간은 위 5분에 넣지 않는다.
+  processing-start-deadline: PT1H
   # 위 마감이 지난 저장물을 찾는 예약 작업의 주기. 웹이 정리 상태를 확인하는 기본 간격(5초)에 맞춘다.
   processing-deadline-check-interval: PT5S
   # 진행 중인 정리 작업 없이 정리 전에 멈춘 저장물(다시 동의한 뒤 작업을 만들지 못한 것 등)의 정리를 이어 가는 시각(한국 시간). 10분마다다.
@@ -151,7 +158,7 @@ chat:
   stale-answer-check-interval: PT10S
 
 scheduler:
-  # 예약 작업(멈춘 작업 재발행, 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 차례를 기다리는 작업 발행(한 번에 담기 · 모두 다시 정리 · 자동으로 한 번 더 정리), 정리 5분 마감, 정리 전에 멈춘 저장물 이어 가기, 벡터 재생성, 만료된 리프레시 토큰 정리, 90일 지난 행동 이벤트 정리, 탈퇴 30일 지난 회원 삭제, 멈춘 채팅 답변 정리, 쓰지 않는 이미지 삭제)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
 
 auth:

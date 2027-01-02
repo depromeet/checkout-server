@@ -9,30 +9,42 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * 처음 정리 · 다시 정리는 요청하고 [limit] 안에 정리 완료가 되어야 한다. 넘으면 정리 실패(일시적 오류)다
- * (spec `be/api-import.md` 2절 `failReason`, PRD IMPORT-03). 값은 실행 모듈이 설정(`item.processing-deadline`)으로 채운다.
+ * 처음 정리 · 다시 정리는 시작하고 [limit] 안에 정리 완료가 되어야 하고, 요청하고 [startLimit] 안에 시작해야 한다. 어느 쪽이든 넘으면
+ * 정리 실패(일시적 오류)다(PRD IMPORT-03, spec `be/api-import.md` 7절 '5분').
+ * 값은 실행 모듈이 설정(`item.processing-deadline`, `item.processing-start-deadline`)으로 채운다.
  *
- * 요청 시각은 정리 상태 카드의 `requestedAt` 과 같다(저장 · 다시 정리 · 다시 동의 이어 가기 · 멈춘 저장물 이어 가기). 차례를 기다린 시간과 벡터 단계도 센다.
- * 동의 철회로 멈춘 동안은 세지 않는다. 외부 AI 로 보낼 수 없는 회원이면 넘기지 않고, 요청한 뒤 다시 동의했으면 그때부터 센다
+ * 시작은 워커가 정리 작업의 실행을 처음 잡은 때다([ProcessingJob.countedFrom]). 차례를 기다린 시간은 5분에 넣지 않고, 다시 시도 · 벡터 단계는 넣는다.
+ * 동의 철회로 멈춘 동안은 둘 다 세지 않는다. 외부 AI 로 보낼 수 없는 회원이면 넘기지 않고, 요청 · 시작한 뒤 다시 동의했으면 그때부터 센다
  * ([Member.aiTransferAllowedSince]).
  */
-data class ProcessingDeadline(val limit: Duration) {
+data class ProcessingDeadline(val limit: Duration, val startLimit: Duration) {
     init {
         require(!limit.isNegative && !limit.isZero) { "정리 마감 시간은 0 보다 길다" }
+        require(!startLimit.isNegative && !startLimit.isZero) { "정리 시작 마감 시간은 0 보다 길다" }
     }
 
-    /** [requestedAt] 에 요청한 정리가 [now] 에 마감을 넘겼는가. [member] 는 저장물 주인이고, 없으면 넘기지 않는다. */
-    fun isOver(requestedAt: Instant, member: Member?, now: Instant): Boolean {
-        val aiTransferAllowedSince = member?.aiTransferAllowedSince() ?: return false
-        return isOver(maxOf(requestedAt, aiTransferAllowedSince), now)
+    /**
+     * [requestedAt] 에 요청해 [startedAt] 에 시작한(null 이면 아직 시작하지 않은) 정리가 [now] 에 마감을 넘겼는가.
+     * [member] 는 저장물 주인이고, 없으면 넘기지 않는다.
+     */
+    fun isOver(requestedAt: Instant, startedAt: Instant?, member: Member?, now: Instant): Boolean {
+        val allowedSince = member?.aiTransferAllowedSince() ?: return false
+        return isOver(maxOf(requestedAt, allowedSince), startedAt?.let { maxOf(it, allowedSince) }, now)
     }
 
-    /** [requestedAt] 부터 동의를 줄곧 유지한 것을 이미 확인했을 때. 멈춘 동안이 없어 요청 시각부터 잰다. */
-    fun isOver(requestedAt: Instant, now: Instant): Boolean = !now.isBefore(requestedAt.plus(limit))
+    /** [job] 이 하는 정리가 [now] 에 마감을 넘겼는가. */
+    fun isOver(job: ProcessingJob, member: Member?, now: Instant): Boolean =
+        isOver(job.createdAt, job.countedFrom, member, now)
+
+    /** [job] 을 요청한 때부터 동의를 줄곧 유지한 것을 이미 확인했을 때. */
+    fun isOver(job: ProcessingJob, now: Instant): Boolean = isOver(job.createdAt, job.countedFrom, now)
+
+    private fun isOver(requestedAt: Instant, startedAt: Instant?, now: Instant): Boolean =
+        !now.isBefore(startedAt?.plus(limit) ?: requestedAt.plus(startLimit))
 }
 
 /**
- * 정리 5분 마감 예약 작업이 정리 실패로 끝낸 저장물. 로그에 남긴다. 사용자가 저장한 내용(주소 · 메모)은 담지 않는다.
+ * 정리 마감 예약 작업이 정리 실패로 끝낸 저장물. 로그에 남긴다. 사용자가 저장한 내용(주소 · 메모)은 담지 않는다.
  * [nextJobIds] 는 정리 실패 직후 만든 메모 자동 분류 · 메모 벡터 작업이다. 커밋 뒤 서비스가 발행한다.
  */
 data class DeadlineEnded(
@@ -42,7 +54,7 @@ data class DeadlineEnded(
     val nextJobIds: List<Long> = emptyList(),
 )
 
-/** 5분 마감 때 정리가 머물던 단계. 진행 중이던 작업으로 정한다. */
+/** 마감 때 정리가 머물던 단계. 진행 중이던 작업으로 정한다. */
 enum class ProcessingStage {
     /** 정리 작업이 차례를 기다리고 있었다. */
     WAITING,

@@ -39,9 +39,10 @@ class ItemMemoTest {
             members,
             MemberConsentService(members),
             items,
+            FakeImportBatchRepository(),
             jobs,
             ItemLimitSettings(20, 5, 5, 50),
-            ProcessingDeadline(Duration.ofMinutes(5)),
+            ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
             MemberAccountService(members),
         )
     private val memberId = member(agreed = true)

@@ -87,4 +87,5 @@ class SavedItemJpaEntity(
     @Enumerated(EnumType.STRING)
     @Column(length = 30)
     val importSource: ImportSource?,
+    val importBatchId: Long?,
 )

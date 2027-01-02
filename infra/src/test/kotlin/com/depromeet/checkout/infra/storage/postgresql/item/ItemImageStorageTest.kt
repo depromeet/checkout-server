@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.image.ImageFolder
 import com.depromeet.checkout.core.image.ImageKey
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.ImageSaveOutcome
+import com.depromeet.checkout.core.item.ImportBatchRepository
 import com.depromeet.checkout.core.item.ItemFilter
 import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.ItemLimitSettings
@@ -42,6 +43,9 @@ class ItemImageStorageTest : StorageTest() {
 
     @Autowired
     private lateinit var memberRepository: MemberRepository
+
+    @Autowired
+    private lateinit var batchRepository: ImportBatchRepository
 
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
@@ -146,9 +150,10 @@ class ItemImageStorageTest : StorageTest() {
                 memberRepository,
                 MemberConsentService(memberRepository),
                 savedItemRepository,
+                batchRepository,
                 jobRepository,
                 ItemLimitSettings(linkWeekly = 5, retryDaily = 5, reclassifyDaily = 5, imageWeekly = 5),
-                ProcessingDeadline(Duration.ofMinutes(5)),
+                ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
                 MemberAccountService(memberRepository),
             ),
         )

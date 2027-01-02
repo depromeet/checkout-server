@@ -148,3 +148,9 @@ data class ItemRetryResult(val card: ImportCard, val retryLimit: ItemDailyLimit)
 
 /** [ItemWriteService.retry] 가 만든 다시 정리 작업과 이 요청까지 센 오늘 다시 정리 횟수. */
 data class ItemRetryOutcome(val jobId: Long, val used: Int)
+
+/** 모두 다시 정리(S-14) 결과. [acceptedCount] 는 이번에 다시 정리하기로 한 수다. */
+data class ItemRetryAllResult(val acceptedCount: Int, val retryLimit: ItemDailyLimit)
+
+/** [ItemWriteService.retryAll] 이 다시 정리하기로 한 수와, 이 요청까지 센 [countedAt] 날의 다시 정리 횟수. */
+data class ItemRetryAllOutcome(val acceptedCount: Int, val used: Int, val countedAt: Instant)

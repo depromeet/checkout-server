@@ -1,6 +1,7 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
 import com.depromeet.checkout.core.image.ImageKey
+import com.depromeet.checkout.core.item.ImportBatch
 import com.depromeet.checkout.core.item.ItemImage
 import com.depromeet.checkout.core.item.SavedItem
 import com.depromeet.checkout.core.item.SavedItemEmbedding
@@ -40,6 +41,31 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     lastViewedAt = lastViewedAt,
     saveRoute = saveRoute,
     importSource = importSource,
+    importBatchId = importBatchId,
+)
+
+internal fun ImportBatchJpaEntity.toDomain() = ImportBatch(
+    id = id,
+    memberId = memberId,
+    requestId = requestId,
+    itemType = itemType,
+    totalCount = totalCount,
+    duplicateCount = duplicateCount,
+    createdAt = createdAt,
+    finishedAt = finishedAt,
+    confirmedAt = confirmedAt,
+)
+
+internal fun ImportBatch.toEntity() = ImportBatchJpaEntity(
+    id = id,
+    memberId = memberId,
+    requestId = requestId,
+    itemType = itemType,
+    totalCount = totalCount,
+    duplicateCount = duplicateCount,
+    createdAt = createdAt,
+    finishedAt = finishedAt,
+    confirmedAt = confirmedAt,
 )
 
 internal fun ItemImage.toEntity() = ItemImageJpaEntity(

@@ -62,7 +62,14 @@ class ItemMemoClassifyOnFailureTest {
         queue,
         listOf(
             AnalyzeJobHandler(items, jobs, fetcher, analyzer, consent, FakeImageStorage(), clock),
-            EmbedJobHandler(items, jobs, llmService, consent, ProcessingDeadline(Duration.ofMinutes(5)), clock),
+            EmbedJobHandler(
+                items,
+                jobs,
+                llmService,
+                consent,
+                ProcessingDeadline(Duration.ofMinutes(5), Duration.ofHours(1)),
+                clock,
+            ),
         ),
         JobCompletionService(jobs, clock),
         ProcessingJobSettings(
@@ -71,6 +78,7 @@ class ItemMemoClassifyOnFailureTest {
             republishAfter = Duration.ofMinutes(10),
             republishBatchSize = 100,
             retryDelay = Duration.ofSeconds(30),
+            waitingInFlight = 6,
         ),
         clock,
     )
