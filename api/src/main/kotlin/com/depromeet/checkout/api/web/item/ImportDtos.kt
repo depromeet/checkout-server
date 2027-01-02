@@ -50,7 +50,7 @@ data class ImportCardResponse(
             "동의를 철회한 회원의 정리 전 · 정리 중 저장물은 PENDING 이다",
     )
     val chip: ImportChip?,
-    @Schema(description = "chip 이 FAILED 일 때만 있다")
+    @Schema(description = "chip 이 FAILED 일 때만 있다. ACCESS_DENIED 는 옛 저장물에만 있고 새로 생기지 않는다(접근할 수 없는 링크는 정리 완료다)")
     val failReason: ItemFailReason?,
     @Schema(
         description = "참이면 [다시 정리]를 누를 수 있다. TEMPORARY 는 오늘 다시 정리 한도가 남았을 때, ACCESS_DENIED 는 항상 거짓, " +

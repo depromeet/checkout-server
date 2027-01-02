@@ -266,6 +266,25 @@ class InstagramPostAnalyzeTest {
     }
 
     @Test
+    fun `게시물에 접근할 수 없어 메모로만 분류할 때도 아이디와 물음표 뒤 값을 뺀 주소를 보낸다`() {
+        fetcher.failWith = AppException(LinkError.LINK_NOT_FOUND, "cause=UnknownHostException")
+        val item = items.put(
+            savedItem(
+                originalUrl = "https://www.instagram.com/gildong.h/p/DXtnrWFEt1z/?igsh=abc",
+                platform = Platform.OTHER,
+                processStatus = ProcessStatus.PENDING,
+                category = null,
+                title = null,
+                memo = "주말에 갈 카페",
+            ),
+        )
+
+        process(item)
+
+        assertEquals("https://www.instagram.com/p/DXtnrWFEt1z/", analyzer.requests.single().url)
+    }
+
+    @Test
     fun `재분류는 썸네일을 다시 복사하지 않는다`() {
         val key = ImageKey.create(ImageFolder.THUMBNAIL)
         val item = items.put(savedItem(ogImageUrl = null, category = null, thumbnailKey = key))

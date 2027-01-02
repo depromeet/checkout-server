@@ -50,7 +50,7 @@ enum class ItemCardType {
 
 /**
  * S-3 `linkOnly`("링크만 저장된 자료예요"). 정리가 끝난 [CollectLevel.LINK_MEMO] 저장물이다.
- * 사이트 이름이 제목인 지원하지 않는 링크(B 카드)도 들어가서, 제목이 없는 C 카드와 기준이 다르다. 정리 실패는 정리 실패 화면을 따른다.
+ * 요청하지 않는 링크와 원문에 접근할 수 없는 링크(비공개 · 없는 페이지 · 접근 거절)다. 사이트 이름이 제목인 지원하지 않는 링크(B 카드)도 들어가서, 제목이 없는 C 카드와 기준이 다르다. 정리 실패는 정리 실패 화면을 따른다.
  */
 fun isLinkOnly(processStatus: ProcessStatus, collectLevel: CollectLevel): Boolean =
     processStatus == ProcessStatus.DONE && collectLevel == CollectLevel.LINK_MEMO
@@ -60,7 +60,7 @@ enum class ItemFailReason {
     /** 일시적 오류. 저장하고 5분이 지나도 끝나지 않은 것도 들어간다. */
     TEMPORARY,
 
-    /** 원문 접근 제한. 비공개 · 없는 페이지. 다시 정리할 수 없다. */
+    /** 원문 접근 제한. 이제 만들지 않는 값이다. 접근할 수 없는 링크는 링크만 저장된 자료로 끝나([isLinkOnly]), 옛 앱이 남긴 저장물에만 있다. 다시 정리할 수 없다. */
     ACCESS_DENIED,
 
     /** 하루 한도 초과(정리 한도). 실패한 날에는 다시 정리할 수 없다. */

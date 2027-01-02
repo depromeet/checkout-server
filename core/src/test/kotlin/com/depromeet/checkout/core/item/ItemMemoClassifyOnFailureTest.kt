@@ -184,6 +184,20 @@ class ItemMemoClassifyOnFailureTest {
         assertEquals(Category.PLACE, items.findById(itemId)!!.category)
     }
 
+    @Test
+    fun `접근할 수 없는 링크는 정리 완료이고 상세에 링크만 저장됐다고 나온다`() {
+        val itemId = pendingInitial(memo = null)
+        fetcher.failWith = AppException(LinkError.LINK_BLOCKED)
+
+        processAll()
+
+        val detail = service.detail(memberId, itemId)
+        assertEquals(ProcessStatus.DONE to true, detail.processStatus to detail.linkOnly)
+        assertNull(detail.failReason)
+        assertEquals(ItemRetryState.HIDDEN, detail.retry)
+        assertEquals(Category.ETC, detail.category)
+    }
+
     /** 큐에 있는 벡터 작업을 세 번 실패시켜 끝낸 뒤 외부 장애를 푼다. */
     private fun failEmbedding() {
         embeddingClient.failWith = AppException(LlmError.LLM_UNAVAILABLE)
@@ -193,7 +207,7 @@ class ItemMemoClassifyOnFailureTest {
     }
 
     /** 저장물을 만들고, 처음 정리 작업을 발행해 워커가 [error] 로 실패시킨다. 다시 시도하는 오류면 [attempts] 번 받아 실패로 끝낸다. */
-    private fun failedInitial(memo: String?, error: LinkError = LinkError.LINK_NOT_FOUND, attempts: Int = 1): Long {
+    private fun failedInitial(memo: String?, error: LinkError = LinkError.LINK_UNAVAILABLE, attempts: Int = 3): Long {
         val itemId = pendingInitial(memo)
         fetcher.failWith = AppException(error)
         val message = queue.receive(1).single()
@@ -208,6 +222,8 @@ class ItemMemoClassifyOnFailureTest {
                 memberId = memberId,
                 processStatus = ProcessStatus.PENDING,
                 category = null,
+                title = null,
+                ogImageUrl = null,
                 memo = memo,
                 memoWrittenAt = memo?.let { SAVED_AT },
                 createdAt = SAVED_AT,

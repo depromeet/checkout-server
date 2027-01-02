@@ -148,6 +148,7 @@ paths:
 | | API 가 진행 중인 작업을 끝냄(`failUnfinished`가 1건 이상) | INFO | `jobId`, `savedItemId`, `code` |
 | | 작업을 건너뛰거나 결과를 버림(동의 철회 · 대상 아님 · 요약이 바뀌어 저장 안 함 · 다시 넣음 · 정리 전으로 되돌림). 메모를 써서 시작한 분류(`MEMO_WRITTEN`)가 대상이 아니게 된 것은 실패로 끝내므로 `작업 실패로 끝낸다`(WARN, `MEMO_CLASSIFY_NO_RESULT`)로 남는다 | INFO | `jobId`, `savedItemId` |
 | | 링크 수집 누락(본문 없이 진행) | INFO | `jobId`, `savedItemId`, `miss`, `detail` |
+| | 수집기가 오류로 알린 접근할 수 없는 링크(없는 페이지 · 접근 거절. 링크만 저장) | INFO | `jobId`, `savedItemId`, `cause`, `detail` |
 | | 상태 갱신이 0건(차례가 지난 실행) | INFO | `jobId`, `savedItemId`, `attempt` |
 | | 재시도 · 실패로 끝냄 | WARN | `jobId`, `savedItemId`, `attempt`, `code`, `cause`, `detail` |
 | | 예상하지 못한 예외(`JOB_UNEXPECTED_ERROR`) | ERROR + 메시지를 뺀 스택 | `jobId`, `savedItemId`, `attempt`, `code` |
