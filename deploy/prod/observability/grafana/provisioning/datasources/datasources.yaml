@@ -54,3 +54,19 @@ datasources:
     secureJsonData:
       basicAuthPassword: $DEV_LOKI_PASSWORD
     editable: false
+
+  # 개발 서버 Prometheus(7일 보관). 개발 서버 Caddy 가 /prometheus/api/v1/* 를 Loki 경로와 같은 규칙(운영 서버 IP · GET 만 · Basic 인증)으로 넘긴다
+  # (docs/deployment.md 7절 "개발 서버 지표"). 비밀번호도 Loki (개발)과 같은 DEV_LOKI_PASSWORD 다. 없으면 이 데이터 소스만 401 로 실패한다.
+  - name: Prometheus (개발)
+    uid: prometheus-dev
+    type: prometheus
+    access: proxy
+    url: https://dev-api.check-out.dev/prometheus
+    basicAuth: true
+    basicAuthUser: grafana
+    secureJsonData:
+      basicAuthPassword: $DEV_LOKI_PASSWORD
+    editable: false
+    jsonData:
+      # Grafana 는 기본으로 POST 로 질의한다. 개발 Caddy 가 GET 만 넘기므로 GET 으로 묻는다.
+      httpMethod: GET

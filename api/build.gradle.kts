@@ -13,7 +13,7 @@ dependencies {
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
-    // 앱 지표(DB 커넥션 풀 · JVM 힙)를 /actuator/prometheus 로 낸다. 운영에서만 열고 서버 안 Alloy 가 읽는다(docs/deployment.md 7절).
+    // 앱 지표(DB 커넥션 풀 · JVM 힙)를 /actuator/prometheus 로 낸다. 운영(application-prod.yml)과 개발 서버(Compose 환경변수)에서만 열고 서버 안 Alloy 가 읽는다(docs/deployment.md 7절).
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     // 운영 트레이싱(docs/deployment.md 7절). 끄고 켜는 설정은 application.yml 의 management.tracing 이다.
     implementation("org.springframework.boot:spring-boot-starter-opentelemetry")

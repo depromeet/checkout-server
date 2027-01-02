@@ -535,9 +535,9 @@ loki_retention=$(sed -nE 's/^ +retention_period: (.+)$/\1/p' "$here/observabilit
 contains "$here/observability/grafana/provisioning/datasources/datasources.yaml" "datasourceUid: tempo" "grafana: 로그의 traceId 를 Tempo 트레이스로 잇는 링크"
 contains "$here/observability/grafana/provisioning/datasources/datasources.yaml" "datasourceUid: loki" "grafana: 트레이스에서 같은 trace ID 의 로그로 넘어감"
 
-### 앱 지표: 운영 앱만 /actuator/prometheus 를 열고, 서버 안 Alloy 만 읽는다
+### 앱 지표: 운영 앱은 application-prod.yml 로 /actuator/prometheus 를 열고, 서버 안 Alloy 만 읽는다(개발 서버는 Compose 환경변수로 연다)
 contains "$here/../../api/src/main/resources/application-prod.yml" "include: health, prometheus" "app: 운영 앱은 앱 지표를 엶"
-grep -qE '^ +include: health$' "$here/../../api/src/main/resources/application.yml" || fail "app: 운영 밖(개발 서버 · 로컬)은 상태 확인만 엶"
+grep -qE '^ +include: health$' "$here/../../api/src/main/resources/application.yml" || fail "app: 기본 설정(로컬)은 상태 확인만 엶(개발 서버는 Compose 환경변수로 엶)"
 awk '$0 == "{$SITE_ADDRESS} {" {f = 1} f {print} f && $0 == "}" {exit}' "$here/Caddyfile" >"$work/caddy-api"
 
 ### Caddyfile: API 사이트는 /api/v1/* 와 상태 확인만 앱으로 넘긴다(허용 목록)
@@ -615,6 +615,26 @@ for want in 'route {' '@outside not remote_ip {$LOKI_READER_IP}' 'respond @outsi
   prev=${n:-$prev}
 done
 [[ $(grep -c 'loki:3100' "$dev_caddy" || true) -eq 1 ]] || fail "dev Caddyfile: Loki 로 넘기는 곳은 /loki/api/v1/* 한 곳뿐"
+
+### 개발 Caddyfile: 운영 Grafana 가 개발 Prometheus 를 읽는 길, 앱 지표는 바깥으로 넘기지 않음
+# Loki 경로와 같은 관문이다. 운영 서버 IP → GET 만 → Basic 인증 → Prometheus 순서여야 하고, 읽기 API(/api/v1/*)만 넘긴다.
+sed -E 's/^[[:space:]]+//' "$dev_caddy" | awk '$0 == "handle /prometheus/api/v1/* {" {f = 1} f {print} f && $0 == "handle {" {exit}' >"$work/caddy-dev-prom"
+[[ -s $work/caddy-dev-prom ]] || fail "dev Caddyfile: /prometheus/api/v1/* 경로가 있음"
+prev=0
+for want in 'route {' '@outside not remote_ip {$LOKI_READER_IP}' 'respond @outside 403' '@notRead not method GET' 'respond @notRead 405' 'basic_auth {' 'grafana {$LOKI_READER_PASSWORD_HASH}' 'uri strip_prefix /prometheus' 'reverse_proxy prometheus:9090'; do
+  n=$(grep -nxF -- "$want" "$work/caddy-dev-prom" | head -1 | cut -d: -f1 || true)
+  [[ -n $n && $n -gt $prev ]] || fail "dev Caddyfile: Prometheus 경로에 '$want' 가 앞 검사 뒤에 있음"
+  prev=${n:-$prev}
+done
+[[ $(grep -c 'prometheus:9090' "$dev_caddy" || true) -eq 1 ]] || fail "dev Caddyfile: Prometheus 로 넘기는 곳은 /prometheus/api/v1/* 한 곳뿐"
+sed -E 's/^[[:space:]]+//' "$dev_caddy" | awk '$0 == "@actuator {" {f = 1} f {print} f && $0 == "reverse_proxy app:8080" {exit}' >"$work/caddy-dev-actuator"
+for want in 'path /actuator /actuator/*' 'not path /actuator/health' 'respond @actuator 404' 'reverse_proxy app:8080'; do
+  grep -qxF -- "$want" "$work/caddy-dev-actuator" || fail "dev Caddyfile: /actuator 는 health 만 앱으로 넘김('$want')"
+done
+awk '/name: Prometheus \(개발\)/{f = 1} f {print} f && /httpMethod:/ {exit}' "$here/observability/grafana/provisioning/datasources/datasources.yaml" >"$work/ds-prom-dev"
+contains "$work/ds-prom-dev" "url: https://dev-api.check-out.dev/prometheus" "grafana: Prometheus (개발)은 개발 Caddy 의 /prometheus 로 읽음"
+contains "$work/ds-prom-dev" "httpMethod: GET" "grafana: Prometheus (개발)은 GET 으로 질의함(개발 Caddy 가 GET 만 넘김)"
+contains "$work/ds-prom-dev" 'basicAuthPassword: $DEV_LOKI_PASSWORD' "grafana: Prometheus (개발)은 Loki (개발)과 같은 비밀번호를 씀"
 
 ### install.sh
 repo_root="$(cd "$here/../.." && pwd)"
