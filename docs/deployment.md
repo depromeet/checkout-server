@@ -469,7 +469,7 @@ pbcopy </dev/null
 | `oauth2-proxy` | 64MB | Grafana 앞 로그인. 로컬 실측 약 10MB |
 | 여유 | 56MB | |
 
-- `worker`를 뺀 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트 몫이다.
+- `worker`를 뺀 컨테이너는 swap을 쓰지 못한다(`memswap_limit` = `mem_limit`). 상한을 넘으면 그 컨테이너만 OOM으로 죽고 다시 뜬다. 서버 swap(2GB)은 호스트와 `worker`(최대 256MB)가 함께 쓴다.
 - `worker`만 swap을 256MB까지 쓴다(`memswap_limit` = `mem_limit` + 256). 뒤에서 도는 작업이라 느려지는 편이 OOM으로 처리 중인 작업이 끊기는 것보다 낫다. swap은 디스크라 아래 상한 합에 넣지 않는다. 쓰기 시작하면 경보 "워커 swap 사용"이 울린다. API는 느려지면 사용자가 바로 느끼므로 `app`에는 허용하지 않는다.
 - 상한의 합은 쓸 수 있는 메모리(3,832MB)와 같게 둔다. 상한을 넘겨 잡으면 몰릴 때 서버 전체가 흔들린다. `worker` 몫은 운영 실측 최대값(위 표)이 작은 `postgres`·`tempo`, 호스트 몫, 여유에서 덜어 냈다.
 
